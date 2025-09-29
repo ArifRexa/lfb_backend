@@ -14,9 +14,10 @@ class TeamSerializer(serializers.ModelSerializer):
 
 
 class TeamMemberSerializer(BaseModelSerializer):
-    allowed_user_roles = [
-        UserRoleChoices.PROPERTY_MANAGER
-    ]  # user_role allowed to create from this API. Should be restricted to roles lower than host
+    allowed_user_roles = []
+    # allowed_user_roles = [
+    #     UserRoleChoices.PROPERTY_MANAGER
+    # ]  # user_role allowed to create from this API. Should be restricted to roles lower than host
 
     class Meta:
         model = User
@@ -32,14 +33,14 @@ class TeamMemberSerializer(BaseModelSerializer):
             "superior",
             "password",
         ]
-        extra_kwargs = {
-            "password": {"write_only": True},
-            "user_role": {
-                "required": False,
-                "default": UserRoleChoices.PROPERTY_MANAGER,
-            },
-            "superior": {"write_only": True},
-        }
+        # extra_kwargs = {
+        #     "password": {"write_only": True},
+        #     "user_role": {
+        #         "required": False,
+        #         "default": UserRoleChoices.PROPERTY_MANAGER,
+        #     },
+        #     "superior": {"write_only": True},
+        # }
 
     def validate_user_role(self, value):
         if value not in self.allowed_user_roles:

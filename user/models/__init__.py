@@ -1,18 +1,51 @@
+from typing import Any
+from django.contrib.auth.base_user import AbstractBaseUser
+from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.db import models
-from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import AbstractUser, PermissionsMixin
 from rest_framework.exceptions import ValidationError
-
+from django.utils.translation import gettext_lazy as _
 from app.utils.mixins.models import ModelMixin
 from user.constants import AccessHaltReasonChoices, UserRoleChoices
-from django.contrib.auth.models import UserManager
+from django.contrib.auth.models import UserManager as UserManager_
 
 
-class User(ModelMixin, AbstractUser):
+class UserManager(UserManager_):
+    def create_user(self, username, email=None, password=None, **extra_fields):
+        return self._create_user(username, email, password, **extra_fields)
+
+    def create_superuser(
+        self,
+        username: str,
+        email: str | None,
+        password: str | None,
+        **extra_fields: Any,
+    ) -> Any:
+        extra_fields.setdefault("role", UserRoleChoices.SUPER_ADMIN.value)
+        return self._create_user(username, email, password, **extra_fields)
+
+
+class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
+    username_validator = UnicodeUsernameValidator()
+    name = models.CharField(max_length=255)
+    username = models.CharField(
+        _("username"),
+        max_length=150,
+        unique=True,
+        help_text=_(
+            "Required. 150 characters or fewer. Letters, digits and @/./+/-/_ only."
+        ),
+        validators=[username_validator],
+        error_messages={
+            "unique": _("A user with that username already exists."),
+        },
+    )
+    email = models.EmailField(_("email address"), unique=True)
     image = models.ImageField(upload_to="user/users/", null=True, blank=True)
     phone = models.CharField(max_length=20, unique=True, null=True)
     dob = models.DateField(null=True, blank=True)
-    user_role = models.CharField(
-        max_length=20, choices=UserRoleChoices.choices, default=UserRoleChoices.HOST
+    role = models.CharField(
+        max_length=20, choices=UserRoleChoices.choices, blank=True, default=""
     )
     address = models.TextField(default="")
     email_verified_at = models.DateTimeField(null=True, blank=True)
@@ -31,6 +64,7 @@ class User(ModelMixin, AbstractUser):
         blank=True,
         default="",
         choices=AccessHaltReasonChoices.choices,
+        help_text="Reason for halting the access of the user. Leave empty if no halt. ",
     )
     ahr_desc = models.TextField(
         help_text="Description why the access is halted for cases like Banned, etc.",
@@ -39,10 +73,9 @@ class User(ModelMixin, AbstractUser):
         verbose_name="Access Halt Reason Description",
     )
 
-    notify_on_user_reg = models.BooleanField(
-        default=True,
-        help_text="For admins and super-admins: notify if a user registers",
-    )
+    EMAIL_FIELD = "email"
+    USERNAME_FIELD = "email"
+    REQUIRED_FIELDS = ["username"]
 
     objects: UserManager = UserManager()
 
@@ -51,21 +84,13 @@ class User(ModelMixin, AbstractUser):
         return self.email_verified_at is not None
 
     @property
-    def full_name(self) -> str:
-        return self.get_full_name()
-
-    @property
     def is_password_set(self) -> bool:
         return self.password != ""
 
-    def clean_user_role(self) -> None:
-        if self.user_role == UserRoleChoices.PROPERTY_MANAGER and not self.superior:
-            raise ValidationError("Sub-host must have a superior")
+    @property
+    def is_superuser(self):
+        return self.role == UserRoleChoices.SUPER_ADMIN
 
-    def save(self, *args, **kwargs):
-        # self.clean_user_role()
-        if self.is_staff:
-            self.user_role = UserRoleChoices.ADMIN
-        elif self.is_superuser:
-            self.user_role = UserRoleChoices.SUPER_ADMIN
-        super().save(*args, **kwargs)
+    @property
+    def is_staff(self):
+        return self.role in [UserRoleChoices.SUPER_ADMIN, UserRoleChoices.ADMIN]

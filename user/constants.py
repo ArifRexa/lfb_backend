@@ -4,12 +4,14 @@ from django.db.models import TextChoices
 class UserRoleChoices(TextChoices):
     SUPER_ADMIN = "super_admin", "Super Admin"
     ADMIN = "admin", "Admin"
-    WORKER = "worker", "Worker"
-    CLEANER = "cleaner", "Cleaner"
-
-    HOST = "host", "Host"
-    PROPERTY_MANAGER = "property_manager", "Property Manager"
-    COMMUNITY_MEMBER = "community_member", "Community Member"
+    OWNER = "owner", "Owner"
+    # the format here is "designation"+"field of work"
+    PRODUCT_MANAGER = "manager_product", "Product Manager"
+    DESIGN_LEAD = "lead_designer", "Design Lead"
+    JR_DESIGNER = "jr_designer", "Junior Designer"
+    PRODUCTION_LEAD = "lead_production", "Production Lead"
+    JR_PRODUCTION = "jr_production", "Junior Production"
+    CLIENT = "client", "Client"
 
 
 class AccessHaltReasonChoices(TextChoices):

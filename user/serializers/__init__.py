@@ -27,7 +27,7 @@ class UserPermissionSerializer(BaseModelSerializer):
 class UserLiteSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "full_name", "image"]
+        fields = ["id", "name", "image"]
 
 
 class MiniUserSerializer(BaseModelSerializer):
@@ -36,8 +36,8 @@ class MiniUserSerializer(BaseModelSerializer):
         fields = [
             "id",
             "username",
+            "name",
             "phone",
-            "full_name",
             "email",
             "dob",
             "image",
@@ -99,8 +99,7 @@ class PartialUserCreationSerializer(BaseModelSerializer):
     class Meta:
         model = User
         fields = [
-            "first_name",
-            "last_name",
+            "name",
             "dob",
             "phone",
             "address",

@@ -7,12 +7,11 @@ from rest_framework_simplejwt.views import (
 )
 
 from user.views.auth import AuthViewSet
-from user.views.teams import TeamViewSet
 
 router = routers.SimpleRouter()
 router.register(r"users", UserViewSet)
 router.register(r"auth", AuthViewSet, basename="auth")
-router.register(r"teams", TeamViewSet, basename="team")
+# router.register(r"teams", TeamViewSet, basename="team")
 
 app_name = "user"
 urlpatterns = [
