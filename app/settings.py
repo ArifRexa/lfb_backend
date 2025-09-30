@@ -67,6 +67,7 @@ APPS = [
     "library",
     "project",
     "client",
+    "learning",
 ]
 
 INSTALLED_APPS = CORE_APPS + THIRD_PARTY_APPS + APPS

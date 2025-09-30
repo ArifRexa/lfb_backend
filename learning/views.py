@@ -1,3 +1,10 @@
 from django.shortcuts import render
 
-# Create your views here.
+from app.utils.mixins.views import BaseModelViewSet
+from learning.models import Lesson
+from learning.serializers import LessonSerializer
+
+
+class LessonViewSet(BaseModelViewSet):
+    queryset = Lesson.objects.all()
+    serializer_class = LessonSerializer
