@@ -1,5 +1,5 @@
 from collections import OrderedDict
-from rest_framework.pagination import PageNumberPagination
+from rest_framework.pagination import LimitOffsetPagination, PageNumberPagination
 from rest_framework import response
 
 
@@ -23,3 +23,7 @@ class DummyPagination(PageNumberPagination):
                 ]
             )
         )
+
+
+class StandardLimitOffsetPagination(LimitOffsetPagination):
+    default_limit = 10

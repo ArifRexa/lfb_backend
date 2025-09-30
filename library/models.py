@@ -24,4 +24,6 @@ class DesignAsset(ModelMixin):
 
 @receiver(signal=models.signals.pre_save, sender=DesignAsset)
 def embed_asset(instance, *args, **kwargs):
-    instance.tags = analyze_asset(instance).tags
+    emb = analyze_asset(instance)
+    instance.tags = emb.tags
+    instance.file_type = emb.file_type

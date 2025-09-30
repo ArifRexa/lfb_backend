@@ -15,7 +15,7 @@ from rest_framework import decorators, parsers, response
 class UserViewSet(BaseModelViewSet):
     queryset = User.objects.all()
     serializer_class = UserSerializer
-    serializers = {
+    action_serializers = {
         "upload_image": UserImageUploadSerializer,
         "create_partial_user": PartialUserCreationSerializer,
     }
@@ -32,14 +32,16 @@ class UserViewSet(BaseModelViewSet):
         "date_joined",
     ]
     ordering_field_map = {
-        "full_name":"user_full_name",
-        "user_role_display":"user_role"
+        "full_name": "user_full_name",
+        "user_role_display": "user_role",
     }
 
     def get_queryset(self):
-        return super().get_queryset().annotate(
-            user_full_name=Concat(
-                F("first_name"), Value(" "), F("last_name")
+        return (
+            super()
+            .get_queryset()
+            .annotate(
+                user_full_name=Concat(F("first_name"), Value(" "), F("last_name"))
             )
         )
 

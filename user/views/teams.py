@@ -12,7 +12,7 @@ class TeamViewSet(BaseModelViewSet):
     ).annotate(size=Value(1) + (Count("subordinates")))  # superior + subordinates
 
     serializer_class = TeamSerializer
-    serializers = {
+    action_serializers = {
         "get_team_members": TeamMemberSerializer,
         "create_team_member": TeamMemberSerializer,
     }

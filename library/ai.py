@@ -6,13 +6,19 @@ import webcolors
 import tempfile
 import magic
 
+from library.constants import AssetTypeChoices
+
 
 class FileEmbedding(BaseModel):
     id: int
     name: str
     tags: list[str]
     description: str
-    mime: str
+    file_type: AssetTypeChoices | str = ""
+    project_id: int | None = None
+    client_id: int | None = None
+    created_at: str | None = None
+    updated_at: str | None = None
 
 
 def closest_css3_name(rgb):
@@ -55,12 +61,20 @@ def get_file_type(file_path):
     return mime
 
 
-def analyze_asset(asset):
+def analyze_asset(asset) -> FileEmbedding:
     file_name, extension = os.path.splitext(asset.file.name)
-    file_embedding = FileEmbedding.model_construct(id=asset.pk, name=file_name)
+    file_embedding = FileEmbedding.model_construct(
+        id=asset.pk,
+        name=file_name,
+        project_id=asset.project_id,
+        client_id=asset.project.client_id,
+        created_at=asset.created_at,
+        updated_at=asset.updated_at,
+    )
     file_bytes = asset.file.read()
     tags = []
     description = ""
+    file_type = ""
     with tempfile.NamedTemporaryFile(delete=True, suffix=extension) as tmp:
         tmp.write(file_bytes)
         tmp.flush()  # ensure data is written
@@ -68,6 +82,9 @@ def analyze_asset(asset):
 
         if mime.startswith("image/"):
             tags, description = analyze_image(tmp.name)
+            file_type = AssetTypeChoices.IMAGE
+
     file_embedding.tags = tags
     file_embedding.description = description
+    file_embedding.file_type = file_type
     return file_embedding
