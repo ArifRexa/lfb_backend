@@ -6,7 +6,7 @@ class UserRoleChoices(TextChoices):
     ADMIN = "admin", "Admin"
     OWNER = "owner", "Owner"
     # the format here is "designation"+"field of work"
-    PRODUCT_MANAGER = "manager_product", "Product Manager"
+    PROJECT_MANAGER = "manager_project", "Project Manager"
     DESIGN_LEAD = "lead_designer", "Design Lead"
     JR_DESIGNER = "jr_designer", "Junior Designer"
     PRODUCTION_LEAD = "lead_production", "Production Lead"

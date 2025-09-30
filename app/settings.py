@@ -64,6 +64,9 @@ THIRD_PARTY_APPS = [
 
 APPS = [
     "user",
+    "library",
+    "project",
+    "client",
 ]
 
 INSTALLED_APPS = CORE_APPS + THIRD_PARTY_APPS + APPS
@@ -247,32 +250,55 @@ SECURE_PROXY_SSL_HEADER = (
 )
 
 # Storage Settings
-if not DEBUG:
-    STORAGES = {
-        "default": {
-            "BACKEND": "storages.backends.s3.S3Storage",
-            "OPTIONS": {
-                "file_overwrite": False,
-                "location": "media",
-            },
+# if not DEBUG:
+#     STORAGES = {
+#         "default": {
+#             "BACKEND": "storages.backends.s3.S3Storage",
+#             "OPTIONS": {
+#                 "file_overwrite": False,
+#                 "location": "media",
+#             },
+#         },
+#         "staticfiles": {
+#             "BACKEND": "storages.backends.s3.S3Storage",
+#             "OPTIONS": {
+#                 # "file_overwrite": True,
+#                 "location": "static",
+#             },
+#         },
+#     }
+#     AWS_STORAGE_BUCKET_NAME = ""
+#     AWS_S3_REGION_NAME = "us-east-2"
+#     AWS_S3_CUSTOM_DOMAIN = f"{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com"
+#     STATIC_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/static/"
+# else:
+#     STATIC_URL = "static/"
+#     MEDIA_URL = "media/"
+#     MEDIA_ROOT = "media"
+#     STATIC_ROOT = "staticfiles"
+
+STORAGES = {
+    "default": {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {"file_overwrite": False},
+    },
+    "staticfiles": {
+        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",  # local storage for static files
+        "OPTIONS": {
+            # "file_overwrite": True,
+            "location": "staticfiles",
         },
-        "staticfiles": {
-            "BACKEND": "storages.backends.s3.S3Storage",
-            "OPTIONS": {
-                # "file_overwrite": True,
-                "location": "static",
-            },
-        },
-    }
-    AWS_STORAGE_BUCKET_NAME = ""
-    AWS_S3_REGION_NAME = "us-east-2"
-    AWS_S3_CUSTOM_DOMAIN = f"{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com"
-    STATIC_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/static/"
-else:
-    STATIC_URL = "static/"
-    MEDIA_URL = "media/"
-    MEDIA_ROOT = "media"
-    STATIC_ROOT = "staticfiles"
+    },
+}
+AWS_STORAGE_BUCKET_NAME = "jtlfbtest"
+AWS_ACCESS_KEY_ID = "2B16GFKWB1GS0GOGKR9W"
+AWS_SECRET_ACCESS_KEY = "FhojAhRScqr6ojZpZdqRvfCtKhDe5Py3Y4TsI7yb"
+AWS_S3_ENDPOINT_URL = "https://s3.ap-southeast-1.wasabisys.com"
+# STATIC_URL = f"https://{AWS_S3_ENDPOINT_URL}/static/"
+STATIC_URL = "static/"
+MEDIA_URL = "media/"
+MEDIA_ROOT = "/"
+# STATIC_ROOT = "staticfiles"
 
 CELERY_ACCEPT_CONTENT = ["application/json", "pickle"]
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"

@@ -184,3 +184,5 @@ staticfiles/*
 .temp/*
 .vscode/*
 .idea
+*.db.lock
+*.db
