@@ -41,7 +41,7 @@ class MiniUserSerializer(BaseModelSerializer):
             "email",
             "dob",
             "image",
-            "user_role",
+            "role",
             "is_active",
         ]
         ignore_always_exclude_fields = ["is_active"]
@@ -112,17 +112,14 @@ class PartialUserCreationSerializer(BaseModelSerializer):
         validated_data["access_halt_reason"] = (
             AccessHaltReasonChoices.APPLICATION_PENDING
         )
-        validated_data["username"] = generate_username(
-            validated_data["first_name"],
-            validated_data["last_name"],
-        )
+        # validated_data["username"] = generate_username(validated_data["name"])
         user: User = super().create(validated_data)
 
         # notify admins about the new registration
         admin_emails = (
             User.objects.filter(notify_on_user_reg=True, is_active=True)
             .filter(
-                Q(user_role__in=[UserRoleChoices.ADMIN, UserRoleChoices.SUPER_ADMIN])
+                Q(role__in=[UserRoleChoices.ADMIN, UserRoleChoices.SUPER_ADMIN])
                 | Q(is_superuser=True)
                 | Q(is_staff=True)
             )
@@ -140,4 +137,4 @@ class PartialUserCreationSerializer(BaseModelSerializer):
 class UserBasicInfoSerializer(BaseModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "full_name", "image"]
+        fields = ["id", "name", "image", "role"]

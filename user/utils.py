@@ -10,20 +10,11 @@ from user.models import User
 from django.contrib.auth.tokens import default_token_generator
 
 
-def generate_username(first_name: str, last_name: str) -> str:
+def generate_username(name: str) -> str:
     # Normalize input
-    first = first_name.strip().lower()
-    last = last_name.strip().lower()
 
     # Patterns to mix names and numbers
-    patterns = [
-        f"{first}{last}",
-        f"{first}_{last}",
-        f"{first}.{last}",
-        f"{first[0]}{last}",
-        f"{first}{last[0]}",
-        f"{last}{first}",
-    ]
+    patterns = []
 
     # Add random suffix
     base = random.choice(patterns)

@@ -6,6 +6,7 @@ from user.filters import UserFilterSet
 from user.models import User
 from user.serializers import (
     PartialUserCreationSerializer,
+    UserBasicInfoSerializer,
     UserImageUploadSerializer,
     UserSerializer,
 )
@@ -18,6 +19,7 @@ class UserViewSet(BaseModelViewSet):
     action_serializers = {
         "upload_image": UserImageUploadSerializer,
         "create_partial_user": PartialUserCreationSerializer,
+        "get_subordinates": UserBasicInfoSerializer,
     }
     filterset_class = UserFilterSet
     ordering_fields = [
@@ -35,15 +37,6 @@ class UserViewSet(BaseModelViewSet):
         "full_name": "user_full_name",
         "user_role_display": "user_role",
     }
-
-    def get_queryset(self):
-        return (
-            super()
-            .get_queryset()
-            .annotate(
-                user_full_name=Concat(F("first_name"), Value(" "), F("last_name"))
-            )
-        )
 
     @decorators.action(
         methods=["put"],
@@ -83,3 +76,17 @@ class UserViewSet(BaseModelViewSet):
     )
     def create_partial_user(self, request, *args, **kwargs):
         return super().create(request)
+
+    @decorators.action(
+        methods=["get"],
+        detail=True,
+        url_name="subordinates",
+        url_path="subordinates",
+    )
+    def get_subordinates(self, request, pk, *args, **kwargs):
+        """
+        Get subordinates of a user.
+        """
+        page = self.paginate_queryset(self.get_queryset().filter(superior=pk))
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
