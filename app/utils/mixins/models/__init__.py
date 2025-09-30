@@ -88,6 +88,23 @@ class ModelMixin(models.Model):
             if hasattr(i, "choices") and i.choices
         ]
 
+    def clean(self):
+        super().clean()
+
+        for field in self._meta.fields:
+            field_name = field.name
+            method_name = f"clean_{field_name}"
+
+            if hasattr(self, method_name):
+                method = getattr(self, method_name)
+                # call clean_<field> with current value
+                new_value = method(getattr(self, field_name))
+                setattr(self, field_name, new_value)
+
+    def save(self, *args, **kwargs) -> None:
+        self.full_clean()
+        return super().save(*args, **kwargs)
+
 
 class NameModelMixin(ModelMixin):
     name = models.CharField(max_length=255)

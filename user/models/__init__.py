@@ -5,6 +5,7 @@ from django.db import models
 from django.contrib.auth.models import AbstractUser, PermissionsMixin
 from rest_framework.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
+from app.utils import convert_to_webp
 from app.utils.mixins.models import ModelMixin
 from user.constants import AccessHaltReasonChoices, UserRoleChoices
 from django.contrib.auth.models import UserManager as UserManager_
@@ -42,12 +43,12 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     )
     email = models.EmailField(_("email address"), unique=True)
     image = models.ImageField(upload_to="user/users/", null=True, blank=True)
-    phone = models.CharField(max_length=20, unique=True, null=True)
+    phone = models.CharField(max_length=20, unique=True, null=True, blank=True)
     dob = models.DateField(null=True, blank=True)
     role = models.CharField(
         max_length=20, choices=UserRoleChoices.choices, blank=True, default=""
     )
-    address = models.TextField(default="")
+    address = models.TextField(default="", blank=True)
     email_verified_at = models.DateTimeField(null=True, blank=True)
 
     # instead of using org-employee model, we use a foreign key to the same user model. This allows us to create a hierarchy of users within the same organization.
@@ -76,6 +77,9 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username"]
+
+    def clean_image(self, value):
+        return convert_to_webp(value, 20)
 
     objects: UserManager = UserManager()
 

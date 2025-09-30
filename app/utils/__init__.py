@@ -1,5 +1,9 @@
 import calendar
 from datetime import datetime, timedelta, date
+import io
+import os
+from PIL import Image
+from django.core.files.base import ContentFile
 
 
 def str_to_bool(value) -> bool:
@@ -43,3 +47,20 @@ def get_last_date_of_current_month() -> date:
         month=today.month,
         day=calendar.monthrange(today.year, today.month)[1],
     ).date()
+
+
+def convert_to_webp(value, quality=80) -> ContentFile | None:
+    if not value:
+        return
+
+    # Open uploaded image
+    img = Image.open(value)
+
+    # Convert to RGB
+    if img.mode in ("RGBA", "P"):
+        img = img.convert("RGB")
+
+    buffer = io.BytesIO()
+    img.save(buffer, format="WEBP", quality=quality)
+    new_name = os.path.splitext(value.name)[0] + ".webp"
+    return ContentFile(buffer.getvalue(), name=new_name)
