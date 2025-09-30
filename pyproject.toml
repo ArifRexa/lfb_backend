@@ -49,6 +49,7 @@ langchain-openai = "^0.3.33"
 colorthief = "^0.2.1"
 webcolors = "^24.11.1"
 pytesseract = "^0.3.13"
+langchain-community = "^0.3.30"
 
 
 [tool.poetry.group.dev.dependencies]

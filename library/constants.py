@@ -1,9 +1,13 @@
 from django.db.models import TextChoices
 
 
-class AssetTypeChoices(TextChoices):
+class FileTypeChoices(TextChoices):
     IMAGE = "image", "Image"
     DOCUMENT = "document", "Document"
     ARCHIVE = "archive", "Archive"
     FONT = "font", "Font"
     OTHER = "other", "Other"
+
+
+class AssetTypeChoices(TextChoices):
+    DESIGN = "design", "Design"

@@ -3,8 +3,22 @@ from rest_framework.parsers import FormParser, MultiPartParser
 
 from app.utils.mixins.views import BaseModelViewSet
 from app.utils.pagination import LimitOffsetPagination, StandardLimitOffsetPagination
-from library.models import DesignAsset
-from library.serializers import DesignAssetListSerializer, DesignAssetSerializer
+from library.models import Asset, DesignAsset
+from library.serializers import (
+    DesignAssetSerializer,
+    ListAssetSerializer,
+    AssetSerializer,
+)
+
+
+class AssetViewSet(BaseModelViewSet):
+    serializer_class = AssetSerializer
+    queryset = Asset.objects.all()
+    pagination_class = StandardLimitOffsetPagination
+    action_serializers = {
+        "list": ListAssetSerializer,
+    }
+    parser_classes = [MultiPartParser, FormParser]
 
 
 class DesignAssetViewSet(BaseModelViewSet):
@@ -12,6 +26,6 @@ class DesignAssetViewSet(BaseModelViewSet):
     queryset = DesignAsset.objects.all()
     pagination_class = StandardLimitOffsetPagination
     action_serializers = {
-        "list": DesignAssetListSerializer,
+        "list": ListAssetSerializer,
     }
     parser_classes = [MultiPartParser, FormParser]

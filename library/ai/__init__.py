@@ -6,7 +6,7 @@ import webcolors
 import tempfile
 import magic
 
-from library.constants import AssetTypeChoices
+from library.constants import FileTypeChoices
 
 
 class FileEmbedding(BaseModel):
@@ -14,7 +14,7 @@ class FileEmbedding(BaseModel):
     name: str
     tags: list[str]
     description: str
-    file_type: AssetTypeChoices | str = ""
+    file_type: FileTypeChoices | str = ""
     project_id: int | None = None
     client_id: int | None = None
     created_at: str | None = None
@@ -67,7 +67,7 @@ def analyze_asset(asset) -> FileEmbedding:
         id=asset.pk,
         name=file_name,
         project_id=asset.project_id,
-        client_id=asset.project.client_id,
+        client_id=asset.project.client_id if asset.project else None,
         created_at=asset.created_at,
         updated_at=asset.updated_at,
     )
@@ -82,7 +82,7 @@ def analyze_asset(asset) -> FileEmbedding:
 
         if mime.startswith("image/"):
             tags, description = analyze_image(tmp.name)
-            file_type = AssetTypeChoices.IMAGE
+            file_type = FileTypeChoices.IMAGE
 
     file_embedding.tags = tags
     file_embedding.description = description
