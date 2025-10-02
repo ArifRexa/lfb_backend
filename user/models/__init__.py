@@ -76,7 +76,7 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
 
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
-    REQUIRED_FIELDS = ["username"]
+    REQUIRED_FIELDS = ["username",'name']
 
     def clean_image(self, value):
         return convert_to_webp(value, 20)
