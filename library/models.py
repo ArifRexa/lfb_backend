@@ -5,6 +5,10 @@ from django.dispatch import receiver
 
 from app.utils.mixins.models import ModelManager
 from library.ai import analyze_asset
+from library.ai.meilisearch import (
+    add_or_update_document as add_or_update_doc_to_meilisearch,
+)
+from library.ai.types import FileData
 from library.constants import AssetTypeChoices, FileTypeChoices
 from user.models import ModelMixin
 
@@ -51,8 +55,8 @@ class DesignAsset(Asset):
         return super().save(*args, **kwargs)
 
 
-@receiver(signal=models.signals.pre_save, sender=DesignAsset)
-def embed_asset(instance, *args, **kwargs):
-    emb = analyze_asset(instance)
-    instance.tags = emb.tags
-    instance.file_type = emb.file_type
+@receiver(signal=models.signals.post_save, sender=Asset)
+@receiver(signal=models.signals.post_save, sender=DesignAsset)
+def add_to_search_index(instance, *args, **kwargs):
+    data: FileData = analyze_asset(instance)
+    add_or_update_doc_to_meilisearch(data)

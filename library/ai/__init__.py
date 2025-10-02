@@ -1,24 +1,16 @@
+import datetime
 import os
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator, model_validator
 from math import sqrt
 from colorthief import ColorThief
 import webcolors
 import tempfile
 import magic
 
+from library.ai.types import FileData
 from library.constants import FileTypeChoices
-
-
-class FileEmbedding(BaseModel):
-    id: int
-    name: str
-    tags: list[str]
-    description: str
-    file_type: FileTypeChoices | str = ""
-    project_id: int | None = None
-    client_id: int | None = None
-    created_at: str | None = None
-    updated_at: str | None = None
+from django.template.defaultfilters import filesizeformat
+from .image import generate_description as generate_image_description
 
 
 def closest_css3_name(rgb):
@@ -50,7 +42,7 @@ def closest_css3_name(rgb):
 def analyze_image(file_path):
     top_colors = ColorThief(file_path).get_palette(color_count=2)
     tags = []
-    description = ""
+    description = generate_image_description(file_path)
     for color in top_colors:
         tags.append(webcolors.rgb_to_hex(color))
     return tags, description
@@ -61,15 +53,23 @@ def get_file_type(file_path):
     return mime
 
 
-def analyze_asset(asset) -> FileEmbedding:
+def analyze_asset(asset) -> FileData:
     file_name, extension = os.path.splitext(asset.file.name)
-    file_embedding = FileEmbedding.model_construct(
+
+    project = asset.project
+
+    file_data = FileData(
         id=asset.pk,
         name=file_name,
         project_id=asset.project_id,
-        client_id=asset.project.client_id if asset.project else None,
+        client_id=project.client_id if project else None,
+        project_name=project.name if project else "",
+        client_name=project.client.name if project else "",
         created_at=asset.created_at,
         updated_at=asset.updated_at,
+        file=asset.file.url,
+        file_size=filesizeformat(asset.file.size),
+        asset_type=asset.asset_type,
     )
     file_bytes = asset.file.read()
     tags = []
@@ -84,7 +84,7 @@ def analyze_asset(asset) -> FileEmbedding:
             tags, description = analyze_image(tmp.name)
             file_type = FileTypeChoices.IMAGE
 
-    file_embedding.tags = tags
-    file_embedding.description = description
-    file_embedding.file_type = file_type
-    return file_embedding
+    file_data.tags = tags
+    file_data.description = description
+    file_data.file_type = file_type
+    return file_data

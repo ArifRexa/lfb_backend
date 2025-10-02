@@ -98,3 +98,6 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     @property
     def is_staff(self):
         return self.role in [UserRoleChoices.SUPER_ADMIN, UserRoleChoices.ADMIN]
+
+    def __str__(self) -> str:
+        return f"{self.name} <{self.get_role_display()}>"
