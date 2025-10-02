@@ -8,10 +8,6 @@ from library.ai.types import FileData
 collection_name = "assets"
 client = meilisearch.Client("http://127.0.0.1:7700")
 
-try:
-    client.get_index(collection_name)
-except Exception:
-    client.create_index(collection_name)
 
 filterable_attributes = [
     "asset_type",
@@ -27,17 +23,18 @@ options = {
             "source": "openAi",
             "model": "text-embedding-3-small",
             "apiKey": os.getenv("OPENAI_API_KEY"),
-        },
-        # "assets-ollama": {
-        #     "source": "ollama",
-        #     "model": "mxbai-embed-large:latest",
-        #     "dimension": "1024",
-        # },
+        }
     },
     "filterableAttributes": filterable_attributes,
 }
 
-embedder_name = "assets-openai"
+embedder_name = "default"
+
+try:
+    client.get_index(collection_name)
+except Exception:
+    client.create_index(collection_name)
+    client.index(collection_name).update_settings(options)
 
 
 def dict_to_filter(filter):
@@ -70,7 +67,6 @@ def search_documents(
     :param offset: skip docs
     :param enable_ai_search: if enabled, uses AI search
     """
-
     opt_params: dict = {
         "limit": limit or 20,
         "offset": offset or 0,
@@ -87,4 +83,30 @@ def search_documents(
     if enable_ai_search:
         opt_params.update({"hybrid": {"embedder": embedder_name}})
     response = client.index(collection_name).search(query, opt_params=opt_params)
+    return response
+
+
+def get_similar_documents(
+    document_id: str | int,
+    limit: int = 10,
+    offset: int = 0,
+    filter={},
+):
+    params: dict = {
+        "limit": limit or 20,
+        "offset": offset or 0,
+        "attributesToRetrieve": [
+            "id",
+            "name",
+            "file",
+            "file_type",
+            "file_size",
+            "asset_type",
+        ],
+        "filter": dict_to_filter(filter),
+    }
+
+    response = client.index(collection_name).get_similar_documents(
+        {"id": document_id, "embedder": embedder_name} | params
+    )
     return response

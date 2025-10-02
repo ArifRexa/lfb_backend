@@ -21,4 +21,10 @@ meilisearch_assets_query_params_schema = [
     OpenApiParameter(name="enable_ai_search", type=bool),
     OpenApiParameter(name="asset_type", enum=AssetTypeChoices),
     OpenApiParameter(name="file_type", enum=FileTypeChoices),
+    OpenApiParameter(name="show_similar", type=bool),
+    OpenApiParameter(
+        name="similar_for_id",
+        type=int,
+        description="ID of the doc for which similar results will be displayed",
+    ),
 ]
