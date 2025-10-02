@@ -4,6 +4,14 @@ from django.contrib.auth.admin import UserAdmin as _UserAdmin
 from django.utils.translation import gettext_lazy as _
 
 
+class SubordinatesInline(admin.TabularInline):
+    model = User
+    extra = 0
+    fk_name = "superior"
+    verbose_name = "Subordinate"
+    verbose_name_plural = "Subordinates"
+
+
 @admin.register(User)
 class UserAdmin(_UserAdmin):
     list_filter = ["role"]
@@ -30,3 +38,4 @@ class UserAdmin(_UserAdmin):
     search_fields = ["id", "name", "email", "phone"]
     autocomplete_fields = ["superior"]
     list_display = ["id", "name", "phone", "email"]
+    inlines = [SubordinatesInline]

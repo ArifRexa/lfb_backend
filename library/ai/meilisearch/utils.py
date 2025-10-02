@@ -1,0 +1,24 @@
+from drf_spectacular.utils import OpenApiParameter
+from rest_framework.pagination import LimitOffsetPagination
+
+from library.constants import AssetTypeChoices, FileTypeChoices
+
+
+class MeiliSearchPagination(LimitOffsetPagination):
+    default_limit = 10
+
+    def paginate_queryset(self, queryset, request, view=None):
+        self.count = queryset.get("estimatedTotalHits")
+        self.offset = queryset.get("offset")
+        self.limit = queryset.get("limit")
+        return queryset["hits"]
+
+
+meilisearch_assets_query_params_schema = [
+    OpenApiParameter(name="search", type=str),
+    OpenApiParameter(name="limit", type=int),
+    OpenApiParameter(name="offset", type=int),
+    OpenApiParameter(name="enable_ai_search", type=bool),
+    OpenApiParameter(name="asset_type", enum=AssetTypeChoices),
+    OpenApiParameter(name="file_type", enum=FileTypeChoices),
+]
