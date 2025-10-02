@@ -11,6 +11,7 @@ class MeiliSearchPagination(LimitOffsetPagination):
         self.count = queryset.get("estimatedTotalHits")
         self.offset = queryset.get("offset")
         self.limit = queryset.get("limit")
+        self.request = request
         return queryset["hits"]
 
 

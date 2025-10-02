@@ -68,8 +68,8 @@ def search_documents(
     :param enable_ai_search: if enabled, uses AI search
     """
     opt_params: dict = {
-        "limit": limit or 20,
-        "offset": offset or 0,
+        "limit": int(limit or 20),
+        "offset": int(offset or 0),
         "attributesToRetrieve": [
             "id",
             "name",
@@ -93,8 +93,8 @@ def get_similar_documents(
     filter={},
 ):
     params: dict = {
-        "limit": limit or 20,
-        "offset": offset or 0,
+        "limit": int(limit or 20),
+        "offset": int(offset or 0),
         "attributesToRetrieve": [
             "id",
             "name",
