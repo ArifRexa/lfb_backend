@@ -1,47 +1,42 @@
-# Use official Python image
+# Stable Python base
 FROM python:3.13-slim
 
-# Set environment variables
-ENV PYTHONUNBUFFERED=1 
-    # GDAL_LIBRARY_PATH=/usr/lib/libgdal.so \
-    # GEOS_LIBRARY_PATH=/usr/lib/libgeos_c.so \
-    # PROJ_LIB=/usr/share/proj
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_SYSTEM_PYTHON=1 \
+    UV_LINK_MODE=copy \
+    PYTHONPATH=/app \
+    PATH="/root/.local/bin:${PATH}"
 
-# Set working directory
 WORKDIR /app
-COPY pyproject.toml /app     
 
-# Install system dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends libmagic1
-# RUN apt-get update && apt-get install -y --no-install-recommends \
-#     binutils \
-#     libproj-dev \
-#     gdal-bin \
-#     libdbus-1-3\
-#     libatk1.0-0\
-#     libatk-bridge2.0-0\ 
-#     libcups2\           
-#     libxkbcommon0\      
-#     libatspi2.0-0\      
-#     libxcomposite1\     
-#     libxdamage1\        
-#     libxfixes3\         
-#     libxrandr2\         
-#     libgbm1\            
-#     libasound2\
-#     && rm -rf /var/lib/apt/lists/*
+# System deps (libmagic if you use python-magic, libpq for psycopg, curl for healthcheck)
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    libpq-dev \
+    libmagic1 \
+    curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 
-ENV PYTHONPATH="/app"
-RUN pip3 install poetry
-RUN poetry config virtualenvs.create false
-RUN poetry install --without dev -q
-# RUN playwright install chromium
-#RUN playwright install-deps
-# Copy project files
+# Install Astral's uv (official installer)
+RUN curl -LsSf https://astral.sh/uv/install.sh | sh -s --
+
+# Copy dependency manifests first for better caching
+COPY pyproject.toml uv.lock* /app/
+
+# Sync dependencies (dev-friendly: no --frozen if lock absent)
+RUN if [ -f uv.lock ]; then uv sync --frozen --no-dev; else uv sync --no-dev; fi
+
+# Copy the rest of the app
 COPY . .
-RUN python manage.py collectstatic --noinput
-# Expose port
+
+# Optional: collect static in CI/prod
+# RUN uv run python manage.py collectstatic --noinput
+
 EXPOSE 8000
+
+# Entrypoint does migrate + runserver by default (dev). Switch to gunicorn for prod.
 COPY entrypoint.sh /entrypoint.sh
 RUN sed -i 's/\r$//' /entrypoint.sh && chmod +x /entrypoint.sh
+
 ENTRYPOINT ["/entrypoint.sh"]

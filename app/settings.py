@@ -215,16 +215,7 @@ CELERY_BEAT_SCHEDULE = {}
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "handlers": {
-        "vl": {
-            "class": "logging_loki.handlers.LokiHandler",
-            "url": f"{os.getenv('VICTORIA_LOG_NET', 'http://localhost:9428')}/insert/loki/api/v1/push",
-            "version": "1",
-            "tags": {
-                "app": "ch_backend",
-            },  # victor-logger
-        },
-    },
+    "handlers": {},
     "formatters": {
         "verbose": {
             "format": "[{asctime}] {levelname} {name}: {message}",
@@ -234,6 +225,18 @@ LOGGING = {
     "loggers": {},
 }
 if env.bool("ENABLED_VL_LOGGING", True):
+    LOGGING["handlers"].update(
+        {
+            "vl": {
+                "class": "logging_loki.handlers.LokiHandler",
+                "url": f"{os.getenv('VICTORIA_LOG_NET', 'http://localhost:9428')}/insert/loki/api/v1/push",
+                "version": "1",
+                "tags": {
+                    "app": "ch_backend",
+                },  # victor-logger
+            }
+        }
+    )
     LOGGING["loggers"].update(
         {
             "vl": {

@@ -8,7 +8,8 @@ services:
     build: .
     container_name: lfb_backend
     restart: always
-    command: gunicorn --bind 0.0.0.0:8000 app.wsgi:application
+    # Let the entrypoint decide what to run; avoid conflicting "command"
+    # command: uv run gunicorn app.wsgi:application --bind 0.0.0.0:8000 --timeout 180
     volumes:
       - .:/app
       - static_volume:/app/staticfiles
@@ -17,12 +18,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_started
+      lfb_meilisearch:
+        condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://localhost:8000 || exit 1"]
-    # entrypoint:
-    #   - /entrypoint.sh
+      test: ["CMD-SHELL", "curl --fail http://localhost:8000/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    entrypoint:
+      - /entrypoint.sh
     ports:
-      - "8080:8000"
+      - "8010:8000"
     environment:
       DEF_DB_ENGINE: django.db.backends.postgresql
       DEF_DB_NAME: *project_name
@@ -30,14 +36,14 @@ services:
       DEF_DB_PASSWORD: *postgres_password
       DEF_DB_HOST: db
       CELERY_BROKER_URL: redis://redis:6379/0
-      C_FORCE_ROOT: true
+      C_FORCE_ROOT: "true"
       VICTORIA_LOG_NET: http://victorialogs:9428
+      MEILISEARCH_URL: http://lfb_meilisearch:7700
     networks:
       - lfb_backend_default
-      # - vl_net
 
   db:
-    image: postgres:18
+    image: postgres:18-alpine
     container_name: lfb_postgres_db
     restart: always
     volumes:
@@ -49,12 +55,12 @@ services:
       POSTGRES_DB: *project_name
       POSTGRES_USER: *postgres_user
       POSTGRES_PASSWORD: *postgres_password
-      POSTGRES_INITDB_ARGS: "--auth-host=md5 --auth-local=trust"
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.UTF-8 --lc-collate=en_US.UTF-8 --lc-ctype=en_US.UTF-8 --auth-host=md5 --auth-local=trust"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
     networks:
       - lfb_backend_default
 
@@ -62,57 +68,100 @@ services:
     image: redis:alpine
     container_name: lfb_redis_cache
     restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     networks:
       - lfb_backend_default
 
   celery_worker:
     build: .
     container_name: lfb_celery_worker
-    command: celery -A app worker --loglevel=INFO
+    command: uv run celery -A app worker --loglevel=INFO
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_started
+      lfb_meilisearch:
+        condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app status"]
+      # Check broker connectivity via a short ping to Redis
+      test:
+        [
+          "CMD-SHELL",
+          "python - <<'PY'\nimport redis,sys\ntry:\n  redis.Redis(host='redis',port=6379,db=0).ping()\n  sys.exit(0)\nexcept Exception:\n  sys.exit(1)\nPY",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 10
     environment:
-      CELERY_BROKER_URL: redis://redis
+      CELERY_BROKER_URL: redis://redis:6379/0
       DEF_DB_ENGINE: django.db.backends.postgresql
       DEF_DB_NAME: *project_name
       DEF_DB_USER: *postgres_user
       DEF_DB_PASSWORD: *postgres_password
       DEF_DB_HOST: db
-      C_FORCE_ROOT: true
+      C_FORCE_ROOT: "true"
       VICTORIA_LOG_NET: http://victorialogs:9428
+      MEILISEARCH_URL: http://lfb_meilisearch:7700
     networks:
       - lfb_backend_default
 
   celery_beat:
     build: .
     container_name: lfb_celery_beat
-    command: celery -A app beat --loglevel=INFO
+    command: uv run celery -A app beat --loglevel=INFO
     depends_on:
-      celery_worker:
+      db:
         condition: service_healthy
+      redis:
+        condition: service_started
+      lfb_meilisearch:
+        condition: service_started
     environment:
-      CELERY_BROKER_URL: redis://redis
+      CELERY_BROKER_URL: redis://redis:6379/0
       DEF_DB_ENGINE: django.db.backends.postgresql
       DEF_DB_NAME: *project_name
       DEF_DB_USER: *postgres_user
       DEF_DB_PASSWORD: *postgres_password
       DEF_DB_HOST: db
-      C_FORCE_ROOT: true
+      C_FORCE_ROOT: "true"
       VICTORIA_LOG_NET: http://victorialogs:9428
+      MEILISEARCH_URL: http://lfb_meilisearch:7700
+    networks:
+      - lfb_backend_default
+
+  lfb_meilisearch:
+    image: getmeili/meilisearch:latest
+    container_name: lfb_meilisearch
+    restart: always
+    ports:
+      - "7710:7700"
+    volumes:
+      - meilisearch_data:/data.ms
+    environment:
+      # MEILI_MASTER_KEY: TOPTOP
+      MEILI_ENV: development
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          'wget -qO- http://localhost:7700/health | grep -q ''"status":"available"''',
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
     networks:
       - lfb_backend_default
 
 volumes:
   postgres_data:
   static_volume:
+  meilisearch_data:
 
 networks:
   lfb_backend_default:
     driver: bridge
-  # vl_net:
-  #   external: true

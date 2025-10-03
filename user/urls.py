@@ -1,11 +1,10 @@
-from rest_framework_nested import routers
 from django.urls import path, include
 from user.views import UserViewSet
 from rest_framework_simplejwt.views import (
     TokenObtainPairView,
     TokenRefreshView,
 )
-
+from rest_framework import routers
 from user.views.auth import AuthViewSet
 
 router = routers.SimpleRouter()

@@ -1,12 +1,9 @@
 import os
 import meilisearch
-from django.conf import settings
-
 from library.ai.types import FileData
 
-
-collection_name = "assets"
-client = meilisearch.Client("http://127.0.0.1:7700")
+collection_name = "library_assets"
+client = meilisearch.Client(os.getenv("MEILISEARCH_URL", "http://localhost:7700"))
 
 
 filterable_attributes = [
