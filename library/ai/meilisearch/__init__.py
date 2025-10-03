@@ -1,3 +1,4 @@
+import logging
 import os
 import meilisearch
 from library.ai.types import FileData
@@ -29,8 +30,12 @@ embedder_name = "default"
 
 try:
     client.get_index(collection_name)
-except Exception:
-    client.create_index(collection_name)
+except Exception as e:
+    logging.info(f"Index {collection_name} not found. Creating it.")
+    client.create_index(
+        collection_name,
+        options={"primaryKey": "id"},
+    )
     client.index(collection_name).update_settings(options)
 
 

@@ -11,6 +11,8 @@ from library.ai.meilisearch import (
 from library.ai.types import FileData
 from library.constants import AssetTypeChoices, FileTypeChoices
 from user.models import ModelMixin
+from django.contrib.contenttypes.models import ContentType
+from django.contrib.contenttypes.fields import GenericForeignKey
 
 
 class DesignAssetManager(ModelManager):
@@ -41,6 +43,19 @@ class Asset(ModelMixin):
     asset_type = models.CharField(
         max_length=100, choices=AssetTypeChoices.choices, default="", blank=True
     )
+
+    content_type = models.ForeignKey(
+        ContentType, on_delete=models.CASCADE, null=True, blank=True
+    )
+    object_id = models.PositiveIntegerField(null=True, blank=True)
+
+    content_object = GenericForeignKey("content_type", "object_id")
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["content_type", "object_id"]),
+        ]
+        verbose_name_plural = "Assets"
 
 
 class DesignAsset(Asset):

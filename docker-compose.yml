@@ -139,7 +139,7 @@ services:
     container_name: lfb_meilisearch
     restart: always
     ports:
-      - "7710:7700"
+      - "7700:7700"
     volumes:
       - meilisearch_data:/data.ms
     environment:

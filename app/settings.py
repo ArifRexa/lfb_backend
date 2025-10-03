@@ -284,7 +284,11 @@ SECURE_PROXY_SSL_HEADER = (
 STORAGES = {
     "default": {
         "BACKEND": "storages.backends.s3.S3Storage",
-        "OPTIONS": {"file_overwrite": False},
+        "OPTIONS": {
+            "file_overwrite": False,
+            # "querystring_auth": False,
+            "querystring_expire": 3600 * 1000,
+        },
     },
     "staticfiles": {
         "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",  # local storage for static files

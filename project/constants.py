@@ -1,0 +1,36 @@
+from django.db import models
+
+
+class ProjectComplexityChoices(models.TextChoices):
+    SIMPLE = "simple", "Simple"
+    MEDIUM = "medium", "Medium"
+    COMPLEX = "complex", "Complex"
+
+
+class ProjectStatusChoices(models.TextChoices):
+    PENDING = "pending", "Pending"
+    IN_PROGRESS = "in_progress", "In Progress"
+    REVIEW = "review", "Review"
+    REVISION = "revision", "Revision"
+    APPROVED = "approved", "Approved"
+    COMPLETED = "completed", "Completed"
+    CANCELLED = "cancelled", "Cancelled"
+
+
+class ProjectWorkTypeChoices(models.TextChoices):
+    # Design
+    DESIGN_LOGO = "design_logo", "Logo Design"
+    DESIGN_PRINT = "design_print", "Print Design"
+    DESIGN_SOCIAL = "design_social", "Social Graphics"
+    DESIGN_WEBASSET = "design_webasset", "Web Assets"
+
+    # Merchandise
+    MERCH_APPAREL = "merch_apparel", "Apparel"
+    MERCH_SIGNAGE = "merch_signage", "Signage"
+    MERCH_SWAG = "merch_swag", "Promotional Items"
+    MERCH_PACKAGING = "merch_packaging", "Packaging"
+
+    # Digital
+    DIGITAL_WEBSITE = "digital_website", "Website"
+    DIGITAL_EMAIL = "digital_email", "Email Template"
+    DIGITAL_PRESENTATION = "digital_presentation", "Presentation"

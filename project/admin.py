@@ -1,5 +1,30 @@
 from django.contrib import admin
 
-from project.models import Project
+from project.models import Project, Task
 
-admin.site.register([Project])
+
+class TaskInline(admin.StackedInline):
+    model = Task
+    extra = 1
+    autocomplete_fields = ["project"]
+
+
+class SubTaskInline(admin.StackedInline):
+    model = Task
+    extra = 1
+    autocomplete_fields = ["parent"]
+    fk_name = "parent"
+
+
+@admin.register(Project)
+class ProjectAdmin(admin.ModelAdmin):
+    list_display = ("name", "client", "start_date", "est_end_date")
+    search_fields = ("name", "description")
+    list_filter = ("client",)
+    inlines = [TaskInline]
+
+
+@admin.register(Task)  # Assuming Task is defined in project.models
+class TaskAdmin(admin.ModelAdmin):
+    search_fields = ("name",)
+    inlines = [SubTaskInline]
