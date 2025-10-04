@@ -1,10 +1,10 @@
 x-variables:
-  project_name: &project_name cohostrs
+  project_name: &project_name lfb
   postgres_user: &postgres_user postgres
   postgres_password: &postgres_password postgres
 
 services:
-  web:
+  backend:
     build: .
     container_name: lfb_backend
     restart: always
@@ -21,7 +21,7 @@ services:
       lfb_meilisearch:
         condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://localhost:8000/ || exit 1"]
+      test: ["CMD-SHELL", "curl --fail http://backend:8000/ || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -48,9 +48,9 @@ services:
     restart: always
     volumes:
       - postgres_data:/var/lib/postgresql/data
-      - ./.docker/db-init:/docker-entrypoint-initdb.d
+      #- ./.docker/db-init:/docker-entrypoint-initdb.d
     ports:
-      - "5434:5432"
+      - "5442:5432"
     environment:
       POSTGRES_DB: *project_name
       POSTGRES_USER: *postgres_user
@@ -87,6 +87,9 @@ services:
         condition: service_started
       lfb_meilisearch:
         condition: service_started
+      backend:
+        condition: service_healthy
+
     healthcheck:
       # Check broker connectivity via a short ping to Redis
       test:
@@ -121,6 +124,8 @@ services:
         condition: service_started
       lfb_meilisearch:
         condition: service_started
+      backend:
+        condition: service_healthy
     environment:
       CELERY_BROKER_URL: redis://redis:6379/0
       DEF_DB_ENGINE: django.db.backends.postgresql
@@ -139,21 +144,12 @@ services:
     container_name: lfb_meilisearch
     restart: always
     ports:
-      - "7700:7700"
+      - "7710:7700"
     volumes:
       - meilisearch_data:/data.ms
     environment:
       # MEILI_MASTER_KEY: TOPTOP
       MEILI_ENV: development
-    healthcheck:
-      test:
-        [
-          "CMD-SHELL",
-          'wget -qO- http://localhost:7700/health | grep -q ''"status":"available"''',
-        ]
-      interval: 10s
-      timeout: 5s
-      retries: 10
     networks:
       - lfb_backend_default
 
