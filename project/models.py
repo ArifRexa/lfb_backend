@@ -1,8 +1,9 @@
 from __future__ import annotations
-from random import choice
+from typing import Any
 
 from django.db import models
 from django.utils import timezone
+from rest_framework.exceptions import ValidationError
 
 from user.constants import UserRoleChoices
 from user.models import ModelMixin
@@ -17,7 +18,12 @@ USER_MODEL = "user.User"
 
 
 class Project(ModelMixin):
-    """Minimal project model."""
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
 
     client = models.ForeignKey(
         USER_MODEL,
@@ -47,13 +53,53 @@ class Project(ModelMixin):
         choices=ProjectStatusChoices.choices,
         default=ProjectStatusChoices.PENDING,
     )
-    pending_at = models.DateTimeField(blank=True, null=True)
+
+    pending_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="Time when the task is created by the client",
+    )
+    owner_approved_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="Time when the owner marks this task as approved",
+    )
     in_progress_at = models.DateTimeField(blank=True, null=True)
+    review_at = models.DateTimeField(blank=True, null=True)
+    revision_at = models.DateTimeField(blank=True, null=True)
+    approved_at = models.DateTimeField(blank=True, null=True)
     completed_at = models.DateTimeField(blank=True, null=True)
     cancelled_at = models.DateTimeField(blank=True, null=True)
+
     work_type = models.CharField(
-        blank=True, choices=ProjectWorkTypeChoices.choices, max_length=100
+        blank=True,
+        choices=ProjectWorkTypeChoices.choices,
+        max_length=100,
     )
+
+    additional_details = models.JSONField(
+        null=True,
+        blank=True,
+        help_text="""details about the project. i.e. merchandise project info.
+        ```work_type: merch_apparel|merch_signage|merch_swag|merch_packaging
+        {
+            "quantity": 50,
+            "decoration_method": "Screen Print",
+            "sizes": "S:10,M:20,L:15,XL:5",
+            "in_hand_date": "2023-12-31",
+            "ship_to_name": "John Doe",
+            "ship_to_address": "123 Main Street, Dhaka, Bangladesh"
+        }
+        ```""",
+    )
+
+    def clean_status(self):
+        if self.status != self._old_status:
+            if self.updated_by.role == UserRoleChoices.CLIENT and self.status not in [
+                ProjectStatusChoices.PENDING,
+                ProjectStatusChoices.REVIEW,
+            ]:
+                raise ValidationError("Invalid status transition for client.")
 
     def __str__(self):
         return self.name

@@ -9,6 +9,7 @@ class ProjectComplexityChoices(models.TextChoices):
 
 class ProjectStatusChoices(models.TextChoices):
     PENDING = "pending", "Pending"
+    APPROVED_BY_OWNER = "owner_approved", "Approved by Owner"
     IN_PROGRESS = "in_progress", "In Progress"
     REVIEW = "review", "Review"
     REVISION = "revision", "Revision"
