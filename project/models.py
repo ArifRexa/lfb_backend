@@ -6,6 +6,7 @@ from django.dispatch import receiver
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from app.utils.mixins.models import ModelManager
 from user.constants import UserRoleChoices
 from user.models import ModelMixin
 from project.constants import (
@@ -18,7 +19,19 @@ from project.constants import (
 USER_MODEL = "user.User"
 
 
+class ProjectManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().filter(parent__isnull=True)
+
+
 class Project(ModelMixin):
+    """
+    This is the Project/ProjectRequest/Sub-Project Request model.
+
+    A project is a request for work that needs to be completed. It can have multiple sub-projects and can be assigned to one or more users.
+    Client might request for a new feature or enhancement to an existing project- populating `parent` field.
+    """
+
     _old_status = ""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -26,6 +39,14 @@ class Project(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
+    parent = models.ForeignKey(
+        "self",
+        on_delete=models.CASCADE,
+        help_text="Request to add new feature to an existing project.",
+        related_name="sub_requests",
+        blank=True,
+        null=True,
+    )
     client = models.ForeignKey(
         USER_MODEL,
         on_delete=models.CASCADE,
