@@ -12,3 +12,4 @@ class FileTypeChoices(TextChoices):
 class AssetTypeChoices(TextChoices):
     DESIGN = "design", "Design"
     PROJECT_REQUIREMENT = "project_requirement", "Project Requirement"
+    LEARNING = "learning", "Learning"

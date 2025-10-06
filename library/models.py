@@ -28,15 +28,17 @@ class DesignAssetManager(ModelManager):
 
 
 class Asset(ModelMixin):
-    project = models.ForeignKey(
-        "project.Project",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="assets",
-    )
+    # project = models.ForeignKey(
+    #     "project.Project",
+    #     on_delete=models.CASCADE,
+    #     null=True,
+    #     blank=True,
+    #     related_name="assets",
+    # )
     file = models.FileField(upload_to="assets/")
-    tags = ArrayField(models.CharField(max_length=255), blank=True, null=True)
+    tags = ArrayField(
+        models.CharField(max_length=255, blank=True), blank=True, null=True
+    )
     file_type = models.CharField(
         max_length=100, choices=FileTypeChoices.choices, default="", blank=True
     )
@@ -48,6 +50,8 @@ class Asset(ModelMixin):
         ContentType, on_delete=models.CASCADE, null=True, blank=True
     )
     object_id = models.PositiveIntegerField(null=True, blank=True)
+
+    details = models.TextField(default="", blank=True)
 
     content_object = GenericForeignKey("content_type", "object_id")
 

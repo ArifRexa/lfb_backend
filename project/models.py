@@ -2,6 +2,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.db import models
+from django.dispatch import receiver
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -49,9 +50,10 @@ class Project(ModelMixin):
             (4, "Low"),
         ),
     )
-    status = models.TextField(
+    status = models.CharField(
         choices=ProjectStatusChoices.choices,
         default=ProjectStatusChoices.PENDING,
+        max_length=32,
     )
 
     pending_at = models.DateTimeField(
@@ -93,13 +95,19 @@ class Project(ModelMixin):
         ```""",
     )
 
-    def clean_status(self):
-        if self.status != self._old_status:
-            if self.updated_by.role == UserRoleChoices.CLIENT and self.status not in [
-                ProjectStatusChoices.PENDING,
-                ProjectStatusChoices.REVIEW,
-            ]:
-                raise ValidationError("Invalid status transition for client.")
+    def clean_status(self, value):
+        if value != self._old_status:
+            if self.updated_by:
+                if (
+                    self.updated_by.role == UserRoleChoices.CLIENT
+                    and self.status
+                    not in [
+                        ProjectStatusChoices.PENDING,
+                        ProjectStatusChoices.REVIEW,
+                    ]
+                ):
+                    raise ValidationError("Invalid status transition for client.")
+        return value
 
     def __str__(self):
         return self.name
@@ -241,3 +249,32 @@ class Task(ModelMixin):
 
     def __str__(self):
         return f"[{self.project}] {self.name}"
+
+
+class ProjectStatusTracking(ModelMixin):
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    old_status = models.CharField(
+        choices=ProjectStatusChoices.choices, max_length=32, blank=True, default=""
+    )
+
+    new_status = models.CharField(
+        choices=ProjectStatusChoices.choices,
+        max_length=32,
+    )
+
+
+@receiver(models.signals.pre_save, sender=Project)
+def add_project_status_timing(sender, instance, *args, **kwargs):
+    # populate the status at fields (<status>_at) before saving.
+    if instance.status != instance._old_status:
+        setattr(instance, f"{instance.status}_at", timezone.now())
+
+
+@receiver(models.signals.post_save, sender=Project)
+def add_project_status_tracking(sender, instance: Project, created, **kwargs):
+    if instance.status != instance._old_status:
+        ProjectStatusTracking.objects.create(
+            project=instance,
+            old_status=instance._old_status,
+            new_status=instance.status,
+        )

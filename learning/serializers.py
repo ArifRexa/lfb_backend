@@ -1,4 +1,4 @@
-from app.utils.mixins.serializers import BaseModelSerializer
+from app.utils.serializers import BaseModelSerializer
 from learning.models import Lesson
 
 

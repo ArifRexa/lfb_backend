@@ -1,19 +1,25 @@
 from django.contrib import admin
 
-from project.models import Project, Task
+from project.models import Project, ProjectStatusTracking, Task
 
 
 class TaskInline(admin.StackedInline):
     model = Task
-    extra = 1
+    extra = 0
     autocomplete_fields = ["project"]
 
 
 class SubTaskInline(admin.StackedInline):
     model = Task
-    extra = 1
+    extra = 0
     autocomplete_fields = ["parent"]
     fk_name = "parent"
+
+
+class ProjectStatusTrackingInline(admin.TabularInline):
+    model = ProjectStatusTracking
+    extra = 0
+    readonly_fields = ["created_at", "created_by"]
 
 
 @admin.register(Project)
@@ -21,7 +27,7 @@ class ProjectAdmin(admin.ModelAdmin):
     list_display = ("name", "client", "start_date", "est_end_date")
     search_fields = ("name", "description")
     list_filter = ("client",)
-    inlines = [TaskInline]
+    inlines = [TaskInline, ProjectStatusTrackingInline]
 
 
 @admin.register(Task)  # Assuming Task is defined in project.models

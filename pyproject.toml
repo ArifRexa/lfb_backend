@@ -35,3 +35,10 @@ dependencies = [
     "transformers>=4.56.2",
     "webcolors>=24.11.1",
 ]
+
+[dependency-groups]
+dev = [
+    "ipykernel>=6.30.1",
+    "torch>=2.8.0",
+    "torchvision>=0.23.0",
+]

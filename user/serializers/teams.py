@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
-from app.utils.mixins.serializers import BaseModelSerializer
+from app.utils.serializers import BaseModelSerializer
 from user.constants import UserRoleChoices
 from user.models import User
 

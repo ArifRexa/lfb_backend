@@ -5,7 +5,7 @@ from django.db.models import Q
 from rest_framework import serializers
 
 from app import settings
-from app.utils.mixins.serializers import (
+from app.utils.serializers import (
     BaseModelSerializer,
     ExtendableModelSerializer,
 )

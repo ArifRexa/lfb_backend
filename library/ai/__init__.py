@@ -56,12 +56,12 @@ def get_file_type(file_path):
 def analyze_asset(asset) -> FileData:
     file_name, extension = os.path.splitext(asset.file.name)
 
-    project = asset.project
+    project = None
 
     file_data = FileData(
         id=asset.pk,
         name=file_name,
-        project_id=asset.project_id,
+        # project_id=asset.project_id,
         client_id=project.client_id if project else None,
         project_name=project.name if project else "",
         client_name=project.client.name if project else "",

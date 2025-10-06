@@ -3,7 +3,7 @@ from drf_spectacular.utils import extend_schema
 from rest_framework import decorators
 from rest_framework.parsers import FormParser, MultiPartParser
 
-from app.utils.mixins.views import BaseModelViewSet
+from app.utils.views import BaseModelViewSet
 from app.utils.pagination import LimitOffsetPagination, StandardLimitOffsetPagination
 from library.ai.meilisearch import search_documents, get_similar_documents
 from library.ai.meilisearch.utils import (

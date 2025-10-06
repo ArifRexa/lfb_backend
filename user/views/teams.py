@@ -1,6 +1,6 @@
 from django.db.models import Count, Value
 from rest_framework import decorators, response, status
-from app.utils.mixins.views import BaseModelViewSet
+from app.utils.views import BaseModelViewSet
 from user.constants import UserRoleChoices
 from user.models import User
 from user.serializers.teams import TeamMemberSerializer, TeamSerializer

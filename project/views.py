@@ -1,6 +1,6 @@
 from django.shortcuts import render
 
-from app.utils.mixins.views import BaseModelViewSet
+from app.utils.views import BaseModelViewSet
 from project.models import Project
 from project.serializers import ProjectSerializer
 
