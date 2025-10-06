@@ -24,11 +24,6 @@ class UserPermissionSerializer(BaseModelSerializer):
         fields = ["id", "app", "name", "codename"]
 
 
-class UserLiteSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = User
-        fields = ["id", "name", "image"]
-
 
 class MiniUserSerializer(BaseModelSerializer):
     class Meta:

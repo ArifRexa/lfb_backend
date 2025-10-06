@@ -5,6 +5,7 @@ from app.utils.views import BaseModelViewSet
 from user.filters import UserFilterSet
 from user.models import User
 from user.serializers import (
+    MiniUserSerializer,
     PartialUserCreationSerializer,
     UserBasicInfoSerializer,
     UserImageUploadSerializer,
@@ -17,9 +18,10 @@ class UserViewSet(BaseModelViewSet):
     queryset = User.objects.all()
     serializer_class = UserSerializer
     action_serializers = {
+        "list": UserBasicInfoSerializer,
         "upload_image": UserImageUploadSerializer,
         "create_partial_user": PartialUserCreationSerializer,
-        "get_subordinates": UserBasicInfoSerializer,
+        "get_subordinates": MiniUserSerializer,
     }
     filterset_class = UserFilterSet
     ordering_fields = [
