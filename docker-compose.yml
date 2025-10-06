@@ -4,9 +4,9 @@ x-variables:
   postgres_password: &postgres_password postgres
 
 services:
-  backend:
+  api:
     build: .
-    container_name: lfb_backend
+    container_name: lfb_api
     restart: always
     # Let the entrypoint decide what to run; avoid conflicting "command"
     # command: uv run gunicorn app.wsgi:application --bind 0.0.0.0:8000 --timeout 180
@@ -21,7 +21,7 @@ services:
       lfb_meilisearch:
         condition: service_started
     healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://backend:8000/ || exit 1"]
+      test: ["CMD-SHELL", "curl --fail http://api:8000/ || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -40,7 +40,7 @@ services:
       VICTORIA_LOG_NET: http://victorialogs:9428
       MEILISEARCH_URL: http://lfb_meilisearch:7700
     networks:
-      - lfb_backend_default
+      - lfb_api_default
 
   db:
     image: postgres:18-alpine
@@ -62,7 +62,7 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - lfb_backend_default
+      - lfb_api_default
 
   redis:
     image: redis:alpine
@@ -74,7 +74,7 @@ services:
       timeout: 5s
       retries: 10
     networks:
-      - lfb_backend_default
+      - lfb_api_default
 
   celery_worker:
     build: .
@@ -87,7 +87,7 @@ services:
         condition: service_started
       lfb_meilisearch:
         condition: service_started
-      backend:
+      api:
         condition: service_healthy
 
     healthcheck:
@@ -111,7 +111,7 @@ services:
       VICTORIA_LOG_NET: http://victorialogs:9428
       MEILISEARCH_URL: http://lfb_meilisearch:7700
     networks:
-      - lfb_backend_default
+      - lfb_api_default
 
   celery_beat:
     build: .
@@ -124,7 +124,7 @@ services:
         condition: service_started
       lfb_meilisearch:
         condition: service_started
-      backend:
+      api:
         condition: service_healthy
     environment:
       CELERY_BROKER_URL: redis://redis:6379/0
@@ -137,7 +137,7 @@ services:
       VICTORIA_LOG_NET: http://victorialogs:9428
       MEILISEARCH_URL: http://lfb_meilisearch:7700
     networks:
-      - lfb_backend_default
+      - lfb_api_default
 
   lfb_meilisearch:
     image: getmeili/meilisearch:latest
@@ -151,7 +151,7 @@ services:
       # MEILI_MASTER_KEY: TOPTOP
       MEILI_ENV: development
     networks:
-      - lfb_backend_default
+      - lfb_api_default
 
 volumes:
   postgres_data:
@@ -159,5 +159,5 @@ volumes:
   meilisearch_data:
 
 networks:
-  lfb_backend_default:
+  lfb_api_default:
     driver: bridge
