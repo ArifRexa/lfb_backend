@@ -60,6 +60,7 @@ THIRD_PARTY_APPS = [
     "storages",
     "django_celery_results",
     "oauth2_provider",
+    "channels",
 ]
 
 APPS = [
@@ -68,9 +69,10 @@ APPS = [
     "project",
     "client",
     "learning",
+    "notification",
 ]
 
-INSTALLED_APPS = CORE_APPS + THIRD_PARTY_APPS + APPS
+INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS
 
 MIDDLEWARE = [
     "corsheaders.middleware.CorsMiddleware",
@@ -310,3 +312,12 @@ MEDIA_ROOT = "/"
 
 CELERY_ACCEPT_CONTENT = ["application/json", "pickle"]
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
+ASGI_APPLICATION = "app.asgi.application"
+
+# Redis backend for pub/sub
+CHANNEL_LAYERS = {
+    "default": {
+        "BACKEND": "channels_redis.core.RedisChannelLayer",
+        "CONFIG": {"hosts": [(env.str("CHANNEL_REDIS_HOST", "localhost"), 6379)]},
+    },
+}

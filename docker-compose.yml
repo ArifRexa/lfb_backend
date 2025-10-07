@@ -39,6 +39,7 @@ services:
       C_FORCE_ROOT: "true"
       VICTORIA_LOG_NET: http://victorialogs:9428
       MEILISEARCH_URL: http://lfb_meilisearch:7700
+      CHANNEL_REDIS_HOST: redis
     networks:
       - lfb_api_default
     labels:
@@ -115,6 +116,7 @@ services:
       C_FORCE_ROOT: "true"
       VICTORIA_LOG_NET: http://victorialogs:9428
       MEILISEARCH_URL: http://lfb_meilisearch:7700
+      CHANNEL_REDIS_HOST: redis
     networks:
       - lfb_api_default
 
@@ -141,6 +143,7 @@ services:
       C_FORCE_ROOT: "true"
       VICTORIA_LOG_NET: http://victorialogs:9428
       MEILISEARCH_URL: http://lfb_meilisearch:7700
+      CHANNEL_REDIS_HOST: redis
     networks:
       - lfb_api_default
 

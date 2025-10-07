@@ -1,3 +1,15 @@
 from django.contrib import admin
 
-# Register your models here.
+from notification.models import Notification
+
+
+class NotificationRecipientInline(admin.TabularInline):
+    model = Notification.recipients.through
+    extra = 1
+
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    inlines = [
+        NotificationRecipientInline,
+    ]

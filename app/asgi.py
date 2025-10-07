@@ -8,9 +8,26 @@ https://docs.djangoproject.com/en/4.2/howto/deployment/asgi/
 """
 
 import os
-
 from django.core.asgi import get_asgi_application
+from channels.routing import ProtocolTypeRouter, URLRouter
+from channels.auth import AuthMiddlewareStack
 
-os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'app.settings')
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings")
 
 application = get_asgi_application()
+
+
+import notification.routing
+from notification.middleware import JWTAuthMiddleware
+
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "yourproject.settings")
+
+application = ProtocolTypeRouter(
+    {
+        "http": get_asgi_application(),
+        "websocket": JWTAuthMiddleware(
+            AuthMiddlewareStack(URLRouter(notification.routing.websocket_urlpatterns))
+        ),
+    }
+)
