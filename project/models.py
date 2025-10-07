@@ -7,8 +7,9 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from app.utils.mixins.models import ModelManager
+from notification.admin import Notification
 from user.constants import UserRoleChoices
-from user.models import ModelMixin
+from user.models import ModelMixin, User
 from project.constants import (
     ProjectComplexityChoices,
     ProjectStatusChoices,
@@ -132,6 +133,39 @@ class Project(ModelMixin):
 
     def __str__(self):
         return self.name
+
+    @property
+    def has_status_changed(self):
+        return self._old_status != self.status
+
+    def notify_on_status_change(self):
+        messages = {
+            ProjectStatusChoices.PENDING: {
+                UserRoleChoices.CLIENT: f"Your request for {self.name} has been added to the system.",
+                UserRoleChoices.OWNER: f"{self.client.name} has added a new request.",
+                UserRoleChoices.PROJECT_MANAGER: f"New request added for {self.name}. Please review.",
+            },
+            ProjectStatusChoices.REVIEW: {
+                UserRoleChoices.CLIENT: f"Please review your request for {self.name}.",
+            },
+            ProjectStatusChoices.COMPLETED: {
+                UserRoleChoices.PROJECT_MANAGER: f"{self.name} is marked as completed",
+            },
+        }
+        if self.has_status_changed:
+            if role_messages := messages.get(self.status, {}):
+                for role, message in role_messages.items():
+                    notification = Notification.objects.create(
+                        title=f"Status Update for {self.name}",
+                        message=message,
+                        content_object=self,
+                    )
+                    if role == UserRoleChoices.CLIENT:
+                        user = self.client
+                        notification.recipients.set([user])
+                    else:
+                        users = User.objects.filter(role=role)
+                        notification.recipients.set(users)
 
 
 class Task(ModelMixin):
@@ -299,3 +333,4 @@ def add_project_status_tracking(sender, instance: Project, created, **kwargs):
             old_status=instance._old_status,
             new_status=instance.status,
         )
+        instance.notify_on_status_change()

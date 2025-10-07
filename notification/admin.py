@@ -10,6 +10,7 @@ class NotificationRecipientInline(admin.TabularInline):
 
 @admin.register(Notification)
 class NotificationAdmin(admin.ModelAdmin):
+    list_display = ["id", "title", "message"]
     inlines = [
         NotificationRecipientInline,
     ]
