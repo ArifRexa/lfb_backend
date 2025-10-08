@@ -76,6 +76,6 @@ class DesignAsset(Asset):
 
 @receiver(signal=models.signals.post_save, sender=Asset)
 @receiver(signal=models.signals.post_save, sender=DesignAsset)
-def add_to_search_index(instance, *args, **kwargs):
-    data: FileData = analyze_asset(instance)
+def add_to_search_index(sender, instance, created, *args, **kwargs):
+    data: FileData = analyze_asset(instance)  # TODO: use async/celery
     add_or_update_doc_to_meilisearch(data)

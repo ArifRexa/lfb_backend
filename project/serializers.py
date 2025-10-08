@@ -1,5 +1,5 @@
 from app.utils.serializers import BaseModelSerializer
-from project.models import Project
+from project.models import Project, Task
 
 
 class ProjectSerializer(BaseModelSerializer):
@@ -16,3 +16,9 @@ class ProjectSerializer(BaseModelSerializer):
             "completed_at": {"read_only": True},
             "cancelled_at": {"read_only": True},
         }
+
+
+class TaskSerializer(BaseModelSerializer):
+    class Meta:
+        model = Task
+        fields = "__all__"
