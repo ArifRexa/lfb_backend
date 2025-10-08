@@ -1,5 +1,6 @@
 from django.contrib import admin
 
+from library.admin import AssetInline
 from project.models import Project, ProjectStatusTracking, Task
 
 
@@ -27,7 +28,11 @@ class ProjectAdmin(admin.ModelAdmin):
     list_display = ("name", "client", "start_date", "est_end_date")
     search_fields = ("name", "description")
     list_filter = ("client",)
-    inlines = [TaskInline, ProjectStatusTrackingInline]
+    inlines = [
+        AssetInline,
+        TaskInline,
+        ProjectStatusTrackingInline,
+    ]
 
 
 @admin.register(Task)  # Assuming Task is defined in project.models

@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Any
 
+from django.contrib.contenttypes.fields import GenericRelation
 from django.db import models
 from django.dispatch import receiver
 from django.utils import timezone
@@ -116,6 +117,8 @@ class Project(ModelMixin):
         }
         ```""",
     )
+
+    assets = GenericRelation("library.Asset", related_query_name="projects")
 
     def clean_status(self, value):
         if value != self._old_status:

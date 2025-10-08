@@ -1,6 +1,6 @@
 from rest_framework.routers import DefaultRouter
 
-from project.views import ProjectViewSet
+from project.views import ProjectViewSet, TaskViewSet
 
 
 app_name = "project"
@@ -9,5 +9,5 @@ app_name = "project"
 router = DefaultRouter()
 
 router.register("projects", ProjectViewSet, basename="project")
-
+router.register("tasks", TaskViewSet, basename="task")
 urlpatterns = router.urls

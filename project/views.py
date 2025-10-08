@@ -2,9 +2,10 @@ from django.shortcuts import render
 from rest_framework import decorators
 
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
+from library.serializers import AssetSerializer
 from project.ai.generate_tasks import generate_tasks_for_project
 from project.filters import ProjectFilterSet
-from project.models import Project
+from project.models import Project, Task
 from project.serializers import ProjectSerializer, TaskSerializer
 from user.constants import UserRoleChoices
 
@@ -30,3 +31,15 @@ class ProjectViewSet(BaseModelViewSet):
         page = self.paginate_queryset(tasks)
         serializer = TaskSerializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(detail=True, url_path="assets")
+    def get_assets(self, request, pk=None):
+        assets = self.get_object().assets.all()
+        page = self.paginate_queryset(assets)
+        serializer = AssetSerializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+
+class TaskViewSet(BaseModelViewSet):
+    queryset = Task.objects.all()
+    serializer_class = TaskSerializer
