@@ -11,12 +11,17 @@ def send_realtime_notification(sender, instance, created, **kwargs):
         return
 
     channel_layer = get_channel_layer()
+    content_type = instance.notification.content_type
     data = {
         "id": instance.notification.id,
         "title": instance.notification.title,
         "message": instance.notification.message,
         "created_at": instance.notification.created_at.isoformat(),
         "read_at": instance.read_at.isoformat() if instance.read_at else None,
+        "content_type_name": f"{content_type.app_label}.{content_type.model}"
+        if content_type
+        else None,
+        "object_id": instance.notification.object_id,
     }
 
     # Send to the specific user’s group
