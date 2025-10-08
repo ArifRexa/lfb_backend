@@ -5,4 +5,7 @@ urlpatterns = [
     re_path(r"^v1/library/", include("library.urls", namespace="v1:library")),
     re_path(r"^v1/learning/", include("learning.urls", namespace="v1:learning")),
     re_path(r"v1/project/", include("project.urls", namespace="v1:project")),
+    re_path(
+        r"v1/notification/", include("notification.urls", namespace="v1:notification")
+    ),
 ]
