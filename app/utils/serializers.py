@@ -57,14 +57,28 @@ class URLSerializer(serializers.Serializer):
 
 class ContentTypeByNameSerializer(serializers.ChoiceField):
     def __init__(self, choices=[], **kwargs):
-        if not choices:
-            choices = {
-                f"{ct.app_label}.{ct.model}": f"{ct.app_label}.{ct.model}"
-                for ct in ContentType.objects.filter(
-                    app_label__in=["library", "learning", "project"]
-                )
-            }
-        super().__init__(choices=choices, **kwargs)
+        # Don't query database at import time - defer to runtime
+        super().__init__(choices=choices or [], **kwargs)
+
+    @property
+    def choices(self):
+        # Lazily load choices at runtime when needed
+        if not self._choices:
+            try:
+                self._choices = {
+                    f"{ct.app_label}.{ct.model}": f"{ct.app_label}.{ct.model}"
+                    for ct in ContentType.objects.filter(
+                        app_label__in=["library", "learning", "project"]
+                    )
+                }
+            except Exception:
+                # If database not ready (e.g., during migrations), return empty dict
+                self._choices = {}
+        return self._choices
+
+    @choices.setter
+    def choices(self, value):
+        self._choices = value
 
     def to_representation(self, value):
         if not value:

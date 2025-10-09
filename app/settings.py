@@ -70,6 +70,7 @@ APPS = [
     "client",
     "learning",
     "notification",
+    "integration",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS
@@ -213,7 +214,13 @@ CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TASK_SERIALIZER = "json"
-CELERY_BEAT_SCHEDULE = {}
+CELERY_BEAT_SCHEDULE = {
+    # Slack message fetching - runs every 15 minutes
+    "fetch-slack-messages": {
+        "task": "integration.fetch_slack_messages",
+        "schedule": crontab(minute="*/15"),  # Every 15 minutes
+    },
+}
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -321,3 +328,16 @@ CHANNEL_LAYERS = {
         "CONFIG": {"hosts": [(env.str("CHANNEL_REDIS_HOST", "localhost"), 6379)]},
     },
 }
+
+# ========================================
+# Slack Integration Configuration
+# ========================================
+
+# Slack OAuth credentials
+# Get these from https://api.slack.com/apps
+SLACK_CLIENT_ID = env.str("SLACK_CLIENT_ID", "")
+SLACK_CLIENT_SECRET = env.str("SLACK_CLIENT_SECRET", "")
+SLACK_REDIRECT_URI = env.str("SLACK_REDIRECT_URI", "http://localhost:8000/api/v1/integration/slack/callback")
+
+# Token encryption key (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")

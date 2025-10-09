@@ -8,4 +8,5 @@ urlpatterns = [
     re_path(
         r"v1/notification/", include("notification.urls", namespace="v1:notification")
     ),
+    re_path(r"v1/integration/", include("integration.urls", namespace="v1:integration")),
 ]
