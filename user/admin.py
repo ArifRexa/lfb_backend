@@ -10,6 +10,7 @@ class SubordinatesInline(admin.TabularInline):
     fk_name = "superior"
     verbose_name = "Subordinate"
     verbose_name_plural = "Subordinates"
+    fields = ["id", "name", "username", "email", "role"]
 
 
 @admin.register(User)
