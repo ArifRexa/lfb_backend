@@ -48,11 +48,23 @@ class SlackViewSet(viewsets.ViewSet):
             OpenApiParameter(
                 name="project_id",
                 description="project ID from where it requests the channels to be connected to the project",
-                required=True,
+                required=False,
                 type=OpenApiTypes.INT,
                 location=OpenApiParameter.QUERY
             )
-        ]
+        ],
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "authorization_url": {"type": "string", "example": "https://slack.com/oauth/v2/authorize?..."},
+                    "user_id": {"type": "integer", "example": 1},
+                    "project_id": {"type": "integer", "example": 123},
+                    "existing_workspaces": {"type": "array", "items": {"type": "object"}},
+                    "message": {"type": "string", "example": "Please visit the authorization_url to connect your Slack account"}
+                }
+            }
+        }
     )
     @action(detail=False, methods=['get'], url_path='connect')
     def connect(self, request):
@@ -206,6 +218,11 @@ class SlackViewSet(viewsets.ViewSet):
             error_html = self._generate_error_html(str(e))
             return HttpResponse(error_html, content_type='text/html')
 
+    @extend_schema(
+        responses={
+            200: SlackAccountSerializer(many=True)
+        }
+    )
     @action(detail=False, methods=['get'], url_path='workspaces')
     def workspaces(self, request):
         """
@@ -235,6 +252,38 @@ class SlackViewSet(viewsets.ViewSet):
         serializer = SlackAccountSerializer(accounts, many=True)
         return Response(serializer.data)
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="workspace_id",
+                description="Slack workspace ID",
+                required=True,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.PATH
+            )
+        ],
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "channels": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "channel_id": {"type": "string", "example": "C1234567890"},
+                                "channel_name": {"type": "string", "example": "general"},
+                                "is_private": {"type": "boolean", "example": False},
+                                "is_member": {"type": "boolean", "example": True},
+                                "num_members": {"type": "integer", "example": 10}
+                            }
+                        }
+                    },
+                    "message": {"type": "string", "example": "All public channels are shown. Private channels only appear if the Slack app has been added to them..."}
+                }
+            }
+        }
+    )
     @action(detail=False, methods=['get'], url_path='channels/(?P<workspace_id>[^/.]+)')
     def channels(self, request, workspace_id=None):
         """
@@ -358,6 +407,28 @@ class SlackViewSet(viewsets.ViewSet):
     #         "active_channels": channel_ids,
     #     })
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="channel_id",
+                description="Slack channel ID",
+                required=True,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.PATH
+            ),
+            OpenApiParameter(
+                name="limit",
+                description="Number of messages to retrieve",
+                required=False,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                default=100
+            )
+        ],
+        responses={
+            200: SlackMessageListSerializer(many=True)
+        }
+    )
     @action(detail=False, methods=['get'], url_path='messages/(?P<channel_id>[^/.]+)')
     def messages(self, request, channel_id=None):
         """
@@ -407,6 +478,28 @@ class SlackViewSet(viewsets.ViewSet):
         serializer = SlackMessageListSerializer(messages, many=True)
         return Response(serializer.data)
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="channel_id",
+                description="Slack channel ID",
+                required=True,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.PATH
+            )
+        ],
+        request=None,
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "example": "Successfully fetched 10 new messages"},
+                    "channel_name": {"type": "string", "example": "general"},
+                    "messages_count": {"type": "integer", "example": 10}
+                }
+            }
+        }
+    )
     @action(detail=False, methods=['post'], url_path='messages/fetch/(?P<channel_id>[^/.]+)')
     def fetch_messages(self, request, channel_id=None):
         """
@@ -452,6 +545,26 @@ class SlackViewSet(viewsets.ViewSet):
             "messages_count": messages_count,
         })
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="workspace_id",
+                description="Slack workspace ID",
+                required=True,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.PATH
+            )
+        ],
+        request=None,
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "example": "Successfully disconnected workspace: My Workspace"}
+                }
+            }
+        }
+    )
     @action(detail=False, methods=['post'], url_path='disconnect/(?P<workspace_id>[^/.]+)')
     def disconnect(self, request, workspace_id=None):
         """
@@ -532,6 +645,31 @@ class SlackViewSet(viewsets.ViewSet):
     #         "channels_count": len(channels),
     #     })
 
+    @extend_schema(
+        request=ConnectChannelToProjectSerializer,
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "example": "Successfully connected channel to project"},
+                    "project_id": {"type": "integer", "example": 123},
+                    "project_name": {"type": "string", "example": "My Project"},
+                    "channel_id": {"type": "string", "example": "C1234567890"},
+                    "channel_name": {"type": "string", "example": "general"},
+                    "workspace_id": {"type": "string", "example": "T1234567890"},
+                    "workspace_name": {"type": "string", "example": "My Workspace"}
+                }
+            },
+            403: {
+                "type": "object",
+                "properties": {
+                    "error": {"type": "string", "example": "not_in_channel"},
+                    "message": {"type": "string", "example": "The Slack app is not a member of this channel. Please invite the app to the channel first."},
+                    "invite_instructions": {"type": "string", "example": "In Slack, go to the channel and type: /invite @YourApp"}
+                }
+            }
+        }
+    )
     @action(detail=False, methods=['post'], url_path='connect-channel-to-project')
     def connect_channel_to_project(self, request):
         """
@@ -667,6 +805,26 @@ class SlackViewSet(viewsets.ViewSet):
             "workspace_name": account.workspace_name,
         })
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="project_id",
+                description="Project ID",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.PATH
+            )
+        ],
+        responses={
+            200: ProjectSlackChannelSerializer,
+            404: {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "example": "No Slack channel connected to this project"}
+                }
+            }
+        }
+    )
     @action(detail=False, methods=['get'], url_path='project-channel/(?P<project_id>[^/.]+)')
     def get_project_channel(self, request, project_id=None):
         """
@@ -709,6 +867,26 @@ class SlackViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="project_id",
+                description="Project ID",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.PATH
+            )
+        ],
+        request=None,
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "example": "Successfully disconnected channel from project"}
+                }
+            }
+        }
+    )
     @action(detail=False, methods=['delete'], url_path='disconnect-project-channel/(?P<project_id>[^/.]+)')
     def disconnect_project_channel(self, request, project_id=None):
         """

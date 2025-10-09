@@ -28,8 +28,8 @@ urlpatterns = [
 
     # Channel management
     path('slack/channels/<str:workspace_id>', SlackViewSet.as_view({'get': 'channels'}), name='slack-channels'),
-    path('slack/channels/select', SlackViewSet.as_view({'post': 'select_channels'}), name='slack-select-channels'),
-    path('slack/channels/sync/<str:workspace_id>', SlackViewSet.as_view({'post': 'sync_channels'}), name='slack-sync-channels'),
+    # path('slack/channels/select', SlackViewSet.as_view({'post': 'select_channels'}), name='slack-select-channels'),
+    # path('slack/channels/sync/<str:workspace_id>', SlackViewSet.as_view({'post': 'sync_channels'}), name='slack-sync-channels'),
 
     # Project-Channel linking
     path('slack/connect-channel-to-project', SlackViewSet.as_view({'post': 'connect_channel_to_project'}), name='slack-connect-channel-to-project'),
