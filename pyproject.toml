@@ -36,6 +36,8 @@ dependencies = [
     "styleframe>=4.2",
     "transformers>=4.56.2",
     "webcolors>=24.11.1",
+    "openai>=2.2.0",
+    "langchain>=0.3.27",
     "httpx>=0.28.1",
     "cryptography>=46.0.2",
 ]
