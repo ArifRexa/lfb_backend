@@ -11,4 +11,4 @@ class ProjectFilterSet(BaseModelFilterSet):
 class TaskFilterSet(BaseModelFilterSet):
     class Meta:
         model = Task
-        fields = ["status", "project"]
+        fields = ["status", "project", "assignee"]

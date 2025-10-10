@@ -2,6 +2,7 @@ from django.contrib import admin
 
 from library.admin import AssetInline
 from project.models import Project, ProjectStatusTracking, Task
+from project.views import SubTask
 
 
 class TaskInline(admin.StackedInline):
@@ -11,10 +12,11 @@ class TaskInline(admin.StackedInline):
 
 
 class SubTaskInline(admin.StackedInline):
-    model = Task
+    model = SubTask
     extra = 0
     autocomplete_fields = ["parent"]
     fk_name = "parent"
+    readonly_fields = ["project"]
 
 
 class ProjectStatusTrackingInline(admin.TabularInline):
@@ -39,3 +41,8 @@ class ProjectAdmin(admin.ModelAdmin):
 class TaskAdmin(admin.ModelAdmin):
     search_fields = ("name",)
     inlines = [SubTaskInline]
+
+
+@admin.register(SubTask)
+class SubTaskAdmin(admin.ModelAdmin):
+    pass

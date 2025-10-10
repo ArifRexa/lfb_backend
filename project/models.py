@@ -26,6 +26,11 @@ class ProjectManager(ModelManager):
         return super().get_queryset().filter(parent__isnull=True)
 
 
+class SubTaskManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().filter(parent__isnull=False)
+
+
 class Project(ModelMixin):
     """
     This is the Project/ProjectRequest/Sub-Project Request model.
@@ -315,6 +320,17 @@ class Task(ModelMixin):
 
     def __str__(self):
         return f"[{self.project}] {self.name}"
+
+
+class SubTask(Task):
+    objects = SubTaskManager()
+
+    class Meta:
+        proxy = True
+
+    def save(self, *args, **kwargs) -> None:
+        self.project = self.parent.project
+        return super().save(*args, **kwargs)
 
 
 class ProjectStatusTracking(ModelMixin):
