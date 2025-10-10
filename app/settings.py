@@ -220,6 +220,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "integration.fetch_slack_messages",
         "schedule": crontab(minute="*/15"),  # Every 15 minutes
     },
+    # AI Agent: Slack Project Task Agent - runs every 30 minutes
+    "run-slack-project-task-agent": {
+        "task": "ai_agents.run_slack_project_task_agent",
+        "schedule": crontab(minute="*/30"),  # Every 30 minutes
+    },
 }
 LOGGING = {
     "version": 1,
@@ -341,3 +346,11 @@ SLACK_REDIRECT_URI = env.str("SLACK_REDIRECT_URI", "http://localhost:8000/api/v1
 
 # Token encryption key (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
+
+# ========================================
+# AI Agents Configuration
+# ========================================
+
+# OpenAI API key for AI agents
+# Get from https://platform.openai.com/api-keys
+OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")

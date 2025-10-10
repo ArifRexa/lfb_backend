@@ -1,0 +1,306 @@
+"""
+LangChain tools for Task model operations.
+"""
+from typing import Any, Dict, Optional, Type
+from datetime import datetime
+from pydantic import BaseModel, Field
+from langchain_core.tools import BaseTool
+from django.utils import timezone
+
+from project.models import Task, Project
+
+
+class CreateTaskInput(BaseModel):
+    """Input schema for CreateTaskTool."""
+    project_id: int = Field(description="ID of the project this task belongs to")
+    name: str = Field(description="Name/title of the task")
+    description: str = Field(default="", description="Detailed description of the task")
+    priority: int = Field(default=3, description="Priority level (1=highest, 5=lowest)")
+    due_at: Optional[str] = Field(default=None, description="Due date/time in ISO format (YYYY-MM-DD HH:MM:SS)")
+    status: str = Field(default="awaiting_approval", description="Initial status: awaiting_approval, pending, in_progress")
+
+
+class CreateTaskTool(BaseTool):
+    """
+    Tool to create a new task for a project.
+    Use this when you identify new work that needs to be done based on Slack messages or other sources.
+    """
+    name: str = "create_task"
+    description: str = """
+    Create a new task for a project.
+    Use this when you identify new work that needs to be done based on conversations or requirements.
+    The task will be marked as AI-generated and will default to 'awaiting_approval' status.
+    Returns: The created task details including the task ID.
+    """
+    args_schema: Type[BaseModel] = CreateTaskInput
+
+    def _run(
+        self,
+        project_id: int,
+        name: str,
+        description: str = "",
+        priority: int = 3,
+        due_at: Optional[str] = None,
+        status: str = "awaiting_approval"
+    ) -> Dict[str, Any]:
+        """Execute the tool."""
+        try:
+            # Validate project exists
+            project = Project.objects.get(id=project_id)
+
+            # Parse due_at if provided
+            due_at_parsed = None
+            if due_at:
+                try:
+                    due_at_parsed = datetime.fromisoformat(due_at.replace('Z', '+00:00'))
+                except ValueError:
+                    return {'error': f'Invalid due_at format: {due_at}. Use ISO format (YYYY-MM-DD HH:MM:SS)'}
+
+            # Create task
+            task = Task.objects.create(
+                project=project,
+                name=name,
+                description=description,
+                priority=priority,
+                due_at=due_at_parsed,
+                status=status,
+                is_ai_generated=True,  # Mark as AI-generated
+            )
+
+            return {
+                'success': True,
+                'task_id': task.id,
+                'name': task.name,
+                'status': task.status,
+                'project': project.name,
+                'created_at': str(task.created_at),
+                'message': f'Task "{name}" created successfully for project "{project.name}"'
+            }
+
+        except Project.DoesNotExist:
+            return {'error': f'Project with ID {project_id} not found'}
+        except Exception as e:
+            return {'error': f'Failed to create task: {str(e)}'}
+
+    async def _arun(self, *args, **kwargs):
+        """Async version - not implemented."""
+        raise NotImplementedError("Async not supported")
+
+
+class UpdateTaskInput(BaseModel):
+    """Input schema for UpdateTaskTool."""
+    task_id: int = Field(description="ID of the task to update")
+    name: Optional[str] = Field(default=None, description="New name for the task")
+    description: Optional[str] = Field(default=None, description="New description")
+    priority: Optional[int] = Field(default=None, description="New priority (1-5)")
+    due_at: Optional[str] = Field(default=None, description="New due date in ISO format")
+
+
+class UpdateTaskTool(BaseTool):
+    """
+    Tool to update an existing task's details.
+    Use this when task information needs to be modified based on new information.
+    """
+    name: str = "update_task"
+    description: str = """
+    Update an existing task's details (name, description, priority, due date).
+    Use this when you need to modify task information based on new requirements or changes.
+    Only provide the fields you want to update.
+    Returns: Updated task details.
+    """
+    args_schema: Type[BaseModel] = UpdateTaskInput
+
+    def _run(
+        self,
+        task_id: int,
+        name: Optional[str] = None,
+        description: Optional[str] = None,
+        priority: Optional[int] = None,
+        due_at: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Execute the tool."""
+        try:
+            task = Task.objects.get(id=task_id)
+
+            # Update fields if provided
+            updated_fields = []
+            if name is not None:
+                task.name = name
+                updated_fields.append('name')
+            if description is not None:
+                task.description = description
+                updated_fields.append('description')
+            if priority is not None:
+                task.priority = priority
+                updated_fields.append('priority')
+            if due_at is not None:
+                try:
+                    task.due_at = datetime.fromisoformat(due_at.replace('Z', '+00:00'))
+                    updated_fields.append('due_at')
+                except ValueError:
+                    return {'error': f'Invalid due_at format: {due_at}'}
+
+            task.save()
+
+            return {
+                'success': True,
+                'task_id': task.id,
+                'updated_fields': updated_fields,
+                'current_data': {
+                    'name': task.name,
+                    'description': task.description,
+                    'status': task.status,
+                    'priority': task.priority,
+                    'due_at': str(task.due_at) if task.due_at else None,
+                },
+                'message': f'Task updated successfully. Updated fields: {", ".join(updated_fields)}'
+            }
+
+        except Task.DoesNotExist:
+            return {'error': f'Task with ID {task_id} not found'}
+        except Exception as e:
+            return {'error': f'Failed to update task: {str(e)}'}
+
+    async def _arun(self, *args, **kwargs):
+        """Async version - not implemented."""
+        raise NotImplementedError("Async not supported")
+
+
+class UpdateTaskStatusInput(BaseModel):
+    """Input schema for UpdateTaskStatusTool."""
+    task_id: int = Field(description="ID of the task to update")
+    new_status: str = Field(
+        description="New status: awaiting_approval, pending, in_progress, paused, completed, cancelled"
+    )
+    reason: Optional[str] = Field(
+        default=None,
+        description="Reason for status change (will be appended to description)"
+    )
+
+
+class UpdateTaskStatusTool(BaseTool):
+    """
+    Tool to update a task's status.
+    Use this when task status needs to change based on progress or decisions.
+    """
+    name: str = "update_task_status"
+    description: str = """
+    Update a task's status based on progress or decisions.
+    Use this when analysis of messages or data indicates a task should move to a different status.
+    Available statuses: awaiting_approval, pending, in_progress, paused, completed, cancelled.
+    You can provide a reason which will be logged in the task description.
+    Returns: Updated status and task details.
+    """
+    args_schema: Type[BaseModel] = UpdateTaskStatusInput
+
+    def _run(
+        self,
+        task_id: int,
+        new_status: str,
+        reason: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Execute the tool."""
+        try:
+            task = Task.objects.get(id=task_id)
+
+            # Validate status
+            valid_statuses = [choice[0] for choice in Task.Status.choices]
+            if new_status not in valid_statuses:
+                return {
+                    'error': f'Invalid status: {new_status}. Valid options: {", ".join(valid_statuses)}'
+                }
+
+            old_status = task.status
+            task.status = new_status
+
+            # Add reason to description if provided
+            if reason:
+                timestamp = timezone.now().strftime('%Y-%m-%d %H:%M:%S')
+                status_note = f"\n\n[AI Agent - {timestamp}] Status changed from {old_status} to {new_status}: {reason}"
+                task.description = (task.description or "") + status_note
+
+            # Handle status-specific actions
+            if new_status == Task.Status.IN_PROGRESS and not task.started_at:
+                task.started_at = timezone.now()
+            elif new_status == Task.Status.COMPLETED and not task.completed_at:
+                task.completed_at = timezone.now()
+
+            task.save()
+
+            return {
+                'success': True,
+                'task_id': task.id,
+                'task_name': task.name,
+                'old_status': old_status,
+                'new_status': new_status,
+                'reason': reason,
+                'message': f'Task "{task.name}" status changed from {old_status} to {new_status}'
+            }
+
+        except Task.DoesNotExist:
+            return {'error': f'Task with ID {task_id} not found'}
+        except Exception as e:
+            return {'error': f'Failed to update task status: {str(e)}'}
+
+    async def _arun(self, *args, **kwargs):
+        """Async version - not implemented."""
+        raise NotImplementedError("Async not supported")
+
+
+class GetTaskDetailsInput(BaseModel):
+    """Input schema for GetTaskDetailsTool."""
+    task_id: int = Field(description="ID of the task to retrieve")
+
+
+class GetTaskDetailsTool(BaseTool):
+    """
+    Tool to get detailed information about a specific task.
+    """
+    name: str = "get_task_details"
+    description: str = """
+    Get detailed information about a specific task by its ID.
+    Returns comprehensive task details including time tracking, assignee, and history.
+    """
+    args_schema: Type[BaseModel] = GetTaskDetailsInput
+
+    def _run(self, task_id: int) -> Dict[str, Any]:
+        """Execute the tool."""
+        try:
+            task = Task.objects.select_related('project', 'assignee', 'assigned_by').get(id=task_id)
+
+            return {
+                'id': task.id,
+                'name': task.name,
+                'description': task.description,
+                'status': task.status,
+                'priority': task.priority,
+                'project': {
+                    'id': task.project.id,
+                    'name': task.project.name,
+                    'status': task.project.status,
+                },
+                'assignee': {
+                    'id': task.assignee.id,
+                    'name': task.assignee.name,
+                    'email': task.assignee.email,
+                } if task.assignee else None,
+                'assigned_by': {
+                    'id': task.assigned_by.id,
+                    'name': task.assigned_by.name,
+                } if task.assigned_by else None,
+                'due_at': str(task.due_at) if task.due_at else None,
+                'started_at': str(task.started_at) if task.started_at else None,
+                'completed_at': str(task.completed_at) if task.completed_at else None,
+                'total_tracked_hours': round(task.total_tracked_hours, 2),
+                'is_active': task.is_active,
+                'is_ai_generated': task.is_ai_generated,
+                'created_at': str(task.created_at),
+                'updated_at': str(task.updated_at),
+            }
+
+        except Task.DoesNotExist:
+            return {'error': f'Task with ID {task_id} not found'}
+
+    async def _arun(self, *args, **kwargs):
+        """Async version - not implemented."""
+        raise NotImplementedError("Async not supported")
