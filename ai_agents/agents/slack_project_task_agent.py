@@ -16,7 +16,7 @@ from ai_agents.tools import (
     GetProjectDetailsTool,
     CreateTaskTool,
     UpdateTaskTool,
-    UpdateTaskStatusTool,
+    # UpdateTaskStatusTool,
     SendSlackMessageTool,
 )
 from ai_agents.prompts import SLACK_PROJECT_TASK_AGENT_PROMPT
@@ -57,7 +57,7 @@ class SlackProjectTaskAgent(BaseAgent):
             # Task tools
             CreateTaskTool(),
             UpdateTaskTool(),
-            UpdateTaskStatusTool(),
+            # UpdateTaskStatusTool(),
             # Slack tools
             SendSlackMessageTool(),
         ]

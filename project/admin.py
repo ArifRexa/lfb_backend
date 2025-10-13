@@ -27,7 +27,7 @@ class ProjectStatusTrackingInline(admin.TabularInline):
 
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
-    list_display = ("name", "client", "start_date", "est_end_date")
+    list_display = ("name", "client", "status", "start_date", "est_end_date")
     search_fields = ("name", "description")
     list_filter = ("client",)
     inlines = [

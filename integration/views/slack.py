@@ -95,7 +95,7 @@ class SlackViewSet(viewsets.ViewSet):
         # Create JWT state with user_id and optional project_id
         payload = {
             "user_id": user.id,
-            "exp": int(time.time()) + 300  # 5 minutes expiry
+            "exp": int(time.time()) + 1800  # 5 minutes expiry
         }
 
         if project_id:
@@ -144,29 +144,46 @@ class SlackViewSet(viewsets.ViewSet):
             permission_classes=[AllowAny])
     def callback(self, request):
         """
-        Handle Slack OAuth callback with popup + postMessage pattern.
+        Handle Slack OAuth callback with redirect to frontend.
 
         Receives authorization code from Slack, exchanges it for access token,
-        saves the workspace connection, and syncs available channels.
-        Returns HTML that sends postMessage to parent window and closes popup.
+        saves the workspace connection, and redirects to frontend with results.
 
         Query Parameters:
             code: OAuth authorization code (required)
             state: JWT state containing user_id and optional project_id (required)
 
         Response:
-            HTML page that sends postMessage to parent window
+            Redirects to frontend with query parameters indicating success/failure
         """
         code = request.query_params.get('code')
         state = request.query_params.get('state')
+        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+
+        # Initialize variables that we'll try to extract
+        project_id = None
+        workspace_id = None
+        workspace_name = None
 
         if not code:
-            error_html = self._generate_error_html("Missing authorization code")
-            return HttpResponse(error_html, content_type='text/html')
+            return self._redirect_to_frontend(
+                frontend_url=frontend_url,
+                project_id=project_id,
+                success=False,
+                error="Missing authorization code",
+                workspace_id=workspace_id,
+                workspace_name=workspace_name
+            )
 
         if not state:
-            error_html = self._generate_error_html("Invalid or missing state parameter")
-            return HttpResponse(error_html, content_type='text/html')
+            return self._redirect_to_frontend(
+                frontend_url=frontend_url,
+                project_id=project_id,
+                success=False,
+                error="Invalid or missing state parameter",
+                workspace_id=workspace_id,
+                workspace_name=workspace_name
+            )
 
         try:
             # Decode JWT state
@@ -178,11 +195,23 @@ class SlackViewSet(viewsets.ViewSet):
                 user_id = payload.get("user_id")
                 project_id = payload.get("project_id")
             except jwt.ExpiredSignatureError:
-                error_html = self._generate_error_html("Authorization expired. Please try again.")
-                return HttpResponse(error_html, content_type='text/html')
+                return self._redirect_to_frontend(
+                    frontend_url=frontend_url,
+                    project_id=project_id,
+                    success=False,
+                    error="Authorization expired. Please try again.",
+                    workspace_id=workspace_id,
+                    workspace_name=workspace_name
+                )
             except jwt.InvalidTokenError:
-                error_html = self._generate_error_html("Invalid authorization token.")
-                return HttpResponse(error_html, content_type='text/html')
+                return self._redirect_to_frontend(
+                    frontend_url=frontend_url,
+                    project_id=project_id,
+                    success=False,
+                    error="Invalid authorization token.",
+                    workspace_id=workspace_id,
+                    workspace_name=workspace_name
+                )
 
             user = User.objects.get(id=user_id)
 
@@ -198,25 +227,32 @@ class SlackViewSet(viewsets.ViewSet):
 
             loop.close()
 
+            # Update workspace info
+            workspace_id = account.workspace_id
+            workspace_name = account.workspace_name
+
             logger.info(f"Successfully connected Slack workspace: {account.workspace_name}")
 
-            # Generate success HTML with postMessage
-            success_data = {
-                "slack": "connected",
-                "workspace_name": account.workspace_name,
-                "workspace_id": account.workspace_id,
-            }
-
-            if project_id:
-                success_data["project_id"] = project_id
-
-            success_html = self._generate_success_html(success_data)
-            return HttpResponse(success_html, content_type='text/html')
+            # Redirect to frontend with success parameters
+            return self._redirect_to_frontend(
+                frontend_url=frontend_url,
+                project_id=project_id,
+                success=True,
+                message=f"Successfully connected to {account.workspace_name}",
+                workspace_id=workspace_id,
+                workspace_name=workspace_name
+            )
 
         except Exception as e:
             logger.error(f"OAuth callback error: {e}")
-            error_html = self._generate_error_html(str(e))
-            return HttpResponse(error_html, content_type='text/html')
+            return self._redirect_to_frontend(
+                frontend_url=frontend_url,
+                project_id=project_id,
+                success=False,
+                error=str(e),
+                workspace_id=workspace_id,
+                workspace_name=workspace_name
+            )
 
     @extend_schema(
         responses={
@@ -929,6 +965,50 @@ class SlackViewSet(viewsets.ViewSet):
                 {"error": "No channel connection found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+    @staticmethod
+    def _redirect_to_frontend(frontend_url, project_id=None, success=False, message=None, error=None, **kwargs):
+        """
+        Build redirect URL to frontend with query parameters.
+
+        Args:
+            frontend_url: Base frontend URL
+            project_id: Optional project ID to redirect to specific project page
+            success: Boolean indicating success/failure
+            message: Success message
+            error: Error message
+            **kwargs: Additional query parameters (workspace_id, workspace_name, etc.)
+
+        Returns:
+            HttpResponse redirect to frontend
+        """
+        # Build base URL
+        if project_id:
+            base_url = f"{frontend_url}/pm/pipeline/project/{project_id}"
+        else:
+            base_url = f"{frontend_url}/pm/pipeline"
+
+        # Build query parameters
+        params = {
+            'slack_oauth': 'true',
+            'success': 'true' if success else 'false',
+        }
+
+        if message:
+            params['message'] = message
+        if error:
+            params['error'] = error
+
+        # Add any additional parameters
+        for key, value in kwargs.items():
+            if value is not None:
+                params[key] = value
+
+        # Build full URL with query string
+        redirect_url = f"{base_url}?{urlencode(params)}"
+        logger.info(f"Redirecting to frontend: {redirect_url}")
+
+        return redirect(redirect_url)
 
     @staticmethod
     def _generate_success_html(data: dict) -> str:

@@ -1,12 +1,13 @@
 """
 LangChain tools for Task model operations.
 """
-from typing import Any, Dict, Optional, Type
+from typing import Any, Dict, List, Optional, Type
 from datetime import datetime
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
 from django.utils import timezone
-
+from asgiref.sync import sync_to_async
+from ai_agents.utils import clean_html
 from project.models import Task, Project
 
 
@@ -17,7 +18,9 @@ class CreateTaskInput(BaseModel):
     description: str = Field(default="", description="Detailed description of the task")
     priority: int = Field(default=3, description="Priority level (1=highest, 5=lowest)")
     due_at: Optional[str] = Field(default=None, description="Due date/time in ISO format (YYYY-MM-DD HH:MM:SS)")
-    status: str = Field(default="awaiting_approval", description="Initial status: awaiting_approval, pending, in_progress")
+    status: str = Field(default="awaiting_approval",
+                        description="Initial status: awaiting_approval, pending, in_progress")
+    parent_task_id: Optional[int] = Field(default=None, description="ID of the parent task if this is a subtask")
 
 
 class CreateTaskTool(BaseTool):
@@ -35,18 +38,54 @@ class CreateTaskTool(BaseTool):
     args_schema: Type[BaseModel] = CreateTaskInput
 
     def _run(
-        self,
-        project_id: int,
-        name: str,
-        description: str = "",
-        priority: int = 3,
-        due_at: Optional[str] = None,
-        status: str = "awaiting_approval"
+            self,
+            project_id: int,
+            name: str,
+            description: str = "",
+            priority: int = 3,
+            due_at: Optional[str] = None,
+            status: str = "awaiting_approval",
+            parent_task_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """For manual synchronous calls"""
+        return self._create_task_sync(project_id, name, description, priority, due_at, status, parent_task_id)
+
+    async def _arun(
+            self,
+            project_id: int,
+            name: str,
+            description: str = "",
+            priority: int = 3,
+            due_at: Optional[str] = None,
+            status: str = "awaiting_approval",
+            parent_task_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        """For async calls (agent / async API view)"""
+        return await sync_to_async(self._create_task_sync)(project_id, name, description, priority, due_at, status,
+                                                           parent_task_id)
+
+    def _create_task_sync(
+            self,
+            project_id: int,
+            name: str,
+            description: str = "",
+            priority: int = 3,
+            due_at: Optional[str] = None,
+            status: str = "awaiting_approval",
+            parent_task_id: Optional[int] = None
     ) -> Dict[str, Any]:
         """Execute the tool."""
         try:
             # Validate project exists
             project = Project.objects.get(id=project_id)
+
+            # Validate parent task if provided
+            parent_task = None
+            if parent_task_id:
+                try:
+                    parent_task = Task.objects.get(id=parent_task_id)
+                except Task.DoesNotExist:
+                    return {'error': f'Parent task with ID {parent_task_id} not found'}
 
             # Parse due_at if provided
             due_at_parsed = None
@@ -64,10 +103,11 @@ class CreateTaskTool(BaseTool):
                 priority=priority,
                 due_at=due_at_parsed,
                 status=status,
+                parent=parent_task,
                 is_ai_generated=True,  # Mark as AI-generated
             )
 
-            return {
+            result = {
                 'success': True,
                 'task_id': task.id,
                 'name': task.name,
@@ -77,14 +117,16 @@ class CreateTaskTool(BaseTool):
                 'message': f'Task "{name}" created successfully for project "{project.name}"'
             }
 
+            if parent_task:
+                result['parent_task'] = parent_task.name
+                result['message'] = f'Subtask "{name}" created successfully under task "{parent_task.name}"'
+
+            return result
+
         except Project.DoesNotExist:
             return {'error': f'Project with ID {project_id} not found'}
         except Exception as e:
             return {'error': f'Failed to create task: {str(e)}'}
-
-    async def _arun(self, *args, **kwargs):
-        """Async version - not implemented."""
-        raise NotImplementedError("Async not supported")
 
 
 class UpdateTaskInput(BaseModel):
@@ -111,12 +153,34 @@ class UpdateTaskTool(BaseTool):
     args_schema: Type[BaseModel] = UpdateTaskInput
 
     def _run(
-        self,
-        task_id: int,
-        name: Optional[str] = None,
-        description: Optional[str] = None,
-        priority: Optional[int] = None,
-        due_at: Optional[str] = None
+            self,
+            task_id: int,
+            name: Optional[str] = None,
+            description: Optional[str] = None,
+            priority: Optional[int] = None,
+            due_at: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """For manual synchronous calls"""
+        return self._update_task_sync(task_id, name, description, priority, due_at)
+
+    async def _arun(
+            self,
+            task_id: int,
+            name: Optional[str] = None,
+            description: Optional[str] = None,
+            priority: Optional[int] = None,
+            due_at: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """For async calls (agent / async API view)"""
+        return await sync_to_async(self._update_task_sync)(task_id, name, description, priority, due_at)
+
+    def _update_task_sync(
+            self,
+            task_id: int,
+            name: Optional[str] = None,
+            description: Optional[str] = None,
+            priority: Optional[int] = None,
+            due_at: Optional[str] = None
     ) -> Dict[str, Any]:
         """Execute the tool."""
         try:
@@ -140,7 +204,11 @@ class UpdateTaskTool(BaseTool):
                 except ValueError:
                     return {'error': f'Invalid due_at format: {due_at}'}
 
+            task.ai_generated = True
             task.save()
+
+            # Clean HTML from description for response
+            description_clean = clean_html(task.description)
 
             return {
                 'success': True,
@@ -148,7 +216,7 @@ class UpdateTaskTool(BaseTool):
                 'updated_fields': updated_fields,
                 'current_data': {
                     'name': task.name,
-                    'description': task.description,
+                    'description': description_clean,
                     'status': task.status,
                     'priority': task.priority,
                     'due_at': str(task.due_at) if task.due_at else None,
@@ -160,10 +228,6 @@ class UpdateTaskTool(BaseTool):
             return {'error': f'Task with ID {task_id} not found'}
         except Exception as e:
             return {'error': f'Failed to update task: {str(e)}'}
-
-    async def _arun(self, *args, **kwargs):
-        """Async version - not implemented."""
-        raise NotImplementedError("Async not supported")
 
 
 class UpdateTaskStatusInput(BaseModel):
@@ -194,10 +258,28 @@ class UpdateTaskStatusTool(BaseTool):
     args_schema: Type[BaseModel] = UpdateTaskStatusInput
 
     def _run(
-        self,
-        task_id: int,
-        new_status: str,
-        reason: Optional[str] = None
+            self,
+            task_id: int,
+            new_status: str,
+            reason: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """For manual synchronous calls"""
+        return self._update_status_sync(task_id, new_status, reason)
+
+    async def _arun(
+            self,
+            task_id: int,
+            new_status: str,
+            reason: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """For async calls (agent / async API view)"""
+        return await sync_to_async(self._update_status_sync)(task_id, new_status, reason)
+
+    def _update_status_sync(
+            self,
+            task_id: int,
+            new_status: str,
+            reason: Optional[str] = None
     ) -> Dict[str, Any]:
         """Execute the tool."""
         try:
@@ -242,10 +324,6 @@ class UpdateTaskStatusTool(BaseTool):
         except Exception as e:
             return {'error': f'Failed to update task status: {str(e)}'}
 
-    async def _arun(self, *args, **kwargs):
-        """Async version - not implemented."""
-        raise NotImplementedError("Async not supported")
-
 
 class GetTaskDetailsInput(BaseModel):
     """Input schema for GetTaskDetailsTool."""
@@ -264,14 +342,43 @@ class GetTaskDetailsTool(BaseTool):
     args_schema: Type[BaseModel] = GetTaskDetailsInput
 
     def _run(self, task_id: int) -> Dict[str, Any]:
+        """For manual synchronous calls"""
+        return self._fetch_task_details_sync(task_id)
+
+    async def _arun(self, task_id: int) -> Dict[str, Any]:
+        """For async calls (agent / async API view)"""
+        return await sync_to_async(self._fetch_task_details_sync)(task_id)
+
+    def _fetch_task_details_sync(self, task_id: int) -> Dict[str, Any]:
         """Execute the tool."""
         try:
-            task = Task.objects.select_related('project', 'assignee', 'assigned_by').get(id=task_id)
+            task = Task.objects.select_related(
+                'project', 'assignee', 'assigned_by', 'parent'
+            ).prefetch_related('subtasks').get(id=task_id)
 
-            return {
+            # Clean HTML from description
+            description_clean = clean_html(task.description)
+
+            # Get subtasks
+            subtasks = []
+            for subtask in task.subtasks.all():
+                subtasks.append({
+                    'id': subtask.id,
+                    'name': subtask.name,
+                    'status': subtask.status,
+                    'description': clean_html(subtask.description)[:200],
+                    'priority': subtask.priority,
+                    'assignee': {
+                        'id': subtask.assignee.id,
+                        'name': subtask.assignee.name,
+                    } if subtask.assignee else None,
+                    'created_at': str(subtask.created_at),
+                })
+
+            result = {
                 'id': task.id,
                 'name': task.name,
-                'description': task.description,
+                'description': description_clean,
                 'status': task.status,
                 'priority': task.priority,
                 'project': {
@@ -294,13 +401,21 @@ class GetTaskDetailsTool(BaseTool):
                 'total_tracked_hours': round(task.total_tracked_hours, 2),
                 'is_active': task.is_active,
                 'is_ai_generated': task.is_ai_generated,
+                'subtasks': subtasks,
+                'subtask_count': len(subtasks),
                 'created_at': str(task.created_at),
                 'updated_at': str(task.updated_at),
             }
 
+            # Include parent task info if this is a subtask
+            if task.parent:
+                result['parent_task'] = {
+                    'id': task.parent.id,
+                    'name': task.parent.name,
+                    'status': task.parent.status,
+                }
+
+            return result
+
         except Task.DoesNotExist:
             return {'error': f'Task with ID {task_id} not found'}
-
-    async def _arun(self, *args, **kwargs):
-        """Async version - not implemented."""
-        raise NotImplementedError("Async not supported")

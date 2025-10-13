@@ -98,7 +98,7 @@ def run_slack_project_task_agent_task(self):
                 except Exception as fetch_error:
                     logger.error(f"Failed to fetch Slack messages for project {project.name}: {str(fetch_error)}")
                     continue
-
+        #
                 # Step 3: Reload the channel to get updated last_message_ts
                 slack_channel.refresh_from_db()
 
@@ -141,8 +141,7 @@ def run_slack_project_task_agent_task(self):
                 # Get existing tasks for this project
                 from project.models import Task
                 existing_tasks = Task.objects.filter(
-                    project=project,
-                    is_active=True
+                    project=project
                 ).order_by('-created_at')
 
                 formatted_tasks = []

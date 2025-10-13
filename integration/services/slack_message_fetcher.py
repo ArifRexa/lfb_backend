@@ -7,6 +7,7 @@ from typing import Dict, Any, List, Optional
 from datetime import datetime
 from django.db import transaction
 from django.utils import timezone
+from asgiref.sync import sync_to_async
 import logging
 
 from integration.models import SlackAccount, SlackChannel, SlackMessage
@@ -255,8 +256,8 @@ class SlackMessageFetcherService:
                 if user_info:
                     user_names_cache[user_id] = user_info.get("real_name") or user_info.get("name")
 
-            # Save to database
-            saved_count = SlackMessageFetcherService.save_messages_to_db(
+            # Save to database (wrap sync function in sync_to_async)
+            saved_count = await sync_to_async(SlackMessageFetcherService.save_messages_to_db)(
                 channel=channel,
                 messages=messages,
                 user_names_cache=user_names_cache,
@@ -268,7 +269,7 @@ class SlackMessageFetcherService:
                 channel.last_message_ts = latest_ts
 
             channel.last_fetched_at = timezone.now()
-            channel.save(update_fields=['last_message_ts', 'last_fetched_at'])
+            await sync_to_async(channel.save)(update_fields=['last_message_ts', 'last_fetched_at'])
 
             logger.info(
                 f"Fetched and stored {saved_count} messages from channel: {channel.channel_name}"
@@ -290,11 +291,15 @@ class SlackMessageFetcherService:
         """
         logger.info("Starting scheduled message fetch for all active channels")
 
-        # Get all active channels
-        active_channels = SlackChannel.objects.filter(
-            is_monitoring=True,
-            is_active=True
-        ).select_related('account').all()
+        # Get all active channels (wrap ORM query in sync_to_async)
+        @sync_to_async
+        def get_active_channels():
+            return list(SlackChannel.objects.filter(
+                is_monitoring=True,
+                is_active=True
+            ).select_related('account'))
+
+        active_channels = await get_active_channels()
 
         logger.info(f"Found {len(active_channels)} active channels to fetch")
 

@@ -14,3 +14,14 @@ app.config_from_object("django.conf:settings", namespace="CELERY")
 
 # Load task modules from all registered Django app configs.
 app.autodiscover_tasks()
+
+# Manually load tasks from non-Django modules
+extra_task_modules = [
+    "ai_agents.tasks",
+]
+
+for module in extra_task_modules:
+    try:
+        __import__(module)
+    except ImportError:
+        logger.warning(f"Could not import {module}")

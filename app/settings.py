@@ -197,6 +197,13 @@ else:
 
     CORS_ALLOW_ALL_ORIGINS = True
 
+# Allow custom headers including ngrok-skip-browser-warning
+from corsheaders.defaults import default_headers
+
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    "ngrok-skip-browser-warning",
+]
+
 # CSRF Trusted Origins
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:8000",
@@ -215,11 +222,6 @@ CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TASK_SERIALIZER = "json"
 CELERY_BEAT_SCHEDULE = {
-    # Slack message fetching - runs every 15 minutes
-    "fetch-slack-messages": {
-        "task": "integration.fetch_slack_messages",
-        "schedule": crontab(minute="*/15"),  # Every 15 minutes
-    },
     # AI Agent: Slack Project Task Agent - runs every 30 minutes
     "run-slack-project-task-agent": {
         "task": "ai_agents.run_slack_project_task_agent",
@@ -333,6 +335,13 @@ CHANNEL_LAYERS = {
         "CONFIG": {"hosts": [(env.str("CHANNEL_REDIS_HOST", "localhost"), 6379)]},
     },
 }
+
+# ========================================
+# Frontend Configuration
+# ========================================
+
+# Frontend URL for OAuth redirects
+FRONTEND_URL = env.str("FRONTEND_URL", "http://localhost:5173")
 
 # ========================================
 # Slack Integration Configuration
