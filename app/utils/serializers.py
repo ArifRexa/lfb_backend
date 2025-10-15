@@ -1,4 +1,6 @@
+import logging
 from django.contrib.contenttypes.models import ContentType
+from django.db import ProgrammingError
 from rest_framework import serializers
 from rest_framework.serializers import ModelSerializer, Field
 from rest_framework.fields import empty
@@ -15,6 +17,8 @@ class BaseModelSerializer(ModelSerializer):
         "deleted_at",
         "is_active",
     )  # fields that should always be excluded
+
+    representor_serializers = {}  # if provided, these serializers will be used to represent the related objects. i.e. if a field is a foreign key, it will be represented by the serializer provided in this dictionary.
 
     class Meta:
         ignore_always_exclude_fields = []  # fields that should not be always excluded
@@ -36,6 +40,12 @@ class BaseModelSerializer(ModelSerializer):
         if isinstance(instance, ModelMixin):
             for i in self.Meta.model.get_choice_fields():
                 data[f"{i}_display"] = getattr(instance, f"get_{i}_display")()
+        for field in self.fields:
+            value = getattr(instance, field, None)
+            if field in self.representor_serializers and value:
+                data[field] = self.representor_serializers[field](
+                    getattr(instance, field)
+                ).data
         return data
 
 
@@ -58,12 +68,15 @@ class URLSerializer(serializers.Serializer):
 class ContentTypeByNameSerializer(serializers.ChoiceField):
     def __init__(self, choices=[], **kwargs):
         if not choices:
-            choices = {
-                f"{ct.app_label}.{ct.model}": f"{ct.app_label}.{ct.model}"
-                for ct in ContentType.objects.filter(
-                    app_label__in=["library", "learning", "project"]
-                )
-            }
+            try:
+                choices = {
+                    f"{ct.app_label}.{ct.model}": f"{ct.app_label}.{ct.model}"
+                    for ct in ContentType.objects.filter(
+                        app_label__in=["library", "learning", "project"]
+                    )
+                }
+            except ProgrammingError:
+                logging.error("Database is not ready yet. Skipping ContentType setup.")
         super().__init__(choices=choices, **kwargs)
 
     def to_representation(self, value):

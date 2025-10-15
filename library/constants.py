@@ -13,3 +13,5 @@ class AssetTypeChoices(TextChoices):
     DESIGN = "design", "Design"
     PROJECT_REQUIREMENT = "project_requirement", "Project Requirement"
     LEARNING = "learning", "Learning"
+    TASK_ATTACHMENT = "task_attachment", "Task Attachment"
+    OTHER = "other", "Other"

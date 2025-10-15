@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
 from app.utils.mixins.models import ModelManager
+from library.models import Asset
 from notification.admin import Notification
 from user.constants import UserRoleChoices
 from user.models import ModelMixin, User
@@ -15,6 +16,7 @@ from project.constants import (
     ProjectComplexityChoices,
     ProjectStatusChoices,
     ProjectWorkTypeChoices,
+    TaskStatusChoices,
 )
 
 
@@ -179,17 +181,6 @@ class Project(ModelMixin):
 class Task(ModelMixin):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""
 
-    class Status(models.TextChoices):
-        AWAITING_APPROVAL = (
-            "awaiting_approval",
-            "Awaiting Approval",
-        )  # awaiting approval from PM
-        PENDING = "pending", "Pending"
-        IN_PROGRESS = "in_progress", "In Progress"
-        PAUSED = "paused", "Paused"
-        COMPLETED = "completed", "Completed"
-        CANCELLED = "cancelled", "Cancelled"
-
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="tasks")
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
@@ -220,7 +211,9 @@ class Task(ModelMixin):
     started_at = models.DateTimeField(blank=True, null=True)
     completed_at = models.DateTimeField(blank=True, null=True)
     status = models.CharField(
-        max_length=32, choices=Status.choices, default=Status.PENDING
+        max_length=32,
+        choices=TaskStatusChoices.choices,
+        default=TaskStatusChoices.PENDING,
     )
     priority = models.PositiveSmallIntegerField(
         default=3, help_text="1=highest, 5=lowest"
@@ -247,7 +240,7 @@ class Task(ModelMixin):
 
     @property
     def is_active(self) -> bool:
-        return self.status in {self.Status.IN_PROGRESS, self.Status.PAUSED}
+        return self.status in {TaskStatusChoices.IN_PROGRESS, TaskStatusChoices.PAUSED}
 
     @property
     def current_session_seconds(self) -> int:
@@ -273,7 +266,7 @@ class Task(ModelMixin):
             self.started_at = timezone.now()
         if not self.timer_started_at:
             self.timer_started_at = timezone.now()
-        self.status = self.Status.IN_PROGRESS
+        self.status = TaskStatusChoices.IN_PROGRESS
         self.save(
             update_fields=[
                 "started_at",
@@ -284,26 +277,26 @@ class Task(ModelMixin):
         )
 
     def pause(self):
-        if self.status != self.Status.IN_PROGRESS:
+        if self.status != TaskStatusChoices.IN_PROGRESS:
             return
         self._commit_running_time()
-        self.status = self.Status.PAUSED
+        self.status = TaskStatusChoices.PAUSED
         self.save(update_fields=["timer_started_at", "status", "total_tracked_seconds"])
 
     def resume(self):
-        if self.status not in {self.Status.PAUSED, self.Status.PENDING}:
+        if self.status not in {TaskStatusChoices.PAUSED, TaskStatusChoices.PENDING}:
             return
         if not self.started_at:
             self.started_at = timezone.now()
         if not self.timer_started_at:
             self.timer_started_at = timezone.now()
-        self.status = self.Status.IN_PROGRESS
+        self.status = TaskStatusChoices.IN_PROGRESS
         self.save(update_fields=["started_at", "timer_started_at", "status"])
 
     def complete(self):
         self._commit_running_time()
         self.completed_at = timezone.now()
-        self.status = self.Status.COMPLETED
+        self.status = TaskStatusChoices.COMPLETED
         self.save(
             update_fields=[
                 "completed_at",
@@ -315,7 +308,7 @@ class Task(ModelMixin):
 
     def cancel(self):
         self._commit_running_time()
-        self.status = self.Status.CANCELLED
+        self.status = TaskStatusChoices.CANCELLED
         self.save(update_fields=["timer_started_at", "status", "total_tracked_seconds"])
 
     def __str__(self):
@@ -331,6 +324,28 @@ class SubTask(Task):
     def save(self, *args, **kwargs) -> None:
         self.project = self.parent.project
         return super().save(*args, **kwargs)
+
+
+class TaskAsset(ModelMixin):
+    """
+    A model to link a task with an asset. This can be used to track files that are part of the task or submitted by the assignee.
+    """
+
+    class EntryTypeChoice(models.TextChoices):
+        """
+        The type of file for this task. It can be either a file submitted by the assignee and a file that is part of the task itself.
+        """
+
+        TASK = "task", "Task File"
+        SUBMISSION = "submission", "Submission"
+
+    task = models.ForeignKey(Task, on_delete=models.CASCADE)
+    asset = models.ForeignKey(Asset, on_delete=models.CASCADE)
+    entry_type = models.CharField(
+        max_length=16,
+        choices=EntryTypeChoice.choices,
+        default=EntryTypeChoice.TASK,
+    )
 
 
 class ProjectStatusTracking(ModelMixin):

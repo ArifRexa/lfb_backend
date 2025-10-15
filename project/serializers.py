@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from project.models import Project, Task
+from library.serializers import AssetSerializer
+from project.models import Project, Task, TaskAsset
 from user.serializers import UserBasicInfoSerializer
 
 
@@ -21,23 +22,14 @@ class ProjectSerializer(BaseModelSerializer):
 
 
 class TaskSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "assignee": UserBasicInfoSerializer,
+        "assigned_by": UserBasicInfoSerializer,
+    }
+
     class Meta:
         model = Task
         fields = "__all__"
-
-    def to_representation(self, instance):
-        data = super().to_representation(instance)
-        data["assignee"] = (
-            UserBasicInfoSerializer(instance.assignee).data
-            if instance.assignee
-            else None
-        )
-        data["assigned_by"] = (
-            UserBasicInfoSerializer(instance.assigned_by).data
-            if instance.assigned_by
-            else None
-        )
-        return data
 
 
 class TaskAssignmentSerializer(BaseModelSerializer):
@@ -48,3 +40,11 @@ class TaskAssignmentSerializer(BaseModelSerializer):
     class Meta:
         model = Task
         fields = ["id", "assignee", "assigned_by"]
+
+
+class TaskAssetSerializer(BaseModelSerializer):
+    representor_serializers = {"asset": AssetSerializer}
+
+    class Meta:
+        model = TaskAsset
+        fields = ["id", "asset", "task", "entry_type"]

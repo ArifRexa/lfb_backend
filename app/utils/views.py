@@ -64,6 +64,12 @@ class BaseModelViewSet(
     viewsets.ModelViewSet,
 ):
     action_serializers = {}
+    action_querysets = {}
+
+    def get_queryset(self):
+        if self.action in self.action_querysets:
+            return self.action_querysets[self.action]
+        return super().get_queryset()
 
     def get_serializer_class(self):
         action = self.action

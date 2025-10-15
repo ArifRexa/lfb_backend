@@ -1,13 +1,16 @@
+from django.db.models import Q, Count
 from django.shortcuts import render
 from rest_framework import decorators, response
 
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
 from project.ai.generate_tasks import generate_tasks_for_project
-from project.filters import ProjectFilterSet
-from project.models import Project, SubTask, Task
+from project.constants import TaskStatusChoices
+from project.filters import ProjectFilterSet, TaskAssetFilterSet
+from project.models import Project, SubTask, Task, TaskAsset
 from project.serializers import (
     ProjectSerializer,
+    TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskSerializer,
 )
@@ -49,7 +52,22 @@ class TaskViewSet(BaseModelViewSet):
     serializer_class = TaskSerializer
     action_serializers = {
         "assign_user": TaskAssignmentSerializer,
+        "get_and_create_files": TaskAssetSerializer,
     }
+    audience_lookups = {}
+    action_querysets = {"list": Task.objects.filter(parent__isnull=True)}
+
+    @decorators.action(methods=["get"], detail=False, url_path="summary")
+    def get_task_summary(self, request, *args, **kwargs):
+        data = Task.objects.filter(parent__isnull=True).aggregate(
+            count_total=Count("id"),
+            count_pending=Count("id", filter=Q(status=TaskStatusChoices.PENDING)),
+            count_completed=Count("id", filter=Q(status=TaskStatusChoices.COMPLETED)),
+            count_in_progress=Count(
+                "id", filter=Q(status=TaskStatusChoices.IN_PROGRESS)
+            ),
+        )
+        return response.Response(data)
 
     @decorators.action(methods=["post"], detail=True, url_path="assign-user")
     def assign_user(self, request, pk=None, *args, **kwargs):
@@ -63,6 +81,23 @@ class TaskViewSet(BaseModelViewSet):
     @decorators.action(methods=["get"], detail=True, url_path="subtasks")
     def get_subtasks(self, request, pk=None, *args, **kwargs):
         qs = SubTask.objects.filter(parent_id=pk)
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @decorators.action(
+        methods=["get", "post"],
+        detail=True,
+        url_path="files",
+        filterset_class=TaskAssetFilterSet,
+    )
+    def get_and_create_files(self, request, pk=None, *args, **kwargs):
+        if request.method == "POST":
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return response.Response(serializer.data)
+        qs = self.filter_queryset(TaskAsset.objects.filter(task=pk))
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)

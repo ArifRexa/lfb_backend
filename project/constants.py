@@ -35,3 +35,15 @@ class ProjectWorkTypeChoices(models.TextChoices):
     DIGITAL_WEBSITE = "digital_website", "Website"
     DIGITAL_EMAIL = "digital_email", "Email Template"
     DIGITAL_PRESENTATION = "digital_presentation", "Presentation"
+
+
+class TaskStatusChoices(models.TextChoices):
+    AWAITING_APPROVAL = (
+        "awaiting_approval",
+        "Awaiting Approval",
+    )  # awaiting approval from PM
+    PENDING = "pending", "Pending"
+    IN_PROGRESS = "in_progress", "In Progress"
+    PAUSED = "paused", "Paused"
+    COMPLETED = "completed", "Completed"
+    CANCELLED = "cancelled", "Cancelled"
