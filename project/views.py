@@ -1,9 +1,9 @@
 from django.shortcuts import render
-from rest_framework import decorators, response
+from rest_framework import decorators, response, status
 
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
-from project.ai.generate_tasks import generate_tasks_for_project
+from ai_agents.agents import generate_tasks_for_project
 from project.filters import ProjectFilterSet
 from project.models import Project, SubTask, Task
 from project.serializers import (
@@ -28,13 +28,61 @@ class ProjectViewSet(BaseModelViewSet):
     @decorators.action(detail=True, url_path="generate-tasks")
     def generate_tasks(self, request, pk=None):
         """
-        generate AI generated tasks for a given project
+        Generate AI-powered tasks for a given project.
+
+        Uses an AI agent that acts as a Product Manager to analyze the project
+        and break it down into actionable tasks based on project type, complexity,
+        and requirements.
+
+        Returns:
+            - success: Whether task generation succeeded
+            - tasks: List of generated tasks
+            - agent_summary: Summary from the AI agent
+            - metrics: Task generation metrics (count, IDs, etc.)
         """
         project = self.get_object()
-        tasks = generate_tasks_for_project(project)
+
+        # Run the AI agent to generate tasks
+        result = generate_tasks_for_project(project.id)
+
+        if not result.get('success'):
+            return response.Response(
+                {
+                    'success': False,
+                    'error': result.get('error', 'Failed to generate tasks'),
+                    'details': result.get('traceback', '')
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        # Get the created tasks from the database
+        task_ids = result.get('metrics', {}).get('tasks_created_ids', [])
+        tasks = Task.objects.filter(id__in=task_ids).select_related('project', 'assignee')
+
+        # Serialize and paginate
         page = self.paginate_queryset(tasks)
         serializer = TaskSerializer(page, many=True)
-        return self.get_paginated_response(serializer.data)
+
+        # Build enhanced response
+        response_data = serializer.data
+
+        # Add metadata about the generation process
+        if not page:
+            # If not paginated, return all data with metadata
+            return response.Response({
+                'success': True,
+                'tasks': response_data,
+                'agent_summary': result.get('output', ''),
+                'metrics': result.get('metrics', {}),
+            })
+
+        # If paginated, use standard pagination response but add extra fields
+        paginated_response = self.get_paginated_response(response_data)
+        paginated_response.data['success'] = True
+        paginated_response.data['agent_summary'] = result.get('output', '')
+        paginated_response.data['metrics'] = result.get('metrics', {})
+
+        return paginated_response
 
     @decorators.action(detail=True, url_path="assets")
     def get_assets(self, request, pk=None):
