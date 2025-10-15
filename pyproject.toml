@@ -38,5 +38,16 @@ dependencies = [
     "webcolors>=24.11.1",
     "openai>=2.2.0",
     "langchain>=0.3.27",
+    "langchain-openai>=0.3.3",
+    "httpx>=0.28.1",
+    "cryptography>=46.0.2",
+    "notebook>=7.4.7",
 ]
 
+[dependency-groups]
+dev = [
+    "ipykernel>=6.30.1",
+    "torch>=2.8.0",
+    "torchvision>=0.23.0",
+    "ipywidgets>=8.1.2",
+]

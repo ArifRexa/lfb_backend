@@ -70,6 +70,7 @@ APPS = [
     "client",
     "learning",
     "notification",
+    "integration",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS
@@ -196,6 +197,13 @@ else:
 
     CORS_ALLOW_ALL_ORIGINS = True
 
+# Allow custom headers including ngrok-skip-browser-warning
+from corsheaders.defaults import default_headers
+
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    "ngrok-skip-browser-warning",
+]
+
 # CSRF Trusted Origins
 CSRF_TRUSTED_ORIGINS = [
     "http://localhost:8000",
@@ -213,7 +221,13 @@ CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TASK_SERIALIZER = "json"
-CELERY_BEAT_SCHEDULE = {}
+CELERY_BEAT_SCHEDULE = {
+    # AI Agent: Slack Project Task Agent - runs every 30 minutes
+    "run-slack-project-task-agent": {
+        "task": "ai_agents.run_slack_project_task_agent",
+        "schedule": crontab(minute="*/30"),  # Every 30 minutes
+    },
+}
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -321,3 +335,31 @@ CHANNEL_LAYERS = {
         "CONFIG": {"hosts": [(env.str("CHANNEL_REDIS_HOST", "localhost"), 6379)]},
     },
 }
+
+# ========================================
+# Frontend Configuration
+# ========================================
+
+# Frontend URL for OAuth redirects
+FRONTEND_URL = env.str("FRONTEND_URL", "http://localhost:5173")
+
+# ========================================
+# Slack Integration Configuration
+# ========================================
+
+# Slack OAuth credentials
+# Get these from https://api.slack.com/apps
+SLACK_CLIENT_ID = env.str("SLACK_CLIENT_ID", "")
+SLACK_CLIENT_SECRET = env.str("SLACK_CLIENT_SECRET", "")
+SLACK_REDIRECT_URI = env.str("SLACK_REDIRECT_URI", "http://localhost:8000/api/v1/integration/slack/callback")
+
+# Token encryption key (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
+SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
+
+# ========================================
+# AI Agents Configuration
+# ========================================
+
+# OpenAI API key for AI agents
+# Get from https://platform.openai.com/api-keys
+OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
