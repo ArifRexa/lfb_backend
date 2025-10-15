@@ -6,13 +6,14 @@ from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
 from project.ai.generate_tasks import generate_tasks_for_project
 from project.constants import TaskStatusChoices
-from project.filters import ProjectFilterSet, TaskAssetFilterSet
+from project.filters import ProjectFilterSet, TaskAssetFilterSet, TaskFilterSet
 from project.models import Project, SubTask, Task, TaskAsset
 from project.serializers import (
     ProjectSerializer,
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskSerializer,
+    TaskUpdateStatusSerializer,
 )
 from user.constants import UserRoleChoices
 
@@ -53,9 +54,11 @@ class TaskViewSet(BaseModelViewSet):
     action_serializers = {
         "assign_user": TaskAssignmentSerializer,
         "get_and_create_files": TaskAssetSerializer,
+        "update_status": TaskUpdateStatusSerializer,
     }
     audience_lookups = {}
     action_querysets = {"list": Task.objects.filter(parent__isnull=True)}
+    filterset_class = TaskFilterSet
 
     @decorators.action(methods=["get"], detail=False, url_path="summary")
     def get_task_summary(self, request, *args, **kwargs):
@@ -101,3 +104,12 @@ class TaskViewSet(BaseModelViewSet):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["patch"], detail=True, url_path="update-status")
+    def update_status(self, request, pk=None, *args, **kwargs):
+        serializer = self.get_serializer(
+            data=request.data, instance=self.get_object(), partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return response.Response(serializer.data)

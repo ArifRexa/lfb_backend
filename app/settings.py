@@ -351,7 +351,9 @@ FRONTEND_URL = env.str("FRONTEND_URL", "http://localhost:5173")
 # Get these from https://api.slack.com/apps
 SLACK_CLIENT_ID = env.str("SLACK_CLIENT_ID", "")
 SLACK_CLIENT_SECRET = env.str("SLACK_CLIENT_SECRET", "")
-SLACK_REDIRECT_URI = env.str("SLACK_REDIRECT_URI", "http://localhost:8000/api/v1/integration/slack/callback")
+SLACK_REDIRECT_URI = env.str(
+    "SLACK_REDIRECT_URI", "http://localhost:8000/api/v1/integration/slack/callback"
+)
 
 # Token encryption key (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")

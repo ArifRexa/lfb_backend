@@ -48,3 +48,9 @@ class TaskAssetSerializer(BaseModelSerializer):
     class Meta:
         model = TaskAsset
         fields = ["id", "asset", "task", "entry_type"]
+
+
+class TaskUpdateStatusSerializer(BaseModelSerializer):
+    class Meta:
+        model = Task
+        fields = ["id", "status"]
