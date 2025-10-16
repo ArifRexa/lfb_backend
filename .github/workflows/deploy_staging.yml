@@ -20,7 +20,7 @@ jobs:
           username: ${{ secrets.STAGING_REMOTE_USERNAME }}
           key: ${{ secrets.STAGING_REMOTE_SSH_PRIVATE_KEY }}
           script: |
-            cd /home/ec2-user/cohostrs_backend
+            cd /home/ec2-user/lfb
             git reset --hard
             git pull
             docker-compose restart
