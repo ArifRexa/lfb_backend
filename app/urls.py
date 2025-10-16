@@ -23,7 +23,7 @@ from drf_spectacular.views import (
     SpectacularSwaggerView,
 )
 
-from app.views import SpectacularElementsView, SpectacularRapiDocView
+from app.views import SpectacularElementsView, SpectacularRapiDocView, health_check
 from .urls_api import urlpatterns as api_urls
 from django.conf import settings
 from django.conf.urls.static import static
@@ -61,6 +61,7 @@ schema_urls = [
     ),
 ]
 urls = [
+    path("health/", health_check, name="health-check"),
     path("admin/", admin.site.urls),
     re_path(r"^api/", include(api_urls)),
 ]

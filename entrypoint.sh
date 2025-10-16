@@ -1,16 +1,23 @@
 #!/bin/sh
 set -e
 
-# Optional: run migrations + collectstatic unless explicitly disabled
-# if [ "${DISABLE_MIGRATE:-0}" != "1" ]; then
-#   echo "Applying migrations..."
-#   uv run python manage.py migrate --noinput
-# fi
-uv run python manage.py migrate --noinput
+echo "Waiting for PostgreSQL..."
+while ! nc -z ${DEF_DB_HOST:-db} ${DEF_DB_PORT:-5432}; do
+  sleep 1
+done
+echo "PostgreSQL started"
 
-# if [ "${DISABLE_COLLECTSTATIC:-0}" != "1" ]; then
-#   echo "Collecting static files..."
-#   uv run python manage.py collectstatic --noinput
-# fi
-uv run python manage.py collectstatic --noinput
-exec uv run python manage.py runserver 0.0.0.0:8000
+echo "Waiting for Redis..."
+while ! nc -z ${CHANNEL_REDIS_HOST:-redis} 6379; do
+  sleep 1
+done
+echo "Redis started"
+
+echo "Running migrations..."
+python manage.py migrate --noinput
+
+echo "Collecting static files..."
+python manage.py collectstatic --noinput
+
+echo "Starting server..."
+exec python manage.py runserver 0.0.0.0:8000

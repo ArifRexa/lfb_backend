@@ -1,196 +1,153 @@
-x-variables:
-  project_name: &project_name lfb
-  postgres_user: &postgres_user postgres
-  postgres_password: &postgres_password postgres
-
 services:
+  db:
+    image: postgres:18-alpine
+    container_name: lfb_postgres
+    restart: unless-stopped
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lfb}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+#    ports:
+#      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: lfb_redis
+    restart: unless-stopped
+    volumes:
+      - redis_data:/data
+#    ports:
+#      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  meilisearch:
+    image: getmeili/meilisearch:latest
+    container_name: lfb_meilisearch
+    restart: unless-stopped
+    volumes:
+      - meilisearch_data:/meili_data
+    environment:
+      MEILI_ENV: ${MEILI_ENV:-development}
+      MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-}
+    ports:
+      - "7700:7700"
+
   api:
     build:
       context: .
-      tags:
-        - lfb:latest
+      dockerfile: Dockerfile
     image: lfb:latest
     container_name: lfb_api
-    restart: always
+    restart: unless-stopped
     volumes:
       - .:/app
       - static_volume:/app/staticfiles
+      - media_volume:/app/mediafiles
     depends_on:
       db:
         condition: service_healthy
       redis:
+        condition: service_healthy
+      meilisearch:
         condition: service_started
-      lfb_meilisearch:
-        condition: service_started
-    healthcheck:
-      test: ["CMD-SHELL", "curl --fail http://api:8000/ || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    entrypoint:
-      - /entrypoint.sh
-    ports:
-      - "8010:8000"
     env_file:
       - .env
     environment:
       DEF_DB_ENGINE: django.db.backends.postgresql
-      DEF_DB_NAME: *project_name
-      DEF_DB_USER: *postgres_user
-      DEF_DB_PASSWORD: *postgres_password
+      DEF_DB_NAME: ${POSTGRES_DB:-lfb}
+      DEF_DB_USER: ${POSTGRES_USER:-postgres}
+      DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       DEF_DB_HOST: db
+      DEF_DB_PORT: 5432
       CELERY_BROKER_URL: redis://redis:6379/0
-      C_FORCE_ROOT: "true"
-      VICTORIA_LOG_NET: http://victorialogs:9428
-      MEILISEARCH_URL: http://lfb_meilisearch:7700
       CHANNEL_REDIS_HOST: redis
-    networks:
-      - lfb_api_default
-    # labels:
-    #   - "traefik.enable=true"
-    #   - "traefik.http.routers.api.rule=Host(`jhakanaka.tplinkdns.com`)"
-    #   - "traefik.http.routers.api.entrypoints=websecure"
-    #   - "traefik.http.routers.api.tls.certresolver=letsencrypt"
-    #   - "traefik.http.services.api.loadbalancer.server.port=8000"
-  db:
-    image: postgres:18-alpine
-    container_name: lfb_postgres_db
-    restart: always
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      #- ./.docker/db-init:/docker-entrypoint-initdb.d
+      MEILISEARCH_URL: http://meilisearch:7700
     ports:
-      - "5442:5432"
-    environment:
-      POSTGRES_DB: *project_name
-      POSTGRES_USER: *postgres_user
-      POSTGRES_PASSWORD: *postgres_password
-      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=en_US.UTF-8 --lc-collate=en_US.UTF-8 --lc-ctype=en_US.UTF-8 --auth-host=md5 --auth-local=trust"
+      - "8000:8000"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    networks:
-      - lfb_api_default
-
-  redis:
-    image: redis:alpine
-    container_name: lfb_redis_cache
-    restart: always
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    networks:
-      - lfb_api_default
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health/"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
 
   celery_worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
     image: lfb:latest
     container_name: lfb_celery_worker
-    command: uv run celery -A app worker --loglevel=INFO
+    restart: unless-stopped
+    entrypoint: ["/app/entrypoint-celery.sh"]
+    command: celery -A app worker --loglevel=INFO
+    volumes:
+      - .:/app
+      - media_volume:/app/mediafiles
     depends_on:
       db:
         condition: service_healthy
       redis:
-        condition: service_started
-      lfb_meilisearch:
-        condition: service_started
-      api:
         condition: service_healthy
-
-    healthcheck:
-      # Check broker connectivity via a short ping to Redis
-      test:
-        [
-          "CMD-SHELL",
-          "python - <<'PY'\nimport redis,sys\ntry:\n  redis.Redis(host='redis',port=6379,db=0).ping()\n  sys.exit(0)\nexcept Exception:\n  sys.exit(1)\nPY",
-        ]
-      interval: 15s
-      timeout: 5s
-      retries: 10
+      api:
+        condition: service_started
     env_file:
       - .env
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
       DEF_DB_ENGINE: django.db.backends.postgresql
-      DEF_DB_NAME: *project_name
-      DEF_DB_USER: *postgres_user
-      DEF_DB_PASSWORD: *postgres_password
+      DEF_DB_NAME: ${POSTGRES_DB:-lfb}
+      DEF_DB_USER: ${POSTGRES_USER:-postgres}
+      DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       DEF_DB_HOST: db
-      C_FORCE_ROOT: "true"
-      VICTORIA_LOG_NET: http://victorialogs:9428
-      MEILISEARCH_URL: http://lfb_meilisearch:7700
+      DEF_DB_PORT: 5432
+      CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
-    networks:
-      - lfb_api_default
+      MEILISEARCH_URL: http://meilisearch:7700
 
   celery_beat:
+    build:
+      context: .
+      dockerfile: Dockerfile
     image: lfb:latest
     container_name: lfb_celery_beat
-    command: uv run celery -A app beat --loglevel=INFO
+    restart: unless-stopped
+    entrypoint: ["/app/entrypoint-celery.sh"]
+    command: celery -A app beat --loglevel=INFO
+    volumes:
+      - .:/app
     depends_on:
-      # db:
-      #   condition: service_healthy
+      db:
+        condition: service_healthy
       redis:
+        condition: service_healthy
+      api:
         condition: service_started
-      # lfb_meilisearch:
-      #   condition: service_started
-      # api:
-      #   condition: service_healthy
     env_file:
       - .env
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
       DEF_DB_ENGINE: django.db.backends.postgresql
-      DEF_DB_NAME: *project_name
-      DEF_DB_USER: *postgres_user
-      DEF_DB_PASSWORD: *postgres_password
+      DEF_DB_NAME: ${POSTGRES_DB:-lfb}
+      DEF_DB_USER: ${POSTGRES_USER:-postgres}
+      DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       DEF_DB_HOST: db
-      C_FORCE_ROOT: "true"
-      VICTORIA_LOG_NET: http://victorialogs:9428
-      MEILISEARCH_URL: http://lfb_meilisearch:7700
+      DEF_DB_PORT: 5432
+      CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
-    networks:
-      - lfb_api_default
+      MEILISEARCH_URL: http://meilisearch:7700
 
-  lfb_meilisearch:
-    image: getmeili/meilisearch:latest
-    container_name: lfb_meilisearch
-    restart: always
-    ports:
-      - "7710:7700"
-    volumes:
-      - meilisearch_data:/data.ms
-    environment:
-      # MEILI_MASTER_KEY: TOPTOP
-      MEILI_ENV: development
-    networks:
-      - lfb_api_default
-
-  # traefik:
-  #     image: traefik:v3.1
-  #     command:
-  #       - "--api.dashboard=true"
-  #       - "--providers.docker=true"
-  #       - "--entrypoints.web.address=:80"
-  #       - "--entrypoints.websecure.address=:443"
-  #       - "--certificatesresolvers.letsencrypt.acme.httpchallenge=true"
-  #       - "--certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web"
-  #       - "--certificatesresolvers.letsencrypt.acme.email=you@example.com"
-  #       - "--certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json"
-  #     ports:
-  #       - "80:80"
-  #       - "443:443"
-  #     volumes:
-  #       - /var/run/docker.sock:/var/run/docker.sock:ro
-  #       - ./letsencrypt:/letsencrypt
 volumes:
   postgres_data:
-  static_volume:
+  redis_data:
   meilisearch_data:
-
-networks:
-  lfb_api_default:
-    driver: bridge
+  static_volume:
+  media_volume:

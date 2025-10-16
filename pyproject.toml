@@ -44,3 +44,10 @@ dependencies = [
     "notebook>=7.4.7",
 ]
 
+[dependency-groups]
+dev = [
+    "ipykernel>=6.30.1",
+    "torch>=2.8.0",
+    "torchvision>=0.23.0",
+    "ipywidgets>=8.1.2",
+]

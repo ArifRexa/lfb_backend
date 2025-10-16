@@ -2,6 +2,12 @@ from rest_framework.renderers import TemplateHTMLRenderer
 from rest_framework.response import Response
 from rest_framework.reverse import reverse
 from rest_framework.views import APIView
+from rest_framework.decorators import api_view, permission_classes
+from rest_framework.permissions import AllowAny
+from django.http import JsonResponse
+from django.db import connection
+from django.core.cache import cache
+import redis
 
 from drf_spectacular.plumbing import get_relative_url, set_query_parameters
 from drf_spectacular.settings import spectacular_settings
@@ -70,3 +76,46 @@ class SpectacularRapiDocView(APIView):
             lang=request.GET.get("lang"),
             version=request.GET.get("version"),
         )
+
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+@extend_schema(exclude=True)
+def health_check(request):
+    """
+    Health check endpoint for Docker and load balancers.
+    Checks database, cache (Redis), and application status.
+    """
+    health_status = {
+        'status': 'healthy',
+        'services': {}
+    }
+    overall_healthy = True
+
+    # Check database connection
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            health_status['services']['database'] = 'healthy'
+    except Exception as e:
+        health_status['services']['database'] = f'unhealthy: {str(e)}'
+        overall_healthy = False
+
+    # Check Redis/Cache connection
+    try:
+        cache.set('health_check', 'ok', 10)
+        if cache.get('health_check') == 'ok':
+            health_status['services']['cache'] = 'healthy'
+        else:
+            health_status['services']['cache'] = 'unhealthy: cache set/get failed'
+            overall_healthy = False
+    except Exception as e:
+        health_status['services']['cache'] = f'unhealthy: {str(e)}'
+        overall_healthy = False
+
+    # Update overall status
+    if not overall_healthy:
+        health_status['status'] = 'unhealthy'
+
+    status_code = 200 if overall_healthy else 503
+    return JsonResponse(health_status, status=status_code)

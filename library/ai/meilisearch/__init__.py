@@ -4,39 +4,57 @@ import meilisearch
 from library.ai.types import FileData
 
 collection_name = "library_assets"
-client = meilisearch.Client(os.getenv("MEILISEARCH_URL", "http://localhost:7700"))
+client = None
+MEILISEARCH_ENABLED = False
 
+# Only initialize Meilisearch if URL and key are configured
+MEILISEARCH_URL = os.getenv("MEILISEARCH_URL")
+MEILISEARCH_KEY = os.getenv("MEILI_MASTER_KEY")
 
-filterable_attributes = [
-    "asset_type",
-    "file_type",
-    "project_id",
-    "client_id",
-]  # attributes that can be used to filter search results
-searchable_attributes = ["name", "description"]  # attributes that can be searched on
+if MEILISEARCH_URL and MEILISEARCH_KEY:
+    try:
+        client = meilisearch.Client(MEILISEARCH_URL, MEILISEARCH_KEY)
 
-options = {
-    "embedders": {
-        "default": {
-            "source": "openAi",
-            "model": "text-embedding-3-small",
-            "apiKey": os.getenv("OPENAI_API_KEY"),
+        filterable_attributes = [
+            "asset_type",
+            "file_type",
+            "project_id",
+            "client_id",
+        ]
+        searchable_attributes = ["name", "description"]
+
+        options = {
+            "embedders": {
+                "default": {
+                    "source": "openAi",
+                    "model": "text-embedding-3-small",
+                    "apiKey": os.getenv("OPENAI_API_KEY"),
+                }
+            },
+            "filterableAttributes": filterable_attributes,
         }
-    },
-    "filterableAttributes": filterable_attributes,
-}
 
-embedder_name = "default"
+        embedder_name = "default"
 
-try:
-    client.get_index(collection_name)
-except Exception as e:
-    logging.info(f"Index {collection_name} not found. Creating it.")
-    client.create_index(
-        collection_name,
-        options={"primaryKey": "id"},
-    )
-    client.index(collection_name).update_settings(options)
+        try:
+            client.get_index(collection_name)
+            MEILISEARCH_ENABLED = True
+            logging.info(f"Meilisearch connected: Index {collection_name} found")
+        except Exception as e:
+            logging.info(f"Index {collection_name} not found. Creating it.")
+            client.create_index(
+                collection_name,
+                options={"primaryKey": "id"},
+            )
+            client.index(collection_name).update_settings(options)
+            MEILISEARCH_ENABLED = True
+            logging.info(f"Meilisearch connected: Index {collection_name} created")
+    except Exception as e:
+        logging.warning(f"Failed to initialize Meilisearch: {e}")
+        client = None
+        MEILISEARCH_ENABLED = False
+else:
+    logging.info("Meilisearch not configured (MEILISEARCH_URL or MEILI_MASTER_KEY missing). Running without search.")
 
 
 def dict_to_filter(filter):
@@ -52,6 +70,9 @@ def dict_to_filter(filter):
 
 
 def add_or_update_document(data: FileData):
+    if not MEILISEARCH_ENABLED or not client:
+        logging.debug("Meilisearch not enabled, skipping document add/update")
+        return None
     return client.index(collection_name).add_documents([data.model_dump()])
 
 
@@ -69,6 +90,10 @@ def search_documents(
     :param offset: skip docs
     :param enable_ai_search: if enabled, uses AI search
     """
+    if not MEILISEARCH_ENABLED or not client:
+        logging.debug("Meilisearch not enabled, returning empty results")
+        return {"hits": [], "estimatedTotalHits": 0}
+
     opt_params: dict = {
         "limit": int(limit or 20),
         "offset": int(offset or 0),
@@ -94,6 +119,10 @@ def get_similar_documents(
     offset: int = 0,
     filter={},
 ):
+    if not MEILISEARCH_ENABLED or not client:
+        logging.debug("Meilisearch not enabled, returning empty results")
+        return {"hits": [], "estimatedTotalHits": 0}
+
     params: dict = {
         "limit": int(limit or 20),
         "offset": int(offset or 0),
