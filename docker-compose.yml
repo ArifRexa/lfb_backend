@@ -100,7 +100,7 @@ services:
       redis:
         condition: service_healthy
       api:
-        condition: service_healthy
+        condition: service_started
     env_file:
       - .env
     environment:
@@ -130,7 +130,7 @@ services:
       redis:
         condition: service_healthy
       api:
-        condition: service_healthy
+        condition: service_started
     env_file:
       - .env
     environment:
