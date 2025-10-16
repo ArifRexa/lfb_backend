@@ -186,3 +186,4 @@ staticfiles/*
 .idea
 *.db.lock
 *.db
+uv.lock

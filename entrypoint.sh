@@ -1,13 +1,16 @@
 #!/bin/sh
 set -e
 
-# Ensure deps are synced inside the container (dev-friendly)
-if [ -f uv.lock ]; then
-  uv sync --frozen --no-dev
-else
-  uv sync --no-dev
-fi
-
+# Optional: run migrations + collectstatic unless explicitly disabled
+# if [ "${DISABLE_MIGRATE:-0}" != "1" ]; then
+#   echo "Applying migrations..."
+#   uv run python manage.py migrate --noinput
+# fi
 uv run python manage.py migrate --noinput
-uv run manage.py collectstatic --noinput
-uv run python manage.py runserver 0.0.0.0:8000
+
+# if [ "${DISABLE_COLLECTSTATIC:-0}" != "1" ]; then
+#   echo "Collecting static files..."
+#   uv run python manage.py collectstatic --noinput
+# fi
+uv run python manage.py collectstatic --noinput
+exec uv run python manage.py runserver 0.0.0.0:8000
