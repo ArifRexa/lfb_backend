@@ -9,6 +9,10 @@ import logging
 logger = logging.getLogger(__name__)
 
 
+# ============================================================================
+# Slack Tasks
+# ============================================================================
+
 @shared_task(name='integration.fetch_slack_messages')
 def fetch_slack_messages_task():
     """
@@ -103,6 +107,227 @@ def fetch_channel_messages_task(channel_id: int):
         }
     except Exception as e:
         logger.error(f"Celery task failed: {e}", exc_info=True)
+        return {
+            'status': 'error',
+            'error': str(e),
+        }
+
+
+# ============================================================================
+# Gmail Tasks
+# ============================================================================
+
+@shared_task(name='integration.fetch_gmail_messages')
+def fetch_gmail_messages_task():
+    """
+    Periodic Celery task to fetch emails from all monitored senders.
+    This task should be scheduled to run at regular intervals (e.g., every 10-30 minutes).
+
+    Configure in settings.py CELERY_BEAT_SCHEDULE:
+
+    'fetch-gmail-messages': {
+        'task': 'integration.fetch_gmail_messages',
+        'schedule': crontab(minute='*/10'),  # Every 10 minutes
+    },
+    """
+    from integration.services import GmailMessageFetcherService
+
+    logger.info("Starting Celery task: fetch_gmail_messages")
+
+    try:
+        # Run async function in event loop
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        total_emails = loop.run_until_complete(
+            GmailMessageFetcherService.fetch_all_monitored_senders()
+        )
+
+        loop.close()
+
+        logger.info(f"Celery task completed: fetched {total_emails} emails")
+        return {
+            'status': 'success',
+            'emails_fetched': total_emails,
+        }
+
+    except Exception as e:
+        logger.error(f"Celery task failed: {e}", exc_info=True)
+        return {
+            'status': 'error',
+            'error': str(e),
+        }
+
+
+@shared_task(name='integration.fetch_emails_for_sender')
+def fetch_emails_for_sender_task(sender_id: int, max_results: int = 50):
+    """
+    Fetch emails for a specific sender (ProjectGmailSender).
+    Triggered when a new sender is connected to a project.
+
+    Args:
+        sender_id: Database ID of the ProjectGmailSender
+        max_results: Maximum number of emails to fetch
+    """
+    from integration.models import ProjectGmailSender
+    from integration.services import GmailMessageFetcherService
+
+    logger.info(f"Starting Celery task: fetch_emails_for_sender for sender_id={sender_id}")
+
+    try:
+        project_sender = ProjectGmailSender.objects.select_related(
+            'gmail_account', 'project'
+        ).get(
+            id=sender_id,
+            is_active=True
+        )
+
+        # Run async function in event loop
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        emails_count = loop.run_until_complete(
+            GmailMessageFetcherService.fetch_and_store_emails_for_sender(
+                project_sender,
+                max_results=max_results
+            )
+        )
+
+        loop.close()
+
+        logger.info(
+            f"Celery task completed: fetched {emails_count} emails "
+            f"from sender {project_sender.sender_email}"
+        )
+
+        # Trigger AI processing for new emails
+        from integration.models import GmailEmail
+        new_emails = GmailEmail.objects.filter(
+            project_sender=project_sender,
+            is_processed_by_ai=False,
+            is_active=True
+        )
+
+        for email in new_emails:
+            process_email_with_ai_task.delay(email.id)
+
+        return {
+            'status': 'success',
+            'sender_id': sender_id,
+            'sender_email': project_sender.sender_email,
+            'emails_fetched': emails_count,
+            'ai_processing_queued': new_emails.count(),
+        }
+
+    except ProjectGmailSender.DoesNotExist:
+        logger.error(f"Sender with id={sender_id} not found")
+        return {
+            'status': 'error',
+            'error': f'Sender with id={sender_id} not found',
+        }
+    except Exception as e:
+        logger.error(f"Celery task failed: {e}", exc_info=True)
+        return {
+            'status': 'error',
+            'error': str(e),
+        }
+
+
+@shared_task(name='integration.process_email_with_ai')
+def process_email_with_ai_task(email_id: int):
+    """
+    Process a Gmail email with AI agent to create/update tasks.
+
+    Args:
+        email_id: Database ID of the GmailEmail to process
+    """
+    from integration.models import GmailEmail
+    from ai_agents.agents.gmail_project_task_agent import run_gmail_task_agent
+    from project.models import Task
+
+    logger.info(f"Starting Celery task: process_email_with_ai for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.select_related(
+            'project_sender', 'project_sender__project', 'gmail_account'
+        ).get(
+            id=email_id,
+            is_active=True
+        )
+
+        # Check if email is linked to a project
+        if not email.project_sender or not email.project_sender.project:
+            logger.warning(f"Email {email_id} is not linked to a project. Skipping AI processing.")
+            return {
+                'status': 'skipped',
+                'reason': 'Email not linked to project',
+            }
+
+        project = email.project_sender.project
+
+        # Mark email as processing
+        email.processing_status = GmailEmail.PROCESSING
+        email.save(update_fields=['processing_status'])
+
+        # Get existing tasks for the project
+        existing_tasks = Task.objects.filter(
+            project=project,
+            is_active=True
+        ).values('id', 'name', 'status', 'priority', 'is_ai_generated')
+
+        # Prepare email data for agent
+        email_data = {
+            'user': email.sender_name or email.sender_email,
+            'email': email.sender_email,
+            'subject': email.subject,
+            'body': email.body_text or email.body_html or '',
+            'received_at': email.received_at.isoformat() if email.received_at else None,
+        }
+
+        # Run AI agent
+        result = run_gmail_task_agent(
+            project_id=project.id,
+            project_name=project.name,
+            email=email_data,
+            existing_tasks=list(existing_tasks),
+        )
+
+        # Mark email as completed and store result
+        email.processing_status = GmailEmail.COMPLETED
+        email.is_processed_by_ai = True
+        email.ai_processing_result = result
+        email.save(update_fields=['processing_status', 'is_processed_by_ai', 'ai_processing_result'])
+
+        logger.info(f"AI processing completed for email {email_id}")
+        return {
+            'status': 'success',
+            'email_id': email_id,
+            'project_id': project.id,
+            'project_name': project.name,
+            'result': result,
+        }
+
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email with id={email_id} not found")
+        return {
+            'status': 'error',
+            'error': f'Email with id={email_id} not found',
+        }
+    except Exception as e:
+        logger.error(f"AI processing failed for email {email_id}: {e}", exc_info=True)
+
+        # Mark email as failed
+        try:
+            email = GmailEmail.objects.get(id=email_id)
+            email.processing_status = GmailEmail.FAILED
+            email.ai_processing_result = {
+                'error': str(e),
+                'error_type': type(e).__name__,
+            }
+            email.save(update_fields=['processing_status', 'ai_processing_result'])
+        except:
+            pass
+
         return {
             'status': 'error',
             'error': str(e),

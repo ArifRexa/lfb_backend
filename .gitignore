@@ -186,3 +186,5 @@ staticfiles/*
 .idea
 *.db.lock
 *.db
+*.md
+*.ipynb
