@@ -324,7 +324,7 @@ MEDIA_URL = "media/"
 MEDIA_ROOT = "/"
 # STATIC_ROOT = "staticfiles"
 
-CELERY_ACCEPT_CONTENT = ["application/json", "pickle"]
+CELERY_ACCEPT_CONTENT = ["application/json"]
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 ASGI_APPLICATION = "app.asgi.application"
 

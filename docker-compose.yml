@@ -58,7 +58,7 @@ services:
       db:
         condition: service_healthy
       redis:
-        condition: service_healthy
+        condition: service_started
       meilisearch:
         condition: service_started
     env_file:
@@ -100,7 +100,7 @@ services:
       redis:
         condition: service_healthy
       api:
-        condition: service_started
+        condition: service_healthy
     env_file:
       - .env
     environment:
@@ -113,7 +113,6 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
-
   celery_beat:
     build:
       context: .
@@ -131,7 +130,7 @@ services:
       redis:
         condition: service_healthy
       api:
-        condition: service_started
+        condition: service_healthy
     env_file:
       - .env
     environment:

@@ -54,7 +54,9 @@ if MEILISEARCH_URL and MEILISEARCH_KEY:
         client = None
         MEILISEARCH_ENABLED = False
 else:
-    logging.info("Meilisearch not configured (MEILISEARCH_URL or MEILI_MASTER_KEY missing). Running without search.")
+    logging.info(
+        "Meilisearch not configured (MEILISEARCH_URL or MEILI_MASTER_KEY missing). Running without search."
+    )
 
 
 def dict_to_filter(filter):
