@@ -1,12 +1,14 @@
 from django.shortcuts import render
 from rest_framework import decorators, response, status
+from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
 from ai_agents.agents import generate_tasks_for_project
-from project.filters import ProjectFilterSet
+from project.filters import ProjectFilterSet, TaskFilterSet
 from project.models import Project, SubTask, Task
 from project.serializers import (
+    AcceptAISuggestionSerializer,
     ProjectSerializer,
     TaskAssignmentSerializer,
     TaskSerializer,
@@ -95,6 +97,7 @@ class ProjectViewSet(BaseModelViewSet):
 class TaskViewSet(BaseModelViewSet):
     queryset = Task.objects.all()
     serializer_class = TaskSerializer
+    filterset_class = TaskFilterSet
     action_serializers = {
         "assign_user": TaskAssignmentSerializer,
     }
@@ -114,3 +117,116 @@ class TaskViewSet(BaseModelViewSet):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        request=AcceptAISuggestionSerializer,
+        responses={
+            200: OpenApiResponse(
+                response=TaskSerializer,
+                description="AI suggestion accepted successfully"
+            ),
+            400: OpenApiResponse(
+                description="No pending AI suggestions to accept"
+            ),
+            500: OpenApiResponse(
+                description="Failed to accept AI suggestion"
+            ),
+        },
+        summary="Accept AI-suggested task changes",
+        description=(
+            "Accept AI-suggested changes and apply them to the task. "
+            "Project Manager can optionally edit the AI suggestions before accepting. "
+            "All fields in the request body are optional. If provided, they will replace "
+            "the AI suggestions before applying to the task."
+        ),
+    )
+    @decorators.action(methods=["post"], detail=True, url_path="accept-ai-suggestion")
+    def accept_ai_suggestion(self, request, pk=None, *args, **kwargs):
+        """
+        Accept AI-suggested changes and apply them to the task.
+        PM can optionally edit the AI suggestions before accepting.
+
+        Request body (all optional):
+        {
+            "name": "Edited task name",
+            "description": "Edited description",
+            "priority": 2
+        }
+        """
+        task = self.get_object()
+
+        if task.ai_suggestion_status != Task.AISuggestionStatus.PENDING:
+            return response.Response(
+                {
+                    'success': False,
+                    'error': 'No pending AI suggestions to accept'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Allow PM to edit the suggestions before accepting
+        edited_name = request.data.get('name')
+        edited_description = request.data.get('description')
+        edited_priority = request.data.get('priority')
+
+        # Apply PM's edits to the suggestion fields if provided
+        if edited_name is not None:
+            task.ai_suggested_name = edited_name
+        if edited_description is not None:
+            task.ai_suggested_description = edited_description
+        if edited_priority is not None:
+            task.ai_suggested_priority = edited_priority
+
+        # Now accept the (possibly edited) suggestions
+        success = task.accept_ai_suggestion()
+
+        if success:
+            serializer = self.get_serializer(task)
+            return response.Response({
+                'success': True,
+                'message': f'Task "{task.name}" updated and approved',
+                'task': serializer.data
+            })
+        else:
+            return response.Response(
+                {
+                    'success': False,
+                    'error': 'Failed to accept AI suggestion'
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @decorators.action(methods=["post"], detail=True, url_path="reject-ai-suggestion")
+    def reject_ai_suggestion(self, request, pk=None, *args, **kwargs):
+        """
+        Reject AI-suggested changes and keep the original task data.
+        PM endpoint to reject AI suggestions.
+        """
+        task = self.get_object()
+
+        if task.ai_suggestion_status != Task.AISuggestionStatus.PENDING:
+            return response.Response(
+                {
+                    'success': False,
+                    'error': 'No pending AI suggestions to reject'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        success = task.reject_ai_suggestion()
+
+        if success:
+            serializer = self.get_serializer(task)
+            return response.Response({
+                'success': True,
+                'message': f'AI suggestions rejected for task "{task.name}"',
+                'task': serializer.data
+            })
+        else:
+            return response.Response(
+                {
+                    'success': False,
+                    'error': 'Failed to reject AI suggestion'
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

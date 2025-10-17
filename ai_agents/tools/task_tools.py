@@ -186,34 +186,58 @@ class UpdateTaskTool(BaseTool):
         try:
             task = Task.objects.get(id=task_id)
 
-            # Update fields if provided
-            updated_fields = []
+            # Store suggestions in shadow fields instead of directly updating
+            suggested_fields = []
+
             if name is not None:
-                task.name = name
-                updated_fields.append('name')
+                task.ai_suggested_name = name
+                suggested_fields.append('name')
+
             if description is not None:
-                task.description = description
-                updated_fields.append('description')
+                task.ai_suggested_description = description
+                suggested_fields.append('description')
+
             if priority is not None:
-                task.priority = priority
-                updated_fields.append('priority')
+                task.ai_suggested_priority = priority
+                suggested_fields.append('priority')
+
+            # Parse due_at if provided (still update directly as it's not in shadow fields)
             if due_at is not None:
                 try:
                     task.due_at = datetime.fromisoformat(due_at.replace('Z', '+00:00'))
-                    updated_fields.append('due_at')
+                    suggested_fields.append('due_at')
                 except ValueError:
                     return {'error': f'Invalid due_at format: {due_at}'}
 
-            task.ai_generated = True
+            # Mark as AI-generated and set suggestion status
+            task.is_ai_generated = True
+
+            # Only set to PENDING if we actually suggested changes
+            if suggested_fields and any([name, description, priority is not None]):
+                task.ai_suggestion_status = Task.AISuggestionStatus.PENDING
+                task.ai_suggestion_created_at = timezone.now()
+                task.status = Task.Status.AWAITING_APPROVAL
+
+                # Build suggestion reason
+                reason_parts = []
+                if name:
+                    reason_parts.append(f"Update task name to better reflect requirements")
+                if description:
+                    reason_parts.append(f"Enhanced description with more details")
+                if priority is not None:
+                    reason_parts.append(f"Adjusted priority based on task analysis")
+                task.ai_suggestion_reason = ". ".join(reason_parts)
+
             task.save()
 
-            # Clean HTML from description for response
+            # Clean HTML from descriptions for response
             description_clean = clean_html(task.description)
+            suggested_description_clean = clean_html(task.ai_suggested_description) if task.ai_suggested_description else None
 
             return {
                 'success': True,
                 'task_id': task.id,
-                'updated_fields': updated_fields,
+                'suggested_fields': suggested_fields,
                 'current_data': {
                     'name': task.name,
                     'description': description_clean,
@@ -221,7 +245,13 @@ class UpdateTaskTool(BaseTool):
                     'priority': task.priority,
                     'due_at': str(task.due_at) if task.due_at else None,
                 },
-                'message': f'Task updated successfully. Updated fields: {", ".join(updated_fields)}'
+                'suggested_data': {
+                    'name': task.ai_suggested_name if task.ai_suggested_name else None,
+                    'description': suggested_description_clean,
+                    'priority': task.ai_suggested_priority,
+                    'reason': task.ai_suggestion_reason,
+                } if suggested_fields else None,
+                'message': f'AI suggestions created for task "{task.name}". Status changed to awaiting_approval for PM review.'
             }
 
         except Task.DoesNotExist:
