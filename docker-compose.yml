@@ -10,26 +10,24 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "5442:5432"
+      - "${LFB_API_DB_PORT:-5442}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:8-alpine
     container_name: lfb_redis
     restart: unless-stopped
     volumes:
       - redis_data:/data
-#    ports:
-#      - "6379:6379"
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
 
   meilisearch:
     image: getmeili/meilisearch:latest
@@ -41,15 +39,20 @@ services:
       MEILI_ENV: ${MEILI_ENV:-development}
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-}
     ports:
-      - "7710:7700"
+      - "${LFB_API_MEILISEARCH_PORT:-7710}:7700"
 
   api:
     build:
       context: .
       dockerfile: Dockerfile
+      # If you need build-time args, add:
+      # args:
+      #   - PIP_NO_BINARY=:all:
     image: lfb:latest
     container_name: lfb_api
     restart: unless-stopped
+    command: python manage.py runserver 0.0.0.0:8000
+    entrypoint: "/entrypoint.sh"
     volumes:
       - .:/app
       - static_volume:/app/staticfiles
@@ -58,7 +61,7 @@ services:
       db:
         condition: service_healthy
       redis:
-        condition: service_started
+        condition: service_healthy
       meilisearch:
         condition: service_started
     env_file:
@@ -74,29 +77,26 @@ services:
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
     ports:
-      - "8010:8000"
+      - "${LFB_HOST_API_PORT:-8010}:8000"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/health/"]
-      interval: 30s
+      test: ["CMD", "curl", "-f", "http://api:8000/health/"]
+      interval: 10s
       timeout: 10s
-      retries: 3
-      start_period: 40s
+      retries: 5
+      start_period: 30s
 
   celery_worker:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     image: lfb:latest
     container_name: lfb_celery_worker
     restart: unless-stopped
-    entrypoint: ["/app/entrypoint-celery.sh"]
     command: celery -A app worker --loglevel=INFO
     volumes:
       - .:/app
       - media_volume:/app/mediafiles
     depends_on:
-      db:
-        condition: service_healthy
       redis:
         condition: service_healthy
       api:
@@ -113,14 +113,14 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
+
   celery_beat:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # build:
+    #   context: .
+    #   dockerfile: Dockerfile
     image: lfb:latest
     container_name: lfb_celery_beat
     restart: unless-stopped
-    entrypoint: ["/app/entrypoint-celery.sh"]
     command: celery -A app beat --loglevel=INFO
     volumes:
       - .:/app
