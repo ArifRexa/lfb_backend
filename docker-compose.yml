@@ -12,10 +12,12 @@ services:
     ports:
       - "${LFB_API_DB_PORT:-5442}:5432"
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
       interval: 5s
       timeout: 5s
       retries: 10
+    networks:
+      - lfb_network
 
   redis:
     image: redis:8-alpine
@@ -24,10 +26,12 @@ services:
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: [ "CMD", "redis-cli", "ping" ]
       interval: 5s
       timeout: 5s
       retries: 10
+    networks:
+      - lfb_network
 
   meilisearch:
     image: getmeili/meilisearch:latest
@@ -36,10 +40,13 @@ services:
     volumes:
       - meilisearch_data:/meili_data
     environment:
-      MEILI_ENV: ${MEILI_ENV:-development}
+      MEILI_ENV: ${MEILI_ENV:-production}
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-}
-    ports:
-      - "${LFB_API_MEILISEARCH_PORT:-7710}:7700"
+      MEILI_NO_ANALYTICS: true
+    # ports:
+    #   - "${LFB_API_MEILISEARCH_PORT:-7710}:7700"
+    networks:
+      - lfb_network
 
   api:
     build:
@@ -79,11 +86,24 @@ services:
     ports:
       - "${LFB_HOST_API_PORT:-8010}:8000"
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://api:8000/health/"]
+      test: [ "CMD", "curl", "-f", "http://api:8000/health/" ]
       interval: 10s
       timeout: 10s
       retries: 5
       start_period: 30s
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.lfb_api.rule=Host(`${LFB_API_DOMAIN:-lfb_api.new901.io}`)"
+      - "traefik.http.routers.lfb_api.entrypoints=websecure"
+      - "traefik.http.routers.lfb_api.tls=true"
+      - "traefik.http.routers.lfb_api.tls.certresolver=letsencrypt"
+      - "traefik.http.services.lfb_api.loadbalancer.server.port=8000"
+      # Optional: redirect non-www to www, or apply security headers
+      - "traefik.http.middlewares.secure-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.secure-headers.headers.forceSTSHeader=true"
+      - "traefik.http.routers.lfb_api.middlewares=secure-headers@docker"
+    networks:
+      - lfb_network
 
   celery_worker:
     # build:
@@ -113,6 +133,8 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
+    networks:
+      - lfb_network
 
   celery_beat:
     # build:
@@ -143,6 +165,35 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
+    networks:
+      - lfb_network
+  traefik:
+    image: traefik:v3.1
+    container_name: lfb_traefik
+    restart: unless-stopped
+    command:
+      - --api.dashboard=true
+      - --api.insecure=false
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --entrypoints.websecure.address=:443
+      # Redirect HTTP to HTTPS
+      - --entrypoints.web.http.redirections.entryPoint.to=websecure
+      - --entrypoints.web.http.redirections.entryPoint.scheme=https
+      # Let's Encrypt config
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge=true
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL:-admin@new901.io}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik_letsencrypt:/letsencrypt
+    networks:
+      - lfb_network
 
 volumes:
   postgres_data:
@@ -150,3 +201,10 @@ volumes:
   meilisearch_data:
   static_volume:
   media_volume:
+  traefik_letsencrypt:
+
+
+networks:
+  lfb_network:
+    name: lfb_network
+    driver: bridge
