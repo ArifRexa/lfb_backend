@@ -60,10 +60,10 @@ COPY entrypoint-celery.sh /entrypoint-celery.sh
 RUN chmod +x /entrypoint.sh /entrypoint-celery.sh
 
 # Static/media dirs (if not already in repo)
-RUN mkdir -p /app/staticfiles /app/mediafiles \
-    && chown -R appuser:appuser /app
+RUN mkdir -p /app/staticfiles /app/mediafiles 
+#     && chown -R appuser:appuser /app
 
-USER appuser
+# USER appuser
 
 EXPOSE 8000
 # Default CMD can be overridden by compose; keep a safe default
