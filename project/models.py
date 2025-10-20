@@ -23,9 +23,20 @@ from project.constants import (
 USER_MODEL = "user.User"
 
 
-class ProjectManager(ModelManager):
+class ProjectModelManager(ModelManager):
     def get_queryset(self):
         return super().get_queryset().filter(parent__isnull=True)
+
+
+class MerchandiseOrderManager(ProjectModelManager):
+    def get_queryset(self):
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                work_type__in=ProjectWorkTypeChoices.get_merchandise_order_choices()
+            )
+        )
 
 
 class SubTaskManager(ModelManager):
@@ -109,21 +120,30 @@ class Project(ModelMixin):
         max_length=100,
     )
 
-    additional_details = models.JSONField(
-        null=True,
-        blank=True,
-        help_text="""details about the project. i.e. merchandise project info.
-        ```work_type: merch_apparel|merch_signage|merch_swag|merch_packaging
-        {
-            "quantity": 50,
-            "decoration_method": "Screen Print",
-            "sizes": "S:10,M:20,L:15,XL:5",
-            "in_hand_date": "2023-12-31",
-            "ship_to_name": "John Doe",
-            "ship_to_address": "123 Main Street, Dhaka, Bangladesh"
-        }
-        ```""",
-    )
+    # additional_details = models.JSONField(
+    #     null=True,
+    #     blank=True,
+    #     help_text="""details about the project. i.e. merchandise project info.
+    #     ```work_type: merch_apparel|merch_signage|merch_swag|merch_packaging
+    #     {
+    #         "quantity": 50,
+    #         "decoration_method": "Screen Print",
+    #         "sizes": "S:10,M:20,L:15,XL:5",
+    #         "in_hand_date": "2023-12-31",
+    #         "ship_to_name": "John Doe",
+    #         "ship_to_address": "123 Main Street, Dhaka, Bangladesh"
+    #     }
+    #     ```""",
+    # )
+
+    # merchandise specific fields
+
+    quantity = models.IntegerField(null=True, blank=True)
+    decoration_method = models.CharField(max_length=255, blank=True, default="")
+    sizes = models.CharField(max_length=512, blank=True, default="")
+    in_hand_date = models.DateField(null=True, blank=True)
+    ship_to_name = models.CharField(max_length=255, blank=True, default="")
+    ship_to_address = models.TextField(default="", blank=True)
 
     assets = GenericRelation("library.Asset", related_query_name="projects")
 
@@ -178,6 +198,13 @@ class Project(ModelMixin):
                         notification.recipients.set(users)
 
 
+class MerchandiseOrder(Project):
+    objects = MerchandiseOrderManager()
+
+    class Meta:
+        proxy = True
+
+
 class Task(ModelMixin):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""
 
@@ -197,6 +224,7 @@ class Task(ModelMixin):
         blank=True,
         null=True,
         related_name="assigned_tasks",
+        help_text="Task assigned to",
     )
     assigned_by = models.ForeignKey(
         USER_MODEL,
@@ -204,6 +232,7 @@ class Task(ModelMixin):
         blank=True,
         null=True,
         related_name="tasks_assigned",
+        help_text="Task assigned by",
     )
 
     # Scheduling / lifecycle

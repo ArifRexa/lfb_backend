@@ -36,6 +36,14 @@ class ProjectWorkTypeChoices(models.TextChoices):
     DIGITAL_EMAIL = "digital_email", "Email Template"
     DIGITAL_PRESENTATION = "digital_presentation", "Presentation"
 
+    @classmethod
+    def get_merchandise_order_choices(cls):
+        return [
+            choice
+            for choice in ProjectWorkTypeChoices
+            if choice.name.startswith("MERCH")
+        ]
+
 
 class TaskStatusChoices(models.TextChoices):
     AWAITING_APPROVAL = (

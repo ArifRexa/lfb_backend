@@ -27,6 +27,8 @@ class TaskSerializer(BaseModelSerializer):
         "assigned_by": UserBasicInfoSerializer,
     }
 
+    subtask_count = serializers.IntegerField(read_only=True)
+
     class Meta:
         model = Task
         fields = "__all__"

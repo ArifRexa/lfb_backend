@@ -1,7 +1,14 @@
 from django.contrib import admin
 
 from library.admin import AssetInline
-from project.models import Project, ProjectStatusTracking, Task, TaskAsset
+from project.constants import ProjectWorkTypeChoices
+from project.models import (
+    MerchandiseOrder,
+    Project,
+    ProjectStatusTracking,
+    Task,
+    TaskAsset,
+)
 from project.views import SubTask
 
 
@@ -51,3 +58,29 @@ class TaskAdmin(admin.ModelAdmin):
 @admin.register(SubTask)
 class SubTaskAdmin(admin.ModelAdmin):
     pass
+
+
+@admin.register(MerchandiseOrder)
+class MerchandiseOrderAdmin(admin.ModelAdmin):
+    fileds = (
+        "client",
+        "name",
+        "description",
+        "start_date",
+        "est_end_date",
+        "work_type",
+        "complexity",
+        "status",
+        "quantity",
+        "decoration_method",
+        "sizes",
+        "in_hand_date",
+        "ship_to_name",
+        "ship_to_address",
+    )
+
+    def formfield_for_choice_field(self, db_field, request, **kwargs):
+        if db_field.name == "work_type":
+            allowed = ProjectWorkTypeChoices.get_merchandise_order_choices()
+            kwargs["choices"] = [(choice.value, choice.label) for choice in allowed]
+        return super().formfield_for_choice_field(db_field, request, **kwargs)

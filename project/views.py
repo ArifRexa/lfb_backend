@@ -49,7 +49,7 @@ class ProjectViewSet(BaseModelViewSet):
 
 
 class TaskViewSet(BaseModelViewSet):
-    queryset = Task.objects.all()
+    queryset = Task.objects.all().annotate(subtask_count=Count("subtasks"))
     serializer_class = TaskSerializer
     action_serializers = {
         "assign_user": TaskAssignmentSerializer,
@@ -57,8 +57,23 @@ class TaskViewSet(BaseModelViewSet):
         "update_status": TaskUpdateStatusSerializer,
     }
     audience_lookups = {}
-    action_querysets = {"list": Task.objects.filter(parent__isnull=True)}
+    # action_querysets = {
+    #     "list": Task.objects.filter(parent__isnull=True).annotate(
+    #         subtask_count=Count("subtasks")
+    #     )
+    # }
     filterset_class = TaskFilterSet
+
+    audience_lookups = {
+        UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
+        | Q(assigned_by=user),
+        UserRoleChoices.DESIGN_LEAD: lambda user: Q(assignee=user)
+        | Q(assigned_by=user),
+        UserRoleChoices.PRODUCTION_LEAD: lambda user: Q(assignee=user)
+        | Q(assigned_by=user),
+        UserRoleChoices.JR_DESIGNER: lambda user: Q(assignee=user),
+        UserRoleChoices.JR_PRODUCTION: lambda user: Q(assignee=user),
+    }
 
     @decorators.action(methods=["get"], detail=False, url_path="summary")
     def get_task_summary(self, request, *args, **kwargs):
@@ -92,7 +107,6 @@ class TaskViewSet(BaseModelViewSet):
         methods=["get", "post"],
         detail=True,
         url_path="files",
-        filterset_class=TaskAssetFilterSet,
     )
     def get_and_create_files(self, request, pk=None, *args, **kwargs):
         if request.method == "POST":
@@ -100,7 +114,10 @@ class TaskViewSet(BaseModelViewSet):
             serializer.is_valid(raise_exception=True)
             serializer.save()
             return response.Response(serializer.data)
-        qs = self.filter_queryset(TaskAsset.objects.filter(task=pk))
+        qs = TaskAssetFilterSet(
+            data=request.data,
+            queryset=TaskAsset.objects.filter(task=pk),
+        ).qs
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
