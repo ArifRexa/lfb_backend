@@ -187,3 +187,5 @@ staticfiles/*
 *.db.lock
 *.db
 uv.lock
+*.md
+*.ipynb

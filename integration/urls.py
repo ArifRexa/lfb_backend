@@ -4,16 +4,17 @@ URL configuration for integration app.
 from django.urls import path
 from rest_framework.routers import DefaultRouter
 from rest_framework.permissions import AllowAny
-from integration.views import SlackViewSet
+from integration.views import SlackViewSet, GmailViewSet
 
 app_name = 'integration'
 
 # Create router for ViewSets
 router = DefaultRouter()
 
-# Slack endpoints
-# All routes will be under /api/v1/integration/slack/
-urlpatterns = [
+# ============================================================================
+# Slack Endpoints
+# ============================================================================
+slack_urlpatterns = [
     # OAuth flow
     path('slack/connect', SlackViewSet.as_view({'get': 'connect'}), name='slack-connect'),
     path('slack/callback', SlackViewSet.as_view(
@@ -28,8 +29,6 @@ urlpatterns = [
 
     # Channel management
     path('slack/channels/<str:workspace_id>', SlackViewSet.as_view({'get': 'channels'}), name='slack-channels'),
-    # path('slack/channels/select', SlackViewSet.as_view({'post': 'select_channels'}), name='slack-select-channels'),
-    # path('slack/channels/sync/<str:workspace_id>', SlackViewSet.as_view({'post': 'sync_channels'}), name='slack-sync-channels'),
 
     # Project-Channel linking
     path('slack/connect-channel-to-project', SlackViewSet.as_view({'post': 'connect_channel_to_project'}), name='slack-connect-channel-to-project'),
@@ -41,4 +40,32 @@ urlpatterns = [
     path('slack/messages/fetch/<str:channel_id>', SlackViewSet.as_view({'post': 'fetch_messages'}), name='slack-fetch-messages'),
 ]
 
-urlpatterns += router.urls
+# ============================================================================
+# Gmail Endpoints
+# ============================================================================
+gmail_urlpatterns = [
+    # OAuth flow
+    path('gmail/connect', GmailViewSet.as_view({'get': 'connect'}), name='gmail-connect'),
+    path('gmail/callback', GmailViewSet.as_view(
+        {'get': 'callback'},
+        authentication_classes=[],
+        permission_classes=[AllowAny]
+    ), name='gmail-callback'),
+
+    # Account management
+    path('gmail/accounts', GmailViewSet.as_view({'get': 'accounts'}), name='gmail-accounts'),
+    path('gmail/disconnect/<str:email_address>', GmailViewSet.as_view({'post': 'disconnect'}), name='gmail-disconnect'),
+
+    # Sender management
+    path('gmail/senders/<str:project_id>', GmailViewSet.as_view({'get': 'senders'}), name='gmail-senders'),
+    path('gmail/connect-sender-to-project', GmailViewSet.as_view({'post': 'connect_sender_to_project'}), name='gmail-connect-sender'),
+    path('gmail/disconnect-sender/<str:sender_id>', GmailViewSet.as_view({'delete': 'disconnect_sender'}), name='gmail-disconnect-sender'),
+
+    # Email access
+    path('gmail/emails/<str:project_id>', GmailViewSet.as_view({'get': 'emails'}), name='gmail-emails'),
+    path('gmail/email/<str:email_id>', GmailViewSet.as_view({'get': 'email_detail'}), name='gmail-email-detail'),
+    path('gmail/reprocess-email/<str:email_id>', GmailViewSet.as_view({'post': 'reprocess_email'}), name='gmail-reprocess-email'),
+]
+
+# Combine all URL patterns
+urlpatterns = slack_urlpatterns + gmail_urlpatterns + router.urls

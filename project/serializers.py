@@ -3,6 +3,7 @@ from app.utils.serializers import BaseModelSerializer
 from library.serializers import AssetSerializer
 from project.models import Project, Task, TaskAsset
 from user.serializers import UserBasicInfoSerializer
+from user.constants import UserRoleChoices
 
 
 class ProjectSerializer(BaseModelSerializer):
@@ -32,6 +33,56 @@ class TaskSerializer(BaseModelSerializer):
     class Meta:
         model = Task
         fields = "__all__"
+        read_only_fields = [
+            'ai_suggestion_status',
+            'ai_suggested_name',
+            'ai_suggested_description',
+            'ai_suggested_priority',
+            'ai_suggestion_created_at',
+            'ai_suggestion_reason'
+        ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+
+        # Get current user from context
+        request = self.context.get('request')
+        user = request.user if request else None
+
+        # Check if user is a Project Manager
+        is_project_manager = (
+            user and
+            hasattr(user, 'role') and
+            user.role == UserRoleChoices.PROJECT_MANAGER
+        )
+
+        # Only show AI suggestions to Project Managers with pending suggestions
+        if (is_project_manager and
+            instance.ai_suggestion_status == Task.AISuggestionStatus.PENDING):
+            # Create a nested suggestion object for better UI handling
+            data['ai_suggestion'] = {
+                'status': instance.ai_suggestion_status,
+                'suggested_name': instance.ai_suggested_name or None,
+                'suggested_description': instance.ai_suggested_description or None,
+                'suggested_priority': instance.ai_suggested_priority,
+                'created_at': instance.ai_suggestion_created_at,
+                'reason': instance.ai_suggestion_reason or None,
+                'current_values': {
+                    'name': instance.name,
+                    'description': instance.description,
+                    'priority': instance.priority,
+                }
+            }
+
+        # Always remove flat AI suggestion fields from response
+        data.pop('ai_suggestion_status', None)
+        data.pop('ai_suggested_name', None)
+        data.pop('ai_suggested_description', None)
+        data.pop('ai_suggested_priority', None)
+        data.pop('ai_suggestion_created_at', None)
+        data.pop('ai_suggestion_reason', None)
+
+        return data
 
 
 class TaskAssignmentSerializer(BaseModelSerializer):
@@ -56,3 +107,25 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
     class Meta:
         model = Task
         fields = ["id", "status"]
+
+
+class AcceptAISuggestionSerializer(serializers.Serializer):
+    """Serializer for accepting AI suggestions with optional PM edits"""
+
+    name = serializers.CharField(
+        max_length=255,
+        required=False,
+        allow_blank=True,
+        help_text="Optional: Edit the task name before accepting"
+    )
+    description = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        help_text="Optional: Edit the task description before accepting"
+    )
+    priority = serializers.IntegerField(
+        required=False,
+        min_value=1,
+        max_value=5,
+        help_text="Optional: Edit the task priority before accepting (1=highest, 5=lowest)"
+    )

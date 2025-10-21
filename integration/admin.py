@@ -5,7 +5,10 @@ from django.contrib import admin
 from django.utils.html import format_html
 from django.urls import reverse
 from django.utils.safestring import mark_safe
-from integration.models import SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel
+from integration.models import (
+    SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel,
+    GmailAccount, ProjectGmailSender, GmailEmail
+)
 
 
 @admin.register(SlackAccount)
@@ -469,3 +472,476 @@ class ProjectSlackChannelAdmin(admin.ModelAdmin):
             return format_html('<a href="{}">{}</a>', url, obj.slack_channel.account.workspace_name)
         return '-'
     workspace_link.short_description = 'Workspace'
+
+
+# ============================================================================
+# Gmail Admin
+# ============================================================================
+
+@admin.register(GmailAccount)
+class GmailAccountAdmin(admin.ModelAdmin):
+    """Admin interface for GmailAccount model."""
+
+    list_display = [
+        'id',
+        'email_address',
+        'user_link',
+        'is_watching',
+        'token_expiry',
+        'watch_expiration',
+        'sender_count',
+        'is_active',
+        'created_at',
+    ]
+
+    list_filter = [
+        'is_watching',
+        'is_active',
+        'token_expiry',
+        'watch_expiration',
+        'created_at',
+        'updated_at',
+    ]
+
+    search_fields = [
+        'email_address',
+        'user__email',
+        'user__first_name',
+        'user__last_name',
+    ]
+
+    readonly_fields = [
+        'id',
+        'email_address',
+        'token_preview',
+        'refresh_token_preview',
+        'history_id',
+        'created_at',
+        'updated_at',
+        'created_by',
+        'updated_by',
+    ]
+
+    fieldsets = (
+        ('Gmail Account Information', {
+            'fields': (
+                'id',
+                'user',
+                'email_address',
+            )
+        }),
+        ('Authentication', {
+            'fields': (
+                'token_preview',
+                'refresh_token_preview',
+                'token_type',
+                'token_expiry',
+            ),
+            'description': 'Tokens are encrypted and cannot be displayed in full.'
+        }),
+        ('Push Notifications', {
+            'fields': (
+                'is_watching',
+                'watch_expiration',
+                'history_id',
+            )
+        }),
+        ('Status', {
+            'fields': (
+                'is_active',
+            )
+        }),
+        ('Metadata', {
+            'fields': (
+                'created_at',
+                'updated_at',
+                'created_by',
+                'updated_by',
+            ),
+            'classes': ('collapse',)
+        }),
+    )
+
+    def user_link(self, obj):
+        """Display user as a link to user admin."""
+        if obj.user:
+            url = reverse('admin:user_user_change', args=[obj.user.id])
+            return format_html('<a href="{}">{}</a>', url, obj.user.email)
+        return '-'
+    user_link.short_description = 'User'
+
+    def sender_count(self, obj):
+        """Display count of sender links for this account."""
+        count = obj.sender_links.filter(is_active=True).count()
+        if count > 0:
+            url = reverse('admin:integration_projectgmailsender_changelist')
+            return format_html('<a href="{}?gmail_account__id={}">{} senders</a>', url, obj.id, count)
+        return '0 senders'
+    sender_count.short_description = 'Senders'
+
+    def token_preview(self, obj):
+        """Display encrypted token preview."""
+        if obj.access_token:
+            preview = obj.access_token[:50] + '...' if len(obj.access_token) > 50 else obj.access_token
+            return format_html(
+                '<code style="background: #f4f4f4; padding: 5px; display: block;">{}</code>',
+                preview
+            )
+        return '-'
+    token_preview.short_description = 'Encrypted Access Token'
+
+    def refresh_token_preview(self, obj):
+        """Display encrypted refresh token preview."""
+        if obj.refresh_token:
+            preview = obj.refresh_token[:50] + '...' if len(obj.refresh_token) > 50 else obj.refresh_token
+            return format_html(
+                '<code style="background: #f4f4f4; padding: 5px; display: block;">{}</code>',
+                preview
+            )
+        return '-'
+    refresh_token_preview.short_description = 'Encrypted Refresh Token'
+
+
+@admin.register(ProjectGmailSender)
+class ProjectGmailSenderAdmin(admin.ModelAdmin):
+    """Admin interface for ProjectGmailSender model."""
+
+    list_display = [
+        'id',
+        'project_link',
+        'sender_email_display',
+        'gmail_account_link',
+        'is_monitoring',
+        'email_count',
+        'is_active',
+        'created_at',
+    ]
+
+    list_filter = [
+        'is_monitoring',
+        'is_active',
+        'created_at',
+        'gmail_account__email_address',
+    ]
+
+    search_fields = [
+        'sender_email',
+        'sender_name',
+        'project__name',
+        'gmail_account__email_address',
+    ]
+
+    readonly_fields = [
+        'id',
+        'created_at',
+        'updated_at',
+        'created_by',
+        'updated_by',
+    ]
+
+    fieldsets = (
+        ('Connection Information', {
+            'fields': (
+                'id',
+                'project',
+                'gmail_account',
+            )
+        }),
+        ('Sender Information', {
+            'fields': (
+                'sender_email',
+                'sender_name',
+            )
+        }),
+        ('Monitoring Settings', {
+            'fields': (
+                'is_monitoring',
+            )
+        }),
+        ('Status', {
+            'fields': (
+                'is_active',
+            )
+        }),
+        ('Metadata', {
+            'fields': (
+                'created_at',
+                'updated_at',
+                'created_by',
+                'updated_by',
+            ),
+            'classes': ('collapse',)
+        }),
+    )
+
+    actions = [
+        'enable_monitoring',
+        'disable_monitoring',
+    ]
+
+    def project_link(self, obj):
+        """Display project as a link."""
+        if obj.project:
+            url = reverse('admin:project_project_change', args=[obj.project.id])
+            return format_html('<a href="{}">{}</a>', url, obj.project.name)
+        return '-'
+    project_link.short_description = 'Project'
+
+    def sender_email_display(self, obj):
+        """Display sender email with name."""
+        monitoring = ' 👁️' if obj.is_monitoring else ''
+        if obj.sender_name:
+            return format_html(
+                '<strong>{}</strong><br><small>{}</small>{}',
+                obj.sender_name,
+                obj.sender_email,
+                monitoring
+            )
+        return format_html('<strong>{}</strong>{}', obj.sender_email, monitoring)
+    sender_email_display.short_description = 'Sender'
+
+    def gmail_account_link(self, obj):
+        """Display Gmail account as a link."""
+        if obj.gmail_account:
+            url = reverse('admin:integration_gmailaccount_change', args=[obj.gmail_account.id])
+            return format_html('<a href="{}">{}</a>', url, obj.gmail_account.email_address)
+        return '-'
+    gmail_account_link.short_description = 'Gmail Account'
+
+    def email_count(self, obj):
+        """Display count of emails from this sender."""
+        count = obj.emails.filter(is_active=True).count()
+        if count > 0:
+            url = reverse('admin:integration_gmailemail_changelist')
+            return format_html('<a href="{}?project_sender__id={}">{} emails</a>', url, obj.id, count)
+        return '0 emails'
+    email_count.short_description = 'Emails'
+
+    def enable_monitoring(self, request, queryset):
+        """Bulk action to enable monitoring for selected senders."""
+        updated = queryset.update(is_monitoring=True)
+        self.message_user(request, f'{updated} sender(s) monitoring enabled.')
+    enable_monitoring.short_description = 'Enable monitoring for selected senders'
+
+    def disable_monitoring(self, request, queryset):
+        """Bulk action to disable monitoring for selected senders."""
+        updated = queryset.update(is_monitoring=False)
+        self.message_user(request, f'{updated} sender(s) monitoring disabled.')
+    disable_monitoring.short_description = 'Disable monitoring for selected senders'
+
+
+@admin.register(GmailEmail)
+class GmailEmailAdmin(admin.ModelAdmin):
+    """Admin interface for GmailEmail model."""
+
+    list_display = [
+        'id',
+        'subject_display',
+        'sender_display',
+        'gmail_account_link',
+        'project_link',
+        'processing_status',
+        'is_processed_by_ai',
+        'received_at',
+    ]
+
+    list_filter = [
+        'processing_status',
+        'is_processed_by_ai',
+        'received_at',
+        'gmail_account__email_address',
+    ]
+
+    search_fields = [
+        'subject',
+        'body_text',
+        'sender_email',
+        'sender_name',
+        'message_id',
+        'thread_id',
+    ]
+
+    readonly_fields = [
+        'id',
+        'gmail_account',
+        'sender_email',
+        'sender_name',
+        'subject',
+        'body_text_display',
+        'body_html_display',
+        'message_id',
+        'thread_id',
+        'received_at',
+        'gmail_labels',
+        'raw_headers_display',
+        'attachments_count',
+        'ai_processing_result_display',
+        'project_sender',
+        'created_at',
+        'updated_at',
+        'created_by',
+        'updated_by',
+    ]
+
+    fieldsets = (
+        ('Email Information', {
+            'fields': (
+                'id',
+                'gmail_account',
+                'message_id',
+                'thread_id',
+                'received_at',
+                'gmail_labels',
+            )
+        }),
+        ('Sender Information', {
+            'fields': (
+                'sender_email',
+                'sender_name',
+            )
+        }),
+        ('Content', {
+            'fields': (
+                'subject',
+                'body_text_display',
+                'body_html_display',
+                'attachments_count',
+            )
+        }),
+        ('AI Processing', {
+            'fields': (
+                'processing_status',
+                'is_processed_by_ai',
+                'ai_processing_result_display',
+                'project_sender',
+            )
+        }),
+        ('Raw Data', {
+            'fields': (
+                'raw_headers_display',
+            ),
+            'classes': ('collapse',)
+        }),
+        ('Metadata', {
+            'fields': (
+                'created_at',
+                'updated_at',
+                'created_by',
+                'updated_by',
+            ),
+            'classes': ('collapse',)
+        }),
+    )
+
+    actions = [
+        'reprocess_with_ai',
+        'mark_as_completed',
+    ]
+
+    def has_add_permission(self, request):
+        """Disable manual email creation."""
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        """Make emails mostly read-only."""
+        return False
+
+    def subject_display(self, obj):
+        """Display email subject."""
+        if obj.subject:
+            return format_html('<strong>{}</strong>', obj.subject[:80])
+        return format_html('<em>No subject</em>')
+    subject_display.short_description = 'Subject'
+
+    def sender_display(self, obj):
+        """Display sender information."""
+        if obj.sender_name:
+            return format_html(
+                '<strong>{}</strong><br><small>{}</small>',
+                obj.sender_name,
+                obj.sender_email
+            )
+        return obj.sender_email
+    sender_display.short_description = 'From'
+
+    def gmail_account_link(self, obj):
+        """Display Gmail account as a link."""
+        if obj.gmail_account:
+            url = reverse('admin:integration_gmailaccount_change', args=[obj.gmail_account.id])
+            return format_html('<a href="{}">{}</a>', url, obj.gmail_account.email_address)
+        return '-'
+    gmail_account_link.short_description = 'Gmail Account'
+
+    def project_link(self, obj):
+        """Display linked project as a link."""
+        if obj.project_sender and obj.project_sender.project:
+            url = reverse('admin:project_project_change', args=[obj.project_sender.project.id])
+            return format_html('<a href="{}">{}</a>', url, obj.project_sender.project.name)
+        return '-'
+    project_link.short_description = 'Project'
+
+    def body_text_display(self, obj):
+        """Display plain text body."""
+        if obj.body_text:
+            preview = obj.body_text[:500] + '...' if len(obj.body_text) > 500 else obj.body_text
+            return format_html(
+                '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 300px; white-space: pre-wrap;">{}</pre>',
+                preview
+            )
+        return format_html('<em>No plain text body</em>')
+    body_text_display.short_description = 'Body (Plain Text)'
+
+    def body_html_display(self, obj):
+        """Display HTML body."""
+        if obj.body_html:
+            preview = obj.body_html[:500] + '...' if len(obj.body_html) > 500 else obj.body_html
+            return format_html(
+                '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 300px; white-space: pre-wrap;">{}</pre>',
+                preview
+            )
+        return format_html('<em>No HTML body</em>')
+    body_html_display.short_description = 'Body (HTML)'
+
+    def raw_headers_display(self, obj):
+        """Display formatted email headers."""
+        if obj.raw_headers:
+            import json
+            formatted = json.dumps(obj.raw_headers, indent=2, ensure_ascii=False)
+            return format_html(
+                '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 500px;">{}</pre>',
+                formatted
+            )
+        return '-'
+    raw_headers_display.short_description = 'Email Headers'
+
+    def ai_processing_result_display(self, obj):
+        """Display AI processing results."""
+        if obj.ai_processing_result:
+            import json
+            formatted = json.dumps(obj.ai_processing_result, indent=2, ensure_ascii=False)
+            return format_html(
+                '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 500px;">{}</pre>',
+                formatted
+            )
+        return format_html('<em>Not processed yet</em>')
+    ai_processing_result_display.short_description = 'AI Processing Result'
+
+    def reprocess_with_ai(self, request, queryset):
+        """Bulk action to reprocess emails with AI agent."""
+        from integration.tasks import process_email_with_ai_task
+        count = 0
+        for email in queryset:
+            process_email_with_ai_task.delay(email.id)
+            count += 1
+        self.message_user(request, f'Queued {count} email(s) for AI reprocessing.')
+    reprocess_with_ai.short_description = 'Reprocess with AI agent'
+
+    def mark_as_completed(self, request, queryset):
+        """Bulk action to mark emails as completed."""
+        from integration.models.gmail import GmailEmail
+        updated = queryset.update(
+            processing_status=GmailEmail.COMPLETED,
+            is_processed_by_ai=True
+        )
+        self.message_user(request, f'{updated} email(s) marked as completed.')
+    mark_as_completed.short_description = 'Mark as completed'
