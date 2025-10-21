@@ -1,14 +1,16 @@
 from django.db.models import Q, Count
 from django.shortcuts import render
-from rest_framework import decorators, response
+from rest_framework import decorators, response, status
+from drf_spectacular.utils import extend_schema, OpenApiResponse
 
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
-from project.ai.generate_tasks import generate_tasks_for_project
+from ai_agents.agents import generate_tasks_for_project
 from project.constants import TaskStatusChoices
-from project.filters import ProjectFilterSet, TaskAssetFilterSet, TaskFilterSet
+from project.filters import ProjectFilterSet, TaskAssetFilterSet, TaskFilterSet, TaskFilterSet
 from project.models import Project, SubTask, Task, TaskAsset
 from project.serializers import (
+    AcceptAISuggestionSerializer,
     ProjectSerializer,
     TaskAssetSerializer,
     TaskAssignmentSerializer,
@@ -32,13 +34,61 @@ class ProjectViewSet(BaseModelViewSet):
     @decorators.action(detail=True, url_path="generate-tasks")
     def generate_tasks(self, request, pk=None):
         """
-        generate AI generated tasks for a given project
+        Generate AI-powered tasks for a given project.
+
+        Uses an AI agent that acts as a Product Manager to analyze the project
+        and break it down into actionable tasks based on project type, complexity,
+        and requirements.
+
+        Returns:
+            - success: Whether task generation succeeded
+            - tasks: List of generated tasks
+            - agent_summary: Summary from the AI agent
+            - metrics: Task generation metrics (count, IDs, etc.)
         """
         project = self.get_object()
-        tasks = generate_tasks_for_project(project)
+
+        # Run the AI agent to generate tasks
+        result = generate_tasks_for_project(project.id)
+
+        if not result.get('success'):
+            return response.Response(
+                {
+                    'success': False,
+                    'error': result.get('error', 'Failed to generate tasks'),
+                    'details': result.get('traceback', '')
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+        # Get the created tasks from the database
+        task_ids = result.get('metrics', {}).get('tasks_created_ids', [])
+        tasks = Task.objects.filter(id__in=task_ids).select_related('project', 'assignee')
+
+        # Serialize and paginate
         page = self.paginate_queryset(tasks)
         serializer = TaskSerializer(page, many=True)
-        return self.get_paginated_response(serializer.data)
+
+        # Build enhanced response
+        response_data = serializer.data
+
+        # Add metadata about the generation process
+        if not page:
+            # If not paginated, return all data with metadata
+            return response.Response({
+                'success': True,
+                'tasks': response_data,
+                'agent_summary': result.get('output', ''),
+                'metrics': result.get('metrics', {}),
+            })
+
+        # If paginated, use standard pagination response but add extra fields
+        paginated_response = self.get_paginated_response(response_data)
+        paginated_response.data['success'] = True
+        paginated_response.data['agent_summary'] = result.get('output', '')
+        paginated_response.data['metrics'] = result.get('metrics', {})
+
+        return paginated_response
 
     @decorators.action(detail=True, url_path="assets")
     def get_assets(self, request, pk=None):
@@ -51,6 +101,7 @@ class ProjectViewSet(BaseModelViewSet):
 class TaskViewSet(BaseModelViewSet):
     queryset = Task.objects.all()
     serializer_class = TaskSerializer
+    filterset_class = TaskFilterSet
     action_serializers = {
         "assign_user": TaskAssignmentSerializer,
         "get_and_create_files": TaskAssetSerializer,
@@ -113,3 +164,116 @@ class TaskViewSet(BaseModelViewSet):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return response.Response(serializer.data)
+
+    @extend_schema(
+        request=AcceptAISuggestionSerializer,
+        responses={
+            200: OpenApiResponse(
+                response=TaskSerializer,
+                description="AI suggestion accepted successfully"
+            ),
+            400: OpenApiResponse(
+                description="No pending AI suggestions to accept"
+            ),
+            500: OpenApiResponse(
+                description="Failed to accept AI suggestion"
+            ),
+        },
+        summary="Accept AI-suggested task changes",
+        description=(
+            "Accept AI-suggested changes and apply them to the task. "
+            "Project Manager can optionally edit the AI suggestions before accepting. "
+            "All fields in the request body are optional. If provided, they will replace "
+            "the AI suggestions before applying to the task."
+        ),
+    )
+    @decorators.action(methods=["post"], detail=True, url_path="accept-ai-suggestion")
+    def accept_ai_suggestion(self, request, pk=None, *args, **kwargs):
+        """
+        Accept AI-suggested changes and apply them to the task.
+        PM can optionally edit the AI suggestions before accepting.
+
+        Request body (all optional):
+        {
+            "name": "Edited task name",
+            "description": "Edited description",
+            "priority": 2
+        }
+        """
+        task = self.get_object()
+
+        if task.ai_suggestion_status != Task.AISuggestionStatus.PENDING:
+            return response.Response(
+                {
+                    'success': False,
+                    'error': 'No pending AI suggestions to accept'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Allow PM to edit the suggestions before accepting
+        edited_name = request.data.get('name')
+        edited_description = request.data.get('description')
+        edited_priority = request.data.get('priority')
+
+        # Apply PM's edits to the suggestion fields if provided
+        if edited_name is not None:
+            task.ai_suggested_name = edited_name
+        if edited_description is not None:
+            task.ai_suggested_description = edited_description
+        if edited_priority is not None:
+            task.ai_suggested_priority = edited_priority
+
+        # Now accept the (possibly edited) suggestions
+        success = task.accept_ai_suggestion()
+
+        if success:
+            serializer = self.get_serializer(task)
+            return response.Response({
+                'success': True,
+                'message': f'Task "{task.name}" updated and approved',
+                'task': serializer.data
+            })
+        else:
+            return response.Response(
+                {
+                    'success': False,
+                    'error': 'Failed to accept AI suggestion'
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @decorators.action(methods=["post"], detail=True, url_path="reject-ai-suggestion")
+    def reject_ai_suggestion(self, request, pk=None, *args, **kwargs):
+        """
+        Reject AI-suggested changes and keep the original task data.
+        PM endpoint to reject AI suggestions.
+        """
+        task = self.get_object()
+
+        if task.ai_suggestion_status != Task.AISuggestionStatus.PENDING:
+            return response.Response(
+                {
+                    'success': False,
+                    'error': 'No pending AI suggestions to reject'
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        success = task.reject_ai_suggestion()
+
+        if success:
+            serializer = self.get_serializer(task)
+            return response.Response({
+                'success': True,
+                'message': f'AI suggestions rejected for task "{task.name}"',
+                'task': serializer.data
+            })
+        else:
+            return response.Response(
+                {
+                    'success': False,
+                    'error': 'Failed to reject AI suggestion'
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
