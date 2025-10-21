@@ -67,16 +67,16 @@ class URLSerializer(serializers.Serializer):
 
 class ContentTypeByNameSerializer(serializers.ChoiceField):
     def __init__(self, choices=[], **kwargs):
-        if not choices:
-            try:
-                choices = {
-                    f"{ct.app_label}.{ct.model}": f"{ct.app_label}.{ct.model}"
-                    for ct in ContentType.objects.filter(
-                        app_label__in=["library", "learning", "project"]
-                    )
-                }
-            except ProgrammingError:
-                logging.error("Database is not ready yet. Skipping ContentType setup.")
+        # if not choices:
+        #     try:
+        #         choices = {
+        #             f"{ct.app_label}.{ct.model}": f"{ct.app_label}.{ct.model}"
+        #             for ct in ContentType.objects.filter(
+        #                 app_label__in=["library", "learning", "project"]
+        #             )
+        #         }
+        #     except ProgrammingError:
+        #         logging.error("Database is not ready yet. Skipping ContentType setup.")
         super().__init__(choices=choices, **kwargs)
 
     def to_representation(self, value):

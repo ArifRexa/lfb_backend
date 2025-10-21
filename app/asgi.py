@@ -15,13 +15,11 @@ from channels.auth import AuthMiddlewareStack
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings")
 
-application = get_asgi_application()
+# application = get_asgi_application()
 
 
 import notification.routing
 from notification.middleware import JWTAuthMiddleware
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "yourproject.settings")
 
 application = ProtocolTypeRouter(
     {

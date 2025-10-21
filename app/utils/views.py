@@ -18,7 +18,6 @@ from user.constants import UserRoleChoices
 import polars as pl
 from django.http import HttpResponse
 from django.utils import timezone
-from rest_framework import decorators
 from styleframe import StyleFrame
 
 
