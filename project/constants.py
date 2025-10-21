@@ -55,3 +55,8 @@ class TaskStatusChoices(models.TextChoices):
     PAUSED = "paused", "Paused"
     COMPLETED = "completed", "Completed"
     CANCELLED = "cancelled", "Cancelled"
+
+
+class ProjectDeliveryMethodChoices(models.TextChoices):
+    PICKUP = "pickup", "Pickup"
+    COURIER = "courier", "Courier"

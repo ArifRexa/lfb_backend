@@ -74,9 +74,10 @@ class MerchandiseOrderAdmin(admin.ModelAdmin):
         "quantity",
         "decoration_method",
         "sizes",
-        "in_hand_date",
+        "delivery_method",
         "ship_to_name",
         "ship_to_address",
+        "desired_due_date",
     )
 
     def formfield_for_choice_field(self, db_field, request, **kwargs):

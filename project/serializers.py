@@ -129,3 +129,7 @@ class AcceptAISuggestionSerializer(serializers.Serializer):
         max_value=5,
         help_text="Optional: Edit the task priority before accepting (1=highest, 5=lowest)"
     )
+
+
+class MerchandiseOrderSerializer(ProjectSerializer):
+    pass

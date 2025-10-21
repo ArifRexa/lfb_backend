@@ -118,6 +118,11 @@ class NameModelMixin(ModelMixin):
 
 
 class CodeModelMixin(ModelMixin):
+    """
+    `code_prefix` is used to generate a unique `code` for each instance..
+    `zfill_width` is the number of zeros to be added before the code.
+    """
+
     code_prefix = ""
     zfill_width = 3  # number of zeros to be added before code
     code = models.BigIntegerField(unique=True, editable=False)

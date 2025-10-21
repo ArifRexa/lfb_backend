@@ -2,23 +2,26 @@ from __future__ import annotations
 from typing import Any
 
 from django.contrib.contenttypes.fields import GenericRelation
-from django.db import models
+from django.contrib.postgres.fields import ArrayField
+from django.db import models, transaction
 from django.dispatch import receiver
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from app.utils.mixins.models import ModelManager
+from app.utils.mixins.models import CodeModelMixin, ModelManager
 from library.models import Asset
 from notification.admin import Notification
 from user.constants import UserRoleChoices
 from user.models import ModelMixin, User
 from project.constants import (
     ProjectComplexityChoices,
+    ProjectDeliveryMethodChoices,
     ProjectStatusChoices,
     ProjectWorkTypeChoices,
     TaskStatusChoices,
 )
 
+import re
 
 USER_MODEL = "user.User"
 
@@ -44,7 +47,7 @@ class SubTaskManager(ModelManager):
         return super().get_queryset().filter(parent__isnull=False)
 
 
-class Project(ModelMixin):
+class Project(CodeModelMixin):
     """
     This is the Project/ProjectRequest/Sub-Project Request model.
 
@@ -62,8 +65,8 @@ class Project(ModelMixin):
     parent = models.ForeignKey(
         "self",
         on_delete=models.CASCADE,
-        help_text="Request to add new feature to an existing project.",
-        related_name="sub_requests",
+        help_text="Request to add new feature to an existing project or revision.",
+        related_name="revisions",
         blank=True,
         null=True,
     )
@@ -73,6 +76,7 @@ class Project(ModelMixin):
         limit_choices_to={"role": UserRoleChoices.CLIENT},
     )
     name = models.CharField(max_length=255)
+    code = models.CharField(max_length=24, unique=True, null=True, blank=True)
     description = models.TextField(blank=True, default="")
     start_date = models.DateField(blank=True, null=True)
     est_end_date = models.DateField(blank=True, null=True)
@@ -120,32 +124,60 @@ class Project(ModelMixin):
         max_length=100,
     )
 
-    # additional_details = models.JSONField(
-    #     null=True,
-    #     blank=True,
-    #     help_text="""details about the project. i.e. merchandise project info.
-    #     ```work_type: merch_apparel|merch_signage|merch_swag|merch_packaging
-    #     {
-    #         "quantity": 50,
-    #         "decoration_method": "Screen Print",
-    #         "sizes": "S:10,M:20,L:15,XL:5",
-    #         "in_hand_date": "2023-12-31",
-    #         "ship_to_name": "John Doe",
-    #         "ship_to_address": "123 Main Street, Dhaka, Bangladesh"
-    #     }
-    #     ```""",
-    # )
-
     # merchandise specific fields
 
     quantity = models.IntegerField(null=True, blank=True)
     decoration_method = models.CharField(max_length=255, blank=True, default="")
-    sizes = models.CharField(max_length=512, blank=True, default="")
-    in_hand_date = models.DateField(null=True, blank=True)
+    sizes = ArrayField(
+        base_field=models.CharField(max_length=255),
+        size=None,
+        blank=True,
+        default=list,
+    )
+    delivery_method = models.CharField(
+        max_length=8,
+        default="",
+        blank=True,
+        choices=ProjectDeliveryMethodChoices.choices,
+    )
     ship_to_name = models.CharField(max_length=255, blank=True, default="")
     ship_to_address = models.TextField(default="", blank=True)
 
     assets = GenericRelation("library.Asset", related_query_name="projects")
+
+    def generate_code(self):
+        client_initial = "".join(i[0].upper() for i in self.client.name.split(" "))[:2]
+
+        with transaction.atomic():
+            # Lock relevant rows to prevent race conditions
+            last_entry = (
+                Project.objects.select_for_update()
+                .filter(code__startswith=client_initial)
+                .order_by("-code")
+                .first()
+            )
+
+            if last_entry:
+                last_code = last_entry.code
+                num_str = re.search(r"\d+", last_code).group()
+                num_int = int(num_str) + 1
+            else:
+                num_int = 1
+
+            # Ensure consistent zero-padding
+            new_code = f"{client_initial}{num_int:0{self.zfill_width}d}"
+
+            # Double-check uniqueness (in rare cases of concurrent insert)
+            while Project.objects.filter(code=new_code).exists():
+                num_int += 1
+                new_code = f"{client_initial}{num_int:0{self.zfill_width}d}"
+
+            return new_code
+
+    def clean_code(self, value):
+        if not value:
+            value = self.generate_code()
+        return value
 
     def clean_status(self, value):
         if value != self._old_status:
@@ -271,33 +303,27 @@ class Task(ModelMixin):
         max_length=32,
         choices=AISuggestionStatus.choices,
         default=AISuggestionStatus.NONE,
-        help_text="Status of AI-suggested changes awaiting PM approval"
+        help_text="Status of AI-suggested changes awaiting PM approval",
     )
     ai_suggested_name = models.CharField(
         max_length=255,
         blank=True,
         default="",
-        help_text="AI-suggested task name (pending PM approval)"
+        help_text="AI-suggested task name (pending PM approval)",
     )
     ai_suggested_description = models.TextField(
         blank=True,
         default="",
-        help_text="AI-suggested task description (pending PM approval)"
+        help_text="AI-suggested task description (pending PM approval)",
     )
     ai_suggested_priority = models.PositiveSmallIntegerField(
-        blank=True,
-        null=True,
-        help_text="AI-suggested priority (pending PM approval)"
+        blank=True, null=True, help_text="AI-suggested priority (pending PM approval)"
     )
     ai_suggestion_created_at = models.DateTimeField(
-        blank=True,
-        null=True,
-        help_text="Timestamp when AI made the suggestion"
+        blank=True, null=True, help_text="Timestamp when AI made the suggestion"
     )
     ai_suggestion_reason = models.TextField(
-        blank=True,
-        default="",
-        help_text="AI's reasoning for the suggested changes"
+        blank=True, default="", help_text="AI's reasoning for the suggested changes"
     )
 
     class Meta:
