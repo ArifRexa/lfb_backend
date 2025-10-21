@@ -107,14 +107,11 @@ class TaskViewSet(BaseModelViewSet):
         "get_and_create_files": TaskAssetSerializer,
         "update_status": TaskUpdateStatusSerializer,
     }
-    audience_lookups = {}
     # action_querysets = {
     #     "list": Task.objects.filter(parent__isnull=True).annotate(
     #         subtask_count=Count("subtasks")
     #     )
     # }
-    filterset_class = TaskFilterSet
-
     audience_lookups = {
         UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
         | Q(assigned_by=user),
