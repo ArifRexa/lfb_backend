@@ -14,6 +14,7 @@ from notification.admin import Notification
 from user.constants import UserRoleChoices
 from user.models import ModelMixin, User
 from project.constants import (
+    DecorationMethodChoices,
     ProjectComplexityChoices,
     ProjectDeliveryMethodChoices,
     ProjectStatusChoices,
@@ -47,7 +48,7 @@ class SubTaskManager(ModelManager):
         return super().get_queryset().filter(parent__isnull=False)
 
 
-class Project(CodeModelMixin):
+class Project(ModelMixin):
     """
     This is the Project/ProjectRequest/Sub-Project Request model.
 
@@ -127,7 +128,9 @@ class Project(CodeModelMixin):
     # merchandise specific fields
 
     quantity = models.IntegerField(null=True, blank=True)
-    decoration_method = models.CharField(max_length=255, blank=True, default="")
+    decoration_method = models.CharField(
+        max_length=255, blank=True, default="", choices=DecorationMethodChoices.choices
+    )
     sizes = ArrayField(
         base_field=models.CharField(max_length=255),
         size=None,
@@ -237,7 +240,7 @@ class MerchandiseOrder(Project):
         proxy = True
 
 
-class Task(ModelMixin):
+class Task(CodeModelMixin):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="tasks")

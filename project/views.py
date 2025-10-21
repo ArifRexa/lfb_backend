@@ -35,6 +35,11 @@ class ProjectViewSet(BaseModelViewSet):
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
         UserRoleChoices.CLIENT: "client",
+        # UserRoleChoices.PROJECT_MANAGER: lambda user: ,
+        # UserRoleChoices.DESIGN_LEAD:
+        # UserRoleChoices.PRODUCTION_LEAD:
+        # UserRoleChoices.JR_DESIGNER:
+        # UserRoleChoices.JR_PRODUCTION:
     }
 
     @decorators.action(detail=True, url_path="generate-tasks")

@@ -60,3 +60,14 @@ class TaskStatusChoices(models.TextChoices):
 class ProjectDeliveryMethodChoices(models.TextChoices):
     PICKUP = "pickup", "Pickup"
     COURIER = "courier", "Courier"
+
+
+class DecorationMethodChoices(models.TextChoices):
+    SCREEN_PRINT = "screen_print", "Screen Print"
+    EMBROIDERY = "embroidery", "Embroidery"
+    DTF = "dtf", "Direct to Film"
+    HEAT_PRESS = "heat_press", "Heat Press"
+    LASER_ENGRAVING = "laser_engraving", "Laser Engraving"
+    FABRIC_DECORATION = "fabric_decoration", "Fabric Decoration"
+    SUBLIMATION = "sublimation", "Sublimation"
+    OTHER = "other", "Other"
