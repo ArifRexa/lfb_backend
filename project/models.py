@@ -401,7 +401,7 @@ class Task(ModelMixin):
         self.ai_suggestion_reason = ""
 
         # Move task to pending status after approval
-        self.status = self.Status.PENDING
+        self.status = TaskStatusChoices.PENDING
 
         self.save()
         return True
@@ -420,8 +420,8 @@ class Task(ModelMixin):
         self.ai_suggestion_reason = ""
 
         # Move task back to pending or keep current status
-        if self.status == self.Status.AWAITING_APPROVAL:
-            self.status = self.Status.PENDING
+        if self.status == TaskStatusChoices.AWAITING_APPROVAL:
+            self.status = TaskStatusChoices.PENDING
 
         self.save()
         return True

@@ -5,6 +5,7 @@ These tools provide agents with capabilities to interact with the Django applica
 - CRUD operations on models (Projects, Tasks, etc.)
 - API calls to external services (Slack, etc.)
 - Data retrieval and analysis
+- Document and file analysis (images, PDFs, text, fonts)
 """
 from .project_tools import (
     GetActiveProjectsTool,
@@ -21,6 +22,13 @@ from .slack_tools import (
     GetSlackMessagesTool,
     SendSlackMessageTool,
 )
+from .document_tools import (
+    AnalyzeImageTool,
+    ExtractPDFTextTool,
+    ExtractDocumentTextTool,
+    AnalyzeFontTool,
+    ExtractMetadataTool,
+)
 
 __all__ = [
     # Project tools
@@ -35,4 +43,10 @@ __all__ = [
     # Slack tools
     'GetSlackMessagesTool',
     'SendSlackMessageTool',
+    # Document analysis tools
+    'AnalyzeImageTool',
+    'ExtractPDFTextTool',
+    'ExtractDocumentTextTool',
+    'AnalyzeFontTool',
+    'ExtractMetadataTool',
 ]

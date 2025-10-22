@@ -9,6 +9,7 @@ from django.utils import timezone
 from asgiref.sync import sync_to_async
 from ai_agents.utils import clean_html
 from project.models import Task, Project
+from project.constants import TaskStatusChoices
 
 
 class CreateTaskInput(BaseModel):
@@ -216,7 +217,7 @@ class UpdateTaskTool(BaseTool):
             if suggested_fields and any([name, description, priority is not None]):
                 task.ai_suggestion_status = Task.AISuggestionStatus.PENDING
                 task.ai_suggestion_created_at = timezone.now()
-                task.status = Task.Status.AWAITING_APPROVAL
+                task.status = TaskStatusChoices.AWAITING_APPROVAL
 
                 # Build suggestion reason
                 reason_parts = []
@@ -316,7 +317,7 @@ class UpdateTaskStatusTool(BaseTool):
             task = Task.objects.get(id=task_id)
 
             # Validate status
-            valid_statuses = [choice[0] for choice in Task.Status.choices]
+            valid_statuses = [choice[0] for choice in TaskStatusChoices.choices]
             if new_status not in valid_statuses:
                 return {
                     'error': f'Invalid status: {new_status}. Valid options: {", ".join(valid_statuses)}'
@@ -332,9 +333,9 @@ class UpdateTaskStatusTool(BaseTool):
                 task.description = (task.description or "") + status_note
 
             # Handle status-specific actions
-            if new_status == Task.Status.IN_PROGRESS and not task.started_at:
+            if new_status == TaskStatusChoices.IN_PROGRESS and not task.started_at:
                 task.started_at = timezone.now()
-            elif new_status == Task.Status.COMPLETED and not task.completed_at:
+            elif new_status == TaskStatusChoices.COMPLETED and not task.completed_at:
                 task.completed_at = timezone.now()
 
             task.save()

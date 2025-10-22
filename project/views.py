@@ -114,7 +114,9 @@ class TaskViewSet(BaseModelViewSet):
     # }
     audience_lookups = {
         UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
-        | Q(assigned_by=user),
+        | Q(assigned_by=user)
+        | Q(assignee__isnull=True)
+        | Q(assigned_by__isnull=True),
         UserRoleChoices.DESIGN_LEAD: lambda user: Q(assignee=user)
         | Q(assigned_by=user),
         UserRoleChoices.PRODUCTION_LEAD: lambda user: Q(assignee=user)
