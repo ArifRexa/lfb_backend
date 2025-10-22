@@ -1,0 +1,26 @@
+from django.db.models import Model
+from django.db.models.enums import TextChoices
+
+from typing import Type
+
+from django.template import Context, Template
+
+
+class NotificationTypeChoices(TextChoices):
+    TASK_ASSIGNED = "task_assigned", "Task Assigned"
+    OTHER = "other", "Other"
+
+    @classmethod
+    def get_template_text(
+        cls, notification_type: Type["NotificationTypeChoices"] | None = None
+    ):
+        # type_templates[notification_type][0] = title, type_templates[notification_type][1] = message
+        type_templates = {
+            NotificationTypeChoices.TASK_ASSIGNED: (
+                Template("Hey, {{name}}! New task assigned to you"),
+                Template(""),
+            ),
+        }
+        if notification_type:
+            return type_templates.get(notification_type, "")
+        return type_templates

@@ -22,6 +22,9 @@ def send_realtime_notification(sender, instance, created, **kwargs):
         if content_type
         else None,
         "object_id": instance.notification.object_id,
+        "notification_type": instance.notification.type.value
+        if instance.notification.type
+        else None,
     }
 
     # Send to the specific user’s group

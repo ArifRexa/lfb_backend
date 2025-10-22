@@ -162,8 +162,8 @@ class Project(ModelMixin):
 
             if last_entry:
                 last_code = last_entry.code
-                num_str = re.search(r"\d+", last_code).group()
-                num_int = int(num_str) + 1
+                num_str = re.search(r"\d+", last_code or "").group()
+                num_int = int(num_str) + 1 if num_str else 1
             else:
                 num_int = 1
 
@@ -242,6 +242,15 @@ class MerchandiseOrder(Project):
 
 class Task(ModelMixin):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""
+
+    _old_assignee = None
+    _old_status = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_assignee = self.assignee
+            self._old_status = self.status
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="tasks")
     name = models.CharField(max_length=255)
@@ -502,21 +511,3 @@ class ProjectStatusTracking(ModelMixin):
         choices=ProjectStatusChoices.choices,
         max_length=32,
     )
-
-
-@receiver(models.signals.pre_save, sender=Project)
-def add_project_status_timing(sender, instance, *args, **kwargs):
-    # populate the status at fields (<status>_at) before saving.
-    if instance.status != instance._old_status:
-        setattr(instance, f"{instance.status}_at", timezone.now())
-
-
-@receiver(models.signals.post_save, sender=Project)
-def add_project_status_tracking(sender, instance: Project, created, **kwargs):
-    if instance.status != instance._old_status:
-        ProjectStatusTracking.objects.create(
-            project=instance,
-            old_status=instance._old_status,
-            new_status=instance.status,
-        )
-        instance.notify_on_status_change()

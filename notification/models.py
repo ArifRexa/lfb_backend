@@ -1,8 +1,13 @@
-from django.db import models
+from typing import Type
+from django.db import models, transaction
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.contenttypes.fields import GenericForeignKey
+from django.db.models import Model
+from django.template import Context
 from django.utils import timezone
+
+from notification.constants import NotificationTypeChoices
 
 User = get_user_model()
 
@@ -21,9 +26,36 @@ class Notification(models.Model):
     recipients = models.ManyToManyField(
         to=User, through="NotificationRecipient", blank=True
     )
+    notification_type = models.CharField(
+        max_length=64,
+        default="",
+        blank=True,
+        help_text="What type of notification is this?",
+        choices=NotificationTypeChoices.choices,
+    )
 
     def __str__(self):
         return self.title
+
+    @classmethod
+    @transaction.atomic
+    def add_notification_for_type(
+        cls,
+        notification_type: Type["NotificationTypeChoices"],
+        context: Context,
+        recipients,
+        content_object: Model | None = None,
+    ):
+        title, message = NotificationTypeChoices.get_template_text(notification_type)
+
+        if message:
+            notification = cls.objects.create(
+                title=title.render(context),
+                content_object=content_object,
+                message=message.render(context),
+                notification_type=notification_type,
+            )
+            notification.recipients.set(recipients)
 
 
 class NotificationRecipient(models.Model):
