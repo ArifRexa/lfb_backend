@@ -240,7 +240,7 @@ class MerchandiseOrder(Project):
         proxy = True
 
 
-class Task(CodeModelMixin):
+class Task(ModelMixin):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""
 
     project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="tasks")
