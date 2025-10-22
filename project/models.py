@@ -168,12 +168,12 @@ class Project(ModelMixin):
                 num_int = 1
 
             # Ensure consistent zero-padding
-            new_code = f"{client_initial}{num_int:0{self.zfill_width}d}"
+            new_code = f"{client_initial}{num_int:0{3}d}"
 
             # Double-check uniqueness (in rare cases of concurrent insert)
             while Project.objects.filter(code=new_code).exists():
                 num_int += 1
-                new_code = f"{client_initial}{num_int:0{self.zfill_width}d}"
+                new_code = f"{client_initial}{num_int:0{3}d}"
 
             return new_code
 
