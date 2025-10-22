@@ -4,11 +4,6 @@ from django.db import models
 from django.dispatch import receiver
 
 from app.utils.mixins.models import ModelManager
-from library.ai import analyze_asset
-from library.ai.meilisearch import (
-    add_or_update_document as add_or_update_doc_to_meilisearch,
-)
-from library.ai.types import FileData
 from library.constants import AssetTypeChoices, FileTypeChoices
 from user.models import ModelMixin
 from django.contrib.contenttypes.models import ContentType
@@ -77,5 +72,13 @@ class DesignAsset(Asset):
 @receiver(signal=models.signals.post_save, sender=Asset)
 @receiver(signal=models.signals.post_save, sender=DesignAsset)
 def add_to_search_index(sender, instance, created, *args, **kwargs):
-    data: FileData = analyze_asset(instance)  # TODO: use async/celery
-    add_or_update_doc_to_meilisearch(data)
+    """
+    Trigger async analysis and indexing on asset save.
+
+    Uses Celery for async processing to avoid blocking the request.
+    """
+    # Import here to avoid circular imports
+    from library.tasks import analyze_asset_async
+
+    # Queue async analysis task
+    analyze_asset_async.delay(instance.id)

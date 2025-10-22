@@ -19,6 +19,8 @@ class FileData(BaseModel):
     file_size: str = ""
     tags: list = []
     asset_type: str = ""
+    content_type_name: str = ""
+    content_type_id: int | None = None
 
     @field_validator("created_at", "updated_at", mode="before")
     def validate_datetime(cls, v: datetime.datetime):

@@ -36,12 +36,11 @@ dependencies = [
     "styleframe>=4.2",
     "transformers>=4.56.2",
     "webcolors>=24.11.1",
-    "openai>=2.2.0",
     "httpx>=0.28.1",
     "cryptography>=46.0.2",
-    "langchain>=1.0.2",
+    "langchain>=1.0.1",
     "langchain-openai>=1.0.1",
-
+    "openai>=2.6.0",
 ]
 
 [dependency-groups]

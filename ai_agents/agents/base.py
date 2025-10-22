@@ -2,6 +2,7 @@
 Base Agent class for building AI agents with LangChain and OpenAI.
 
 This is a simplified base class focused on agent execution without tracking overhead.
+Migrated to LangChain 1.0.1 using the new create_agent API.
 """
 
 import traceback
@@ -10,9 +11,7 @@ from typing import Any, Dict, List, Optional
 
 from django.conf import settings
 from langchain_openai import ChatOpenAI
-
-# from langchain.agents import AgentExecutor, create_openai_tools_agent
-from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
+from langchain.agents import create_agent
 from langchain_core.tools import BaseTool
 
 
@@ -125,34 +124,40 @@ class BaseAgent(ABC):
             # Prepare prompt
             user_prompt = self.prepare_input(**kwargs)
 
-            # Create agent
+            # Get tools
             tools = self.get_tools()
-            prompt = ChatPromptTemplate.from_messages(
-                [
-                    ("system", self.get_system_prompt()),
-                    ("human", "{input}"),
-                    MessagesPlaceholder(variable_name="agent_scratchpad"),
-                ]
-            )
 
-            agent = create_openai_tools_agent(self.llm, tools, prompt)
-            agent_executor = AgentExecutor(
-                agent=agent,
+            # Create agent using LangChain 1.0 API
+            # The new create_agent replaces create_openai_tools_agent + AgentExecutor
+            agent = create_agent(
+                model=self.llm,
                 tools=tools,
-                verbose=True,
-                return_intermediate_steps=True,
-                handle_parsing_errors=True,
+                system_prompt=self.get_system_prompt(),
+                debug=True,
             )
 
-            # Execute agent
-            result = agent_executor.invoke({"input": user_prompt})
+            # Execute agent - invoke returns a dictionary with 'messages' key
+            result = agent.invoke({
+                "messages": [{"role": "user", "content": user_prompt}]
+            })
 
-            # Extract metrics from intermediate steps
-            metrics = self._extract_metrics(result.get("intermediate_steps", []))
+            # Extract the final message content
+            messages = result.get("messages", [])
+            output = ""
+            if messages:
+                # The last message should be the AI's response
+                last_message = messages[-1]
+                if hasattr(last_message, 'content'):
+                    output = last_message.content
+                elif isinstance(last_message, dict):
+                    output = last_message.get('content', '')
+
+            # Extract metrics from messages (tool calls are now in message content)
+            metrics = self._extract_metrics_from_messages(messages)
 
             return {
                 "success": True,
-                "output": result.get("output", ""),
+                "output": output,
                 "metrics": metrics,
                 "input": user_prompt,
             }
@@ -167,28 +172,49 @@ class BaseAgent(ABC):
                 "traceback": traceback.format_exc(),
             }
 
-    def _extract_metrics(self, intermediate_steps: List) -> Dict[str, Any]:
-        """Extract metrics from intermediate steps."""
+    def _extract_metrics_from_messages(self, messages: List) -> Dict[str, Any]:
+        """
+        Extract metrics from messages in LangChain 1.0 format.
+
+        In v1.0, tool calls and results are embedded in the message history,
+        not in intermediate_steps.
+        """
         tool_calls = []
         tasks_created = []
         tasks_updated = []
 
-        for step in intermediate_steps:
-            if len(step) >= 2:
-                action, result = step[0], step[1]
-                tool_name = action.tool if hasattr(action, "tool") else "unknown"
+        for message in messages:
+            # Check for tool calls in the message
+            if hasattr(message, 'tool_calls') and message.tool_calls:
+                for tool_call in message.tool_calls:
+                    tool_name = tool_call.get('name', 'unknown') if isinstance(tool_call, dict) else getattr(tool_call, 'name', 'unknown')
+                    tool_calls.append(tool_name)
 
-                tool_calls.append(tool_name)
+            # Check for ToolMessage (tool results)
+            if hasattr(message, '__class__') and message.__class__.__name__ == 'ToolMessage':
+                # Try to parse the content as it might contain result info
+                content = message.content if hasattr(message, 'content') else ''
 
-                # Track task operations
-                if tool_name == "create_task" and isinstance(result, dict):
-                    if result.get("success"):
-                        tasks_created.append(result.get("task_id"))
-                elif tool_name in ["update_task", "update_task_status"] and isinstance(
-                    result, dict
-                ):
-                    if result.get("success"):
-                        tasks_updated.append(result.get("task_id"))
+                # Check if the message has tool_call_id to trace back to the tool
+                if hasattr(message, 'name'):
+                    tool_name = message.name
+
+                    # Parse content for task operations
+                    if isinstance(content, str):
+                        try:
+                            # Try to parse as JSON if it looks like a dict
+                            import json
+                            if content.strip().startswith('{'):
+                                result = json.loads(content)
+
+                                if tool_name == 'create_task' and isinstance(result, dict):
+                                    if result.get('success'):
+                                        tasks_created.append(result.get('task_id'))
+                                elif tool_name in ['update_task', 'update_task_status'] and isinstance(result, dict):
+                                    if result.get('success'):
+                                        tasks_updated.append(result.get('task_id'))
+                        except:
+                            pass
 
         return {
             "total_tool_calls": len(tool_calls),

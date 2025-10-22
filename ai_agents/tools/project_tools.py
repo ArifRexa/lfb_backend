@@ -139,7 +139,6 @@ class GetProjectDetailsTool(BaseTool):
                 'start_date': str(project.start_date) if project.start_date else None,
                 'est_end_date': str(project.est_end_date) if project.est_end_date else None,
                 'desired_due_date': str(project.desired_due_date) if project.desired_due_date else None,
-                'additional_details': project.additional_details,
                 'sub_requests': sub_requests,
                 'sub_requests_count': len(sub_requests),
                 'task_count': project.tasks.count(),

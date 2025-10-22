@@ -10,8 +10,10 @@ filterable_attributes = [
     "file_type",
     "project_id",
     "client_id",
+    "content_type_name",
+    "content_type_id",
 ]  # attributes that can be used to filter search results
-searchable_attributes = ["name", "description"]  # attributes that can be searched on
+searchable_attributes = ["name", "description", "tags"]  # attributes that can be searched on
 
 options = {
     "embedders": {
@@ -22,6 +24,7 @@ options = {
         }
     },
     "filterableAttributes": filterable_attributes,
+    "searchableAttributes": searchable_attributes,
 }
 
 embedder_name = "default"
@@ -88,6 +91,7 @@ def search_documents(
             "file_type",
             "file_size",
             "asset_type",
+            "tags"
         ],
         "filter": dict_to_filter(filter),
     }
@@ -113,6 +117,7 @@ def get_similar_documents(
             "file_type",
             "file_size",
             "asset_type",
+            "tags",
         ],
         "filter": dict_to_filter(filter),
     }
