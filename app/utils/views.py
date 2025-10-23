@@ -251,7 +251,7 @@ class ExportMixin:
         df = df.rename(rename_columns)
         df = df.drop([c for c in exclude_columns if c in df.columns])
 
-        # convert datetimetime cols to str
+        # convert datetime cols to str
         for col, dtype in zip(df.columns, df.dtypes):
             if dtype == pl.Datetime or dtype == pl.Date:
                 df = df.with_columns(

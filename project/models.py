@@ -218,6 +218,14 @@ class Task(ModelMixin):
     parent = models.ForeignKey(
         "self", on_delete=models.CASCADE, blank=True, null=True, related_name="subtasks"
     )
+    depends_on = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        help_text="Must complete the dependent task before start this one",
+        null=True,
+        blank=True,
+        related_name="dependent_tasks",
+    )
 
     # Assignment
     assignee = models.ForeignKey(
