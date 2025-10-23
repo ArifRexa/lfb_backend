@@ -71,3 +71,12 @@ class DecorationMethodChoices(models.TextChoices):
     FABRIC_DECORATION = "fabric_decoration", "Fabric Decoration"
     SUBLIMATION = "sublimation", "Sublimation"
     OTHER = "other", "Other"
+
+
+class TaskAssetEntryTypeChoices(models.TextChoices):
+    """
+    The type of file for this task. It can be either a file submitted by the assignee and a file that is part of the task itself.
+    """
+
+    TASK = "task", "Task File"
+    SUBMISSION = "submission", "Submission"

@@ -19,6 +19,7 @@ from project.constants import (
     ProjectDeliveryMethodChoices,
     ProjectStatusChoices,
     ProjectWorkTypeChoices,
+    TaskAssetEntryTypeChoices,
     TaskStatusChoices,
 )
 
@@ -441,20 +442,12 @@ class TaskAsset(ModelMixin):
     A model to link a task with an asset. This can be used to track files that are part of the task or submitted by the assignee.
     """
 
-    class EntryTypeChoice(models.TextChoices):
-        """
-        The type of file for this task. It can be either a file submitted by the assignee and a file that is part of the task itself.
-        """
-
-        TASK = "task", "Task File"
-        SUBMISSION = "submission", "Submission"
-
     task = models.ForeignKey(Task, on_delete=models.CASCADE)
     asset = models.ForeignKey(Asset, on_delete=models.CASCADE)
     entry_type = models.CharField(
         max_length=16,
-        choices=EntryTypeChoice.choices,
-        default=EntryTypeChoice.TASK,
+        choices=TaskAssetEntryTypeChoices.choices,
+        default=TaskAssetEntryTypeChoices.TASK,
     )
 
 

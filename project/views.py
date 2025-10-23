@@ -1,7 +1,7 @@
 from django.db.models import Q, Count
 from django.shortcuts import render
 from rest_framework import decorators, response, status
-from drf_spectacular.utils import extend_schema, OpenApiResponse
+from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
@@ -13,7 +13,14 @@ from project.filters import (
     TaskFilterSet,
     TaskFilterSet,
 )
-from project.models import MerchandiseOrder, Project, SubTask, Task, TaskAsset
+from project.models import (
+    MerchandiseOrder,
+    Project,
+    SubTask,
+    Task,
+    TaskAsset,
+    TaskAssetEntryTypeChoices,
+)
 from project.serializers import (
     AcceptAISuggestionSerializer,
     MerchandiseOrderSerializer,
@@ -179,6 +186,16 @@ class TaskViewSet(BaseModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "entry_type",
+                description="Type of entry to filter by",
+                required=False,
+                enum=TaskAssetEntryTypeChoices,
+            )
+        ]
+    )
     @decorators.action(
         methods=["get", "post"],
         detail=True,
@@ -190,10 +207,12 @@ class TaskViewSet(BaseModelViewSet):
             serializer.is_valid(raise_exception=True)
             serializer.save()
             return response.Response(serializer.data)
-        qs = TaskAssetFilterSet(
-            data=request.data,
+        filterset = TaskAssetFilterSet(
+            data=request.query_params,
             queryset=TaskAsset.objects.filter(task=pk),
-        ).qs
+            request=request,
+        )
+        qs = filterset.qs
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
