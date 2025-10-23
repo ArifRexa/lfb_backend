@@ -7,6 +7,12 @@ from django.template import Context, Template
 
 
 class NotificationTypeChoices(TextChoices):
+    PROJECT_CREATED = "project_created", "Project Created"
+    PROJECT_STATUS_UPDATED = "project_status_updated", "Project Status Updated"
+
+    PROJECT_REVISION = "project_revision", "Project Revision"
+    PROJECT_REJECTED = "project_rejected", "Project Rejected"
+
     TASK_ASSIGNED = "task_assigned", "Task Assigned"
     OTHER = "other", "Other"
 

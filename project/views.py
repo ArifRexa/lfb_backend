@@ -18,6 +18,7 @@ from project.serializers import (
     AcceptAISuggestionSerializer,
     MerchandiseOrderSerializer,
     ProjectSerializer,
+    ProjectStatusUpdateSerializer,
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskSerializer,
@@ -31,7 +32,10 @@ class ProjectViewSet(BaseModelViewSet):
     queryset = Project.objects.all()
     serializer_class = ProjectSerializer
     filterset_class = ProjectFilterSet
-    action_serializers = {"generate_tasks": None}
+    action_serializers = {
+        "generate_tasks": None,
+        "update_status": ProjectStatusUpdateSerializer,
+    }
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
         UserRoleChoices.CLIENT: "client",
@@ -111,6 +115,13 @@ class ProjectViewSet(BaseModelViewSet):
         page = self.paginate_queryset(assets)
         serializer = AssetSerializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["patch"], detail=True, url_path="update-status")
+    def update_status(self, request, pk, **kwargs):
+        serializer = self.get_serializer(instance=self.get_object(), data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return response.Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class TaskViewSet(BaseModelViewSet):

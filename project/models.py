@@ -182,55 +182,12 @@ class Project(ModelMixin):
             value = self.generate_code()
         return value
 
-    def clean_status(self, value):
-        if value != self._old_status:
-            if self.updated_by:
-                if (
-                    self.updated_by.role == UserRoleChoices.CLIENT
-                    and self.status
-                    not in [
-                        ProjectStatusChoices.PENDING,
-                        ProjectStatusChoices.REVIEW,
-                    ]
-                ):
-                    raise ValidationError("Invalid status transition for client.")
-        return value
-
     def __str__(self):
         return self.name
 
     @property
     def has_status_changed(self):
         return self._old_status != self.status
-
-    def notify_on_status_change(self):
-        messages = {
-            ProjectStatusChoices.PENDING: {
-                UserRoleChoices.CLIENT: f"Your request for {self.name} has been added to the system.",
-                UserRoleChoices.OWNER: f"{self.client.name} has added a new request.",
-                UserRoleChoices.PROJECT_MANAGER: f"New request added for {self.name}. Please review.",
-            },
-            ProjectStatusChoices.REVIEW: {
-                UserRoleChoices.CLIENT: f"Please review your request for {self.name}.",
-            },
-            ProjectStatusChoices.COMPLETED: {
-                UserRoleChoices.PROJECT_MANAGER: f"{self.name} is marked as completed",
-            },
-        }
-        if self.has_status_changed:
-            if role_messages := messages.get(self.status, {}):
-                for role, message in role_messages.items():
-                    notification = Notification.objects.create(
-                        title=f"Status Update for {self.name}",
-                        message=message,
-                        content_object=self,
-                    )
-                    if role == UserRoleChoices.CLIENT:
-                        user = self.client
-                        notification.recipients.set([user])
-                    else:
-                        users = User.objects.filter(role=role)
-                        notification.recipients.set(users)
 
 
 class MerchandiseOrder(Project):

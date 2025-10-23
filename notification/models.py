@@ -1,4 +1,4 @@
-from typing import Type
+from typing import Iterable, Type
 from django.db import models, transaction
 from django.contrib.auth import get_user_model
 from django.contrib.contenttypes.models import ContentType
@@ -39,9 +39,30 @@ class Notification(models.Model):
 
     @classmethod
     @transaction.atomic
+    def add_notification(
+        cls,
+        title: str,
+        recipients: Iterable[User],
+        message="",
+        content_object: Model | None = None,
+        notification_type: NotificationTypeChoices | None = None,
+        *args,
+        **kwargs,
+    ):
+        notification = cls.objects.create(
+            title=title,
+            message=message,
+            content_object=content_object,
+            notification_type=notification_type,
+        )
+        notification.recipients.set(recipients)
+        return notification
+
+    @classmethod
+    @transaction.atomic
     def add_notification_for_type(
         cls,
-        notification_type: Type["NotificationTypeChoices"],
+        notification_type: NotificationTypeChoices,
         context: Context,
         recipients,
         content_object: Model | None = None,

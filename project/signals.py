@@ -1,11 +1,47 @@
 from django.db.models.signals import post_save, pre_save
-from django.template import Context
+from django.template import Context, Template
 
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
+from project.constants import ProjectStatusChoices
 from project.models import Project, ProjectStatusTracking, Task
 from django.utils import timezone
 from django.dispatch import receiver
+
+from user.constants import UserRoleChoices
+from user.models import User
+
+
+def notify_on_status_change(instance):
+    messages = {
+        ProjectStatusChoices.PENDING: {
+            # UserRoleChoices.PROJECT_MANAGER: f"New request added for {instance.name}. Please review.",
+        },
+        ProjectStatusChoices.APPROVED_BY_OWNER: {
+            UserRoleChoices.PROJECT_MANAGER: f"A new project ({instance.name}) is available.",
+            UserRoleChoices.CLIENT: f"Your request for project {instance.name} is approved by the owner.",
+        },
+        ProjectStatusChoices.REVIEW: {
+            UserRoleChoices.CLIENT: f"Please review your request for {instance.name}.",
+        },
+        ProjectStatusChoices.COMPLETED: {
+            UserRoleChoices.PROJECT_MANAGER: f"{instance.name} is marked as completed",
+        },
+    }
+    if role_messages := messages.get(instance.status, {}):
+        for role, message in role_messages.items():
+            notification = Notification.objects.create(
+                title=f"Status Update for {instance.code}",
+                message=message,
+                content_object=instance,
+                notification_type=NotificationTypeChoices.PROJECT_STATUS_UPDATED,
+            )
+            if role == UserRoleChoices.CLIENT:
+                user = instance.client
+                notification.recipients.set([user])
+            else:
+                users = User.objects.filter(role=role)
+                notification.recipients.set(users)
 
 
 @receiver(pre_save, sender=Project)
@@ -15,15 +51,56 @@ def add_project_status_timing(sender, instance, *args, **kwargs):
         setattr(instance, f"{instance.status}_at", timezone.now())
 
 
+@receiver(signal=post_save, sender=Project)
+def add_project_status_tracking(sender, instance: Project, created, *args, **kwargs):
+    ProjectStatusTracking.objects.create(
+        project=instance,
+        old_status=instance._old_status,
+        new_status=instance.status,
+    )
+
+
 @receiver(post_save, sender=Project)
-def add_project_status_tracking(sender, instance: Project, created, **kwargs):
-    if instance.status != instance._old_status:
-        ProjectStatusTracking.objects.create(
-            project=instance,
-            old_status=instance._old_status,
-            new_status=instance.status,
+def notify_on_project_update(sender, instance: Project, created, **kwargs):
+    if created:
+        """
+        if created, send a notification to the business owner and client.
+        """
+        messages = {
+            UserRoleChoices.OWNER: (
+                Template("New Project Request"),
+                Template("{{project.client.name}} has added a project request."),
+            ),
+            UserRoleChoices.CLIENT: (
+                Template("Request Added Successfully"),
+                Template("Your request for {{project.name}} has been added."),
+            ),
+        }
+        Notification.add_notification(
+            title=messages[UserRoleChoices.OWNER][0].render(
+                Context({"project": instance})
+            ),
+            message=messages[UserRoleChoices.OWNER][1].render(
+                Context({"project": instance})
+            ),
+            notification_type=NotificationTypeChoices.PROJECT_CREATED,
+            content_object=instance,
+            recipients=User.objects.filter(role=UserRoleChoices.OWNER),
         )
-        instance.notify_on_status_change()
+        Notification.add_notification(
+            title=messages[UserRoleChoices.CLIENT][0].render(
+                Context({"project": instance})
+            ),
+            message=messages[UserRoleChoices.CLIENT][1].render(
+                Context({"project": instance})
+            ),
+            notification_type=NotificationTypeChoices.PROJECT_CREATED,
+            content_object=instance,
+            recipients=[instance.client],
+        )
+    else:
+        if instance.has_status_changed:
+            notify_on_status_change(instance)
 
 
 @receiver(post_save, sender=Task)

@@ -1,7 +1,8 @@
 from rest_framework import serializers
+from rest_framework.exceptions import ValidationError
 from app.utils.serializers import BaseModelSerializer
 from library.serializers import AssetSerializer
-from project.models import Project, Task, TaskAsset
+from project.models import Project, ProjectStatusChoices, Task, TaskAsset
 from user.serializers import UserBasicInfoSerializer
 from user.constants import UserRoleChoices
 
@@ -19,13 +20,14 @@ class ProjectSerializer(BaseModelSerializer):
             "approved_at": {"read_only": True},
             "completed_at": {"read_only": True},
             "cancelled_at": {"read_only": True},
+            "status": {"read_only": True},
         }
 
 
 class ProjectMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Project
-        fields = ["id", "code", "name"]
+        fields = ["id", "code", "name", "status"]
 
 
 class TaskSerializer(BaseModelSerializer):
@@ -142,3 +144,29 @@ class AcceptAISuggestionSerializer(serializers.Serializer):
 
 class MerchandiseOrderSerializer(ProjectSerializer):
     pass
+
+
+class ProjectStatusUpdateSerializer(BaseModelSerializer):
+    class Meta:
+        model = Project
+        fields = ["status"]
+
+    def validate_status(self, value):
+        instance: Project | None = self.instance
+        if not instance:  # if it's a create operation
+            return value
+        if value != instance._old_status:
+            if request := self.context.get("request"):
+                role = request.user.role
+                if role == UserRoleChoices.CLIENT and value not in [
+                    ProjectStatusChoices.PENDING,
+                    ProjectStatusChoices.REVIEW,
+                ]:
+                    raise ValidationError("Invalid status transition for client.")
+                if (
+                    value in [ProjectStatusChoices.APPROVED_BY_OWNER]
+                    and role != UserRoleChoices.OWNER
+                ):
+                    raise ValidationError("Only the owner can approve the project.")
+
+        return value
