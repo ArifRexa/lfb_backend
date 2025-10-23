@@ -37,6 +37,17 @@ class Notification(models.Model):
     def __str__(self):
         return self.title
 
+    def mark_as_read(self, user):
+        return self.notification_recipients.filter(user=user, read_at=None).update(
+            read_at=timezone.now()
+        )
+
+    @classmethod
+    def mark_all_as_read(cls, user):
+        return NotificationRecipient.objects.filter(user=user).update(
+            read_at=timezone.now()
+        )
+
     @classmethod
     @transaction.atomic
     def add_notification(
@@ -87,6 +98,7 @@ class NotificationRecipient(models.Model):
     notification = models.ForeignKey(
         Notification,
         on_delete=models.CASCADE,
+        related_name="notification_recipients",
     )
     user = models.ForeignKey(
         User,
