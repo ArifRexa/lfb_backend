@@ -37,6 +37,7 @@ RUN useradd -m -u 10001 appuser
 
 # Copy over system libs used at runtime (optional: keep runtime tiny)
 RUN apt-get update && apt-get install -y --no-install-recommends \
+    curl \
     libpq5 libmagic-dev \
     && rm -rf /var/lib/apt/lists/*
 

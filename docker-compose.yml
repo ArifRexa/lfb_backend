@@ -10,7 +10,7 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
     ports:
-      - "${LFB_API_DB_PORT:-5442}:5432"
+      - "${HOST_FORWARD_DB_PORT:-5442}:5432"
     healthcheck:
       test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
       interval: 5s
@@ -82,31 +82,53 @@ services:
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
     ports:
-      - "${LFB_HOST_API_PORT:-8010}:8000"
+      - "${HOST_FORWARD_APP_PORT:-8010}:8000"
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.api-web.rule=Host(`${APPLICATION_DOMAIN:-localhost}`) || Host(`localhost`) || Host(`127.0.0.1`)"
+      - "traefik.http.routers.api-web.entrypoints=web"
+      - "traefik.http.routers.api-web.middlewares=api-https-redirect@docker"
+      - "traefik.http.routers.api-web.service=api"
+      - "traefik.http.routers.api-websecure.rule=Host(`${APPLICATION_DOMAIN:-localhost}`)"
+      - "traefik.http.routers.api-websecure.entrypoints=websecure"
+      - "traefik.http.routers.api-websecure.tls=true"
+      - "traefik.http.routers.api-websecure.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.api-websecure.service=api"
+      - "traefik.http.routers.api-websecure-local.rule=Host(`localhost`) || Host(`127.0.0.1`)"
+      - "traefik.http.routers.api-websecure-local.entrypoints=websecure"
+      - "traefik.http.routers.api-websecure-local.tls=true"
+      - "traefik.http.routers.api-websecure-local.service=api"
+      - "traefik.http.services.api.loadbalancer.server.port=8000"
+      - "traefik.http.services.api.loadbalancer.server.scheme=http"
+      - "traefik.http.middlewares.api-https-redirect.redirectscheme.scheme=https"
+      - "traefik.http.middlewares.api-https-redirect.redirectscheme.permanent=true"
+      - "traefik.docker.network=traefik_proxy"
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://api:8000/health/" ]
-      interval: 10s
+      test:
+        - CMD-SHELL
+        - >
+          curl -fsS --max-time 5 http://127.0.0.1:8000/health/ | grep -q '"status":[[:space:]]*"healthy"'
+      interval: 60s
       timeout: 10s
-      retries: 5
-      start_period: 30s
+      retries: 3
+      start_period: 25s
     networks:
       - lfb_network
+      - traefik_proxy
   celery_worker:
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile
     image: lfb:latest
     container_name: lfb_celery_worker
     restart: unless-stopped
     command: celery -A app worker --loglevel=INFO
     volumes:
       - .:/app
-      - media_volume:/app/mediafiles
+      - media_volume:/app/media
+      - static_volume:/app/staticfiles
     depends_on:
       redis:
         condition: service_healthy
       api:
-        condition: service_started
+        condition: service_healthy
     env_file:
       - .env
     environment:
@@ -123,9 +145,6 @@ services:
       - lfb_network
 
   celery_beat:
-    # build:
-    #   context: .
-    #   dockerfile: Dockerfile
     image: lfb:latest
     container_name: lfb_celery_beat
     restart: unless-stopped
@@ -138,7 +157,7 @@ services:
       redis:
         condition: service_healthy
       api:
-        condition: service_started
+        condition: service_healthy
     env_file:
       - .env
     environment:
@@ -160,10 +179,11 @@ volumes:
   meilisearch_data:
   static_volume:
   media_volume:
-    #traefik_letsencrypt:
 
 
 networks:
   lfb_network:
     name: lfb_network
     driver: bridge
+  traefik_proxy:
+    external: true
