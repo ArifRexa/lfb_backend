@@ -222,6 +222,26 @@ class GmailViewSet(viewsets.ViewSet):
 
             logger.info(f"Successfully connected Gmail account: {account.email_address}")
 
+            # Set up Gmail watch for real-time notifications (ONLY if using Pub/Sub mode)
+            integration_mode = getattr(settings, 'GMAIL_INTEGRATION_MODE', 'polling')
+
+            if integration_mode == 'pubsub':
+                from integration.services import GmailWatchService
+                try:
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                    watch_result = loop.run_until_complete(
+                        GmailWatchService.setup_watch(account)
+                    )
+                    loop.close()
+                    logger.info(f"Gmail watch set up successfully for {account.email_address} (Pub/Sub mode)")
+                except Exception as watch_error:
+                    # Log error but don't fail the connection
+                    logger.error(f"Failed to set up Gmail watch: {watch_error}", exc_info=True)
+                    # Watch can be set up later manually or by renewal task
+            else:
+                logger.info(f"Gmail watch skipped for {account.email_address} (Polling mode)")
+
             # Redirect to frontend with success parameters
             return self._redirect_to_frontend(
                 frontend_url=frontend_url,
@@ -319,6 +339,20 @@ class GmailViewSet(viewsets.ViewSet):
                 {"error": "Gmail account not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+        # Stop Gmail watch (if active and using Pub/Sub mode)
+        integration_mode = getattr(settings, 'GMAIL_INTEGRATION_MODE', 'polling')
+
+        if integration_mode == 'pubsub' and account.is_watching:
+            from integration.services import GmailWatchService
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            try:
+                loop.run_until_complete(GmailWatchService.stop_watch(account))
+                logger.info(f"Stopped Gmail watch for {email_address}")
+            except Exception as e:
+                logger.error(f"Failed to stop watch for {email_address}: {e}")
+            loop.close()
 
         # Revoke OAuth access
         loop = asyncio.new_event_loop()
@@ -467,6 +501,7 @@ class GmailViewSet(viewsets.ViewSet):
             defaults={
                 'sender_name': sender_name,
                 'is_monitoring': True,
+                'is_active': True,
             }
         )
 
@@ -475,9 +510,9 @@ class GmailViewSet(viewsets.ViewSet):
             f"Successfully {action_text} sender {sender_email} to project {project.name}"
         )
 
-        # Fetch initial emails from this sender (async task)
-        from integration.tasks import fetch_emails_for_sender_task
-        fetch_emails_for_sender_task.delay(project_sender.id)
+        # # Fetch initial emails from this sender (async task)
+        # from integration.tasks import fetch_emails_for_sender_task
+        # fetch_emails_for_sender_task.delay(project_sender.id)
 
         return Response({
             "message": f"Successfully {action_text} sender to project",
@@ -776,3 +811,148 @@ class GmailViewSet(viewsets.ViewSet):
         logger.info(f"Redirecting to frontend: {redirect_url}")
 
         return redirect(redirect_url)
+
+    @extend_schema(
+        request={
+            "type": "object",
+            "properties": {
+                "message": {
+                    "type": "object",
+                    "properties": {
+                        "data": {"type": "string", "description": "Base64-encoded notification data"},
+                        "messageId": {"type": "string"},
+                        "publishTime": {"type": "string"}
+                    }
+                },
+                "subscription": {"type": "string"}
+            }
+        },
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "example": "success"},
+                    "message": {"type": "string", "example": "Notification queued for processing"}
+                }
+            }
+        }
+    )
+    @action(detail=False, methods=['post'], url_path='pubsub/webhook',
+            authentication_classes=[], permission_classes=[AllowAny])
+    def pubsub_webhook(self, request):
+        """
+        Handle Gmail Pub/Sub push notifications (webhook).
+
+        This endpoint receives real-time notifications from Google Cloud Pub/Sub
+        when new emails arrive. The notification is validated and queued for
+        processing via Celery.
+
+        IMPORTANT: This endpoint must be publicly accessible (no auth required)
+        and respond quickly (< 30 seconds) to avoid Google retry attempts.
+
+        Request Body (from Google Pub/Sub):
+            {
+                "message": {
+                    "data": "BASE64_ENCODED_DATA",
+                    "messageId": "136969346945",
+                    "publishTime": "2024-10-23T12:00:00.000Z"
+                },
+                "subscription": "projects/PROJECT/subscriptions/SUBSCRIPTION"
+            }
+
+        Decoded message.data contains:
+            {
+                "emailAddress": "user@gmail.com",
+                "historyId": "123457"
+            }
+
+        Response:
+            {
+                "status": "success",
+                "message": "Notification queued for processing"
+            }
+        """
+        import base64
+        import json
+
+        try:
+            # Extract message from request
+            message = request.data.get('message', {})
+            encoded_data = message.get('data')
+
+            if not encoded_data:
+                logger.warning("Pub/Sub notification missing data field")
+                return Response(
+                    {"status": "error", "message": "Missing data field"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Decode base64 data
+            try:
+                decoded_bytes = base64.b64decode(encoded_data)
+                decoded_str = decoded_bytes.decode('utf-8')
+                notification_data = json.loads(decoded_str)
+            except Exception as e:
+                logger.error(f"Failed to decode Pub/Sub message data: {e}")
+                return Response(
+                    {"status": "error", "message": "Invalid message format"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Extract email address and history ID
+            email_address = notification_data.get('emailAddress')
+            history_id = notification_data.get('historyId')
+
+            if not email_address or not history_id:
+                logger.warning(f"Invalid notification data: {notification_data}")
+                return Response(
+                    {"status": "error", "message": "Missing emailAddress or historyId"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Find Gmail account by email address
+            try:
+                gmail_account = GmailAccount.objects.get(
+                    email_address=email_address,
+                    is_active=True,
+                    is_watching=True
+                )
+            except GmailAccount.DoesNotExist:
+                # Account not found or not watching - this is okay, just ignore
+                logger.info(
+                    f"Received notification for non-monitored account: {email_address}. Ignoring."
+                )
+                return Response(
+                    {"status": "success", "message": "Account not monitored"},
+                    status=status.HTTP_200_OK
+                )
+
+            # Queue Celery task for processing
+            from integration.tasks import process_gmail_pubsub_notification_task
+            process_gmail_pubsub_notification_task.delay(
+                gmail_account.id,
+                history_id
+            )
+
+            logger.info(
+                f"Pub/Sub notification received and queued: {email_address}, "
+                f"history_id={history_id}"
+            )
+
+            # Return 200 OK immediately (Google requires fast response)
+            return Response({
+                "status": "success",
+                "message": "Notification queued for processing"
+            })
+
+        except Exception as e:
+            # Log error but still return 200 to avoid Google retries
+            logger.error(f"Error processing Pub/Sub webhook: {e}", exc_info=True)
+
+            # Return 200 anyway to prevent Google from retrying
+            # (We don't want to DOS ourselves with retries if there's a bug)
+            return Response({
+                "status": "error",
+                "message": "Internal error occurred",
+                "error": str(e)
+            })

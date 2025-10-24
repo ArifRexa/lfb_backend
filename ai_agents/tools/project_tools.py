@@ -70,7 +70,7 @@ class GetActiveProjectsTool(BaseTool):
                 'start_date': str(project.start_date) if project.start_date else None,
                 'est_end_date': str(project.est_end_date) if project.est_end_date else None,
                 'task_count': project.tasks.count(),
-                'sub_requests_count': project.sub_requests.count(),
+                'sub_requests_count': project.revisions.count(),
                 'created_at': str(project.created_at),
             })
 
@@ -104,7 +104,7 @@ class GetProjectDetailsTool(BaseTool):
     def _fetch_project_details(self, project_id: int) -> Dict[str, Any]:
         """Execute the tool."""
         try:
-            project = Project.objects.select_related('client').prefetch_related('sub_requests').get(id=project_id)
+            project = Project.objects.select_related('client').prefetch_related('revisions').get(id=project_id)
 
             # Clean HTML from description and brief
             description_clean = clean_html(project.description)
@@ -112,7 +112,7 @@ class GetProjectDetailsTool(BaseTool):
 
             # Get sub-requests (child projects)
             sub_requests = []
-            for sub_req in project.sub_requests.all():
+            for sub_req in project.revisions.all():
                 sub_requests.append({
                     'id': sub_req.id,
                     'name': sub_req.name,
