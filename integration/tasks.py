@@ -6,6 +6,8 @@ from celery import shared_task
 import asyncio
 import logging
 
+from project.constants import TaskStatusChoices
+
 logger = logging.getLogger(__name__)
 
 
@@ -131,6 +133,7 @@ def fetch_gmail_messages_task():
     },
     """
     from integration.services import GmailMessageFetcherService
+    from integration.models import GmailEmail
 
     logger.info("Starting Celery task: fetch_gmail_messages")
 
@@ -146,9 +149,29 @@ def fetch_gmail_messages_task():
         loop.close()
 
         logger.info(f"Celery task completed: fetched {total_emails} emails")
+
+        # Trigger AI processing for new emails that haven't been processed
+        new_emails = GmailEmail.objects.filter(
+            is_processed_by_ai=False,
+            is_active=True
+        ).select_related('project_sender', 'project_sender__project')
+
+        # Only process emails that are linked to a project
+        emails_to_process = [
+            email for email in new_emails
+            if email.project_sender and email.project_sender.project
+        ]
+
+        for email in emails_to_process:
+            process_email_with_ai_task.delay(email.id)
+            logger.info(f"Queued AI processing for email {email.id}")
+
+        logger.info(f"Queued {len(emails_to_process)} emails for AI processing")
+
         return {
             'status': 'success',
             'emails_fetched': total_emails,
+            'ai_processing_queued': len(emails_to_process),
         }
 
     except Exception as e:
@@ -272,7 +295,6 @@ def process_email_with_ai_task(email_id: int):
         # Get existing tasks for the project
         existing_tasks = Task.objects.filter(
             project=project,
-            is_active=True
         ).values('id', 'name', 'status', 'priority', 'is_ai_generated')
 
         # Prepare email data for agent
@@ -328,6 +350,128 @@ def process_email_with_ai_task(email_id: int):
         except:
             pass
 
+        return {
+            'status': 'error',
+            'error': str(e),
+        }
+
+
+@shared_task(name='integration.process_gmail_pubsub_notification')
+def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id: str):
+    """
+    Process Gmail Pub/Sub notification.
+    Triggered by webhook when Gmail sends push notification about new email.
+
+    Args:
+        gmail_account_id: Database ID of the GmailAccount that received notification
+        new_history_id: New history ID from Pub/Sub notification
+    """
+    from integration.models import GmailAccount
+    from integration.services import GmailMessageFetcherService
+
+    logger.info(
+        f"Starting Celery task: process_gmail_pubsub_notification "
+        f"for account_id={gmail_account_id}, history_id={new_history_id}"
+    )
+
+    try:
+        gmail_account = GmailAccount.objects.get(
+            id=gmail_account_id,
+            is_active=True
+        )
+
+        # Run async function in event loop
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        result = loop.run_until_complete(
+            GmailMessageFetcherService.process_pubsub_notification(
+                gmail_account,
+                new_history_id
+            )
+        )
+
+        loop.close()
+
+        # Queue AI processing for matched emails
+        for email_info in result.get("emails_queued_for_ai", []):
+            process_email_with_ai_task.delay(email_info["email_id"])
+            logger.info(
+                f"Queued AI processing for email {email_info['email_id']} "
+                f"in project {email_info['project_name']}"
+            )
+
+        logger.info(
+            f"Pub/Sub notification processed: {result['new_messages']} new messages, "
+            f"{result['matched_senders']} matched monitored senders"
+        )
+
+        return {
+            'status': 'success',
+            'gmail_account': gmail_account.email_address,
+            'new_messages': result['new_messages'],
+            'matched_senders': result['matched_senders'],
+            'emails_stored': result['emails_stored'],
+            'ai_processing_queued': len(result['emails_queued_for_ai']),
+        }
+
+    except GmailAccount.DoesNotExist:
+        logger.error(f"Gmail account with id={gmail_account_id} not found")
+        return {
+            'status': 'error',
+            'error': f'Gmail account with id={gmail_account_id} not found',
+        }
+    except Exception as e:
+        logger.error(f"Pub/Sub notification processing failed: {e}", exc_info=True)
+        return {
+            'status': 'error',
+            'error': str(e),
+        }
+
+
+@shared_task(name='integration.renew_gmail_watches')
+def renew_gmail_watches_task():
+    """
+    Renew expiring Gmail watches.
+    Should be scheduled to run daily (watches expire after 7 days).
+
+    Configure in settings.py CELERY_BEAT_SCHEDULE:
+
+    'renew-gmail-watches': {
+        'task': 'integration.renew_gmail_watches',
+        'schedule': crontab(hour=2, minute=0),  # Daily at 2 AM
+    },
+    """
+    from integration.services import GmailWatchService
+
+    logger.info("Starting Celery task: renew_gmail_watches")
+
+    try:
+        # Run async function in event loop
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        # Renew watches expiring within next 24 hours
+        result = loop.run_until_complete(
+            GmailWatchService.renew_all_expiring_watches(hours=24)
+        )
+
+        loop.close()
+
+        logger.info(
+            f"Watch renewal completed: {result['renewed']} renewed, {result['failed']} failed"
+        )
+
+        return {
+            'status': 'success',
+            'total': result['total'],
+            'renewed': result['renewed'],
+            'failed': result['failed'],
+            'errors': result['errors'],
+        }
+
+    except Exception as e:
+        logger.error(f"Watch renewal task failed: {e}", exc_info=True)
         return {
             'status': 'error',
             'error': str(e),

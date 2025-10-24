@@ -60,27 +60,21 @@ class GetActiveProjectsTool(BaseTool):
             description_clean = clean_html(project.description)
             description_preview = description_clean[:200] if description_clean else ""
 
-            projects.append(
-                {
-                    "id": project.id,
-                    "name": project.name,
-                    "status": project.status,
-                    "client_name": project.client.name if project.client else "Unknown",
-                    "client_id": project.client.id if project.client else None,
-                    "description": description_preview,
-                    "priority": project.priority,
-                    "complexity": project.complexity,
-                    "start_date": str(project.start_date)
-                    if project.start_date
-                    else None,
-                    "est_end_date": str(project.est_end_date)
-                    if project.est_end_date
-                    else None,
-                    "task_count": project.tasks.count(),
-                    "sub_requests_count": project.sub_requests.count(),
-                    "created_at": str(project.created_at),
-                }
-            )
+            projects.append({
+                'id': project.id,
+                'name': project.name,
+                'status': project.status,
+                'client_name': project.client.name if project.client else 'Unknown',
+                'client_id': project.client.id if project.client else None,
+                'description': description_preview,
+                'priority': project.priority,
+                'complexity': project.complexity,
+                'start_date': str(project.start_date) if project.start_date else None,
+                'est_end_date': str(project.est_end_date) if project.est_end_date else None,
+                'task_count': project.tasks.count(),
+                'sub_requests_count': project.revisions.count(),
+                'created_at': str(project.created_at),
+            })
 
         return projects
 
@@ -114,11 +108,7 @@ class GetProjectDetailsTool(BaseTool):
     def _fetch_project_details(self, project_id: int) -> Dict[str, Any]:
         """Execute the tool."""
         try:
-            project = (
-                Project.objects.select_related("client")
-                .prefetch_related("revisions")
-                .get(id=project_id)
-            )
+            project = Project.objects.select_related('client').prefetch_related('revisions').get(id=project_id)
 
             # Clean HTML from description and brief
             description_clean = clean_html(project.description)
@@ -127,16 +117,14 @@ class GetProjectDetailsTool(BaseTool):
             # Get sub-requests (child projects)
             sub_requests = []
             for sub_req in project.revisions.all():
-                sub_requests.append(
-                    {
-                        "id": sub_req.id,
-                        "name": sub_req.name,
-                        "status": sub_req.status,
-                        "description": clean_html(sub_req.description)[:200],
-                        "priority": sub_req.priority,
-                        "created_at": str(sub_req.created_at),
-                    }
-                )
+                sub_requests.append({
+                    'id': sub_req.id,
+                    'name': sub_req.name,
+                    'status': sub_req.status,
+                    'description': clean_html(sub_req.description)[:200],
+                    'priority': sub_req.priority,
+                    'created_at': str(sub_req.created_at),
+                })
 
             return {
                 "id": project.id,

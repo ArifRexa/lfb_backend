@@ -10,6 +10,7 @@ from django.db import transaction
 from django.utils import timezone
 from datetime import timedelta
 import logging
+from asgiref.sync import sync_to_async
 
 from integration.models import GmailAccount
 from integration.utils.encryption import encrypt_token, decrypt_token
@@ -289,11 +290,11 @@ class GmailOAuthService:
             # Refresh token
             token_data = await GmailOAuthService.refresh_access_token(gmail_account)
 
-            # Update account with new token
-            GmailOAuthService.update_tokens(gmail_account, token_data)
+            # Update account with new token (use sync_to_async for DB operations)
+            await sync_to_async(GmailOAuthService.update_tokens)(gmail_account, token_data)
 
-            # Reload from DB to get updated token
-            gmail_account.refresh_from_db()
+            # Reload from DB to get updated token (use sync_to_async)
+            await sync_to_async(gmail_account.refresh_from_db)()
 
         # Return decrypted access token
         return decrypt_token(gmail_account.access_token)
