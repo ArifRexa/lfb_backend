@@ -179,7 +179,7 @@ class GmailMessageFetcherService:
         received_at = None
         if internal_date:
             # Gmail internalDate is milliseconds since epoch
-            received_at = datetime.fromtimestamp(int(internal_date) / 1000, tz=timezone.utc)
+            received_at = datetime.fromtimestamp(int(internal_date) / 1000, tz=timezone.get_current_timezone())
 
         # Count attachments
         attachments_count = GmailMessageFetcherService.count_attachments(payload)
@@ -425,15 +425,23 @@ class GmailMessageFetcherService:
         )
 
         # Store each email
+        from asgiref.sync import sync_to_async
         stored_count = 0
+
         for email_data in emails_data:
             try:
                 parsed_data = GmailMessageFetcherService.parse_email_data(email_data)
-                GmailMessageFetcherService.store_email(
-                    gmail_account,
-                    parsed_data,
-                    project_sender
-                )
+
+                # Wrap store_email in sync_to_async since it uses Django ORM
+                @sync_to_async
+                def store_email_async():
+                    return GmailMessageFetcherService.store_email(
+                        gmail_account,
+                        parsed_data,
+                        project_sender
+                    )
+
+                await store_email_async()
                 stored_count += 1
             except Exception as e:
                 logger.error(f"Failed to store email: {e}", exc_info=True)
@@ -454,12 +462,19 @@ class GmailMessageFetcherService:
         Returns:
             Total number of emails fetched
         """
+        from asgiref.sync import sync_to_async
+
         # Get all active project-sender links with monitoring enabled
-        project_senders = ProjectGmailSender.objects.filter(
-            is_active=True,
-            is_monitoring=True,
-            gmail_account__is_active=True
-        ).select_related('gmail_account', 'project')
+        # Use sync_to_async to safely query Django ORM from async context
+        @sync_to_async
+        def get_monitored_senders():
+            return list(ProjectGmailSender.objects.filter(
+                is_active=True,
+                is_monitoring=True,
+                gmail_account__is_active=True
+            ).select_related('gmail_account', 'project'))
+
+        project_senders = await get_monitored_senders()
 
         total_emails = 0
 
@@ -526,11 +541,182 @@ class GmailMessageFetcherService:
             # Update history ID for next fetch
             new_history_id = data.get("historyId")
             if new_history_id:
-                gmail_account.history_id = new_history_id
-                gmail_account.save(update_fields=["history_id"])
+                from asgiref.sync import sync_to_async
+
+                @sync_to_async
+                def save_history_id():
+                    gmail_account.history_id = new_history_id
+                    gmail_account.save(update_fields=["history_id"])
+
+                await save_history_id()
 
         logger.info(
             f"Fetched {len(message_ids)} new messages from history "
             f"for {gmail_account.email_address}"
         )
         return message_ids
+
+    @staticmethod
+    async def process_pubsub_notification(
+        gmail_account: GmailAccount,
+        new_history_id: str
+    ) -> Dict[str, Any]:
+        """
+        Process Gmail Pub/Sub notification by fetching new emails from history API.
+        Called when Gmail sends push notification about new email.
+
+        Args:
+            gmail_account: GmailAccount that received notification
+            new_history_id: New history ID from Pub/Sub notification
+
+        Returns:
+            Dictionary with processing results
+        """
+        result = {
+            "gmail_account": gmail_account.email_address,
+            "new_messages": 0,
+            "matched_senders": 0,
+            "emails_stored": 0,
+            "emails_queued_for_ai": []
+        }
+
+        try:
+            # Get current history ID
+            start_history_id = gmail_account.history_id
+
+            if not start_history_id:
+                # No history ID stored - this is first notification
+                # Just update history ID and return
+                from asgiref.sync import sync_to_async
+
+                @sync_to_async
+                def save_history_id():
+                    gmail_account.history_id = new_history_id
+                    gmail_account.save(update_fields=["history_id"])
+
+                await save_history_id()
+
+                logger.info(
+                    f"First notification for {gmail_account.email_address}. "
+                    f"History ID initialized to {new_history_id}"
+                )
+                return result
+
+            # Fetch new messages from history API
+            message_ids = await GmailMessageFetcherService.fetch_history(
+                gmail_account,
+                start_history_id
+            )
+
+            result["new_messages"] = len(message_ids)
+
+            if not message_ids:
+                logger.info(f"No new messages for {gmail_account.email_address}")
+                return result
+
+            # Get valid access token
+            access_token = await GmailOAuthService.get_valid_access_token(gmail_account)
+
+            # Get all monitored senders for this account
+            # Use sync_to_async to safely query Django ORM from async context
+            from asgiref.sync import sync_to_async
+
+            @sync_to_async
+            def get_monitored_senders():
+                return list(ProjectGmailSender.objects.filter(
+                    gmail_account=gmail_account,
+                    is_active=True,
+                    is_monitoring=True
+                ).select_related('project'))
+
+            monitored_senders = await get_monitored_senders()
+
+            # Create lookup dictionary: sender_email -> ProjectGmailSender
+            sender_lookup = {
+                sender.sender_email.lower(): sender
+                for sender in monitored_senders
+            }
+
+            # Process each new message
+            for message_id in message_ids:
+                try:
+                    # Fetch full message
+                    email_data = await GmailMessageFetcherService.fetch_single_email(
+                        access_token,
+                        message_id
+                    )
+
+                    if not email_data:
+                        continue
+
+                    # Parse email
+                    parsed_data = GmailMessageFetcherService.parse_email_data(email_data)
+                    sender_email = parsed_data.get("sender_email", "").lower()
+
+                    # Check if sender is monitored
+                    project_sender = sender_lookup.get(sender_email)
+
+                    if project_sender:
+                        # Store email with project sender link
+                        # Wrap in sync_to_async since it uses Django ORM
+                        @sync_to_async
+                        def store_email_async():
+                            return GmailMessageFetcherService.store_email(
+                                gmail_account,
+                                parsed_data,
+                                project_sender
+                            )
+
+                        email_obj = await store_email_async()
+
+                        result["matched_senders"] += 1
+                        result["emails_stored"] += 1
+                        result["emails_queued_for_ai"].append({
+                            "email_id": email_obj.id,
+                            "project_id": project_sender.project.id,
+                            "project_name": project_sender.project.name,
+                            "sender_email": sender_email,
+                            "subject": parsed_data.get("subject", "")[:100]
+                        })
+
+                        logger.info(
+                            f"New email from monitored sender: {sender_email} "
+                            f"-> Project: {project_sender.project.name}"
+                        )
+                    else:
+                        # Email from non-monitored sender - store without project link
+                        @sync_to_async
+                        def store_email_async_no_sender():
+                            return GmailMessageFetcherService.store_email(
+                                gmail_account,
+                                parsed_data,
+                                None
+                            )
+
+                        await store_email_async_no_sender()
+                        result["emails_stored"] += 1
+                        logger.debug(
+                            f"Stored email from non-monitored sender: {sender_email}"
+                        )
+
+                except Exception as e:
+                    logger.error(
+                        f"Failed to process message {message_id}: {e}",
+                        exc_info=True
+                    )
+                    continue
+
+            logger.info(
+                f"Pub/Sub notification processed for {gmail_account.email_address}. "
+                f"New messages: {result['new_messages']}, "
+                f"Matched senders: {result['matched_senders']}"
+            )
+
+        except Exception as e:
+            logger.error(
+                f"Failed to process Pub/Sub notification for {gmail_account.email_address}: {e}",
+                exc_info=True
+            )
+            result["error"] = str(e)
+
+        return result

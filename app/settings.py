@@ -227,6 +227,18 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.run_slack_project_task_agent",
         "schedule": crontab(minute="*/30"),  # Every 30 minutes
     },
+    # Gmail: Fetch emails from all monitored senders (POLLING MODE)
+    # This runs every 10 minutes and fetches new emails from Gmail
+    "fetch-gmail-messages": {
+        "task": "integration.fetch_gmail_messages",
+        "schedule": crontab(minute="*/10"),  # Every 10 minutes
+    },
+    # Gmail: Renew expiring Gmail watches (ONLY needed for Pub/Sub mode - disabled for polling)
+    # Uncomment this if you switch to Pub/Sub mode
+    # "renew-gmail-watches": {
+    #     "task": "integration.renew_gmail_watches",
+    #     "schedule": crontab(hour=2, minute=0),  # Daily at 2 AM
+    # },
 }
 LOGGING = {
     "version": 1,
@@ -357,6 +369,35 @@ SLACK_REDIRECT_URI = env.str(
 
 # Token encryption key (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
+
+# ========================================
+# Gmail Integration Configuration
+# ========================================
+
+# Gmail OAuth credentials
+# Get these from https://console.cloud.google.com/apis/credentials
+GMAIL_CLIENT_ID = env.str("GMAIL_CLIENT_ID", "")
+GMAIL_CLIENT_SECRET = env.str("GMAIL_CLIENT_SECRET", "")
+GMAIL_REDIRECT_URI = env.str(
+    "GMAIL_REDIRECT_URI", "http://localhost:8000/api/v1/integration/gmail/callback"
+)
+
+# Gmail Integration Mode
+# "polling" = Simple polling every 10 minutes (default, recommended for most use cases)
+# "pubsub" = Real-time Pub/Sub notifications (requires GCP setup, complex but instant)
+GMAIL_INTEGRATION_MODE = env.str("GMAIL_INTEGRATION_MODE", "polling")
+
+# Gmail Pub/Sub configuration for real-time notifications (ONLY needed if mode = "pubsub")
+# Get these from https://console.cloud.google.com/cloudpubsub
+GCP_PROJECT_ID = env.str("GCP_PROJECT_ID", "")
+GMAIL_PUBSUB_TOPIC = env.str(
+    "GMAIL_PUBSUB_TOPIC",
+    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/topics/gmail-notifications"
+)
+GMAIL_PUBSUB_SUBSCRIPTION = env.str(
+    "GMAIL_PUBSUB_SUBSCRIPTION",
+    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/subscriptions/gmail-notifications-subscription"
+)
 
 # ========================================
 # AI Agents Configuration

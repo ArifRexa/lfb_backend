@@ -1,0 +1,331 @@
+"""
+Gmail Watch service for managing Gmail push notifications via Cloud Pub/Sub.
+Handles watch setup, renewal, and stopping for real-time email notifications.
+"""
+import httpx
+from typing import Dict, Any
+from django.conf import settings
+from django.utils import timezone
+from datetime import timedelta, datetime
+import logging
+
+from integration.models import GmailAccount
+from integration.services.gmail_oauth import GmailOAuthService
+
+logger = logging.getLogger(__name__)
+
+
+class GmailWatchService:
+    """
+    Service for managing Gmail push notifications (watch).
+    Gmail sends notifications to Cloud Pub/Sub when new emails arrive.
+    """
+
+    # Gmail watch API endpoints
+    WATCH_URL = "https://gmail.googleapis.com/gmail/v1/users/me/watch"
+    STOP_URL = "https://gmail.googleapis.com/gmail/v1/users/me/stop"
+
+    @staticmethod
+    async def setup_watch(gmail_account: GmailAccount) -> Dict[str, Any]:
+        """
+        Set up Gmail push notifications for real-time email detection.
+        Gmail will send notifications to Cloud Pub/Sub when emails arrive.
+
+        Watch expires after 7 days maximum - needs to be renewed periodically.
+
+        Args:
+            gmail_account: GmailAccount instance to set up watch for
+
+        Returns:
+            Watch response data with historyId and expiration
+
+        Raises:
+            Exception: If watch setup fails
+        """
+        # Get valid access token (refreshes if needed)
+        access_token = await GmailOAuthService.get_valid_access_token(gmail_account)
+
+        # Pub/Sub topic name from settings
+        topic_name = settings.GMAIL_PUBSUB_TOPIC
+
+        # Request body
+        watch_request = {
+            "topicName": topic_name,
+            "labelIds": ["INBOX"],  # Only watch INBOX (not sent, drafts, etc.)
+        }
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    GmailWatchService.WATCH_URL,
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json",
+                    },
+                    json=watch_request,
+                    timeout=30.0,
+                )
+                response.raise_for_status()
+                data = response.json()
+
+            # Parse response
+            history_id = data.get("historyId")
+            expiration = data.get("expiration")  # Unix timestamp in milliseconds
+
+            # Convert expiration to datetime
+            if expiration:
+                expiration_dt = datetime.fromtimestamp(
+                    int(expiration) / 1000, tz=timezone.utc
+                )
+            else:
+                # Default to 7 days from now if not provided
+                expiration_dt = timezone.now() + timedelta(days=7)
+
+            # Update gmail account
+            gmail_account.history_id = history_id
+            gmail_account.watch_expiration = expiration_dt
+            gmail_account.is_watching = True
+            gmail_account.save(update_fields=['history_id', 'watch_expiration', 'is_watching'])
+
+            logger.info(
+                f"Successfully set up watch for {gmail_account.email_address}. "
+                f"Expires at: {expiration_dt}"
+            )
+
+            return {
+                "success": True,
+                "history_id": history_id,
+                "expiration": expiration_dt,
+                "email": gmail_account.email_address,
+            }
+
+        except httpx.HTTPStatusError as e:
+            error_detail = e.response.text
+            logger.error(
+                f"Failed to set up watch for {gmail_account.email_address}: "
+                f"{e.response.status_code} - {error_detail}"
+            )
+            raise Exception(f"Gmail watch setup failed: {error_detail}")
+
+        except Exception as e:
+            logger.error(
+                f"Unexpected error setting up watch for {gmail_account.email_address}: {e}",
+                exc_info=True
+            )
+            raise
+
+    @staticmethod
+    async def stop_watch(gmail_account: GmailAccount) -> Dict[str, Any]:
+        """
+        Stop Gmail push notifications for an account.
+        Call this when disconnecting a Gmail account.
+
+        Args:
+            gmail_account: GmailAccount instance to stop watch for
+
+        Returns:
+            Success status dictionary
+
+        Raises:
+            Exception: If stop fails
+        """
+        try:
+            # Get valid access token
+            access_token = await GmailOAuthService.get_valid_access_token(gmail_account)
+
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    GmailWatchService.STOP_URL,
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    timeout=30.0,
+                )
+                response.raise_for_status()
+
+            # Update gmail account
+            gmail_account.is_watching = False
+            gmail_account.watch_expiration = None
+            gmail_account.save(update_fields=['is_watching', 'watch_expiration'])
+
+            logger.info(f"Successfully stopped watch for {gmail_account.email_address}")
+
+            return {
+                "success": True,
+                "email": gmail_account.email_address,
+                "message": "Watch stopped successfully"
+            }
+
+        except httpx.HTTPStatusError as e:
+            # Gmail returns 404 if no watch is active - that's fine
+            if e.response.status_code == 404:
+                logger.info(f"No active watch for {gmail_account.email_address} - already stopped")
+                gmail_account.is_watching = False
+                gmail_account.watch_expiration = None
+                gmail_account.save(update_fields=['is_watching', 'watch_expiration'])
+                return {"success": True, "message": "No active watch to stop"}
+
+            error_detail = e.response.text
+            logger.error(
+                f"Failed to stop watch for {gmail_account.email_address}: "
+                f"{e.response.status_code} - {error_detail}"
+            )
+            raise Exception(f"Gmail watch stop failed: {error_detail}")
+
+        except Exception as e:
+            logger.error(
+                f"Unexpected error stopping watch for {gmail_account.email_address}: {e}",
+                exc_info=True
+            )
+            # Don't raise - we'll mark as not watching anyway
+            gmail_account.is_watching = False
+            gmail_account.save(update_fields=['is_watching'])
+            return {"success": False, "error": str(e)}
+
+    @staticmethod
+    async def renew_watch(gmail_account: GmailAccount) -> Dict[str, Any]:
+        """
+        Renew an expiring watch.
+        Gmail watches expire after 7 days - call this before expiration.
+
+        Args:
+            gmail_account: GmailAccount instance to renew watch for
+
+        Returns:
+            Watch response data
+
+        Raises:
+            Exception: If renewal fails
+        """
+        logger.info(f"Renewing watch for {gmail_account.email_address}")
+
+        # Setup watch again (Gmail handles renewal by creating new watch)
+        result = await GmailWatchService.setup_watch(gmail_account)
+
+        logger.info(
+            f"Successfully renewed watch for {gmail_account.email_address}. "
+            f"New expiration: {result['expiration']}"
+        )
+
+        return result
+
+    @staticmethod
+    def is_watch_expiring_soon(gmail_account: GmailAccount, hours: int = 24) -> bool:
+        """
+        Check if watch is expiring within the specified hours.
+
+        Args:
+            gmail_account: GmailAccount instance
+            hours: Number of hours to check (default: 24)
+
+        Returns:
+            True if watch expires within specified hours
+        """
+        if not gmail_account.watch_expiration:
+            return True  # No expiration set = needs renewal
+
+        threshold = timezone.now() + timedelta(hours=hours)
+        is_expiring = gmail_account.watch_expiration <= threshold
+
+        if is_expiring:
+            logger.info(
+                f"Watch for {gmail_account.email_address} is expiring soon. "
+                f"Expires at: {gmail_account.watch_expiration}"
+            )
+
+        return is_expiring
+
+    @staticmethod
+    async def renew_all_expiring_watches(hours: int = 24) -> Dict[str, Any]:
+        """
+        Renew all watches that are expiring within specified hours.
+        Called by Celery beat task daily.
+
+        Args:
+            hours: Renew watches expiring within this many hours
+
+        Returns:
+            Summary of renewal results
+        """
+        threshold = timezone.now() + timedelta(hours=hours)
+
+        # Find accounts with watches expiring soon
+        expiring_accounts = GmailAccount.objects.filter(
+            is_active=True,
+            is_watching=True,
+            watch_expiration__lte=threshold
+        )
+
+        results = {
+            "total": expiring_accounts.count(),
+            "renewed": 0,
+            "failed": 0,
+            "errors": []
+        }
+
+        for account in expiring_accounts:
+            try:
+                await GmailWatchService.renew_watch(account)
+                results["renewed"] += 1
+            except Exception as e:
+                results["failed"] += 1
+                results["errors"].append({
+                    "email": account.email_address,
+                    "error": str(e)
+                })
+                logger.error(
+                    f"Failed to renew watch for {account.email_address}: {e}",
+                    exc_info=True
+                )
+
+        logger.info(
+            f"Watch renewal completed. Total: {results['total']}, "
+            f"Renewed: {results['renewed']}, Failed: {results['failed']}"
+        )
+
+        return results
+
+    @staticmethod
+    def get_watch_status(gmail_account: GmailAccount) -> Dict[str, Any]:
+        """
+        Get current watch status for an account.
+
+        Args:
+            gmail_account: GmailAccount instance
+
+        Returns:
+            Dictionary with watch status details
+        """
+        if not gmail_account.is_watching:
+            return {
+                "is_watching": False,
+                "status": "inactive",
+                "message": "Watch is not active"
+            }
+
+        if not gmail_account.watch_expiration:
+            return {
+                "is_watching": True,
+                "status": "active_no_expiration",
+                "message": "Watch is active but no expiration set"
+            }
+
+        now = timezone.now()
+        time_remaining = gmail_account.watch_expiration - now
+
+        if time_remaining.total_seconds() < 0:
+            return {
+                "is_watching": True,
+                "status": "expired",
+                "watch_expiration": gmail_account.watch_expiration,
+                "message": "Watch has expired and needs renewal"
+            }
+
+        hours_remaining = time_remaining.total_seconds() / 3600
+
+        return {
+            "is_watching": True,
+            "status": "active",
+            "watch_expiration": gmail_account.watch_expiration,
+            "hours_remaining": round(hours_remaining, 2),
+            "expires_soon": hours_remaining < 24,
+            "message": f"Watch active. Expires in {round(hours_remaining, 1)} hours"
+        }
