@@ -204,6 +204,12 @@ class Task(ModelMixin):
     _old_assignee = None
     _old_status = None
 
+    class AISuggestionStatus(models.TextChoices):
+        NONE = "none", "None"
+        PENDING = "pending", "Pending Review"
+        ACCEPTED = "accepted", "Accepted"
+        REJECTED = "rejected", "Rejected"
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         if self.pk:
@@ -226,7 +232,14 @@ class Task(ModelMixin):
         blank=True,
         related_name="dependent_tasks",
     )
-
+    dependent_status = models.CharField(
+        max_length=32,
+        choices=TaskStatusChoices.choices,
+        default="",
+        blank=True,
+        help_text="Status of dependent task to reach before starting this one",
+        db_comment="Status of dependent task to reach before starting this one",
+    )
     # Assignment
     assignee = models.ForeignKey(
         USER_MODEL,
@@ -271,11 +284,6 @@ class Task(ModelMixin):
     )
 
     # AI Suggestion fields (for PM review/approval workflow)
-    class AISuggestionStatus(models.TextChoices):
-        NONE = "none", "None"
-        PENDING = "pending", "Pending Review"
-        ACCEPTED = "accepted", "Accepted"
-        REJECTED = "rejected", "Rejected"
 
     ai_suggestion_status = models.CharField(
         max_length=32,
@@ -310,6 +318,30 @@ class Task(ModelMixin):
             models.Index(fields=["assignee"]),
             models.Index(fields=["due_at"]),
         ]
+
+    def clean(self):
+        super().clean()
+
+        if self.depends_on_id and self.depends_on_id == self.pk:
+            raise ValidationError("A task cannot depend on itself.")
+
+        if (
+            self.depends_on
+            and self.dependent_status
+            and self.status
+            not in {
+                TaskStatusChoices.PENDING,
+                TaskStatusChoices.AWAITING_APPROVAL,
+            }
+            and self.depends_on.status != self.dependent_status
+        ):
+            dependent_status_display = self.get_dependent_status_display()
+            current_status_display = self.depends_on.get_status_display()
+            raise ValidationError(
+                f"Cannot set status to {self.get_status_display()} until "
+                f"{self.depends_on} reaches {dependent_status_display} "
+                f"(current status: {current_status_display})."
+            )
 
     @property
     def is_active(self) -> bool:

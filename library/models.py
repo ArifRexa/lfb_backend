@@ -42,7 +42,7 @@ class Asset(ModelMixin):
     )
 
     content_type = models.ForeignKey(
-        ContentType, on_delete=models.CASCADE, null=True, blank=True
+        ContentType, on_delete=models.SET_NULL, null=True, blank=True
     )
     object_id = models.PositiveIntegerField(null=True, blank=True)
 
