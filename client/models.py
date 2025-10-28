@@ -51,12 +51,38 @@ class BrandKit(ModelMixin):
     colors = models.JSONField(
         default=dict,
         help_text="""{
-            "primary": ["#FFFFFF", "#000000"],
-            "secondary":['#FFFFFF", "#000000" ],
-            "accent":['#FFFFFF', '#000000' ],
-            "background":['#FFFFFF', '#000000']
+            "primary": "#FFFFFF",
+            "secondary": "#000000",
+            "accent": "#000000",
+            "background": "#000000",
         }""",
     )
-    font_choices = ArrayField(
-        models.CharField(max_length=128, blank=True), blank=True, null=True
+    typography = models.JSONField(
+        default=dict,
+        help_text="""{
+            "heading": {
+                "h1": {
+                    "fontFamily": "Inter",
+                    "fontWeight": 700,
+                    "fontSize": 48,
+                    "lineHeight": 56,
+                    "letterSpacing": -0.02,
+                    "paragraphSpacing": 0,
+                    "textCase": "none",
+                    "textDecoration": "none",
+                }
+            },
+            "body": {
+                "p1": {
+                    "fontFamily": "Inter",
+                    "fontWeight": 400,
+                    "fontSize": 16,
+                    "lineHeight": 24,
+                    "letterSpacing": 0.01,
+                    "paragraphSpacing": 8,
+                    "textCase": "none",
+                    "textDecoration": "none",
+                }
+            },
+        }""",
     )
