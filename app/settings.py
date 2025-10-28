@@ -46,6 +46,7 @@ CORE_APPS = [
 ]
 THIRD_PARTY_APPS = [
     "rest_framework",
+    "rest_framework_api_key",
     "django_userforeignkey",
     "drf_standardized_errors",
     "drf_spectacular",
