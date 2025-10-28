@@ -51,10 +51,10 @@ class BrandKit(ModelMixin):
     colors = models.JSONField(
         default=dict,
         help_text="""{
-            "primary": "#FFFFFF",
-            "secondary": "#000000",
-            "accent": "#000000",
-            "background": "#000000",
+            "primary": ["#FFFFFF"],
+            "secondary": ["#000000"],
+            "accent": ["#000000"],
+            "background": ["#000000"],
         }""",
     )
     typography = models.JSONField(
