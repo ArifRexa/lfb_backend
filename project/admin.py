@@ -5,6 +5,7 @@ from project.constants import ProjectWorkTypeChoices
 from project.models import (
     MerchandiseOrder,
     Project,
+    ProjectAsset,
     ProjectStatusTracking,
     Task,
     TaskAsset,
@@ -31,6 +32,11 @@ class TaskAssetInline(admin.TabularInline):
     extra = 0
 
 
+class ProjectAssetInline(admin.TabularInline):
+    model = ProjectAsset
+    extra = 0
+
+
 class ProjectStatusTrackingInline(admin.TabularInline):
     model = ProjectStatusTracking
     extra = 0
@@ -45,6 +51,7 @@ class ProjectAdmin(admin.ModelAdmin):
     inlines = [
         AssetInline,
         TaskInline,
+        ProjectAssetInline,
         ProjectStatusTrackingInline,
     ]
 

@@ -2,7 +2,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from app.utils.serializers import BaseModelSerializer
 from library.serializers import AssetSerializer
-from project.models import Project, ProjectStatusChoices, Task, TaskAsset
+from project.models import Project, ProjectAsset, ProjectStatusChoices, Task, TaskAsset
 from user.serializers import UserBasicInfoSerializer
 from user.constants import UserRoleChoices
 
@@ -170,3 +170,9 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
                     raise ValidationError("Only the owner can approve the project.")
 
         return value
+
+
+class ProjectAssetSerializer(BaseModelSerializer):
+    class Meta:
+        model = ProjectAsset
+        fields = "__all__"

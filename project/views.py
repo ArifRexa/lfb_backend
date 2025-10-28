@@ -16,6 +16,7 @@ from project.filters import (
 from project.models import (
     MerchandiseOrder,
     Project,
+    ProjectAsset,
     SubTask,
     Task,
     TaskAsset,
@@ -24,6 +25,7 @@ from project.models import (
 from project.serializers import (
     AcceptAISuggestionSerializer,
     MerchandiseOrderSerializer,
+    ProjectAssetSerializer,
     ProjectSerializer,
     ProjectStatusUpdateSerializer,
     TaskAssetSerializer,
@@ -42,6 +44,7 @@ class ProjectViewSet(BaseModelViewSet):
     action_serializers = {
         "generate_tasks": None,
         "update_status": ProjectStatusUpdateSerializer,
+        "get_and_create_files": ProjectAssetSerializer,
     }
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
@@ -129,6 +132,23 @@ class ProjectViewSet(BaseModelViewSet):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return response.Response(serializer.data, status=status.HTTP_200_OK)
+
+    @decorators.action(
+        methods=["get", "post"],
+        detail=True,
+        url_path="files",
+    )
+    def get_and_create_files(self, request, pk=None, *args, **kwargs):
+        if request.method == "POST":
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return response.Response(serializer.data)
+        filterset = ProjectAsset.objects.filter(project=pk)
+        qs = filterset
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class TaskViewSet(BaseModelViewSet):

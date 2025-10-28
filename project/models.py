@@ -501,3 +501,14 @@ class ProjectStatusTracking(ModelMixin):
         choices=ProjectStatusChoices.choices,
         max_length=32,
     )
+
+
+class ProjectAsset(ModelMixin):
+    """
+    Tag a asset with the project.
+    Scenario: A client might want to add example of their previous work to the new project request. This model will help track that.
+    """
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    asset = models.ForeignKey(Asset, on_delete=models.CASCADE)
+    details = models.TextField(blank=True, default="")
