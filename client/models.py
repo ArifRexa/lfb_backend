@@ -2,6 +2,7 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import models
 
 from app.utils.mixins.models import ModelMixin
+from learning.models import NameModelMixin
 from user.models import UserRoleChoices
 
 
@@ -19,7 +20,7 @@ class ClientProfile(ModelMixin):
     email = models.EmailField(unique=True, blank=True, null=True)
 
 
-class BrandKit(ModelMixin):
+class BrandKit(NameModelMixin):
     user = models.ForeignKey(
         "user.User",
         on_delete=models.CASCADE,

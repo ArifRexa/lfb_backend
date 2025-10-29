@@ -41,6 +41,7 @@ class BrandKitPublicSerializer(BaseModelSerializer):
         fields = [
             "id",
             "user",
+            "name",
             "tone",
             "design_style",
             "colors",
