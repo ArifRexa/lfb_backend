@@ -46,7 +46,7 @@ CORE_APPS = [
 ]
 THIRD_PARTY_APPS = [
     "rest_framework",
-    "rest_framework_api_key",
+    "rest_framework.authtoken",
     "django_userforeignkey",
     "drf_standardized_errors",
     "drf_spectacular",
@@ -393,11 +393,11 @@ GMAIL_INTEGRATION_MODE = env.str("GMAIL_INTEGRATION_MODE", "polling")
 GCP_PROJECT_ID = env.str("GCP_PROJECT_ID", "")
 GMAIL_PUBSUB_TOPIC = env.str(
     "GMAIL_PUBSUB_TOPIC",
-    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/topics/gmail-notifications"
+    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/topics/gmail-notifications",
 )
 GMAIL_PUBSUB_SUBSCRIPTION = env.str(
     "GMAIL_PUBSUB_SUBSCRIPTION",
-    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/subscriptions/gmail-notifications-subscription"
+    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/subscriptions/gmail-notifications-subscription",
 )
 
 # ========================================

@@ -1,10 +1,14 @@
 from django.db.models import F
 from django.db.models.functions import Concat
 from django.db.models.functions.text import Value
+from rest_framework.authentication import TokenAuthentication
+from rest_framework_simplejwt.authentication import JWTAuthentication
 from app.utils.views import BaseModelViewSet
+from user.constants import UserRoleChoices
 from user.filters import UserFilterSet
 from user.models import User
 from user.serializers import (
+    ClientUserListSerializer,
     MiniUserSerializer,
     PartialUserCreationSerializer,
     UserBasicInfoSerializer,
@@ -15,13 +19,14 @@ from rest_framework import decorators, parsers, response
 
 
 class UserViewSet(BaseModelViewSet):
-    queryset = User.objects.all()
+    queryset = User.objects.prefetch_related("client_profile").all()
     serializer_class = UserSerializer
     action_serializers = {
         "list": UserBasicInfoSerializer,
         "upload_image": UserImageUploadSerializer,
         "create_partial_user": PartialUserCreationSerializer,
         "get_subordinates": MiniUserSerializer,
+        "get_clients": ClientUserListSerializer,
     }
     filterset_class = UserFilterSet
     ordering_fields = [
@@ -92,3 +97,19 @@ class UserViewSet(BaseModelViewSet):
         page = self.paginate_queryset(self.get_queryset().filter(superior=pk))
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        authentication_classes=[TokenAuthentication, JWTAuthentication],
+        url_path="clients",
+    )
+    def get_clients(self, request, *args, **kwargs):
+        qs = self.filter_queryset(
+            User.objects.prefetch_related("client_profile")
+            .filter(superior=None, role=UserRoleChoices.CLIENT)
+            .annotate(company_name=F("client_profile__company_name"))
+            .values("id", "name", "image", "email", "role", "company_name")
+        )
+        page = self.paginate_queryset(qs)
+        return self.get_paginated_response(self.get_serializer(page, many=True).data)

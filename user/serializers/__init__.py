@@ -24,7 +24,6 @@ class UserPermissionSerializer(BaseModelSerializer):
         fields = ["id", "app", "name", "codename"]
 
 
-
 class MiniUserSerializer(BaseModelSerializer):
     class Meta:
         model = User
@@ -132,4 +131,12 @@ class PartialUserCreationSerializer(BaseModelSerializer):
 class UserBasicInfoSerializer(BaseModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "name", "image", "role"]
+        fields = ["id", "name", "image", "email", "role"]
+
+
+class ClientUserListSerializer(BaseModelSerializer):
+    company_name = serializers.CharField(read_only=True)
+
+    class Meta:
+        model = User
+        fields = ["id", "name", "image", "email", "company_name"]
