@@ -180,14 +180,20 @@ class TaskViewSet(BaseModelViewSet):
 
     @decorators.action(methods=["get"], detail=False, url_path="summary")
     def get_task_summary(self, request, *args, **kwargs):
-        data = Task.objects.filter(parent__isnull=True).aggregate(
-            count_total=Count("id"),
-            count_pending=Count("id", filter=Q(status=TaskStatusChoices.PENDING)),
-            count_completed=Count("id", filter=Q(status=TaskStatusChoices.COMPLETED)),
-            count_in_progress=Count(
-                "id", filter=Q(status=TaskStatusChoices.IN_PROGRESS)
-            ),
-        )
+        user = request.user
+        role = user.role
+        data = {}
+        if role in [UserRoleChoices.DESIGN_LEAD, UserRoleChoices.PRODUCTION_LEAD]:
+            data = Task.objects.filter(parent__isnull=True, assignee=user).aggregate(
+                count_total=Count("id"),
+                count_pending=Count("id", filter=Q(status=TaskStatusChoices.PENDING)),
+                count_completed=Count(
+                    "id", filter=Q(status=TaskStatusChoices.COMPLETED)
+                ),
+                count_in_progress=Count(
+                    "id", filter=Q(status=TaskStatusChoices.IN_PROGRESS)
+                ),
+            )
         return response.Response(data)
 
     @decorators.action(methods=["post"], detail=True, url_path="assign-user")
