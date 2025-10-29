@@ -4,7 +4,7 @@ from django.template import Context, Template
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.constants import ProjectStatusChoices
-from project.models import Project, ProjectStatusTracking, Task
+from project.models import Project, ProjectStatusTracking, Task, TaskStatusTracking
 from django.utils import timezone
 from django.dispatch import receiver
 
@@ -55,6 +55,15 @@ def add_project_status_timing(sender, instance, *args, **kwargs):
 def add_project_status_tracking(sender, instance: Project, created, *args, **kwargs):
     ProjectStatusTracking.objects.create(
         project=instance,
+        old_status=instance._old_status,
+        new_status=instance.status,
+    )
+
+
+@receiver(signal=post_save, sender=Task)
+def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
+    TaskStatusTracking.objects.create(
+        task=instance,
         old_status=instance._old_status,
         new_status=instance.status,
     )

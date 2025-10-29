@@ -2,6 +2,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 from app.utils.serializers import BaseModelSerializer
 from library.serializers import AssetSerializer
+from project.constants import TaskStatusChoices
 from project.models import Project, ProjectAsset, ProjectStatusChoices, Task, TaskAsset
 from user.serializers import UserBasicInfoSerializer
 from user.constants import UserRoleChoices
@@ -118,6 +119,44 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
     class Meta:
         model = Task
         fields = ["id", "status"]
+
+    def validate_status(self, value):
+        instance: Task | None = self.instance
+        if not instance:
+            return value
+        allowed_statuses = {
+            UserRoleChoices.DESIGN_LEAD: [
+                TaskStatusChoices.PENDING,
+                TaskStatusChoices.PAUSED,
+                TaskStatusChoices.IN_PROGRESS,
+                TaskStatusChoices.SUBMITTED,
+            ],
+            UserRoleChoices.PRODUCTION_LEAD: [
+                TaskStatusChoices.PENDING,
+                TaskStatusChoices.PAUSED,
+                TaskStatusChoices.IN_PROGRESS,
+                TaskStatusChoices.SUBMITTED,
+            ],
+            UserRoleChoices.PROJECT_MANAGER: [
+                TaskStatusChoices.AWAITING_APPROVAL,
+                TaskStatusChoices.PENDING,
+                TaskStatusChoices.PAUSED,
+                TaskStatusChoices.IN_PROGRESS,
+                TaskStatusChoices.SUBMITTED,
+                TaskStatusChoices.REVIEW,
+            ],
+            UserRoleChoices.CLIENT: [
+                TaskStatusChoices.COMPLETED,
+                TaskStatusChoices.REVISIONS_REQUIRED,
+            ],
+        }
+        user = self.context.get("request").user
+        if user and user.role:
+            if value not in allowed_statuses.get(user.role, []):
+                raise serializers.ValidationError(
+                    "Sorry, you are not authorized to set this status."
+                )
+            return value
 
 
 class AcceptAISuggestionSerializer(serializers.Serializer):

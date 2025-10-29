@@ -8,14 +8,23 @@ class ProjectComplexityChoices(models.TextChoices):
 
 
 class ProjectStatusChoices(models.TextChoices):
-    PENDING = "pending", "Pending"
-    APPROVED_BY_OWNER = "owner_approved", "Approved by Owner"
+    # --- Initial Phase ---
+    PENDING = "pending", "Awaiting Owner Approval"  # submitted, pending owner approval
+    APPROVED_BY_OWNER = "owner_approved", "Approved by Owner"  # approved to begin setup
+
+    # --- Execution Phase ---
     IN_PROGRESS = "in_progress", "In Progress"
-    REVIEW = "review", "Review"
-    REVISION = "revision", "Revision"
-    APPROVED = "approved", "Approved"
+    ON_HOLD = "on_hold", "On Hold"  # temporarily paused by PM or client
+
+    # --- Review Phase ---
+    REVIEW = "review", "Awaiting Client Review"
+    REVISION = "revision", "Revisions Required"
+    APPROVED = "approved", "Approved by Client"
+
+    # --- Final Phase ---
     COMPLETED = "completed", "Completed"
     CANCELLED = "cancelled", "Cancelled"
+    ARCHIVED = "archived", "Archived"  # finalized and stored (optional final state)
 
 
 class ProjectWorkTypeChoices(models.TextChoices):
@@ -46,15 +55,37 @@ class ProjectWorkTypeChoices(models.TextChoices):
 
 
 class TaskStatusChoices(models.TextChoices):
+    """
+    AWAITING_APPROVAL → PENDING → IN_PROGRESS
+    ↳ BLOCKED / PAUSED (optional)
+    → SUBMITTED → REVIEW → REVISIONS_REQUIRED (loop)
+    → COMPLETED → ARCHIVED
+    """
+
+    # --- Pre-Work / Approval ---
     AWAITING_APPROVAL = (
         "awaiting_approval",
-        "Awaiting Approval",
-    )  # awaiting approval from PM
-    PENDING = "pending", "Pending"
-    IN_PROGRESS = "in_progress", "In Progress"
-    PAUSED = "paused", "Paused"
-    COMPLETED = "completed", "Completed"
-    CANCELLED = "cancelled", "Cancelled"
+        "Awaiting PM Approval",
+    )  # waiting for PM approval before work starts
+
+    # --- Active Work ---
+    PENDING = "pending", "Pending"  # approved but not yet started
+    IN_PROGRESS = "in_progress", "In Progress"  # work is actively being done
+    BLOCKED = "blocked", "Blocked"  # halted due to dependency or issue
+    PAUSED = "paused", "Paused"  # temporarily paused by PM or assignee
+
+    # --- Submission & Review ---
+    SUBMITTED = "submitted", "Submitted"  # completed by assignee, pending review
+    REVIEW = "review", "Awaiting Client Review"  # client review phase
+    REVISIONS_REQUIRED = (
+        "revisions_required",
+        "Revisions Required",
+    )  # feedback received, needs rework
+
+    # --- Final States ---
+    COMPLETED = "completed", "Completed"  # fully done and approved
+    CANCELLED = "cancelled", "Cancelled"  # task intentionally cancelled
+    ARCHIVED = "archived", "Archived"  # finalized and stored
 
 
 class ProjectDeliveryMethodChoices(models.TextChoices):
