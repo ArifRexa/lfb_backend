@@ -124,7 +124,7 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
         instance: Task | None = self.instance
         if not instance:
             return value
-        allowed_statuses = {
+        allowed_statuses_for_role = {
             UserRoleChoices.DESIGN_LEAD: [
                 TaskStatusChoices.PENDING,
                 TaskStatusChoices.PAUSED,
@@ -150,13 +150,27 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
                 TaskStatusChoices.REVISIONS_REQUIRED,
             ],
         }
-        user = self.context.get("request").user
+        status_prerequisites = {
+            TaskStatusChoices.COMPLETED: [TaskStatusChoices.SUBMITTED],
+        }
+
+        user = self.context["request"].user
         if user and user.role:
-            if value not in allowed_statuses.get(user.role, []):
+            if value not in allowed_statuses_for_role.get(user.role, []):
                 raise serializers.ValidationError(
                     "Sorry, you are not authorized to set this status."
                 )
-            return value
+        if value in status_prerequisites and not all(
+            [
+                getattr(instance, f"{status}_at")
+                for status in status_prerequisites[value]
+            ]
+        ):
+            raise serializers.ValidationError(
+                f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
+            )
+
+        return value
 
 
 class AcceptAISuggestionSerializer(serializers.Serializer):
@@ -194,19 +208,73 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
         instance: Project | None = self.instance
         if not instance:  # if it's a create operation
             return value
+
+        allowed_statuses_for_role = {
+            UserRoleChoices.CLIENT: [
+                ProjectStatusChoices.PENDING,
+                ProjectStatusChoices.REVISION,
+                ProjectStatusChoices.APPROVED,
+            ],
+            UserRoleChoices.OWNER: [
+                ProjectStatusChoices.PENDING,
+                ProjectStatusChoices.ON_HOLD,
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.CANCELLED,
+            ],
+            UserRoleChoices.PROJECT_MANAGER: [
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.ON_HOLD,
+                ProjectStatusChoices.REVIEW,
+                ProjectStatusChoices.COMPLETED,
+            ],
+        }
+        status_prerequisites = {
+            ProjectStatusChoices.IN_PROGRESS: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+            ],
+            ProjectStatusChoices.ON_HOLD: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+            ],
+            ProjectStatusChoices.REVIEW: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+            ],
+            ProjectStatusChoices.REVISION: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+            ],
+            ProjectStatusChoices.APPROVED: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+            ],
+            ProjectStatusChoices.COMPLETED: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+                ProjectStatusChoices.APPROVED,
+            ],
+        }
+
         if value != instance._old_status:
-            if request := self.context.get("request"):
-                role = request.user.role
-                if role == UserRoleChoices.CLIENT and value not in [
-                    ProjectStatusChoices.PENDING,
-                    ProjectStatusChoices.REVIEW,
-                ]:
-                    raise ValidationError("Invalid status transition for client.")
+            if role := self.context["request"].user.role:
                 if (
-                    value in [ProjectStatusChoices.APPROVED_BY_OWNER]
-                    and role != UserRoleChoices.OWNER
+                    role in allowed_statuses_for_role
+                    and value not in allowed_statuses_for_role[role]
                 ):
-                    raise ValidationError("Only the owner can approve the project.")
+                    raise serializers.ValidationError(
+                        "You dont have the permission to set this status."
+                    )
+            if value in status_prerequisites and not all(
+                [
+                    getattr(instance, f"{status}_at")
+                    for status in status_prerequisites[value]
+                ]
+            ):
+                raise serializers.ValidationError(
+                    f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
+                )
 
         return value
 
