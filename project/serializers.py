@@ -9,20 +9,33 @@ from user.constants import UserRoleChoices
 
 
 class ProjectSerializer(BaseModelSerializer):
+    count_action_required = serializers.IntegerField(read_only=True)
+
     class Meta:
         model = Project
         fields = "__all__"
-        extra_kwargs = {
-            "pending_at": {"read_only": True},
-            "owner_approved_at": {"read_only": True},
-            "in_progress_at": {"read_only": True},
-            "review_at": {"read_only": True},
-            "revision_at": {"read_only": True},
-            "approved_at": {"read_only": True},
-            "completed_at": {"read_only": True},
-            "cancelled_at": {"read_only": True},
-            "status": {"read_only": True},
-        }
+        read_only_fields = [
+            "pending_at",
+            "owner_approved_at",
+            "in_progress_at",
+            "review_at",
+            "revision_at",
+            "approved_at",
+            "completed_at",
+            "cancelled_at",
+            "status",
+        ]
+        # extra_kwargs = {
+        #     "pending_at": {"read_only": True},
+        #     "owner_approved_at": {"read_only": True},
+        #     "in_progress_at": {"read_only": True},
+        #     "review_at": {"read_only": True},
+        #     "revision_at": {"read_only": True},
+        #     "approved_at": {"read_only": True},
+        #     "completed_at": {"read_only": True},
+        #     "cancelled_at": {"read_only": True},
+        #     "status": {"read_only": True},
+        # }
 
 
 class ProjectMiniSerializer(BaseModelSerializer):

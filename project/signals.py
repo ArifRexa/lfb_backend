@@ -55,7 +55,7 @@ def add_project_status_timing(sender, instance, *args, **kwargs):
 def add_project_status_tracking(sender, instance: Project, created, *args, **kwargs):
     ProjectStatusTracking.objects.create(
         project=instance,
-        old_status=instance._old_status,
+        old_status=instance._old_status or "",
         new_status=instance.status,
     )
 
@@ -64,7 +64,7 @@ def add_project_status_tracking(sender, instance: Project, created, *args, **kwa
 def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
     TaskStatusTracking.objects.create(
         task=instance,
-        old_status=instance._old_status,
+        old_status=instance._old_status or "",
         new_status=instance.status,
     )
 

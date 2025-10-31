@@ -1,4 +1,4 @@
-from django.db.models import Q, Count
+from django.db.models import Q, Count, Value
 from django.shortcuts import render
 from rest_framework import decorators, response, status
 from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
@@ -55,6 +55,26 @@ class ProjectViewSet(BaseModelViewSet):
         # UserRoleChoices.JR_DESIGNER:
         # UserRoleChoices.JR_PRODUCTION:
     }
+
+    def list(self, request, *args, **kwargs):
+        count_action_required_annotations_for_role = {
+            UserRoleChoices.CLIENT: Count(
+                "tasks",
+                filter=Q(tasks__status=TaskStatusChoices.REVIEW),
+                distinct=True,
+            )  # TODO: for each role, add a filter to count the number of tasks with status 'review' for that role
+        }  # add a flag to indicate that the user has action required tasks
+
+        queryset = self.filter_queryset(
+            self.get_queryset().annotate(
+                count_action_required=count_action_required_annotations_for_role.get(
+                    request.user.role, Value(0)
+                )
+            )
+        )
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
     @decorators.action(detail=True, url_path="generate-tasks")
     def generate_tasks(self, request, pk=None):
@@ -184,7 +204,9 @@ class TaskViewSet(BaseModelViewSet):
         role = user.role
         data = {}
         if role in [UserRoleChoices.DESIGN_LEAD, UserRoleChoices.PRODUCTION_LEAD]:
-            data = Task.objects.filter(parent__isnull=True, assignee=user).aggregate(
+            data = Task.objects.filter(
+                parent__isnull=True, assignee=user, pending_at__isnull=False
+            ).aggregate(
                 count_total=Count("id"),
                 count_pending=Count("id", filter=Q(status=TaskStatusChoices.PENDING)),
                 count_completed=Count(
