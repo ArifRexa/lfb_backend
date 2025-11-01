@@ -9,8 +9,11 @@ from project.models import (
     ProjectStatusTracking,
     Task,
     TaskAsset,
+    TaskComment,
 )
 from project.views import SubTask
+
+admin.site.register([TaskComment])
 
 
 class TaskInline(admin.StackedInline):

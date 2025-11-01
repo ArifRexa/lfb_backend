@@ -21,6 +21,7 @@ from project.models import (
     Task,
     TaskAsset,
     TaskAssetEntryTypeChoices,
+    TaskComment,
 )
 from project.serializers import (
     AcceptAISuggestionSerializer,
@@ -30,6 +31,7 @@ from project.serializers import (
     ProjectStatusUpdateSerializer,
     TaskAssetSerializer,
     TaskAssignmentSerializer,
+    TaskCommentSerializer,
     TaskSerializer,
     TaskUpdateStatusSerializer,
 )
@@ -180,6 +182,7 @@ class TaskViewSet(BaseModelViewSet):
         "assign_user": TaskAssignmentSerializer,
         "get_and_create_files": TaskAssetSerializer,
         "update_status": TaskUpdateStatusSerializer,
+        "create_or_add_comments": TaskCommentSerializer,
     }
     # action_querysets = {
     #     "list": Task.objects.filter(parent__isnull=True).annotate(
@@ -375,6 +378,19 @@ class TaskViewSet(BaseModelViewSet):
                 {"success": False, "error": "Failed to reject AI suggestion"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+    @decorators.action(methods=["post", "get"], detail=True, url_path="comments")
+    def create_or_add_comments(self, request, pk, *args, **kwargs):
+        if request.method == "POST":
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return response.Response(serializer.data)
+        else:
+            qs = TaskComment.objects.filter(task=pk).order_by("-created_at")
+            page = self.paginate_queryset(qs)
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
 
 
 class MerchandiseOrderViewSet(ProjectViewSet):

@@ -424,6 +424,11 @@ class SubTask(Task):
         return super().save(*args, **kwargs)
 
 
+class TaskComment(ModelMixin):
+    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="comments")
+    comment = models.TextField()
+
+
 class TaskAsset(ModelMixin):
     """
     A model to link a task with an asset. This can be used to track files that are part of the task or submitted by the assignee.

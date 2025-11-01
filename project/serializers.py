@@ -3,8 +3,15 @@ from rest_framework.exceptions import ValidationError
 from app.utils.serializers import BaseModelSerializer
 from library.serializers import AssetSerializer
 from project.constants import TaskStatusChoices
-from project.models import Project, ProjectAsset, ProjectStatusChoices, Task, TaskAsset
-from user.serializers import UserBasicInfoSerializer
+from project.models import (
+    Project,
+    ProjectAsset,
+    ProjectStatusChoices,
+    Task,
+    TaskAsset,
+    TaskComment,
+)
+from user.serializers import MiniUserSerializer, UserBasicInfoSerializer
 from user.constants import UserRoleChoices
 
 
@@ -296,3 +303,12 @@ class ProjectAssetSerializer(BaseModelSerializer):
     class Meta:
         model = ProjectAsset
         fields = "__all__"
+
+
+class TaskCommentSerializer(BaseModelSerializer):
+    representor_serializers = {"created_by": UserBasicInfoSerializer}
+
+    class Meta:
+        model = TaskComment
+        fields = "__all__"
+        ignore_always_exclude_fields = ["created_at", "created_by"]
