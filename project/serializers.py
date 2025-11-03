@@ -59,6 +59,7 @@ class TaskSerializer(BaseModelSerializer):
     }
 
     subtask_count = serializers.IntegerField(read_only=True)
+    count_action_required = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Task
@@ -169,13 +170,15 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
                 TaskStatusChoices.COMPLETED,
                 TaskStatusChoices.REVISIONS_REQUIRED,
             ],
+            UserRoleChoices.JR_DESIGNER: [],
+            UserRoleChoices.JR_PRODUCTION: [],
         }
         status_prerequisites = {
             TaskStatusChoices.COMPLETED: [TaskStatusChoices.SUBMITTED],
         }
 
         user = self.context["request"].user
-        if user and user.role:
+        if user and user.role and not instance.parent_id:
             if value not in allowed_statuses_for_role.get(user.role, []):
                 raise serializers.ValidationError(
                     "Sorry, you are not authorized to set this status."

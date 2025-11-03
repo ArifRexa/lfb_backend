@@ -202,6 +202,34 @@ class TaskViewSet(BaseModelViewSet):
         UserRoleChoices.JR_PRODUCTION: lambda user: Q(assignee=user),
     }
 
+    def get_queryset(self):
+        user = self.request.user
+        role = user.role
+        role_based_annotations = {
+            UserRoleChoices.CLIENT: Count(
+                "id",
+                filter=Q(
+                    parent__isnull=True,
+                    status=TaskStatusChoices.REVIEW,
+                    project__client=user,
+                ),
+            ),
+            UserRoleChoices.DESIGN_LEAD: Count(
+                "subtasks",
+                filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
+            ),
+            UserRoleChoices.DESIGN_LEAD: Count(
+                "subtasks",
+                filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
+            ),
+        }
+
+        return (
+            super()
+            .get_queryset()
+            .annotate(count_action_required=role_based_annotations.get(role, Value(0)))
+        )
+
     @decorators.action(methods=["get"], detail=False, url_path="summary")
     def get_task_summary(self, request, *args, **kwargs):
         user = request.user
