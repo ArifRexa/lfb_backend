@@ -10,6 +10,7 @@ from project.models import (
     Task,
     TaskAsset,
     TaskComment,
+    TaskRevision,
 )
 from user.serializers import MiniUserSerializer, UserBasicInfoSerializer
 from user.constants import UserRoleChoices
@@ -51,20 +52,60 @@ class ProjectMiniSerializer(BaseModelSerializer):
         fields = ["id", "code", "name", "status"]
 
 
+class TaskRevisionSerializer(BaseModelSerializer):
+    class Meta:
+        model = TaskRevision
+        exclude = [
+            "project",
+        ]
+        read_only_fields = [
+            "awaiting_approval_at",
+            "pending_at",
+            "in_progress_at",
+            "blocked_at",
+            "paused_at",
+            "submitted_at",
+            "review_at",
+            "revisions_required_at",
+            "completed_at",
+            "cancelled_at",
+            "archived_at",
+            "ai_suggestion_status",
+            "ai_suggested_name",
+            "ai_suggested_description",
+            "ai_suggested_priority",
+            "ai_suggestion_created_at",
+            "ai_suggestion_reason",
+        ]
+
+
 class TaskSerializer(BaseModelSerializer):
     representor_serializers = {
         "assignee": UserBasicInfoSerializer,
         "assigned_by": UserBasicInfoSerializer,
         "project": ProjectMiniSerializer,
+        "revisions": TaskRevisionSerializer,
     }
 
     subtask_count = serializers.IntegerField(read_only=True)
     count_action_required = serializers.IntegerField(read_only=True)
+    count_revisions = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Task
         fields = "__all__"
         read_only_fields = [
+            "awaiting_approval_at",
+            "pending_at",
+            "in_progress_at",
+            "blocked_at",
+            "paused_at",
+            "submitted_at",
+            "review_at",
+            "revisions_required_at",
+            "completed_at",
+            "cancelled_at",
+            "archived_at",
             "ai_suggestion_status",
             "ai_suggested_name",
             "ai_suggested_description",

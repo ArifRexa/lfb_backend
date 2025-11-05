@@ -1,5 +1,4 @@
 from django.db.models import Q, Count, Value
-from django.shortcuts import render
 from rest_framework import decorators, response, status
 from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 
@@ -32,6 +31,7 @@ from project.serializers import (
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskCommentSerializer,
+    TaskRevisionSerializer,
     TaskSerializer,
     TaskUpdateStatusSerializer,
 )
@@ -175,7 +175,9 @@ class ProjectViewSet(BaseModelViewSet):
 
 
 class TaskViewSet(BaseModelViewSet):
-    queryset = Task.objects.all().annotate(subtask_count=Count("subtasks"))
+    queryset = Task.objects.all().annotate(
+        subtask_count=Count("subtasks"), count_revisions=Count("revisions")
+    )
     serializer_class = TaskSerializer
     filterset_class = TaskFilterSet
     action_serializers = {
@@ -183,6 +185,7 @@ class TaskViewSet(BaseModelViewSet):
         "get_and_create_files": TaskAssetSerializer,
         "update_status": TaskUpdateStatusSerializer,
         "create_or_add_comments": TaskCommentSerializer,
+        "create_or_add_revision": TaskRevisionSerializer,
     }
     # action_querysets = {
     #     "list": Task.objects.filter(parent__isnull=True).annotate(
@@ -419,6 +422,15 @@ class TaskViewSet(BaseModelViewSet):
             page = self.paginate_queryset(qs)
             serializer = self.get_serializer(page, many=True)
             return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["get", "post"], detail=True, url_path="revisions")
+    def create_or_add_revision(self, request, pk, *args, **kwargs):
+        if request.method == "POST":
+            serializer = self.get_serializer(
+                data=request.data, instance=self.get_object()
+            )
+            serializer.save()
+            return response.Response(serializer.data)
 
 
 class MerchandiseOrderViewSet(ProjectViewSet):

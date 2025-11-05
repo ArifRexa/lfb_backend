@@ -1,8 +1,9 @@
 import logging
+from typing import Type
 from django.contrib.contenttypes.models import ContentType
 from django.db import ProgrammingError
 from rest_framework import serializers
-from rest_framework.serializers import ModelSerializer, Field
+from rest_framework.serializers import ModelSerializer, Field, Serializer
 from rest_framework.fields import empty
 
 from app.utils.mixins.models import CodeModelMixin, ModelMixin
@@ -18,7 +19,9 @@ class BaseModelSerializer(ModelSerializer):
         "is_active",
     )  # fields that should always be excluded
 
-    representor_serializers = {}  # if provided, these serializers will be used to represent the related objects. i.e. if a field is a foreign key, it will be represented by the serializer provided in this dictionary.
+    representor_serializers: dict[
+        str, Type[Serializer]
+    ] = {}  # if provided, these serializers will be used to represent the related objects. i.e. if a field is a foreign key, it will be represented by the serializer provided in this dictionary.
 
     class Meta:
         ignore_always_exclude_fields = []  # fields that should not be always excluded
