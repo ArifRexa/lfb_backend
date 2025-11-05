@@ -10,6 +10,7 @@ from project.models import (
     Task,
     TaskAsset,
     TaskComment,
+    TaskRevision,
 )
 from project.views import SubTask
 
@@ -46,6 +47,12 @@ class ProjectStatusTrackingInline(admin.TabularInline):
     readonly_fields = ["created_at", "created_by"]
 
 
+class TaskRevisionInline(admin.StackedInline):
+    model = TaskRevision
+    extra = 0
+    fk_name = "parent_version"
+
+
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
     list_display = ("name", "client", "status", "start_date", "est_end_date")
@@ -62,7 +69,7 @@ class ProjectAdmin(admin.ModelAdmin):
 @admin.register(Task)  # Assuming Task is defined in project.models
 class TaskAdmin(admin.ModelAdmin):
     search_fields = ("name",)
-    inlines = [SubTaskInline, TaskAssetInline]
+    inlines = [SubTaskInline, TaskAssetInline, TaskRevisionInline]
 
 
 @admin.register(SubTask)
@@ -72,7 +79,7 @@ class SubTaskAdmin(admin.ModelAdmin):
 
 @admin.register(MerchandiseOrder)
 class MerchandiseOrderAdmin(admin.ModelAdmin):
-    fileds = (
+    fields = (
         "client",
         "name",
         "description",

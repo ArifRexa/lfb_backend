@@ -49,6 +49,11 @@ class SubTaskManager(ModelManager):
         return super().get_queryset().filter(parent__isnull=False)
 
 
+class TaskRevisionManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().filter(parent_version__isnull=False)
+
+
 class Project(ModelMixin):
     """
     This is the Project/ProjectRequest/Sub-Project Request model.
@@ -151,6 +156,10 @@ class Project(ModelMixin):
 
     assets = GenericRelation("library.Asset", related_query_name="projects")
 
+    num_allowed_task_revisions = models.PositiveSmallIntegerField(
+        default=0, help_text="Number of revisions allowed for this project"
+    )
+
     def generate_code(self):
         client_initial = "".join(i[0].upper() for i in self.client.name.split(" "))[:2]
 
@@ -191,6 +200,14 @@ class Project(ModelMixin):
     @property
     def has_status_changed(self):
         return self._old_status != self.status
+
+    @property
+    def count_used_task_revisions(self):
+        return (
+            Project.objects.filter(id=self.pk)
+            .aggregate(total_revision_count=models.Count("tasks__revisions"))
+            .get("total_revision_count", 0)
+        )
 
 
 class MerchandiseOrder(Project):
@@ -270,6 +287,15 @@ class Task(ModelMixin):
     )
     priority = models.PositiveSmallIntegerField(
         default=3, help_text="1=highest, 5=lowest"
+    )
+
+    parent_version = models.ForeignKey(
+        "self",
+        on_delete=models.CASCADE,
+        related_name="revisions",
+        blank=True,
+        null=True,
+        help_text="Version of the task that this is a revision of",
     )
 
     # --- Timestamp fields for each major state ---
@@ -421,6 +447,24 @@ class SubTask(Task):
 
     def save(self, *args, **kwargs) -> None:
         self.project = self.parent.project
+        return super().save(*args, **kwargs)
+
+
+class TaskRevision(Task):
+    objects = TaskRevisionManager()
+
+    class Meta:
+        proxy = True
+
+    def save(self, *args, **kwargs) -> None:
+        if not self.pk:
+            project = self.parent_version.project
+            num_allowed_revision = project.num_allowed_task_revisions
+            if num_allowed_revision <= project.count_used_task_revisions:
+                raise ValueError("No more revisions allowed for this project.")
+
+        if not self.project_id:
+            self.project_id = self.parent_version.project_id
         return super().save(*args, **kwargs)
 
 
