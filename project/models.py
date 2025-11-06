@@ -468,6 +468,10 @@ class TaskRevision(Task):
             if num_allowed_revision <= project.count_used_task_revisions:
                 raise ValueError("No more revisions allowed for this project.")
 
+            if not self.name:
+                self.name = f"[Revision] {self.parent_version.name}"
+            self.assignee = self.parent_version.assignee
+
         if not self.project_id:
             self.project_id = self.parent_version.project_id
 

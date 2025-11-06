@@ -14,7 +14,7 @@ from project.models import (
 )
 from project.views import SubTask
 
-admin.site.register([TaskComment])
+admin.site.register([TaskComment, TaskRevision])
 
 
 class TaskInline(admin.StackedInline):
@@ -70,6 +70,7 @@ class ProjectAdmin(admin.ModelAdmin):
 class TaskAdmin(admin.ModelAdmin):
     search_fields = ("name",)
     inlines = [SubTaskInline, TaskAssetInline, TaskRevisionInline]
+    list_filter = ["status"]
 
 
 @admin.register(SubTask)
