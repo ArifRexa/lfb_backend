@@ -457,7 +457,12 @@ class TaskRevision(Task):
         proxy = True
 
     def save(self, *args, **kwargs) -> None:
-        if not self.pk:
+        is_new = self.pk is None
+
+        if not self.parent_version_id:
+            raise ValueError("Task revision must have a parent task.")
+
+        if is_new:
             project = self.parent_version.project
             num_allowed_revision = project.num_allowed_task_revisions
             if num_allowed_revision <= project.count_used_task_revisions:
@@ -465,7 +470,51 @@ class TaskRevision(Task):
 
         if not self.project_id:
             self.project_id = self.parent_version.project_id
-        return super().save(*args, **kwargs)
+
+        previous_status = self._old_status
+
+        super().save(*args, **kwargs)
+
+        self._sync_parent_status(is_new=is_new, previous_status=previous_status)
+
+    def _sync_parent_status(self, *, is_new: bool, previous_status: str | None) -> None:
+        if not self.parent_version_id:
+            return
+
+        if not is_new and previous_status == self.status:
+            return
+
+        parent_task = self.parent_version
+
+        status_mapping = {
+            TaskStatusChoices.PENDING: TaskStatusChoices.REVISIONS_REQUIRED,
+            TaskStatusChoices.IN_PROGRESS: TaskStatusChoices.REVISIONS_REQUIRED,
+            TaskStatusChoices.BLOCKED: TaskStatusChoices.REVISIONS_REQUIRED,
+            TaskStatusChoices.PAUSED: TaskStatusChoices.REVISIONS_REQUIRED,
+            TaskStatusChoices.SUBMITTED: TaskStatusChoices.REVIEW,
+            TaskStatusChoices.REVIEW: TaskStatusChoices.REVIEW,
+            TaskStatusChoices.REVISIONS_REQUIRED: TaskStatusChoices.REVISIONS_REQUIRED,
+        }
+
+        target_status = status_mapping.get(self.status)
+        if not target_status:
+            return
+
+        update_fields: list[str] = []
+
+        if parent_task.status != target_status:
+            parent_task.status = target_status
+            update_fields.append("status")
+
+        timestamp_field = f"{target_status}_at"
+        if hasattr(parent_task, timestamp_field):
+            current_ts = getattr(parent_task, timestamp_field)
+            if not current_ts or target_status == TaskStatusChoices.REVISIONS_REQUIRED:
+                setattr(parent_task, timestamp_field, timezone.now())
+                update_fields.append(timestamp_field)
+
+        if update_fields:
+            parent_task.save(update_fields=list(dict.fromkeys(update_fields)))
 
 
 class TaskComment(ModelMixin):
