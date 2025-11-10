@@ -21,6 +21,7 @@ from project.models import (
     TaskAsset,
     TaskAssetEntryTypeChoices,
     TaskComment,
+    TaskRevision,
 )
 from project.serializers import (
     AcceptAISuggestionSerializer,
@@ -212,7 +213,7 @@ class TaskViewSet(BaseModelViewSet):
             UserRoleChoices.CLIENT: Count(
                 "id",
                 filter=Q(
-                    parent__isnull=True,
+                    parent__isnull=True, 
                     status=TaskStatusChoices.REVIEW,
                     project__client=user,
                 ),
@@ -431,6 +432,10 @@ class TaskViewSet(BaseModelViewSet):
             )
             serializer.save()
             return response.Response(serializer.data)
+        qs = TaskRevision.objects.filter(parent_version_id=pk).order_by("-created_at")
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class MerchandiseOrderViewSet(ProjectViewSet):
