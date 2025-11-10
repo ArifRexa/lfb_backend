@@ -8,3 +8,4 @@ class NotificationSerializer(BaseModelSerializer):
     class Meta:
         model = Notification
         exclude = ["recipients"]
+        ignore_always_exclude_fields = ["created_at"]
