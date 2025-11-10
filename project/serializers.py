@@ -356,3 +356,14 @@ class TaskCommentSerializer(BaseModelSerializer):
         model = TaskComment
         fields = "__all__"
         ignore_always_exclude_fields = ["created_at", "created_by"]
+
+
+class TaskRevisionDescriptionSerializer(serializers.Serializer):
+    """Serializer for AI-generated task revision description response"""
+
+    success = serializers.BooleanField(read_only=True)
+    description = serializers.CharField(read_only=True, allow_null=True)
+    error = serializers.CharField(read_only=True, required=False)
+    task_revision_id = serializers.IntegerField(read_only=True, required=False)
+    task_name = serializers.CharField(read_only=True, required=False)
+    project_name = serializers.CharField(read_only=True, required=False)
