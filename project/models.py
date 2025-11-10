@@ -564,6 +564,21 @@ class TaskStatusTracking(ModelMixin):
     )
     comment = models.TextField(blank=True, default="")
 
+    old_assignee = models.ForeignKey(
+        USER_MODEL,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="old_assignee_task_status_trackings",
+    )
+    new_assignee = models.ForeignKey(
+        USER_MODEL,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="new_assignee_task_status_trackings",
+    )
+
 
 class ProjectAsset(ModelMixin):
     """

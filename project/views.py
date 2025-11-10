@@ -193,15 +193,22 @@ class TaskViewSet(BaseModelViewSet):
     #         subtask_count=Count("subtasks")
     #     )
     # }
+
     audience_lookups = {
         UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
         | Q(assigned_by=user)
         | Q(assignee__isnull=True)
         | Q(assigned_by__isnull=True),
         UserRoleChoices.DESIGN_LEAD: lambda user: Q(assignee=user)
-        | Q(assigned_by=user),
+        | Q(assigned_by=user)
+        | Q(
+            assignee__superior=user
+        ),  # either the task was assigned by the user or assigned to the user or assigned to a jr under the user
         UserRoleChoices.PRODUCTION_LEAD: lambda user: Q(assignee=user)
-        | Q(assigned_by=user),
+        | Q(assigned_by=user)
+        | Q(
+            assignee__superior=user
+        ),  # either the task was assigned by the user or assigned to the user or assigned to a jr under the user
         UserRoleChoices.JR_DESIGNER: lambda user: Q(assignee=user),
         UserRoleChoices.JR_PRODUCTION: lambda user: Q(assignee=user),
     }
@@ -213,7 +220,7 @@ class TaskViewSet(BaseModelViewSet):
             UserRoleChoices.CLIENT: Count(
                 "id",
                 filter=Q(
-                    parent__isnull=True, 
+                    parent__isnull=True,
                     status=TaskStatusChoices.REVIEW,
                     project__client=user,
                 ),

@@ -62,11 +62,19 @@ def add_project_status_tracking(sender, instance: Project, created, *args, **kwa
 
 @receiver(signal=post_save, sender=Task)
 def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
-    TaskStatusTracking.objects.create(
-        task=instance,
-        old_status=instance._old_status or "",
-        new_status=instance.status,
-    )
+    if (
+        created
+        or instance._old_status != instance.status
+        or instance._old_assignee != instance.assignee
+    ):
+        task_tracking = TaskStatusTracking(
+            task=instance,
+            old_status=instance._old_status or "",
+            new_status=instance.status,
+            old_assignee=instance._old_assignee,
+            new_assignee=instance.assignee,
+        )
+        task_tracking.save()
 
 
 @receiver(post_save, sender=Project)
