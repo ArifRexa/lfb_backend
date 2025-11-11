@@ -35,6 +35,7 @@ from project.serializers import (
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskCommentSerializer,
+    TaskRevisionDescriptionSerializer,
     TaskRevisionSerializer,
     TaskSerializer,
     TaskUpdateStatusSerializer,
@@ -456,6 +457,66 @@ class TaskViewSet(BaseModelViewSet):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        responses={
+            200: OpenApiResponse(
+                response=TaskRevisionDescriptionSerializer,
+                description="AI-generated comprehensive revision description for the next revision",
+            ),
+            400: OpenApiResponse(description="Invalid task ID"),
+            500: OpenApiResponse(description="Failed to generate description"),
+        },
+        summary="Generate AI revision description for next task revision",
+        description=(
+            "Analyzes task and all revisions with comments to generate description for the NEXT revision. "
+            "If task has no revisions: uses task description + task comments. "
+            "If task has revisions: uses task + ALL revision descriptions + LATEST revision comments."
+        ),
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=True,
+        url_path="generate-revision-description",
+    )
+    def generate_revision_description(self, request, pk=None, *args, **kwargs):
+        """
+        Generate AI-powered comprehensive revision description based on comments.
+
+        This endpoint:
+        1. Takes a task_id
+        2. If task has NO revisions: Uses task description + task comments
+        3. If task HAS revisions: Uses task + ALL revision descriptions + LATEST revision comments
+        4. Returns comprehensive description for the NEXT revision
+
+        URL: GET /api/v1/tasks/{task_id}/generate-revision-description/
+
+        No request body needed - all data is retrieved from the database.
+        """
+        from ai_agents.agents import generate_revision_description
+
+        try:
+            task_id_int = int(pk)
+        except (ValueError, TypeError):
+            return response.Response(
+                {
+                    "success": False,
+                    "error": "Invalid task_id. Must be an integer.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Generate description using AI agent
+        result = generate_revision_description(task_id=task_id_int)
+
+        if not result.get("success"):
+            return response.Response(
+                result,
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        # Return successful result
+        return response.Response(result, status=status.HTTP_200_OK)
 
 
 class MerchandiseOrderViewSet(ProjectViewSet):
