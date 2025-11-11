@@ -589,3 +589,8 @@ class ProjectAsset(ModelMixin):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
     asset = models.ForeignKey(Asset, on_delete=models.CASCADE)
     details = models.TextField(blank=True, default="")
+
+
+class ProjectProposal(ModelMixin):
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    url = models.URLField()

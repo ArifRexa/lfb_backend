@@ -6,6 +6,7 @@ from project.constants import TaskStatusChoices
 from project.models import (
     Project,
     ProjectAsset,
+    ProjectProposal,
     ProjectStatusChoices,
     Task,
     TaskAsset,
@@ -50,6 +51,14 @@ class ProjectMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Project
         fields = ["id", "code", "name", "status"]
+
+
+class ProjectProposalSerializer(BaseModelSerializer):
+    representor_serializers = {"project": ProjectMiniSerializer}
+
+    class Meta:
+        model = ProjectProposal
+        fields = "__all__"
 
 
 class TaskRevisionSerializer(BaseModelSerializer):

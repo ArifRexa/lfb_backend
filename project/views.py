@@ -8,6 +8,7 @@ from ai_agents.agents import generate_tasks_for_project
 from project.constants import TaskStatusChoices
 from project.filters import (
     ProjectFilterSet,
+    ProjectProposalFilterSet,
     TaskAssetFilterSet,
     TaskFilterSet,
     TaskFilterSet,
@@ -16,6 +17,7 @@ from project.models import (
     MerchandiseOrder,
     Project,
     ProjectAsset,
+    ProjectProposal,
     SubTask,
     Task,
     TaskAsset,
@@ -27,6 +29,7 @@ from project.serializers import (
     AcceptAISuggestionSerializer,
     MerchandiseOrderSerializer,
     ProjectAssetSerializer,
+    ProjectProposalSerializer,
     ProjectSerializer,
     ProjectStatusUpdateSerializer,
     TaskAssetSerializer,
@@ -173,6 +176,16 @@ class ProjectViewSet(BaseModelViewSet):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+
+class ProjectProposalViewSet(BaseModelViewSet):
+    queryset = ProjectProposal.objects.select_related("project")
+    serializer_class = ProjectProposalSerializer
+    filterset_class = ProjectProposalFilterSet
+
+    audience_lookups = {
+        UserRoleChoices.CLIENT: "project__client",
+    }
 
 
 class TaskViewSet(BaseModelViewSet):

@@ -2,7 +2,7 @@ from django.db.models import Q
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
 from project.constants import TaskStatusChoices
-from project.models import Project, Task, TaskAsset
+from project.models import Project, ProjectProposal, Task, TaskAsset
 from user.models import UserRoleChoices
 
 
@@ -45,3 +45,9 @@ class TaskAssetFilterSet(BaseModelFilterSet):
     class Meta:
         model = TaskAsset
         fields = ["task", "entry_type"]
+
+
+class ProjectProposalFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectProposal
+        fields = ["project"]
