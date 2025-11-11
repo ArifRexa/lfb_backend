@@ -451,6 +451,7 @@ class TaskViewSet(BaseModelViewSet):
             serializer = self.get_serializer(
                 data=request.data, instance=self.get_object()
             )
+            serializer.is_valid(raise_exception=True)
             serializer.save()
             return response.Response(serializer.data)
         qs = TaskRevision.objects.filter(parent_version_id=pk).order_by("-created_at")

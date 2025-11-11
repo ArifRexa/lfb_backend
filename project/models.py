@@ -1,4 +1,5 @@
 from __future__ import annotations
+from decimal import Decimal
 from typing import Any
 
 from django.contrib.contenttypes.fields import GenericRelation
@@ -593,4 +594,7 @@ class ProjectAsset(ModelMixin):
 
 class ProjectProposal(ModelMixin):
     project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    estimated_cost = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
     url = models.URLField()

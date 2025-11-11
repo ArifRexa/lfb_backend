@@ -6,6 +6,7 @@ from project.models import (
     MerchandiseOrder,
     Project,
     ProjectAsset,
+    ProjectProposal,
     ProjectStatusTracking,
     Task,
     TaskAsset,
@@ -14,7 +15,7 @@ from project.models import (
 )
 from project.views import SubTask
 
-admin.site.register([TaskComment, TaskRevision])
+admin.site.register([TaskComment, TaskRevision, ProjectProposal])
 
 
 class TaskInline(admin.StackedInline):
