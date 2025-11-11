@@ -327,10 +327,12 @@ STORAGES = {
         },
     },
 }
-AWS_STORAGE_BUCKET_NAME = "jtlfbtest"
-AWS_ACCESS_KEY_ID = "2B16GFKWB1GS0GOGKR9W"
-AWS_SECRET_ACCESS_KEY = "FhojAhRScqr6ojZpZdqRvfCtKhDe5Py3Y4TsI7yb"
-AWS_S3_ENDPOINT_URL = "https://s3.ap-southeast-1.wasabisys.com"
+AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage")
+AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
+AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
+AWS_S3_ENDPOINT_URL = os.getenv(
+    "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
+)
 # STATIC_URL = f"https://{AWS_S3_ENDPOINT_URL}/static/"
 STATIC_URL = "static/"
 MEDIA_URL = "media/"

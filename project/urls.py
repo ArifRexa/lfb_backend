@@ -5,6 +5,7 @@ from project.views import (
     ProjectProposalViewSet,
     ProjectViewSet,
     TaskViewSet,
+    WorkTypeViewSet,
 )
 
 
@@ -21,4 +22,5 @@ router.register(
     "project-proposals", ProjectProposalViewSet, basename="project-proposal"
 )
 router.register("tasks", TaskViewSet, basename="task")
+router.register("work-types", WorkTypeViewSet, basename="work-type")
 urlpatterns = router.urls

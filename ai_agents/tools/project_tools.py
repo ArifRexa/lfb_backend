@@ -141,7 +141,21 @@ class GetProjectDetailsTool(BaseTool):
                 else None,
                 "priority": project.priority,
                 "complexity": project.complexity,
-                "work_type": project.work_type,
+                "work_type": project.work_type.name if project.work_type else None,
+                "work_type_category": project.work_type.category
+                if project.work_type
+                else None,
+                "work_type_id": project.work_type_id,
+                "merch_item": project.merch_item.name if project.merch_item else None,
+                "merch_item_id": project.merch_item_id,
+                "decoration_method": project.decoration_method.name
+                if project.decoration_method
+                else None,
+                "decoration_method_id": project.decoration_method_id,
+                "delivery_method": project.delivery_method.name
+                if project.delivery_method
+                else None,
+                "delivery_method_id": project.delivery_method_id,
                 "start_date": str(project.start_date) if project.start_date else None,
                 "est_end_date": str(project.est_end_date)
                 if project.est_end_date

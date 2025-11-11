@@ -1,8 +1,10 @@
 from django.contrib import admin
 
 from library.admin import AssetInline
-from project.constants import ProjectWorkTypeChoices
 from project.models import (
+    DecorationMethod,
+    DeliveryMethod,
+    MerchItem,
     MerchandiseOrder,
     Project,
     ProjectAsset,
@@ -12,6 +14,7 @@ from project.models import (
     TaskAsset,
     TaskComment,
     TaskRevision,
+    WorkType,
 )
 from project.views import SubTask
 
@@ -88,6 +91,7 @@ class MerchandiseOrderAdmin(admin.ModelAdmin):
         "start_date",
         "est_end_date",
         "work_type",
+        "merch_item",
         "complexity",
         "status",
         "quantity",
@@ -99,8 +103,17 @@ class MerchandiseOrderAdmin(admin.ModelAdmin):
         "desired_due_date",
     )
 
-    def formfield_for_choice_field(self, db_field, request, **kwargs):
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == "work_type":
-            allowed = ProjectWorkTypeChoices.get_merchandise_order_choices()
-            kwargs["choices"] = [(choice.value, choice.label) for choice in allowed]
-        return super().formfield_for_choice_field(db_field, request, **kwargs)
+            kwargs["queryset"] = WorkType.objects.filter(
+                category=WorkType.Category.MERCHANDISE
+            )
+        elif db_field.name == "merch_item":
+            kwargs["queryset"] = MerchItem.objects.filter(
+                default_work_type__category=WorkType.Category.MERCHANDISE
+            ).select_related("category")
+        elif db_field.name == "decoration_method":
+            kwargs["queryset"] = DecorationMethod.objects.order_by("name")
+        elif db_field.name == "delivery_method":
+            kwargs["queryset"] = DeliveryMethod.objects.order_by("-is_default", "name")
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)

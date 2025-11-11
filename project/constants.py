@@ -27,33 +27,6 @@ class ProjectStatusChoices(models.TextChoices):
     ARCHIVED = "archived", "Archived"  # finalized and stored (optional final state)
 
 
-class ProjectWorkTypeChoices(models.TextChoices):
-    # Design
-    DESIGN_LOGO = "design_logo", "Logo Design"
-    DESIGN_PRINT = "design_print", "Print Design"
-    DESIGN_SOCIAL = "design_social", "Social Graphics"
-    DESIGN_WEBASSET = "design_webasset", "Web Assets"
-
-    # Merchandise
-    MERCH_APPAREL = "merch_apparel", "Apparel"
-    MERCH_SIGNAGE = "merch_signage", "Signage"
-    MERCH_SWAG = "merch_swag", "Promotional Items"
-    MERCH_PACKAGING = "merch_packaging", "Packaging"
-
-    # Digital
-    DIGITAL_WEBSITE = "digital_website", "Website"
-    DIGITAL_EMAIL = "digital_email", "Email Template"
-    DIGITAL_PRESENTATION = "digital_presentation", "Presentation"
-
-    @classmethod
-    def get_merchandise_order_choices(cls):
-        return [
-            choice
-            for choice in ProjectWorkTypeChoices
-            if choice.name.startswith("MERCH")
-        ]
-
-
 class TaskStatusChoices(models.TextChoices):
     """
     AWAITING_APPROVAL → PENDING → IN_PROGRESS
@@ -86,22 +59,6 @@ class TaskStatusChoices(models.TextChoices):
     COMPLETED = "completed", "Completed"  # fully done and approved
     CANCELLED = "cancelled", "Cancelled"  # task intentionally cancelled
     ARCHIVED = "archived", "Archived"  # finalized and stored
-
-
-class ProjectDeliveryMethodChoices(models.TextChoices):
-    PICKUP = "pickup", "Pickup"
-    COURIER = "courier", "Courier"
-
-
-class DecorationMethodChoices(models.TextChoices):
-    SCREEN_PRINT = "screen_print", "Screen Print"
-    EMBROIDERY = "embroidery", "Embroidery"
-    DTF = "dtf", "Direct to Film"
-    HEAT_PRESS = "heat_press", "Heat Press"
-    LASER_ENGRAVING = "laser_engraving", "Laser Engraving"
-    FABRIC_DECORATION = "fabric_decoration", "Fabric Decoration"
-    SUBLIMATION = "sublimation", "Sublimation"
-    OTHER = "other", "Other"
 
 
 class TaskAssetEntryTypeChoices(models.TextChoices):
