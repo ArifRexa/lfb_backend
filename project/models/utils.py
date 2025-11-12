@@ -60,17 +60,14 @@ class MerchItem(NameModelMixin):
 
 
 class MerchSizeOption(models.Model):
-    item = models.ForeignKey(
-        MerchItem, related_name="sizes", on_delete=models.CASCADE
-    )
+    item = models.ForeignKey(MerchItem, related_name="sizes", on_delete=models.CASCADE)
     label = models.CharField(max_length=50)  # e.g. "XS–5XL"
     cut = models.CharField(max_length=32, blank=True)  # "Unisex", "Ladies"
-    youth = models.BooleanField(default=False)
     minimum_order_quantity = models.PositiveIntegerField(default=0)
 
     class Meta:
         ordering = ["label"]
-        unique_together = ("item", "label", "cut", "youth")
+        unique_together = ("item", "label", "cut")
 
 
 class MerchItemDecoration(models.Model):
@@ -185,9 +182,9 @@ def create_default_merch_instances():
             "category": "apparel",
             "work_type": "merch_apparel",
             "sizes": [
-                ("XS-5XL", "Unisex", False, 24),
-                ("S-3XL", "Ladies", False, 24),
-                ("Youth sizes", "", True, 12),
+                ("XS-5XL", "Unisex", 24),
+                ("S-3XL", "Ladies", 24),
+                ("Youth sizes", "", 12),
             ],
             "decorations": [
                 "screen_print",
@@ -200,7 +197,7 @@ def create_default_merch_instances():
             "name": "Polo Shirts",
             "category": "apparel",
             "work_type": "merch_apparel",
-            "sizes": [("XS–4XL", "Unisex/Ladies", False, 12)],
+            "sizes": [("XS–4XL", "Unisex/Ladies", 12)],
             "decorations": [
                 "embroidery",
                 "heat_transfer_vinyl",
@@ -212,9 +209,9 @@ def create_default_merch_instances():
             "category": "apparel",
             "work_type": "merch_apparel",
             "sizes": [
-                ("XS–5XL", "Unisex", False, 24),
-                ("S–3XL", "Ladies", False, 24),
-                ("Youth sizes", "", True, 12),
+                ("XS–5XL", "Unisex", 24),
+                ("S–3XL", "Ladies", 24),
+                ("Youth sizes", "", 12),
             ],
             "decorations": [
                 "screen_print",
@@ -228,8 +225,8 @@ def create_default_merch_instances():
             "category": "apparel",
             "work_type": "merch_apparel",
             "sizes": [
-                ("XS–4XL", "Unisex", False, 12),
-                ("S–3XL", "Ladies", False, 12),
+                ("XS–4XL", "Unisex", 12),
+                ("S–3XL", "Ladies", 12),
             ],
             "decorations": ["embroidery", "woven_patch", "heat_transfer"],
         },
@@ -238,8 +235,8 @@ def create_default_merch_instances():
             "category": "apparel",
             "work_type": "merch_apparel",
             "sizes": [
-                ("Adjustable", "One size", False, 48),
-                ("S/M/L", "Fitted", False, 48),
+                ("Adjustable", "One size", 48),
+                ("S/M/L", "Fitted", 48),
             ],
             "decorations": [
                 "embroidery",
@@ -252,14 +249,14 @@ def create_default_merch_instances():
             "name": "Pants & Shorts",
             "category": "apparel",
             "work_type": "merch_apparel",
-            "sizes": [("XS–3XL", "Unisex", False, 24)],
+            "sizes": [("XS–3XL", "Unisex", 24)],
             "decorations": ["embroidery", "heat_transfer"],
         },
         {
             "name": "Workwear",
             "category": "apparel",
             "work_type": "merch_apparel",
-            "sizes": [("S–5XL", "Unisex", False, 24)],
+            "sizes": [("S–5XL", "Unisex", 24)],
             "decorations": [
                 "embroidery",
                 "screen_print",
@@ -270,21 +267,21 @@ def create_default_merch_instances():
             "name": "Tote Bags",
             "category": "accessories",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 50)],
+            "sizes": [("One size", "", 50)],
             "decorations": ["screen_print", "heat_transfer", "embroidery"],
         },
         {
             "name": "Backpacks & Duffels",
             "category": "accessories",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 25)],
+            "sizes": [("One size", "", 25)],
             "decorations": ["embroidery", "woven_patch", "screen_print"],
         },
         {
             "name": "Lanyards",
             "category": "accessories",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 100)],
+            "sizes": [("One size", "", 100)],
             "decorations": [
                 "dye_sublimation",
                 "screen_print",
@@ -295,14 +292,14 @@ def create_default_merch_instances():
             "name": "Wristbands",
             "category": "accessories",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 200)],
+            "sizes": [("One size", "", 200)],
             "decorations": ["debossed", "embossed", "screen_print"],
         },
         {
             "name": "Keychains",
             "category": "accessories",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 200)],
+            "sizes": [("One size", "", 200)],
             "decorations": [
                 "laser_engraving",
                 "full_color_print",
@@ -314,9 +311,9 @@ def create_default_merch_instances():
             "category": "drinkware",
             "work_type": "merch_swag",
             "sizes": [
-                ("11oz", "", False, 36),
-                ("15oz", "", False, 36),
-                ("20oz", "", False, 36),
+                ("11oz", "", 36),
+                ("15oz", "", 36),
+                ("20oz", "", 36),
             ],
             "decorations": ["screen_print", "sublimation", "laser_engraving"],
         },
@@ -325,9 +322,9 @@ def create_default_merch_instances():
             "category": "drinkware",
             "work_type": "merch_swag",
             "sizes": [
-                ("500ml", "", False, 48),
-                ("750ml", "", False, 48),
-                ("1L", "", False, 48),
+                ("500ml", "", 48),
+                ("750ml", "", 48),
+                ("1L", "", 48),
             ],
             "decorations": ["laser_engraving", "screen_print", "uv_printing"],
         },
@@ -336,9 +333,9 @@ def create_default_merch_instances():
             "category": "drinkware",
             "work_type": "merch_swag",
             "sizes": [
-                ("16oz", "", False, 48),
-                ("20oz", "", False, 48),
-                ("30oz", "", False, 48),
+                ("16oz", "", 48),
+                ("20oz", "", 48),
+                ("30oz", "", 48),
             ],
             "decorations": ["laser_engraving", "uv_printing", "pad_printing"],
         },
@@ -346,42 +343,42 @@ def create_default_merch_instances():
             "name": "Pens & Stationery",
             "category": "office_tech",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 250)],
+            "sizes": [("One size", "", 250)],
             "decorations": ["pad_printing", "laser_engraving", "screen_print"],
         },
         {
             "name": "Tech Accessories",
             "category": "office_tech",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 100)],
+            "sizes": [("One size", "", 100)],
             "decorations": ["uv_printing", "laser_engraving", "sublimation"],
         },
         {
             "name": "Calendars",
             "category": "office_tech",
             "work_type": "design_print",
-            "sizes": [("A3", "", False, 100), ("A4", "", False, 100)],
+            "sizes": [("A3", "", 100), ("A4", "", 100)],
             "decorations": ["offset_printing", "digital_printing"],
         },
         {
             "name": "Umbrellas",
             "category": "lifestyle",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 50)],
+            "sizes": [("One size", "", 50)],
             "decorations": ["screen_print", "digital_transfer"],
         },
         {
             "name": "Badges & Pins",
             "category": "lifestyle",
             "work_type": "merch_swag",
-            "sizes": [("One size", "", False, 100)],
+            "sizes": [("One size", "", 100)],
             "decorations": ["die_cast", "full_color_print", "enamel_fill"],
         },
         {
             "name": "Stickers",
             "category": "lifestyle",
             "work_type": "merch_swag",
-            "sizes": [("Custom dimensions", "", False, 250)],
+            "sizes": [("Custom dimensions", "", 250)],
             "decorations": ["digital_printing", "kiss_cut", "die_cut"],
         },
         {
@@ -389,9 +386,9 @@ def create_default_merch_instances():
             "category": "lifestyle",
             "work_type": "merch_swag",
             "sizes": [
-                ("S", "", False, 50),
-                ("M", "", False, 50),
-                ("L", "", False, 50),
+                ("S", "", 50),
+                ("M", "", 50),
+                ("L", "", 50),
             ],
             "decorations": ["embroidery", "screen_print"],
         },
@@ -400,8 +397,8 @@ def create_default_merch_instances():
             "category": "lifestyle",
             "work_type": "merch_swag",
             "sizes": [
-                ('50"x60"', "", False, 25),
-                ('60"x80"', "", False, 25),
+                ('50"x60"', "", 25),
+                ('60"x80"', "", 25),
             ],
             "decorations": ["embroidery", "sublimation"],
         },
@@ -463,21 +460,22 @@ def create_default_merch_instances():
             )
 
             for size in item["sizes"]:
-                if len(size) == 4:
-                    label, cut, youth, moq = size
-                else:
-                    label, cut, youth = size
+                if len(size) == 3:
+                    label, cut, moq = size
+                elif len(size) == 2:
+                    label, cut = size
                     moq = 0
+                else:
+                    raise ValueError(
+                        f"Size tuples must be (label, cut[, moq]). Received: {size}"
+                    )
                 size_obj, created = MerchSizeOption.objects.get_or_create(
                     item=merch_item,
                     label=label,
                     cut=cut,
-                    youth=youth,
                     defaults={"minimum_order_quantity": moq},
                 )
-                if not created and moq and (
-                    size_obj.minimum_order_quantity != moq
-                ):
+                if not created and moq and (size_obj.minimum_order_quantity != moq):
                     size_obj.minimum_order_quantity = moq
                     size_obj.save(update_fields=["minimum_order_quantity"])
 

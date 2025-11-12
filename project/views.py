@@ -14,7 +14,6 @@ from project.filters import (
     TaskFilterSet,
 )
 from project.models import (
-    DeliveryMethod,
     MerchandiseOrder,
     Project,
     ProjectAsset,
@@ -27,9 +26,9 @@ from project.models import (
     TaskRevision,
     WorkType,
 )
+from project.models.utils import DeliveryMethod
 from project.serializers import (
     AcceptAISuggestionSerializer,
-    DeliveryMethodSerializer,
     MerchandiseOrderSerializer,
     ProjectAssetSerializer,
     ProjectProposalSerializer,
@@ -42,6 +41,9 @@ from project.serializers import (
     TaskRevisionSerializer,
     TaskSerializer,
     TaskUpdateStatusSerializer,
+)
+from project.serializers.utils import (
+    DeliveryMethodSerializer,
     WorkTypeCatalogSerializer,
     WorkTypeSerializer,
 )

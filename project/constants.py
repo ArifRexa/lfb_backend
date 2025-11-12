@@ -68,3 +68,8 @@ class TaskAssetEntryTypeChoices(models.TextChoices):
 
     TASK = "task", "Task File"
     SUBMISSION = "submission", "Submission"
+
+
+class ShippingMethodChoices(models.TextChoices):
+    PICKUP = "pickup", "Pickup"
+    COURIER = "courier", "Courier"

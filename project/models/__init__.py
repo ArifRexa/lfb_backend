@@ -17,6 +17,7 @@ from user.models import ModelMixin, User
 from project.constants import (
     ProjectComplexityChoices,
     ProjectStatusChoices,
+    ShippingMethodChoices,
     TaskAssetEntryTypeChoices,
     TaskStatusChoices,
 )
@@ -154,10 +155,6 @@ class Project(ModelMixin):
         blank=True,
         related_name="projects",
     )
-    minimum_order_quantity = models.PositiveIntegerField(
-        default=0,
-        help_text="Auto-calculated sum of MOQs from selected size options.",
-    )
     delivery_method = models.ForeignKey(
         DeliveryMethod,
         on_delete=models.SET_NULL,
@@ -223,65 +220,12 @@ class Project(ModelMixin):
             .get("total_revision_count", 0)
         )
 
-    def calculate_minimum_order_quantity(self) -> int:
-        if not self.pk:
-            return 0
-        return sum(self.sizes.values_list("minimum_order_quantity", flat=True))
-
-    def clean(self):
-        super().clean()
-        if (
-            self.quantity is not None
-            and self.minimum_order_quantity
-            and self.quantity < self.minimum_order_quantity
-        ):
-            raise ValidationError(
-                {
-                    "quantity": (
-                        "Quantity must meet or exceed the total MOQ of the selected sizes "
-                        f"({self.minimum_order_quantity})."
-                    )
-                }
-            )
-
 
 class MerchandiseOrder(Project):
     objects = MerchandiseOrderManager()
 
     class Meta:
         proxy = True
-
-
-def _update_project_moq(instance: Project):
-    required_qty = instance.calculate_minimum_order_quantity()
-    if instance.minimum_order_quantity != required_qty:
-        Project.objects.filter(pk=instance.pk).update(
-            minimum_order_quantity=required_qty
-        )
-        instance.minimum_order_quantity = required_qty
-    return required_qty
-
-
-@receiver(m2m_changed, sender=Project.sizes.through)
-def project_sizes_changed(sender, instance: Project, action, **kwargs):
-    if action not in {"post_add", "post_remove", "post_clear"}:
-        return
-    if not instance.pk:
-        return
-    required_qty = _update_project_moq(instance)
-    if (
-        instance.quantity is not None
-        and required_qty
-        and instance.quantity < required_qty
-    ):
-        raise ValidationError(
-            {
-                "quantity": (
-                    "Quantity must meet or exceed the total MOQ of the selected sizes "
-                    f"({required_qty})."
-                )
-            }
-        )
 
 
 class Task(ModelMixin):

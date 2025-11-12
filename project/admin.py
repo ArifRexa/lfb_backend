@@ -16,9 +16,21 @@ from project.models import (
     TaskRevision,
     WorkType,
 )
+from project.models.utils import MerchCategory, MerchSizeOption
 from project.views import SubTask
 
-admin.site.register([TaskComment, TaskRevision, ProjectProposal])
+admin.site.register(
+    [
+        TaskComment,
+        TaskRevision,
+        ProjectProposal,
+        WorkType,
+        MerchItem,
+        MerchCategory,
+        MerchSizeOption,
+        DeliveryMethod,
+    ]
+)
 
 
 class TaskInline(admin.StackedInline):
