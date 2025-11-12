@@ -1,23 +1,23 @@
 services:
-  db:
-    image: postgres:18-alpine
-    container_name: lfb_postgres
-    restart: unless-stopped
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    environment:
-      POSTGRES_DB: ${POSTGRES_DB:-lfb}
-      POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-    ports:
-      - "${HOST_FORWARD_DB_PORT:-5442}:5432"
-    healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-    networks:
-      - lfb_network
+  # db:
+  #   image: postgres:18-alpine
+  #   container_name: lfb_postgres
+  #   restart: unless-stopped
+  #   volumes:
+  #     - postgres_data:/var/lib/postgresql/data
+  #   environment:
+  #     POSTGRES_DB: ${POSTGRES_DB:-lfb}
+  #     POSTGRES_USER: ${POSTGRES_USER:-postgres}
+  #     POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+  #   ports:
+  #     - "${HOST_FORWARD_DB_PORT:-5442}:5432"
+  #   healthcheck:
+  #     test: [ "CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}" ]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 10
+  #   networks:
+  #     - lfb_network
   redis:
     image: redis:8-alpine
     container_name: lfb_redis
@@ -72,12 +72,12 @@ services:
     env_file:
       - .env
     environment:
-      DEF_DB_ENGINE: django.db.backends.postgresql
-      DEF_DB_NAME: ${POSTGRES_DB:-lfb}
-      DEF_DB_USER: ${POSTGRES_USER:-postgres}
-      DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      DEF_DB_HOST: db
-      DEF_DB_PORT: 5432
+      # DEF_DB_ENGINE: django.db.backends.postgresql
+      # DEF_DB_NAME: ${POSTGRES_DB:-lfb}
+      # DEF_DB_USER: ${POSTGRES_USER:-postgres}
+      # DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      # DEF_DB_HOST: db
+      # DEF_DB_PORT: 5432
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
@@ -132,12 +132,12 @@ services:
     env_file:
       - .env
     environment:
-      DEF_DB_ENGINE: django.db.backends.postgresql
-      DEF_DB_NAME: ${POSTGRES_DB:-lfb}
-      DEF_DB_USER: ${POSTGRES_USER:-postgres}
-      DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      DEF_DB_HOST: db
-      DEF_DB_PORT: 5432
+      # DEF_DB_ENGINE: django.db.backends.postgresql
+      # DEF_DB_NAME: ${POSTGRES_DB:-lfb}
+      # DEF_DB_USER: ${POSTGRES_USER:-postgres}
+      # DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      # DEF_DB_HOST: db
+      # DEF_DB_PORT: 5432
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
@@ -161,12 +161,12 @@ services:
     env_file:
       - .env
     environment:
-      DEF_DB_ENGINE: django.db.backends.postgresql
-      DEF_DB_NAME: ${POSTGRES_DB:-lfb}
-      DEF_DB_USER: ${POSTGRES_USER:-postgres}
-      DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      DEF_DB_HOST: db
-      DEF_DB_PORT: 5432
+      # DEF_DB_ENGINE: django.db.backends.postgresql
+      # DEF_DB_NAME: ${POSTGRES_DB:-lfb}
+      # DEF_DB_USER: ${POSTGRES_USER:-postgres}
+      # DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      # DEF_DB_HOST: db
+      # DEF_DB_PORT: 5432
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
