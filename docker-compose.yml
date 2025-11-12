@@ -63,8 +63,6 @@ services:
       - static_volume:/app/staticfiles
       - media_volume:/app/mediafiles
     depends_on:
-      db:
-        condition: service_healthy
       redis:
         condition: service_healthy
       meilisearch:
@@ -152,8 +150,6 @@ services:
     volumes:
       - .:/app
     depends_on:
-      db:
-        condition: service_healthy
       redis:
         condition: service_healthy
       api:
@@ -174,7 +170,6 @@ services:
       - lfb_network
 
 volumes:
-  postgres_data:
   redis_data:
   meilisearch_data:
   static_volume:
