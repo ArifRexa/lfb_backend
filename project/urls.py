@@ -6,7 +6,12 @@ from project.views import (
     ProjectViewSet,
     TaskViewSet,
 )
-from project.views.catalog import MerchItemViewSet, WorkTypeViewSet
+from project.views.catalog import (
+    DecorationMethodViewSet,
+    DeliveryMethodViewSet,
+    MerchItemViewSet,
+    WorkTypeViewSet,
+)
 
 
 app_name = "project"
@@ -23,4 +28,11 @@ router.register(
 )
 router.register("tasks", TaskViewSet, basename="task")
 router.register("catalog/work-types", WorkTypeViewSet, basename="work-type")
+router.register("catalog/items", MerchItemViewSet, basename="merch-item")
+router.register(
+    "catalog/decoration-methods", DecorationMethodViewSet, basename="decoration-method"
+)
+router.register(
+    "catalog/delivery-methods", DeliveryMethodViewSet, basename="delivery-method"
+)
 urlpatterns = router.urls

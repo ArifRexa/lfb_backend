@@ -16,7 +16,7 @@ from project.models import (
     TaskRevision,
     WorkType,
 )
-from project.models.utils import MerchCategory, MerchSizeOption
+from project.models.catalog import MerchCategory, MerchSizeOption
 from project.views import SubTask
 
 admin.site.register(

@@ -1,9 +1,14 @@
 from rest_framework import decorators, response
 from app.utils.views import BaseModelViewSet
-from project.filters import MerchItemFilterSet
-from project.models.catalog import DeliveryMethod, MerchItem, WorkType
+from project.filters import (
+    DecorationMethodFilterSet,
+    DeliveryMethodFilterSet,
+    MerchItemFilterSet,
+)
+from project.models.catalog import DecorationMethod, DeliveryMethod, MerchItem, WorkType
 from project.serializers.catalog import (
     DeliveryMethodSerializer,
+    DecorationMethodSerializer,
     MerchItemSelectorSerializer,
     MerchItemSerializer,
     WorkTypeCatalogSerializer,
@@ -59,3 +64,17 @@ class MerchItemViewSet(BaseModelViewSet):
         queryset = self.filter_queryset(self.get_queryset())
         serializer = self.get_serializer(queryset, many=True)
         return response.Response(serializer.data)
+
+
+class DecorationMethodViewSet(BaseModelViewSet):
+    queryset = DecorationMethod.objects.order_by("name")
+    serializer_class = DecorationMethodSerializer
+    filterset_class = DecorationMethodFilterSet
+    extra_search_fields = ["name", "description", "best_for"]
+
+
+class DeliveryMethodViewSet(BaseModelViewSet):
+    queryset = DeliveryMethod.objects.order_by("-is_default", "name")
+    serializer_class = DeliveryMethodSerializer
+    filterset_class = DeliveryMethodFilterSet
+    extra_search_fields = ["name"]

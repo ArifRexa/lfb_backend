@@ -21,7 +21,7 @@ from project.constants import (
     TaskAssetEntryTypeChoices,
     TaskStatusChoices,
 )
-from project.models.utils import *
+from project.models.catalog import *
 import re
 
 USER_MODEL = "user.User"

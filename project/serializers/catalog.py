@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from project.models.utils import (
+from project.models.catalog import (
     DecorationMethod,
     DeliveryMethod,
     MerchCategory,

@@ -14,7 +14,7 @@ from project.models import (
     TaskRevision,
     WorkType,
 )
-from project.serializers.utils import (
+from project.serializers.catalog import (
     DecorationMethodSerializer,
     DeliveryMethodSerializer,
     MerchItemSerializer,
@@ -118,6 +118,7 @@ class TaskSerializer(BaseModelSerializer):
         model = Task
         fields = "__all__"
         read_only_fields = [
+            "status",
             "awaiting_approval_at",
             "pending_at",
             "in_progress_at",

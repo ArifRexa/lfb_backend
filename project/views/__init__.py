@@ -26,7 +26,7 @@ from project.models import (
     TaskRevision,
     WorkType,
 )
-from project.models.utils import DeliveryMethod
+from project.models.catalog import DeliveryMethod
 from project.serializers import (
     AcceptAISuggestionSerializer,
     MerchandiseOrderSerializer,
@@ -42,7 +42,7 @@ from project.serializers import (
     TaskSerializer,
     TaskUpdateStatusSerializer,
 )
-from project.serializers.utils import (
+from project.serializers.catalog import (
     DeliveryMethodSerializer,
     WorkTypeCatalogSerializer,
     WorkTypeSerializer,
@@ -526,30 +526,6 @@ class TaskViewSet(BaseModelViewSet):
         # Return successful result
         return response.Response(result, status=status.HTTP_200_OK)
 
-
-class WorkTypeViewSet(BaseModelViewSet):
-    queryset = WorkType.objects.order_by("name")
-    serializer_class = WorkTypeSerializer
-    http_method_names = ["get"]
-
-    @decorators.action(detail=True, methods=["get"], url_path="catalog")
-    def catalog(self, request, pk=None):
-        work_type = (
-            self.get_queryset()
-            .prefetch_related(
-                "merch_categories__items__sizes",
-                "merch_categories__items__decorations__decoration_method",
-            )
-            .get(pk=pk)
-        )
-
-        payload = {
-            "work_type": WorkTypeCatalogSerializer(work_type).data,
-            "delivery_methods": DeliveryMethodSerializer(
-                DeliveryMethod.objects.order_by("-is_default", "name"), many=True
-            ).data,
-        }
-        return response.Response(payload)
 
 
 class MerchandiseOrderViewSet(ProjectViewSet):

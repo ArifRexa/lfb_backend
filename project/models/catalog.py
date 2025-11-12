@@ -26,6 +26,10 @@ class DecorationMethod(NameModelMixin):
 class DeliveryMethod(NameModelMixin):
     transit_days = models.PositiveSmallIntegerField(default=0)
     is_default = models.BooleanField(default=False)
+    requires_address = models.BooleanField(
+        default=True,
+        help_text="Whether this delivery method requires a shipping address.",
+    )
 
     class Meta:
         ordering = ["name"]
