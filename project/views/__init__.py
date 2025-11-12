@@ -455,9 +455,9 @@ class TaskViewSet(BaseModelViewSet):
     @decorators.action(methods=["get", "post"], detail=True, url_path="revisions")
     def create_or_add_revision(self, request, pk, *args, **kwargs):
         if request.method == "POST":
-            serializer = self.get_serializer(
-                data=request.data, instance=self.get_object()
-            )
+            data = request.data
+            data["parent_version_id"] = pk
+            serializer = self.get_serializer(data=data)
             serializer.is_valid(raise_exception=True)
             serializer.save()
             return response.Response(serializer.data)
@@ -525,7 +525,6 @@ class TaskViewSet(BaseModelViewSet):
 
         # Return successful result
         return response.Response(result, status=status.HTTP_200_OK)
-
 
 
 class MerchandiseOrderViewSet(ProjectViewSet):

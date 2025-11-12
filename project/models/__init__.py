@@ -477,7 +477,9 @@ class TaskRevision(Task):
             project = self.parent_version.project
             num_allowed_revision = project.num_allowed_task_revisions
             if num_allowed_revision <= project.count_used_task_revisions:
-                raise ValueError("No more revisions allowed for this project.")
+                raise ValidationError(
+                    "Maximum number of task revisions reached for this project."
+                )
 
             if not self.name:
                 self.name = f"[Revision] {self.parent_version.name}"
