@@ -3,6 +3,7 @@ from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
 from project.constants import TaskStatusChoices
 from project.models import Project, ProjectProposal, Task, TaskAsset
+from project.models.catalog import MerchItem
 from user.models import UserRoleChoices
 
 
@@ -51,3 +52,9 @@ class ProjectProposalFilterSet(BaseModelFilterSet):
     class Meta:
         model = ProjectProposal
         fields = ["project"]
+
+
+class MerchItemFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = MerchItem
+        fields = ["category", "default_work_type"]

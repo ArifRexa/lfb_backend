@@ -5,8 +5,8 @@ from project.views import (
     ProjectProposalViewSet,
     ProjectViewSet,
     TaskViewSet,
-    WorkTypeViewSet,
 )
+from project.views.catalog import MerchItemViewSet, WorkTypeViewSet
 
 
 app_name = "project"
@@ -22,5 +22,5 @@ router.register(
     "project-proposals", ProjectProposalViewSet, basename="project-proposal"
 )
 router.register("tasks", TaskViewSet, basename="task")
-router.register("work-types", WorkTypeViewSet, basename="work-type")
+router.register("catalog/work-types", WorkTypeViewSet, basename="work-type")
 urlpatterns = router.urls
