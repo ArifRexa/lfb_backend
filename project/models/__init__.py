@@ -605,8 +605,9 @@ class ProjectAsset(ModelMixin):
 
 
 class ProjectProposal(ModelMixin):
-    project = models.ForeignKey(Project, on_delete=models.CASCADE)
-    estimated_cost = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
+    project = models.OneToOneField(
+        Project, on_delete=models.CASCADE, related_name="proposal"
     )
+    est_price = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    est_delivery_date = models.DateField(blank=True, null=True)
     url = models.URLField()
