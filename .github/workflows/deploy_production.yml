@@ -21,7 +21,7 @@ jobs:
           username: ${{ secrets.REMOTE_USER }}
           key: ${{ secrets.REMOTE_SSH_KEY }}
           script: |
-            cd /home/${{ secrets.REMOTE_APP_DIR }}/lfb
+            cd /home/${{ secrets.REMOTE_APP_DIR }}/lfb_backend
             git reset --hard
             git pull
             docker compose restart api 
