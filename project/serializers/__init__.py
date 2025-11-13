@@ -230,6 +230,11 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
                 TaskStatusChoices.IN_PROGRESS,
                 TaskStatusChoices.SUBMITTED,
                 TaskStatusChoices.REVIEW,
+                TaskStatusChoices.REVISIONS_REQUIRED,
+                TaskStatusChoices.COMPLETED,
+                TaskStatusChoices.CANCELLED,
+                TaskStatusChoices.BLOCKED,
+                TaskStatusChoices.ARCHIVED,
             ],
             UserRoleChoices.CLIENT: [
                 TaskStatusChoices.COMPLETED,

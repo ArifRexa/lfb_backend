@@ -122,7 +122,7 @@ def notify_on_project_update(sender, instance: Project, created, **kwargs):
 
 @receiver(post_save, sender=Task)
 def notify_on_task_update(sender, instance: Task, created: bool, **kwargs):
-    if instance._old_assignee != instance.assignee:
+    if instance.assignee and (instance._old_assignee != instance.assignee):
         Notification.add_notification_for_type(
             notification_type=NotificationTypeChoices.TASK_ASSIGNED,
             content_object=instance,

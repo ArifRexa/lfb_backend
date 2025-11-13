@@ -121,6 +121,7 @@ DATABASES = {
         "PASSWORD": os.environ.get("DEF_DB_PASSWORD", default="password"),
         "HOST": os.environ.get("DEF_DB_HOST", default="localhost"),
         "PORT": os.environ.get("DEF_DB_PORT", default="5432"),
+        # "ATOMIC_REQUESTS": True,
     }
 }
 
