@@ -21,11 +21,12 @@ from user.constants import UserRoleChoices
 class ProjectMerchItemSizeSerializer(BaseModelSerializer):
     class Meta:
         model = ProjectMerchItemSize
-        fields = "__all__"
+        exclude = ["project"]
 
 
 class ProjectSerializer(BaseModelSerializer):
     count_action_required = serializers.IntegerField(read_only=True)
+    sizes = ProjectMerchItemSizeSerializer(many=True, required=False)
     representor_serializers = {
         "work_type": WorkTypeSerializer,
         "decoration_method": DecorationMethodSerializer,
@@ -59,6 +60,17 @@ class ProjectSerializer(BaseModelSerializer):
         #     "cancelled_at": {"read_only": True},
         #     "status": {"read_only": True},
         # }
+
+    def create(self, validated_data):
+        sizes_data = validated_data.pop("sizes", [])
+        merch_sizes_to_create = []
+        project = super().create(validated_data)
+        for size_data in sizes_data:
+            merch_sizes_to_create.append(
+                ProjectMerchItemSize(project=project, **size_data)
+            )
+        ProjectMerchItemSize.objects.bulk_create(merch_sizes_to_create)
+        return project
 
 
 class ProjectMiniSerializer(BaseModelSerializer):

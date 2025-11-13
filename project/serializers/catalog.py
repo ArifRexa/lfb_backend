@@ -14,7 +14,7 @@ from project.models.catalog import (
 class DeliveryMethodSerializer(BaseModelSerializer):
     class Meta:
         model = DeliveryMethod
-        fields = ["id", "name", "transit_days", "is_default"]
+        fields = ["id", "name", "transit_days", "is_default", "requires_address"]
 
 
 class DecorationMethodSerializer(BaseModelSerializer):
