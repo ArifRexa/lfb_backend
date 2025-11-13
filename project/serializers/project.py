@@ -26,7 +26,7 @@ class ProjectMerchItemSizeSerializer(BaseModelSerializer):
 
 class ProjectSerializer(BaseModelSerializer):
     count_action_required = serializers.IntegerField(read_only=True)
-    sizes = ProjectMerchItemSizeSerializer(many=True, required=False)
+    sizes = ProjectMerchItemSizeSerializer(many=True, required=False, write_only=True)
     representor_serializers = {
         "work_type": WorkTypeSerializer,
         "decoration_method": DecorationMethodSerializer,
@@ -69,8 +69,13 @@ class ProjectSerializer(BaseModelSerializer):
             merch_sizes_to_create.append(
                 ProjectMerchItemSize(project=project, **size_data)
             )
-        ProjectMerchItemSize.objects.bulk_create(merch_sizes_to_create)
+        sizes = ProjectMerchItemSize.objects.bulk_create(merch_sizes_to_create)
+        project.sizes = sizes
         return project
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        return data
 
 
 class ProjectMiniSerializer(BaseModelSerializer):
