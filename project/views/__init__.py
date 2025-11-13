@@ -5,12 +5,11 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiRespon
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
 from ai_agents.agents import generate_tasks_for_project
-from project.constants import TaskStatusChoices
+from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
     ProjectFilterSet,
     ProjectProposalFilterSet,
     TaskAssetFilterSet,
-    TaskFilterSet,
     TaskFilterSet,
 )
 from project.models import (
@@ -21,12 +20,10 @@ from project.models import (
     SubTask,
     Task,
     TaskAsset,
-    TaskAssetEntryTypeChoices,
     TaskComment,
     TaskRevision,
-    WorkType,
 )
-from project.models.catalog import DeliveryMethod
+
 from project.serializers import (
     AcceptAISuggestionSerializer,
     MerchandiseOrderSerializer,
@@ -41,11 +38,6 @@ from project.serializers import (
     TaskRevisionSerializer,
     TaskSerializer,
     TaskUpdateStatusSerializer,
-)
-from project.serializers.catalog import (
-    DeliveryMethodSerializer,
-    WorkTypeCatalogSerializer,
-    WorkTypeSerializer,
 )
 from user.constants import UserRoleChoices
 

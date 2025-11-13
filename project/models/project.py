@@ -1,0 +1,313 @@
+from __future__ import annotations
+from decimal import Decimal
+from typing import Any
+
+from django.contrib.contenttypes.fields import GenericRelation
+from django.db import models, transaction
+
+from django.utils import timezone
+
+
+from app.utils.mixins.models import ModelManager, ModelMixin
+from library.models import Asset
+
+from user.constants import UserRoleChoices
+
+from project.constants import (
+    ProjectComplexityChoices,
+    ProjectStatusChoices,
+)
+from project.models.catalog import (
+    DecorationMethod,
+    DeliveryMethod,
+    MerchItem,
+    MerchSizeOption,
+    WorkType,
+)
+import re
+
+USER_MODEL = "user.User"
+
+
+class ProjectModelManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().filter(parent__isnull=True)
+
+
+class MerchandiseOrderManager(ProjectModelManager):
+    def get_queryset(self):
+        return (
+            super()
+            .get_queryset()
+            .filter(work_type__category=WorkType.Category.MERCHANDISE)
+        )
+
+
+class Project(ModelMixin):
+    """
+    This is the Project/ProjectRequest/Sub-Project Request model.
+
+    A project is a request for work that needs to be completed. It can have multiple sub-projects and can be assigned to one or more users.
+    Client might request for a new feature or enhancement to an existing project- populating `parent` field.
+    """
+
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
+    parent = models.ForeignKey(
+        "self",
+        on_delete=models.CASCADE,
+        help_text="Request to add new feature to an existing project or revision.",
+        related_name="revisions",
+        blank=True,
+        null=True,
+    )
+    client = models.ForeignKey(
+        USER_MODEL,
+        on_delete=models.CASCADE,
+        limit_choices_to={"role": UserRoleChoices.CLIENT},
+    )
+    name = models.CharField(max_length=255)
+    code = models.CharField(max_length=24, unique=True, null=True, blank=True)
+    description = models.TextField(blank=True, default="")
+    start_date = models.DateField(blank=True, null=True)
+    est_end_date = models.DateField(blank=True, null=True)
+    desired_due_date = models.DateField(blank=True, null=True)
+    brief = models.TextField(blank=True, default="")
+    complexity = models.TextField(
+        choices=ProjectComplexityChoices.choices,
+        default=ProjectComplexityChoices.SIMPLE,
+    )
+    priority = models.IntegerField(
+        default=3,
+        choices=(
+            (1, "Urgent"),
+            (2, "High"),
+            (3, "Medium"),
+            (4, "Low"),
+        ),
+    )
+    status = models.CharField(
+        choices=ProjectStatusChoices.choices,
+        default=ProjectStatusChoices.PENDING,
+        max_length=32,
+    )
+
+    pending_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="Time when the task is created by the client",
+    )
+    owner_approved_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="Time when the owner marks this task as approved",
+    )
+    in_progress_at = models.DateTimeField(blank=True, null=True)
+    on_hold_at = models.DateTimeField(blank=True, null=True)
+    review_at = models.DateTimeField(blank=True, null=True)
+    revision_at = models.DateTimeField(blank=True, null=True)
+    approved_at = models.DateTimeField(blank=True, null=True)
+    completed_at = models.DateTimeField(blank=True, null=True)
+    cancelled_at = models.DateTimeField(blank=True, null=True)
+    archived_at = models.DateTimeField(blank=True, null=True)
+
+    work_type = models.ForeignKey(
+        WorkType,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="projects",
+    )
+
+    merch_item = models.ForeignKey(
+        MerchItem,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="projects",
+    )
+
+    # merchandise specific fields
+
+    quantity = models.IntegerField(null=True, blank=True)
+    decoration_method = models.ForeignKey(
+        DecorationMethod,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="projects",
+    )
+    delivery_method = models.ForeignKey(
+        DeliveryMethod,
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="projects",
+    )
+    ship_to_name = models.CharField(max_length=255, blank=True, default="")
+    ship_to_address = models.TextField(default="", blank=True)
+
+    assets = GenericRelation("library.Asset", related_query_name="projects")
+
+    num_allowed_task_revisions = models.PositiveSmallIntegerField(
+        default=0, help_text="Number of revisions allowed for this project"
+    )
+
+    sizes = models.ManyToManyField(
+        MerchSizeOption,
+        through="ProjectMerchItemSize",
+        related_name="projects",
+    )
+
+    def generate_code(self):
+        client_initial = "".join(i[0].upper() for i in self.client.name.split(" "))[:2]
+
+        with transaction.atomic():
+            # Lock relevant rows to prevent race conditions
+            last_entry = (
+                Project.objects.select_for_update()
+                .filter(code__startswith=client_initial)
+                .order_by("-code")
+                .first()
+            )
+
+            if last_entry:
+                last_code = last_entry.code
+                num_str = re.search(r"\d+", last_code or "").group()
+                num_int = int(num_str) + 1 if num_str else 1
+            else:
+                num_int = 1
+
+            # Ensure consistent zero-padding
+            new_code = f"{client_initial}{num_int:0{3}d}"
+
+            # Double-check uniqueness (in rare cases of concurrent insert)
+            while Project.objects.filter(code=new_code).exists():
+                num_int += 1
+                new_code = f"{client_initial}{num_int:0{3}d}"
+
+            return new_code
+
+    def clean_code(self, value):
+        if not value:
+            value = self.generate_code()
+        return value
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def has_status_changed(self):
+        return self._old_status != self.status
+
+    @property
+    def count_used_task_revisions(self):
+        return (
+            Project.objects.filter(id=self.pk)
+            .aggregate(total_revision_count=models.Count("tasks__revisions"))
+            .get("total_revision_count", 0)
+        )
+
+
+class ProjectMerchItemSize(models.Model):
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+    )
+    size_option = models.ForeignKey(
+        MerchSizeOption,
+        on_delete=models.CASCADE,
+    )
+    quantity = models.PositiveIntegerField(default=1)
+
+    def __str__(self):
+        return f"{self.project.name} - {self.size_option.size} (Qty: {self.quantity})"
+
+
+class MerchandiseOrder(Project):
+    objects = MerchandiseOrderManager()
+
+    class Meta:
+        proxy = True
+
+
+class ProjectStatusTracking(ModelMixin):
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    old_status = models.CharField(
+        choices=ProjectStatusChoices.choices, max_length=32, blank=True, default=""
+    )
+
+    new_status = models.CharField(
+        choices=ProjectStatusChoices.choices,
+        max_length=32,
+    )
+    comment = models.TextField(blank=True, default="")
+
+
+class ProjectAsset(ModelMixin):
+    """
+    Tag a asset with the project.
+    Scenario: A client might want to add example of their previous work to the new project request. This model will help track that.
+    """
+
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    asset = models.ForeignKey(Asset, on_delete=models.CASCADE)
+    details = models.TextField(blank=True, default="")
+
+
+class ProjectProposal(ModelMixin):
+    class StatusChoices(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        REVIEW = "review", "Review Requested by Client"
+
+    project = models.OneToOneField(
+        Project, on_delete=models.CASCADE, related_name="proposal"
+    )
+    est_price = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal(0),
+        help_text="Estimated price for the project",
+    )
+    est_delivery_date = models.DateField(
+        blank=True, null=True, help_text="Estimated delivery date for the project"
+    )
+    num_allowed_task_revisions = models.PositiveSmallIntegerField(
+        default=3, help_text="Number of revisions allowed for tasks in this project"
+    )
+    url = models.URLField()
+
+    status = models.CharField(
+        max_length=32,
+        choices=StatusChoices.choices,
+        default=StatusChoices.PENDING,
+    )
+
+    pending_at = models.DateTimeField(blank=True, null=True)
+    approved_at = models.DateTimeField(blank=True, null=True)
+    rejected_at = models.DateTimeField(blank=True, null=True)
+    review_at = models.DateTimeField(blank=True, null=True)
+
+    def set_status_timestamps(self):
+        timestamp_field = f"{self.status}_at"
+        if hasattr(self, timestamp_field):
+            current_ts = getattr(self, timestamp_field)
+            if not current_ts:
+                setattr(self, timestamp_field, timezone.now())
+
+    def clean_status(self, value):
+        if value != self.status:
+            self.set_status_timestamps()
+        return value
+
+    def on_approved(self):
+        project = self.project
+        project.num_allowed_task_revisions = self.num_allowed_task_revisions
+        project.save(update_fields=["num_allowed_task_revisions"])

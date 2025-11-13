@@ -108,7 +108,6 @@ class MerchandiseOrderAdmin(admin.ModelAdmin):
         "status",
         "quantity",
         "decoration_method",
-        "sizes",
         "delivery_method",
         "ship_to_name",
         "ship_to_address",

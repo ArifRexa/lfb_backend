@@ -1,0 +1,165 @@
+from rest_framework import serializers
+from app.utils.serializers import BaseModelSerializer
+
+from project.constants import ProjectStatusChoices
+from project.models import (
+    Project,
+    ProjectAsset,
+    ProjectMerchItemSize,
+    ProjectProposal,
+)
+from project.serializers.catalog import (
+    DecorationMethodSerializer,
+    DeliveryMethodSerializer,
+    MerchItemSerializer,
+    WorkTypeSerializer,
+)
+from user.serializers import MiniUserSerializer
+from user.constants import UserRoleChoices
+
+
+class ProjectMerchItemSizeSerializer(BaseModelSerializer):
+    class Meta:
+        model = ProjectMerchItemSize
+        fields = "__all__"
+
+
+class ProjectSerializer(BaseModelSerializer):
+    count_action_required = serializers.IntegerField(read_only=True)
+    representor_serializers = {
+        "work_type": WorkTypeSerializer,
+        "decoration_method": DecorationMethodSerializer,
+        "client": MiniUserSerializer,
+        "merch_item": MerchItemSerializer,
+        "delivery_method": DeliveryMethodSerializer,
+    }
+
+    class Meta:
+        model = Project
+        fields = "__all__"
+        read_only_fields = [
+            "pending_at",
+            "owner_approved_at",
+            "in_progress_at",
+            "review_at",
+            "revision_at",
+            "approved_at",
+            "completed_at",
+            "cancelled_at",
+            "status",
+        ]
+        # extra_kwargs = {
+        #     "pending_at": {"read_only": True},
+        #     "owner_approved_at": {"read_only": True},
+        #     "in_progress_at": {"read_only": True},
+        #     "review_at": {"read_only": True},
+        #     "revision_at": {"read_only": True},
+        #     "approved_at": {"read_only": True},
+        #     "completed_at": {"read_only": True},
+        #     "cancelled_at": {"read_only": True},
+        #     "status": {"read_only": True},
+        # }
+
+
+class ProjectMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Project
+        fields = ["id", "code", "name", "status"]
+
+
+class ProjectProposalSerializer(BaseModelSerializer):
+    representor_serializers = {"project": ProjectMiniSerializer}
+
+    class Meta:
+        model = ProjectProposal
+        fields = "__all__"
+
+
+class MerchandiseOrderSerializer(ProjectSerializer):
+    pass
+
+
+class ProjectStatusUpdateSerializer(BaseModelSerializer):
+    class Meta:
+        model = Project
+        fields = ["status"]
+
+    def validate_status(self, value):
+        instance: Project | None = self.instance
+        if not instance:  # if it's a create operation
+            return value
+
+        allowed_statuses_for_role = {
+            UserRoleChoices.CLIENT: [
+                ProjectStatusChoices.PENDING,
+                ProjectStatusChoices.REVISION,
+                ProjectStatusChoices.APPROVED,
+            ],
+            UserRoleChoices.OWNER: [
+                ProjectStatusChoices.PENDING,
+                ProjectStatusChoices.ON_HOLD,
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.CANCELLED,
+            ],
+            UserRoleChoices.PROJECT_MANAGER: [
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.ON_HOLD,
+                ProjectStatusChoices.REVIEW,
+                ProjectStatusChoices.COMPLETED,
+            ],
+        }
+        status_prerequisites = {
+            ProjectStatusChoices.IN_PROGRESS: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+            ],
+            ProjectStatusChoices.ON_HOLD: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+            ],
+            ProjectStatusChoices.REVIEW: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+            ],
+            ProjectStatusChoices.REVISION: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+            ],
+            ProjectStatusChoices.APPROVED: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+            ],
+            ProjectStatusChoices.COMPLETED: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+                ProjectStatusChoices.APPROVED,
+            ],
+        }
+
+        if value != instance._old_status:
+            if role := self.context["request"].user.role:
+                if (
+                    role in allowed_statuses_for_role
+                    and value not in allowed_statuses_for_role[role]
+                ):
+                    raise serializers.ValidationError(
+                        "You dont have the permission to set this status."
+                    )
+            if value in status_prerequisites and not all(
+                [
+                    getattr(instance, f"{status}_at")
+                    for status in status_prerequisites[value]
+                ]
+            ):
+                raise serializers.ValidationError(
+                    f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
+                )
+
+        return value
+
+
+class ProjectAssetSerializer(BaseModelSerializer):
+    class Meta:
+        model = ProjectAsset
+        fields = "__all__"
