@@ -69,12 +69,17 @@ class ProjectSerializer(BaseModelSerializer):
             merch_sizes_to_create.append(
                 ProjectMerchItemSize(project=project, **size_data)
             )
-        sizes = ProjectMerchItemSize.objects.bulk_create(merch_sizes_to_create)
-        project.sizes = sizes
+        _sizes = ProjectMerchItemSize.objects.bulk_create(merch_sizes_to_create)
+        project._sizes = _sizes
         return project
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        data["sizes"] = (
+            ProjectMerchItemSizeSerializer(instance._sizes, many=True).data
+            if hasattr(instance, "_sizes")
+            else ProjectMerchItemSizeSerializer(instance.sizes.all(), many=True).data
+        )
         return data
 
 

@@ -225,9 +225,6 @@ class ProjectMerchItemSize(models.Model):
     )
     quantity = models.PositiveIntegerField(default=1)
 
-    def __str__(self):
-        return f"{self.project.name} - {self.size_option.size} (Qty: {self.quantity})"
-
 
 class MerchandiseOrder(Project):
     objects = MerchandiseOrderManager()
