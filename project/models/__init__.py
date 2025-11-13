@@ -168,7 +168,7 @@ class Project(ModelMixin):
     assets = GenericRelation("library.Asset", related_query_name="projects")
 
     num_allowed_task_revisions = models.PositiveSmallIntegerField(
-        default=0, help_text="Number of revisions allowed for this project"
+        default=3, help_text="Number of revisions allowed for this project"
     )
 
     def generate_code(self):
@@ -474,11 +474,11 @@ class TaskRevision(Task):
             raise ValueError("Task revision must have a parent task.")
 
         if is_new:
-            project = self.parent_version.project
+            project: Project = self.parent_version.project
             num_allowed_revision = project.num_allowed_task_revisions
             if num_allowed_revision <= project.count_used_task_revisions:
                 raise ValidationError(
-                    "Maximum number of task revisions reached for this project."
+                    f"Maximum number of task revisions reached for this project. {project.count_used_task_revisions}/{num_allowed_revision} used."
                 )
 
             if not self.name:
