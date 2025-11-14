@@ -28,7 +28,17 @@ from user.constants import UserRoleChoices
 
 # Create your views here.
 class ProjectViewSet(BaseModelViewSet):
-    queryset = Project.objects.all()
+    queryset = (
+        Project.objects.select_related(
+            "client",
+            "work_type",
+            "merch_item",
+            "decoration_method",
+            "delivery_method",
+        )
+        .prefetch_related("sizes", "sizes__size_option", "proposal")
+        .all()
+    )
     serializer_class = ProjectSerializer
     filterset_class = ProjectFilterSet
     action_serializers = {
