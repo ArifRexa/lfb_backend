@@ -12,6 +12,7 @@ from project.serializers.catalog import (
     DecorationMethodSerializer,
     DeliveryMethodSerializer,
     MerchItemSerializer,
+    MerchSizeOptionSerializer,
     WorkTypeSerializer,
 )
 from user.serializers import MiniUserSerializer
@@ -19,6 +20,10 @@ from user.constants import UserRoleChoices
 
 
 class ProjectMerchItemSizeSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "size_option": MerchSizeOptionSerializer,
+    }
+
     class Meta:
         model = ProjectMerchItemSize
         exclude = ["project"]

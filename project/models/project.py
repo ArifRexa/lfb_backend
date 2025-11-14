@@ -158,11 +158,11 @@ class Project(ModelMixin):
         default=0, help_text="Number of revisions allowed for this project"
     )
 
-    sizes = models.ManyToManyField(
-        MerchSizeOption,
-        through="ProjectMerchItemSize",
-        related_name="projects",
-    )
+    # sizes = models.ManyToManyField(
+    #     MerchSizeOption,
+    #     through="ProjectMerchItemSize",
+    #     related_name="projects",
+    # )
 
     def generate_code(self):
         client_initial = "".join(i[0].upper() for i in self.client.name.split(" "))[:2]
@@ -218,6 +218,7 @@ class ProjectMerchItemSize(models.Model):
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
+        related_name="sizes",
     )
     size_option = models.ForeignKey(
         MerchSizeOption,
