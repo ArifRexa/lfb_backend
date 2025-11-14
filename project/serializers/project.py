@@ -19,8 +19,29 @@ from user.serializers import MiniUserSerializer
 from user.constants import UserRoleChoices
 
 
+class ProjectMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Project
+        fields = [
+            "id",
+            "code",
+            "name",
+            "status",
+        ]
+
+
+class ProjectProposalPlainSerializer(BaseModelSerializer):
+    """
+    Plain serializer for ProjectProposal to be used inside ProjectSerializer
+    """
+
+    class Meta:
+        model = ProjectProposal
+        exclude = ["project"]
+
+
 class ProjectProposalSerializer(BaseModelSerializer):
-    # representor_serializers = {"project": ProjectMiniSerializer}
+    representor_serializers = {"project": ProjectMiniSerializer}
 
     class Meta:
         model = ProjectProposal
@@ -40,7 +61,7 @@ class ProjectMerchItemSizeSerializer(BaseModelSerializer):
 class ProjectSerializer(BaseModelSerializer):
     count_action_required = serializers.IntegerField(read_only=True)
     sizes = ProjectMerchItemSizeSerializer(many=True, required=False, write_only=True)
-    proposal = ProjectProposalSerializer(read_only=True)
+    proposal = ProjectProposalPlainSerializer(read_only=True)
     representor_serializers = {
         "work_type": WorkTypeSerializer,
         "decoration_method": DecorationMethodSerializer,
@@ -95,12 +116,6 @@ class ProjectSerializer(BaseModelSerializer):
             else ProjectMerchItemSizeSerializer(instance.sizes.all(), many=True).data
         )
         return data
-
-
-class ProjectMiniSerializer(BaseModelSerializer):
-    class Meta:
-        model = Project
-        fields = ["id", "code", "name", "status"]
 
 
 class MerchandiseOrderSerializer(ProjectSerializer):
