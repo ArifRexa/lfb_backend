@@ -149,6 +149,8 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
         instance: Task | None = self.instance
         if not instance:
             return value
+        if instance.parent_version or instance.parent:
+            return value
         allowed_statuses_for_role = {
             UserRoleChoices.DESIGN_LEAD: [
                 TaskStatusChoices.PENDING,
