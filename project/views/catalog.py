@@ -4,6 +4,7 @@ from project.filters import (
     DecorationMethodFilterSet,
     DeliveryMethodFilterSet,
     MerchItemFilterSet,
+    WorkTypeFilterSet,
 )
 from project.models.catalog import DecorationMethod, DeliveryMethod, MerchItem, WorkType
 from project.serializers.catalog import (
@@ -20,6 +21,7 @@ class WorkTypeViewSet(BaseModelViewSet):
     queryset = WorkType.objects.order_by("name")
     serializer_class = WorkTypeSerializer
     http_method_names = ["get"]
+    filterset_class = WorkTypeFilterSet
 
     @decorators.action(detail=True, methods=["get"], url_path="merch-items")
     def catalog(self, request, pk=None):

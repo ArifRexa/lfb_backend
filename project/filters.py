@@ -7,6 +7,7 @@ from project.models.catalog import (
     DecorationMethod,
     DeliveryMethod,
     MerchItem,
+    WorkType,
 )
 from user.models import UserRoleChoices
 
@@ -100,3 +101,9 @@ class DeliveryMethodFilterSet(BaseModelFilterSet):
     class Meta:
         model = DeliveryMethod
         fields = ["is_default"]
+
+
+class WorkTypeFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = WorkType
+        fields = ["category"]
