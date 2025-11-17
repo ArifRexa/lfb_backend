@@ -62,6 +62,7 @@ class ProjectSerializer(BaseModelSerializer):
     count_action_required = serializers.IntegerField(read_only=True)
     sizes = ProjectMerchItemSizeSerializer(many=True, required=False, write_only=True)
     proposal = ProjectProposalPlainSerializer(read_only=True)
+    task_summary = serializers.JSONField(read_only=True)
     representor_serializers = {
         "work_type": WorkTypeSerializer,
         "decoration_method": DecorationMethodSerializer,

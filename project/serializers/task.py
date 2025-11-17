@@ -49,7 +49,8 @@ class TaskSerializer(BaseModelSerializer):
         "revisions": TaskRevisionSerializer,
     }
 
-    subtask_count = serializers.IntegerField(read_only=True)
+    count_subtasks = serializers.IntegerField(read_only=True)
+    count_completed_subtasks = serializers.IntegerField(read_only=True)
     count_action_required = serializers.IntegerField(read_only=True)
     count_revisions = serializers.IntegerField(read_only=True)
 
