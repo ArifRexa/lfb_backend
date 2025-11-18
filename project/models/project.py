@@ -15,6 +15,7 @@ from user.constants import UserRoleChoices
 
 from project.constants import (
     ProjectComplexityChoices,
+    ProjectProposalStatusChoices,
     ProjectStatusChoices,
 )
 from project.models.catalog import (
@@ -259,11 +260,12 @@ class ProjectAsset(ModelMixin):
 
 
 class ProjectProposal(ModelMixin):
-    class StatusChoices(models.TextChoices):
-        PENDING = "pending", "Pending"
-        APPROVED = "approved", "Approved"
-        REJECTED = "rejected", "Rejected"
-        REVIEW = "review", "Review Requested by Client"
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
 
     project = models.OneToOneField(
         Project, on_delete=models.CASCADE, related_name="proposal"
@@ -284,8 +286,8 @@ class ProjectProposal(ModelMixin):
 
     status = models.CharField(
         max_length=32,
-        choices=StatusChoices.choices,
-        default=StatusChoices.PENDING,
+        choices=ProjectProposalStatusChoices.choices,
+        default=ProjectProposalStatusChoices.PENDING,
     )
 
     pending_at = models.DateTimeField(blank=True, null=True)
@@ -308,4 +310,11 @@ class ProjectProposal(ModelMixin):
     def on_approved(self):
         project = self.project
         project.num_allowed_task_revisions = self.num_allowed_task_revisions
-        project.save(update_fields=["num_allowed_task_revisions"])
+        project.est_end_date = self.est_delivery_date
+        project.save(update_fields=["num_allowed_task_revisions", "est_end_date"])
+
+    def save(self, *args: Any, **kwargs: Any):
+        super().save(*args, **kwargs)
+        if self.pk and self._old_status != self.status:
+            if self.status == ProjectProposalStatusChoices.APPROVED:
+                self.on_approved()

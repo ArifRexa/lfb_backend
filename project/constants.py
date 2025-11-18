@@ -73,3 +73,10 @@ class TaskAssetEntryTypeChoices(models.TextChoices):
 class ShippingMethodChoices(models.TextChoices):
     PICKUP = "pickup", "Pickup"
     COURIER = "courier", "Courier"
+
+
+class ProjectProposalStatusChoices(models.TextChoices):
+    PENDING = "pending", "Pending Client Review"
+    APPROVED = "approved", "Approved by Client"
+    REJECTED = "rejected", "Rejected by Client"
+    REVIEW = "review", "Review Requested by Client"

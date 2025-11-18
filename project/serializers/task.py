@@ -49,7 +49,8 @@ class TaskSerializer(BaseModelSerializer):
         "revisions": TaskRevisionSerializer,
     }
 
-    subtask_count = serializers.IntegerField(read_only=True)
+    count_subtasks = serializers.IntegerField(read_only=True)
+    count_completed_subtasks = serializers.IntegerField(read_only=True)
     count_action_required = serializers.IntegerField(read_only=True)
     count_revisions = serializers.IntegerField(read_only=True)
 
@@ -148,6 +149,8 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
     def validate_status(self, value):
         instance: Task | None = self.instance
         if not instance:
+            return value
+        if instance.parent_version or instance.parent:
             return value
         allowed_statuses_for_role = {
             UserRoleChoices.DESIGN_LEAD: [

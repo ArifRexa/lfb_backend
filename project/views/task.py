@@ -32,7 +32,12 @@ from user.constants import UserRoleChoices
 
 class TaskViewSet(BaseModelViewSet):
     queryset = Task.objects.all().annotate(
-        subtask_count=Count("subtasks"), count_revisions=Count("revisions")
+        count_subtasks=Count("subtasks"),
+        count_completed_subtasks=Count(
+            "subtasks",
+            filter=Q(subtasks__status=TaskStatusChoices.COMPLETED),
+        ),
+        count_revisions=Count("revisions"),
     )
     serializer_class = TaskSerializer
     filterset_class = TaskFilterSet
@@ -49,6 +54,7 @@ class TaskViewSet(BaseModelViewSet):
     #     )
     # }
 
+    """either the task was assigned by the user or assigned to the user or assigned to a jr under the user or the main task was assigned to the user"""
     audience_lookups = {
         UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
         | Q(assigned_by=user)
@@ -56,14 +62,12 @@ class TaskViewSet(BaseModelViewSet):
         | Q(assigned_by__isnull=True),
         UserRoleChoices.DESIGN_LEAD: lambda user: Q(assignee=user)
         | Q(assigned_by=user)
-        | Q(
-            assignee__superior=user
-        ),  # either the task was assigned by the user or assigned to the user or assigned to a jr under the user
+        | Q(assignee__superior=user)
+        | Q(parent__assignee=user),
         UserRoleChoices.PRODUCTION_LEAD: lambda user: Q(assignee=user)
         | Q(assigned_by=user)
-        | Q(
-            assignee__superior=user
-        ),  # either the task was assigned by the user or assigned to the user or assigned to a jr under the user
+        | Q(assignee__superior=user)
+        | Q(parent__assignee=user),
         UserRoleChoices.JR_DESIGNER: lambda user: Q(assignee=user),
         UserRoleChoices.JR_PRODUCTION: lambda user: Q(assignee=user),
     }
@@ -71,7 +75,7 @@ class TaskViewSet(BaseModelViewSet):
     def get_queryset(self):
         user = self.request.user
         role = user.role
-        role_based_annotations = {
+        role_based_action_required_annotations = {
             UserRoleChoices.CLIENT: Count(
                 "id",
                 filter=Q(
@@ -84,17 +88,26 @@ class TaskViewSet(BaseModelViewSet):
                 "subtasks",
                 filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
             ),
-            UserRoleChoices.DESIGN_LEAD: Count(
+            UserRoleChoices.PRODUCTION_LEAD: Count(
                 "subtasks",
                 filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
             ),
         }
-
-        return (
+        qs = (
             super()
             .get_queryset()
-            .annotate(count_action_required=role_based_annotations.get(role, Value(0)))
+            .annotate(
+                count_action_required=role_based_action_required_annotations.get(
+                    role, Value(0)
+                )
+            )
         )
+
+        if self.action == "list":
+            qs = qs.filter(
+                parent__isnull=True, parent_version__isnull=True
+            )  # only top-level tasks, not revisions
+        return qs
 
     @decorators.action(methods=["get"], detail=False, url_path="summary")
     def get_task_summary(self, request, *args, **kwargs):

@@ -19,6 +19,35 @@ from user.serializers import MiniUserSerializer
 from user.constants import UserRoleChoices
 
 
+class ProjectMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Project
+        fields = [
+            "id",
+            "code",
+            "name",
+            "status",
+        ]
+
+
+class ProjectProposalPlainSerializer(BaseModelSerializer):
+    """
+    Plain serializer for ProjectProposal to be used inside ProjectSerializer
+    """
+
+    class Meta:
+        model = ProjectProposal
+        exclude = ["project"]
+
+
+class ProjectProposalSerializer(BaseModelSerializer):
+    representor_serializers = {"project": ProjectMiniSerializer}
+
+    class Meta:
+        model = ProjectProposal
+        fields = "__all__"
+
+
 class ProjectMerchItemSizeSerializer(BaseModelSerializer):
     representor_serializers = {
         "size_option": MerchSizeOptionSerializer,
@@ -32,6 +61,8 @@ class ProjectMerchItemSizeSerializer(BaseModelSerializer):
 class ProjectSerializer(BaseModelSerializer):
     count_action_required = serializers.IntegerField(read_only=True)
     sizes = ProjectMerchItemSizeSerializer(many=True, required=False, write_only=True)
+    proposal = ProjectProposalPlainSerializer(read_only=True)
+    task_summary = serializers.JSONField(read_only=True)
     representor_serializers = {
         "work_type": WorkTypeSerializer,
         "decoration_method": DecorationMethodSerializer,
@@ -78,6 +109,58 @@ class ProjectSerializer(BaseModelSerializer):
         project._sizes = _sizes
         return project
 
+    def update(self, instance, validated_data):
+        sizes_data = validated_data.pop("sizes", None)
+        project = super().update(instance, validated_data)
+        if sizes_data is None:
+            return project
+
+        existing_sizes = {
+            size.size_option_id: size
+            for size in ProjectMerchItemSize.objects.filter(project=project)
+        }
+
+        normalized_sizes: dict[int, dict] = {}
+        for size_data in sizes_data:
+            option = size_data["size_option"]
+            normalized_sizes[option.id] = {
+                "size_option": option,
+                "quantity": size_data.get("quantity", 1),
+            }
+
+        to_update: list[ProjectMerchItemSize] = []
+        to_create: list[ProjectMerchItemSize] = []
+        current_sizes: list[ProjectMerchItemSize] = []
+
+        for option_id, data in normalized_sizes.items():
+            if option_id in existing_sizes:
+                size_obj = existing_sizes.pop(option_id)
+                if size_obj.quantity != data["quantity"]:
+                    size_obj.quantity = data["quantity"]
+                    to_update.append(size_obj)
+                current_sizes.append(size_obj)
+            else:
+                new_size = ProjectMerchItemSize(
+                    project=project,
+                    size_option=data["size_option"],
+                    quantity=data["quantity"],
+                )
+                to_create.append(new_size)
+
+        if to_update:
+            ProjectMerchItemSize.objects.bulk_update(to_update, ["quantity"])
+        created_sizes = (
+            ProjectMerchItemSize.objects.bulk_create(to_create) if to_create else []
+        )
+
+        if existing_sizes:
+            ProjectMerchItemSize.objects.filter(
+                id__in=[size.id for size in existing_sizes.values()]
+            ).delete()
+
+        project._sizes = current_sizes + created_sizes
+        return project
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         data["sizes"] = (
@@ -86,20 +169,6 @@ class ProjectSerializer(BaseModelSerializer):
             else ProjectMerchItemSizeSerializer(instance.sizes.all(), many=True).data
         )
         return data
-
-
-class ProjectMiniSerializer(BaseModelSerializer):
-    class Meta:
-        model = Project
-        fields = ["id", "code", "name", "status"]
-
-
-class ProjectProposalSerializer(BaseModelSerializer):
-    representor_serializers = {"project": ProjectMiniSerializer}
-
-    class Meta:
-        model = ProjectProposal
-        fields = "__all__"
 
 
 class MerchandiseOrderSerializer(ProjectSerializer):

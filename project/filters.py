@@ -1,12 +1,13 @@
 from django.db.models import Q
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
-from project.constants import TaskStatusChoices
+from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import (
     DecorationMethod,
     DeliveryMethod,
     MerchItem,
+    WorkType,
 )
 from user.models import UserRoleChoices
 
@@ -53,9 +54,35 @@ class TaskAssetFilterSet(BaseModelFilterSet):
 
 
 class ProjectProposalFilterSet(BaseModelFilterSet):
+    is_action_required = filters.BooleanFilter(method="filter_is_action_required")
+
     class Meta:
         model = ProjectProposal
         fields = ["project"]
+
+    def filter_is_action_required(self, queryset, name, value):
+        """
+        Filter project proposals based on whether action is required from the user.
+
+        - For CLIENT role: Proposals that are in the PENDING or REVIEW status for their projects.
+
+        """
+        user = self.request.user
+        role = getattr(user, "role", None)
+
+        role_based_filters = {
+            UserRoleChoices.CLIENT: Q(
+                project__client=user,
+                status__in=[
+                    ProjectProposalStatusChoices.PENDING,
+                ],
+            ),
+            UserRoleChoices.OWNER: Q(
+                status=ProjectProposalStatusChoices.REVIEW,
+            ),
+        }
+
+        return queryset.filter(role_based_filters.get(role, Q()))
 
 
 class MerchItemFilterSet(BaseModelFilterSet):
@@ -74,3 +101,9 @@ class DeliveryMethodFilterSet(BaseModelFilterSet):
     class Meta:
         model = DeliveryMethod
         fields = ["is_default"]
+
+
+class WorkTypeFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = WorkType
+        fields = ["category"]

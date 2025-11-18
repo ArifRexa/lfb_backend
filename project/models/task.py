@@ -1,29 +1,16 @@
-from __future__ import annotations
-from decimal import Decimal
 from typing import Any
-
-from django.contrib.contenttypes.fields import GenericRelation
-from django.db import models, transaction
-from django.db.models.signals import m2m_changed
-from django.dispatch import receiver
+from django.db import models
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from app.utils.mixins.models import CodeModelMixin, ModelManager
+from app.utils.mixins.models import ModelManager
 from library.models import Asset
-from notification.admin import Notification
 from project.models.project import Project
-from user.constants import UserRoleChoices
-from user.models import ModelMixin, User
+from user.models import ModelMixin
 from project.constants import (
-    ProjectComplexityChoices,
-    ProjectStatusChoices,
-    ShippingMethodChoices,
     TaskAssetEntryTypeChoices,
     TaskStatusChoices,
 )
-from project.models.catalog import *
-import re
 
 USER_MODEL = "user.User"
 
@@ -258,6 +245,7 @@ class Task(ModelMixin):
 
     def __str__(self):
         return f"[{self.project}] {self.name}"
+
 
 
 class SubTask(Task):

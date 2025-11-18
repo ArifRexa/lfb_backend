@@ -1,4 +1,5 @@
-from django.db.models import Q, Count, Value
+from django.db.models import Q, Count, FilteredRelation, Value
+from django.db.models.functions import JSONObject
 from rest_framework import decorators, response, status
 
 
@@ -28,7 +29,51 @@ from user.constants import UserRoleChoices
 
 # Create your views here.
 class ProjectViewSet(BaseModelViewSet):
-    queryset = Project.objects.all()
+    queryset = (
+        Project.objects.select_related(
+            "client",
+            "work_type",
+            "merch_item",
+            "decoration_method",
+            "delivery_method",
+        )
+        .alias(
+            main_tasks=FilteredRelation(
+                "tasks",
+                condition=Q(tasks__parent__isnull=True)
+                | Q(tasks__parent_version__isnull=True),
+            )
+        )
+        .prefetch_related("sizes", "sizes__size_option", "proposal")
+        .annotate(
+            task_summary=JSONObject(
+                count_total=Count("main_tasks"),
+                count_todo=Count(
+                    "main_tasks",
+                    filter=Q(
+                        main_tasks__status__in=[
+                            TaskStatusChoices.PENDING,
+                            TaskStatusChoices.AWAITING_APPROVAL,
+                        ]
+                    ),
+                ),
+                count_ongoing=Count(
+                    "main_tasks",
+                    filter=Q(
+                        main_tasks__status__in=[
+                            TaskStatusChoices.IN_PROGRESS,
+                            TaskStatusChoices.REVIEW,
+                        ]
+                    ),
+                ),
+                count_completed=Count(
+                    "main_tasks",
+                    filter=Q(main_tasks__status__in=[TaskStatusChoices.COMPLETED]),
+                ),
+            )
+        )
+        .all()
+    )
     serializer_class = ProjectSerializer
     filterset_class = ProjectFilterSet
     action_serializers = {
