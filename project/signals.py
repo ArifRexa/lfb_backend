@@ -113,7 +113,7 @@ def notify_on_project_update(sender, instance: Project, created, **kwargs):
             ),
             notification_type=NotificationTypeChoices.PROJECT_CREATED,
             content_object=instance,
-            recipients=[instance.client],
+            recipients=[instance.client] if instance.client else None,
         )
     else:
         if instance.has_status_changed:

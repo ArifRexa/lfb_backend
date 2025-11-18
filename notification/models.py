@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from notification.constants import NotificationTypeChoices
 
-User = get_user_model()
+from user.models import User
 
 
 class Notification(models.Model):
@@ -53,7 +53,7 @@ class Notification(models.Model):
     def add_notification(
         cls,
         title: str,
-        recipients: Iterable[User],
+        recipients: Iterable[User] | None = None,
         message="",
         content_object: Model | None = None,
         notification_type: NotificationTypeChoices | None = None,
@@ -66,7 +66,8 @@ class Notification(models.Model):
             content_object=content_object,
             notification_type=notification_type,
         )
-        notification.recipients.set(recipients)
+        if recipients:
+            notification.recipients.set(recipients)
         return notification
 
     @classmethod

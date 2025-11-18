@@ -85,6 +85,7 @@ class Project(ModelMixin):
     complexity = models.TextField(
         choices=ProjectComplexityChoices.choices,
         default="",
+        blank=True,
     )
     priority = models.IntegerField(
         default=3,
