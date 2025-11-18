@@ -66,7 +66,6 @@ class TaskRevisionDescriptionAgent:
         project_type: str,
         project_brief: str,
         original_description: str,
-        current_revision_description: str,
         comments_data: Dict[str, Any]
     ) -> Dict[str, Any]:
         """
@@ -78,7 +77,6 @@ class TaskRevisionDescriptionAgent:
             project_type: Type/domain of the project (e.g., design, development)
             project_brief: Project brief with overall project context
             original_description: Original task description (from parent task)
-            current_revision_description: Current revision's description
             comments_data: Dictionary containing client_comments and management_comments
 
         Returns:
@@ -97,7 +95,6 @@ class TaskRevisionDescriptionAgent:
                 project_type,
                 project_brief,
                 original_description,
-                current_revision_description,
                 comments_data
             )
 
@@ -130,7 +127,6 @@ class TaskRevisionDescriptionAgent:
         project_type: str,
         project_brief: str,
         original_description: str,
-        current_revision_description: str,
         comments_data: Dict[str, Any]
     ) -> str:
         """Format input data into a prompt for the AI."""
@@ -340,11 +336,10 @@ def generate_revision_description(
             project_type=project_type,
             project_brief=project_brief,
             original_description=task.description,
-            current_revision_description="",  # Not used in new logic
             comments_data={
                 'client_comments': client_comments,
                 'management_comments': management_comments,
-                'revision_history': revision_history  # Pass revision history
+                'revision_history': revision_history
             }
         )
 
