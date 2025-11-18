@@ -27,6 +27,7 @@ from project.models.catalog import (
 )
 import re
 
+
 USER_MODEL = "user.User"
 
 
@@ -71,6 +72,8 @@ class Project(ModelMixin):
         USER_MODEL,
         on_delete=models.CASCADE,
         limit_choices_to={"role": UserRoleChoices.CLIENT},
+        null=True,
+        blank=True,
     )
     name = models.CharField(max_length=255)
     code = models.CharField(max_length=24, unique=True, null=True, blank=True)
@@ -81,7 +84,7 @@ class Project(ModelMixin):
     brief = models.TextField(blank=True, default="")
     complexity = models.TextField(
         choices=ProjectComplexityChoices.choices,
-        default=ProjectComplexityChoices.SIMPLE,
+        default="",
     )
     priority = models.IntegerField(
         default=3,
@@ -117,6 +120,10 @@ class Project(ModelMixin):
     cancelled_at = models.DateTimeField(blank=True, null=True)
     archived_at = models.DateTimeField(blank=True, null=True)
 
+    assignees = models.ManyToManyField(
+        to=USER_MODEL, related_name="project_assignees", blank=True
+    )
+
     work_type = models.ForeignKey(
         WorkType,
         on_delete=models.SET_NULL,
@@ -135,7 +142,7 @@ class Project(ModelMixin):
 
     # merchandise specific fields
 
-    quantity = models.IntegerField(null=True, blank=True)
+    # quantity = models.IntegerField(null=True, blank=True)
     decoration_method = models.ForeignKey(
         DecorationMethod,
         on_delete=models.SET_NULL,
@@ -166,7 +173,11 @@ class Project(ModelMixin):
     # )
 
     def generate_code(self):
-        client_initial = "".join(i[0].upper() for i in self.client.name.split(" "))[:2]
+        client_initial = (
+            "".join(i[0].upper() for i in self.client.name.split(" "))[:2]
+            if self.client
+            else ""
+        )
 
         with transaction.atomic():
             # Lock relevant rows to prevent race conditions

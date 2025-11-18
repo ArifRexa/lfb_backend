@@ -43,7 +43,13 @@ class Task(ModelMixin):
             self._old_assignee = self.assignee
             self._old_status = self.status
 
-    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name="tasks")
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="tasks",
+        null=True,
+        blank=True,
+    )
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
 
@@ -244,8 +250,7 @@ class Task(ModelMixin):
         return True
 
     def __str__(self):
-        return f"[{self.project}] {self.name}"
-
+        return f"[{self.project or 'NP'}] {self.name}"
 
 
 class SubTask(Task):
