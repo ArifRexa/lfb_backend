@@ -1,3 +1,4 @@
+from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from project.views import (
@@ -12,6 +13,7 @@ from project.views.catalog import (
     MerchItemViewSet,
     WorkTypeViewSet,
 )
+from project.views.import_excel import BulkExcelImportView, ExcelImportView
 
 
 app_name = "project"
@@ -35,4 +37,10 @@ router.register(
 router.register(
     "catalog/delivery-methods", DeliveryMethodViewSet, basename="delivery-method"
 )
-urlpatterns = router.urls
+
+urlpatterns = [
+    path("import/excel/", ExcelImportView.as_view(), name="import-excel"),
+    path(
+        "import/excel/bulk/", BulkExcelImportView.as_view(), name="import-excel-bulk"
+    ),
+] + router.urls
