@@ -25,11 +25,9 @@ from project.serializers import (
     ProjectProposalSerializer,
     ProjectSerializer,
     ProjectStatusUpdateSerializer,
-    ProjectTaskImportSerializer,
     TaskSerializer,
 )
 from user.constants import UserRoleChoices
-from scripts.import_asana import AsanaTaskImporter
 
 
 # Create your views here.
@@ -85,8 +83,6 @@ class ProjectViewSet(BaseModelViewSet):
         "generate_tasks": None,
         "update_status": ProjectStatusUpdateSerializer,
         "get_and_create_files": ProjectAssetSerializer,
-        "import_asana_tasks": ProjectTaskImportSerializer,
-        "import_asana_projects": ProjectTaskImportSerializer,
     }
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
@@ -181,81 +177,6 @@ class ProjectViewSet(BaseModelViewSet):
         paginated_response.data["metrics"] = result.get("metrics", {})
 
         return paginated_response
-
-    @decorators.action(methods=["post"], detail=True, url_path="import-asana-tasks")
-    def import_asana_tasks(self, request, pk, *args, **kwargs):
-        project = self.get_object()
-        serializer = ProjectTaskImportSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        file_obj = serializer.validated_data["file"]
-        dry_run = serializer.validated_data["dry_run"]
-        limit = serializer.validated_data.get("limit")
-        sheet_name = serializer.validated_data.get("sheet_name")
-
-        with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
-            temp_path = Path(tmp.name)
-            for chunk in file_obj.chunks():
-                tmp.write(chunk)
-
-        try:
-            importer = AsanaTaskImporter(
-                excel_path=temp_path,
-                limit=limit,
-                dry_run=dry_run,
-                project_override=project.name,
-                project=project,
-                sheet_name=sheet_name,
-            )
-            result = importer.execute()
-        finally:
-            temp_path.unlink(missing_ok=True)
-
-        payload = {
-            "project_id": project.id,
-            "project_name": project.name,
-            "dry_run": result.get("dry_run", False),
-            "rows": result.get("rows", 0),
-            "projects": result.get("projects", {}),
-            "stats": result.get("stats", {}),
-            "missing_assignees": result.get("missing_assignees", []),
-        }
-        return response.Response(payload, status=status.HTTP_200_OK)
-
-    @decorators.action(methods=["post"], detail=False, url_path="import-asana-projects")
-    def import_asana_projects(self, request):
-        serializer = ProjectTaskImportSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        file_obj = serializer.validated_data["file"]
-        dry_run = serializer.validated_data["dry_run"]
-        limit = serializer.validated_data.get("limit")
-        project_name = serializer.validated_data.get("project_name")
-        sheet_name = serializer.validated_data.get("sheet_name")
-
-        with tempfile.NamedTemporaryFile(suffix=".xlsx", delete=False) as tmp:
-            temp_path = Path(tmp.name)
-            for chunk in file_obj.chunks():
-                tmp.write(chunk)
-
-        try:
-            importer = AsanaTaskImporter(
-                excel_path=temp_path,
-                limit=limit,
-                dry_run=dry_run,
-                project_override=project_name,
-                sheet_name=sheet_name,
-            )
-            result = importer.execute()
-        finally:
-            temp_path.unlink(missing_ok=True)
-
-        payload = {
-            "dry_run": result.get("dry_run", False),
-            "rows": result.get("rows", 0),
-            "projects": result.get("projects", {}),
-            "stats": result.get("stats", {}),
-            "missing_assignees": result.get("missing_assignees", []),
-        }
-        return response.Response(payload, status=status.HTTP_200_OK)
 
     @decorators.action(detail=True, url_path="assets")
     def get_assets(self, request, pk=None):

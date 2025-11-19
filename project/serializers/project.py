@@ -260,13 +260,3 @@ class ProjectAssetSerializer(BaseModelSerializer):
     class Meta:
         model = ProjectAsset
         fields = "__all__"
-
-
-class ProjectTaskImportSerializer(serializers.Serializer):
-    file = serializers.FileField(
-        validators=[FileExtensionValidator(allowed_extensions=["xlsx"])]
-    )
-    dry_run = serializers.BooleanField(default=False)
-    limit = serializers.IntegerField(required=False, min_value=1)
-    project_name = serializers.CharField(required=False, max_length=255)
-    sheet_name = serializers.CharField(required=False, max_length=255)

@@ -17,7 +17,6 @@ from .project import (
     ProjectProposalSerializer,
     ProjectSerializer,
     ProjectStatusUpdateSerializer,
-    ProjectTaskImportSerializer,
 )
 from .task import (
     AcceptAISuggestionSerializer,
