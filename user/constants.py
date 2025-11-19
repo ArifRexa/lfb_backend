@@ -8,9 +8,12 @@ class UserRoleChoices(TextChoices):
     # the format here is "designation"+"field of work"
     PROJECT_MANAGER = "manager_project", "Project Manager"
     DESIGN_LEAD = "lead_designer", "Design Lead"
-    JR_DESIGNER = "jr_designer", "Junior Designer"
+    JR_DESIGNER = "jr_designer", "Jr. Designer"
     PRODUCTION_LEAD = "lead_production", "Production Lead"
-    JR_PRODUCTION = "jr_production", "Junior Production"
+    JR_PRODUCTION = "jr_production", "Jr. Production"
+    PHOTOGRAPHER_LEAD = "lead_photographer", "Sr. Photographer"
+    JR_PHOTOGRAPHER = "jr_photographer", "Jr. Photographer"
+    OTHER = "other", "Warehouse"
     CLIENT = "client", "Client"
 
 

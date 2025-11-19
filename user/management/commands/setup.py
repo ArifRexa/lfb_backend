@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from project.models.catalog import (
@@ -15,91 +15,91 @@ from project.models.catalog import (
     MerchSizeOption,
     WorkType,
 )
+from user.constants import UserRoleChoices
 from user.models import User
 
 USER_HIERARCHY: list[dict[str, Any]] = [
     {
         "email": "jacqueline@wearelfb.com",
         "name": "Jacqueline Carpenter",
-        "role": "owner",
+        "role": UserRoleChoices.OWNER,
         "password": "Password123",
-        "role_display": "Owner",
     },
     {
         "email": "michael@wearelfb.com",
         "name": "Michael Carpenter",
-        "role": "owner",
+        "role": UserRoleChoices.OWNER,
         "password": "Password123",
-        "role_display": "Owner",
-        "subordinates": {
-            "email": "kate@wearelfb.com",
-            "name": "Kate Boucek",
-            "role": "manager_project",
-            "password": "Password123",
-            "role_display": "Project Manager",
-            "subordinates": [
-                {
-                    "email": "mariel@wearelfb.com",
-                    "name": "Mariel Ramsey",
-                    "role": "lead_designer",
-                    "password": "Password123",
-                    "role_display": "Lead Designer",
-                    "subordinates": [
-                        {
-                            "email": "marcos@wearelfb.com",
-                            "name": "Marcos David",
-                            "role": "jr_designer",
-                            "password": "Password123",
-                            "role_display": "JR Designer",
-                        },
-                        {
-                            "email": "katie@wearelfb.com",
-                            "name": "Katie Brock",
-                            "role": "jr_designer",
-                            "password": "Password123",
-                            "role_display": "JR Designer",
-                        },
-                    ],
-                },
-                {
-                    "email": "jana@wearelfb.com",
-                    "name": "Jana Misener",
-                    "role": "lead_production",
-                    "password": "Password123",
-                    "role_display": "Lead Production",
-                    "subordinates": [
-                        {
-                            "email": "zach@wearelfb.com",
-                            "name": "Zach Shappley",
-                            "role": "jr_production",
-                            "password": "Password123",
-                            "role_display": "Junior Production",
-                        },
-                        {
-                            "email": "zach@wearelfb.com",
-                            "name": "Carter Lane",
-                            "role": "jr_production",
-                            "password": "Password123",
-                            "role_display": "Junior Production",
-                        },
-                        {
-                            "email": "zach@wearelfb.com",
-                            "name": "Will Moss",
-                            "role": "jr_production",
-                            "password": "Password123",
-                            "role_display": "Junior Production",
-                        },
-                    ],
-                },
-            ],
-        },
+    },
+    {
+        "email": "kate@wearelfb.com",
+        "name": "Kate Boucek",
+        "role": UserRoleChoices.PROJECT_MANAGER,
+        "password": "Password123",
+    },
+    {
+        "email": "jana@wearelfb.com",
+        "name": "Jana Misener",
+        "role": UserRoleChoices.PRODUCTION_LEAD,
+        "password": "Password123",
+        "reports_to": "kate@wearelfb.com",
+    },
+    {
+        "email": "mariel@wearelfb.com",
+        "name": "Mariel Ramsey",
+        "role": UserRoleChoices.DESIGN_LEAD,
+        "password": "Password123",
+        "reports_to": "kate@wearelfb.com",
+    },
+    {
+        "email": "zach@wearelfb.com",
+        "name": "Zach Shappley",
+        "role": UserRoleChoices.PHOTOGRAPHER_LEAD,
+        "password": "Password123",
+        "reports_to": "kate@wearelfb.com",
+    },
+    {
+        "email": "marcos@wearelfb.com",
+        "name": "Marcos David",
+        "role": UserRoleChoices.JR_DESIGNER,
+        "password": "Password123",
+    },
+    {
+        "email": "katie@wearelfb.com",
+        "name": "Katie Brock",
+        "role": UserRoleChoices.JR_DESIGNER,
+        "password": "Password123",
+    },
+    {
+        "email": "carter@wearelfb.com",
+        "name": "Carter Lane",
+        "role": UserRoleChoices.JR_PHOTOGRAPHER,
+        "password": "Password123",
+        "reports_to": "carter@wearelfb.com",
+    },
+    {
+        "email": "will@wearelfb.com",
+        "name": "Will Moss",
+        "role": UserRoleChoices.OTHER,
+        "password": "Password123",
+    },
+    {
+        "email": "caroline@wearelfb.com",
+        "name": "Caroline Robinson",
+        "role": UserRoleChoices.OTHER,
+        "password": "Password123",
+    },
+    {
+        "email": "samantha@wearelfb.com",
+        "name": "Samantha Roberson",
+        "role": UserRoleChoices.OTHER,
+        "password": "Password123",
     },
     {
         "email": "client@wearelfb.com",
-        "name": "Client",
-        "role": "client",
+        "name": "Test Client",
+        "role": UserRoleChoices.CLIENT,
         "password": "Password123",
-        "role_display": "Client",
     },
 ]
 
@@ -556,24 +556,52 @@ class Command(BaseCommand):
 
     def _seed_users(self) -> dict[str, int]:
         stats = {"created": 0, "updated": 0}
-        for user_payload in USER_HIERARCHY:
-            self._create_user_with_children(user_payload, None, stats)
+        payload_by_email: dict[str, dict[str, Any]] = {}
+        for entry in USER_HIERARCHY:
+            email = entry["email"].lower()
+            payload_by_email[email] = {**entry, "email": email}
+
+        created_users: dict[str, User] = {}
+        resolving: set[str] = set()
+
+        def ensure_user(email: str) -> User:
+            if email in created_users:
+                return created_users[email]
+            if email in resolving:
+                raise CommandError(
+                    f"Circular reports_to detected while resolving {email}."
+                )
+            payload = payload_by_email.get(email)
+            if not payload:
+                raise CommandError(
+                    f"User hierarchy references unknown email '{email}'."
+                )
+
+            resolving.add(email)
+            reports_to = payload.get("reports_to")
+            superior: User | None = None
+            if reports_to:
+                manager_email = reports_to.lower()
+                if manager_email != email:
+                    manager = created_users.get(manager_email)
+                    if manager is None:
+                        manager_payload = payload_by_email.get(manager_email)
+                        if manager_payload is None:
+                            raise CommandError(
+                                f"User '{email}' reports to unknown email '{reports_to}'."
+                            )
+                        manager = ensure_user(manager_email)
+                    superior = manager
+
+            user = self._create_or_update_user(payload, superior, stats)
+            created_users[email] = user
+            resolving.remove(email)
+            return user
+
+        for user_email in payload_by_email:
+            ensure_user(user_email)
+
         return stats
-
-    def _create_user_with_children(
-        self,
-        payload: dict[str, Any],
-        superior: User | None,
-        stats: dict[str, int],
-    ) -> User:
-        user = self._create_or_update_user(payload, superior, stats)
-
-        for subordinate_data in self._normalize_subordinates(
-            payload.get("subordinates")
-        ):
-            self._create_user_with_children(subordinate_data, user, stats)
-
-        return user
 
     def _create_or_update_user(
         self, payload: dict[str, Any], superior: User | None, stats: dict[str, int]
@@ -607,11 +635,3 @@ class Command(BaseCommand):
             stats["created" if created else "updated"] += 1
 
         return user
-
-    @staticmethod
-    def _normalize_subordinates(subordinates: Any) -> list[dict[str, Any]]:
-        if not subordinates:
-            return []
-        if isinstance(subordinates, dict):
-            return [subordinates]
-        return list(subordinates)
