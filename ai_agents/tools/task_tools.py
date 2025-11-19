@@ -16,12 +16,20 @@ class CreateTaskInput(BaseModel):
     """Input schema for CreateTaskTool."""
     project_id: int = Field(description="ID of the project this task belongs to")
     name: str = Field(description="Name/title of the task")
-    description: str = Field(default="", description="Detailed description of the task")
+    description: str = Field(default="", description="Detailed description of the task in html format (inside <p> tags).")
     priority: int = Field(default=3, description="Priority level (1=highest, 5=lowest)")
     due_at: Optional[str] = Field(default=None, description="Due date/time in ISO format (YYYY-MM-DD HH:MM:SS)")
     status: str = Field(default="awaiting_approval",
                         description="Initial status: awaiting_approval, pending, in_progress")
     parent_task_id: Optional[int] = Field(default=None, description="ID of the parent task if this is a subtask")
+    depends_on_task_id: Optional[int] = Field(
+        default=None,
+        description="ID of task that must be completed before this task can start"
+    )
+    dependent_status: Optional[str] = Field(
+        default="completed",
+        description="Status the dependent task must reach: completed, approved, submitted, review, etc."
+    )
 
 
 class CreateTaskTool(BaseTool):
@@ -46,10 +54,12 @@ class CreateTaskTool(BaseTool):
             priority: int = 3,
             due_at: Optional[str] = None,
             status: str = "awaiting_approval",
-            parent_task_id: Optional[int] = None
+            parent_task_id: Optional[int] = None,
+            depends_on_task_id: Optional[int] = None,
+            dependent_status: Optional[str] = "completed"
     ) -> Dict[str, Any]:
         """For manual synchronous calls"""
-        return self._create_task_sync(project_id, name, description, priority, due_at, status, parent_task_id)
+        return self._create_task_sync(project_id, name, description, priority, due_at, status, parent_task_id, depends_on_task_id, dependent_status)
 
     async def _arun(
             self,
@@ -59,11 +69,13 @@ class CreateTaskTool(BaseTool):
             priority: int = 3,
             due_at: Optional[str] = None,
             status: str = "awaiting_approval",
-            parent_task_id: Optional[int] = None
+            parent_task_id: Optional[int] = None,
+            depends_on_task_id: Optional[int] = None,
+            dependent_status: Optional[str] = "completed"
     ) -> Dict[str, Any]:
         """For async calls (agent / async API view)"""
         return await sync_to_async(self._create_task_sync)(project_id, name, description, priority, due_at, status,
-                                                           parent_task_id)
+                                                           parent_task_id, depends_on_task_id, dependent_status)
 
     def _create_task_sync(
             self,
@@ -73,7 +85,9 @@ class CreateTaskTool(BaseTool):
             priority: int = 3,
             due_at: Optional[str] = None,
             status: str = "awaiting_approval",
-            parent_task_id: Optional[int] = None
+            parent_task_id: Optional[int] = None,
+            depends_on_task_id: Optional[int] = None,
+            dependent_status: Optional[str] = "completed"
     ) -> Dict[str, Any]:
         """Execute the tool."""
         try:
@@ -87,6 +101,14 @@ class CreateTaskTool(BaseTool):
                     parent_task = Task.objects.get(id=parent_task_id)
                 except Task.DoesNotExist:
                     return {'error': f'Parent task with ID {parent_task_id} not found'}
+
+            # Validate depends_on task if provided (NEW!)
+            depends_on_task = None
+            if depends_on_task_id:
+                try:
+                    depends_on_task = Task.objects.get(id=depends_on_task_id)
+                except Task.DoesNotExist:
+                    return {'error': f'Depends on task with ID {depends_on_task_id} not found'}
 
             # Parse due_at if provided
             due_at_parsed = None
@@ -105,6 +127,8 @@ class CreateTaskTool(BaseTool):
                 due_at=due_at_parsed,
                 status=status,
                 parent=parent_task,
+                depends_on=depends_on_task,  # NEW!
+                dependent_status=dependent_status or "completed",  # NEW!
                 is_ai_generated=True,  # Mark as AI-generated
             )
 
@@ -122,6 +146,14 @@ class CreateTaskTool(BaseTool):
                 result['parent_task'] = parent_task.name
                 result['message'] = f'Subtask "{name}" created successfully under task "{parent_task.name}"'
 
+            if depends_on_task:  # NEW!
+                result['depends_on'] = {
+                    'task_id': depends_on_task.id,
+                    'task_name': depends_on_task.name,
+                    'required_status': dependent_status
+                }
+                result['message'] += f' (Depends on: {depends_on_task.name} reaching {dependent_status} status)'
+
             return result
 
         except Project.DoesNotExist:
@@ -134,7 +166,7 @@ class UpdateTaskInput(BaseModel):
     """Input schema for UpdateTaskTool."""
     task_id: int = Field(description="ID of the task to update")
     name: Optional[str] = Field(default=None, description="New name for the task")
-    description: Optional[str] = Field(default=None, description="New description")
+    description: Optional[str] = Field(default=None, description="New description in html format (inside <p> tags)")
     priority: Optional[int] = Field(default=None, description="New priority (1-5)")
     due_at: Optional[str] = Field(default=None, description="New due date in ISO format")
 
@@ -387,6 +419,8 @@ class GetTaskDetailsTool(BaseTool):
                 'project', 'assignee', 'assigned_by', 'parent'
             ).prefetch_related('subtasks').get(id=task_id)
 
+            print(f"Task: {task.name}")
+
             # Clean HTML from description
             description_clean = clean_html(task.description)
 
@@ -427,9 +461,7 @@ class GetTaskDetailsTool(BaseTool):
                     'name': task.assigned_by.name,
                 } if task.assigned_by else None,
                 'due_at': str(task.due_at) if task.due_at else None,
-                'started_at': str(task.started_at) if task.started_at else None,
                 'completed_at': str(task.completed_at) if task.completed_at else None,
-                'total_tracked_hours': round(task.total_tracked_hours, 2),
                 'is_active': task.is_active,
                 'is_ai_generated': task.is_ai_generated,
                 'subtasks': subtasks,
@@ -446,6 +478,14 @@ class GetTaskDetailsTool(BaseTool):
                     'status': task.parent.status,
                 }
 
+            # Include dependency info if this task depends on another
+            if task.depends_on:
+                result['depends_on'] = {
+                    'task_id': task.depends_on.id,
+                    'task_name': task.depends_on.name,
+                    'task_description': clean_html(task.depends_on.description)[:200],
+                    'required_status': task.dependent_status,
+                }
             return result
 
         except Task.DoesNotExist:

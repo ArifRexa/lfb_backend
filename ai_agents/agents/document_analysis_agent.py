@@ -84,13 +84,14 @@ For FONTS:
 - Similar fonts
 
 IMPORTANT GUIDELINES:
-1. Be concise but comprehensive
-2. Focus on searchable keywords
-3. Extract actual text when visible
-4. Identify visual elements that aid discovery
-5. Suggest 5-10 relevant tags
-6. Keep descriptions under 500 words
+1. Be VERY concise and focused - prioritize quality over quantity
+2. Focus on searchable keywords and relevant terms
+3. Extract actual text when visible (critical for search)
+4. Identify key visual elements that aid discovery
+5. Suggest 5-10 highly relevant tags
+6. Keep descriptions under 255 words - be succinct and meaningful
 7. Output in structured JSON format
+8. Every word should add search value - remove fluff
 
 Always return your analysis as a JSON object with these keys:
 {
@@ -175,15 +176,16 @@ Analyze this file and extract comprehensive, searchable information.
 
 3. **OPTIMIZE FOR SEARCH:**
    - Think about how users will search for this file
-   - Include keywords, categories, and descriptive terms
-   - Extract any text that appears in the file
-   - Identify the business/professional context
+   - Use clear, searchable keywords and categories
+   - Extract ALL text that appears in the file (critical for matching)
+   - Focus on relevant, meaningful content - skip generic descriptions
+   - Identify specific business/professional context and use cases
 
 4. **OUTPUT FORMAT:**
    Return a structured JSON with:
-   - description: Main content description (max 500 words)
+   - description: Main content description (max 255 words - concise and search-focused)
    - extracted_text: Any text found in the file
-   - tags: 5-10 searchable tags
+   - tags: 5-10 highly relevant searchable tags
    - colors: Color palette (for images)
    - metadata: Additional useful information
 

@@ -48,7 +48,7 @@ class GetActiveProjectsTool(BaseTool):
         self, status_filter: Optional[str] = None, limit: int = 50
     ) -> List[Dict[str, Any]]:
         """Execute the tool."""
-        queryset = Project.objects.filter(is_active=True).select_related("client")
+        queryset = Project.objects.all().select_related("client")
 
         if status_filter:
             queryset = queryset.filter(status=status_filter)
@@ -108,7 +108,10 @@ class GetProjectDetailsTool(BaseTool):
     def _fetch_project_details(self, project_id: int) -> Dict[str, Any]:
         """Execute the tool."""
         try:
-            project = Project.objects.select_related('client').prefetch_related('revisions').get(id=project_id)
+            project = Project.objects.select_related(
+                'client', 'work_type', 'merch_item',
+                'decoration_method', 'delivery_method'
+            ).prefetch_related('revisions', 'sizes', 'assets').get(id=project_id)
 
             # Clean HTML from description and brief
             description_clean = clean_html(project.description)
@@ -126,9 +129,40 @@ class GetProjectDetailsTool(BaseTool):
                     'created_at': str(sub_req.created_at),
                 })
 
+            # Get sizes (NEW!)
+            sizes = []
+            for project_size in project.sizes.all():
+                sizes.append({
+                    'size_option_label': project_size.size_option.label,
+                    'size_option_cut': project_size.size_option.cut,
+                    'quantity': project_size.quantity
+                })
+
+            # Get assets (NEW!)
+            assets = []
+            for asset in project.assets.filter(is_active=True):
+                assets.append({
+                    'id': asset.id,
+                    'name': asset.name,
+                    'url': asset.file.url if asset.file else None,
+                    'content_type': str(asset.content_type) if hasattr(asset, 'content_type') else None,
+                })
+
+            # Get proposal (NEW!)
+            proposal_data = None
+            if hasattr(project, 'proposal'):
+                proposal_data = {
+                    'status': project.proposal.status,
+                    'est_price': str(project.proposal.est_price),
+                    'est_delivery_date': str(project.proposal.est_delivery_date) if project.proposal.est_delivery_date else None,
+                    'num_allowed_task_revisions': project.proposal.num_allowed_task_revisions,
+                    'url': project.proposal.url if project.proposal.url else None,
+                }
+
             return {
                 "id": project.id,
                 "name": project.name,
+                "code": project.code,
                 "status": project.status,
                 "description": description_clean,
                 "brief": brief_clean,
@@ -163,6 +197,19 @@ class GetProjectDetailsTool(BaseTool):
                 "desired_due_date": str(project.desired_due_date)
                 if project.desired_due_date
                 else None,
+                # MERCHANDISE-SPECIFIC FIELDS (NEW!)
+                "quantity": project.quantity,
+                "sizes": sizes,
+                "ship_to_name": project.ship_to_name,
+                "ship_to_address": project.ship_to_address,
+                # REVISION CONTROL (NEW!)
+                "num_allowed_task_revisions": project.num_allowed_task_revisions,
+                "count_used_task_revisions": project.count_used_task_revisions,
+                # ASSETS (NEW!)
+                "assets": assets,
+                # PROPOSAL (NEW!)
+                "proposal": proposal_data,
+                # HIERARCHY
                 "sub_requests": sub_requests,
                 "sub_requests_count": len(sub_requests),
                 "task_count": project.tasks.count(),
