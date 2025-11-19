@@ -292,10 +292,42 @@ def process_email_with_ai_task(email_id: int):
         email.processing_status = GmailEmail.PROCESSING
         email.save(update_fields=['processing_status'])
 
-        # Get existing tasks for the project
+        # Get existing tasks for the project (with dependency information)
         existing_tasks = Task.objects.filter(
             project=project,
-        ).values('id', 'name', 'status', 'priority', 'is_ai_generated')
+        ).order_by('-created_at')
+
+        # Format tasks with dependency information
+        formatted_tasks = []
+        for task in existing_tasks:
+            task_data = {
+                'id': task.id,
+                'name': task.name,
+                'description': task.description,
+                'status': task.status,
+                'priority': task.priority,
+                'is_ai_generated': task.is_ai_generated,
+                'depends_on_task_id': task.depends_on.id if task.depends_on else None,
+                'dependent_status': task.dependent_status if task.depends_on else None,
+            }
+
+            # Add dependency task details
+            if task.depends_on:
+                task_data['depends_on_task'] = {
+                    "id": task.depends_on.id,
+                    "name": task.depends_on.name,
+                    "status": task.depends_on.status,
+                }
+
+            # Add parent task details (for subtasks)
+            if task.parent:
+                task_data['parent_task'] = {
+                    "id": task.parent.id,
+                    "name": task.parent.name,
+                    "status": task.parent.status,
+                }
+
+            formatted_tasks.append(task_data)
 
         # Prepare email data for agent
         email_data = {
@@ -306,12 +338,12 @@ def process_email_with_ai_task(email_id: int):
             'received_at': email.received_at.isoformat() if email.received_at else None,
         }
 
-        # Run AI agent
+        # Run AI agent with properly formatted tasks
         result = run_gmail_task_agent(
             project_id=project.id,
             project_name=project.name,
             email=email_data,
-            existing_tasks=list(existing_tasks),
+            existing_tasks=formatted_tasks,
         )
 
         # Mark email as completed and store result

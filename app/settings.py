@@ -227,7 +227,7 @@ CELERY_BEAT_SCHEDULE = {
     # AI Agent: Slack Project Task Agent - runs every 30 minutes
     "run-slack-project-task-agent": {
         "task": "ai_agents.run_slack_project_task_agent",
-        "schedule": crontab(minute="*/30"),  # Every 30 minutes
+        "schedule": crontab(minute="*/10"),  # Every 30 minutes
     },
     # Gmail: Fetch emails from all monitored senders (POLLING MODE)
     # This runs every 10 minutes and fetches new emails from Gmail

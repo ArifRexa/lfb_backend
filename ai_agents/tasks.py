@@ -6,6 +6,7 @@ These tasks handle scheduled and on-demand execution of AI agents.
 import logging
 from celery import shared_task
 from django.utils import timezone
+from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +44,7 @@ def run_slack_project_task_agent_task(self):
 
         # Get all active projects with Slack channel connections
         project_links = ProjectSlackChannel.objects.filter(
-            project__is_active=True,
-            project__status__in=['in_progress', 'review', 'revision'],
+            ~Q(project__status__in=['pending', 'completed', 'cancelled', 'archived']),
             slack_channel__is_monitoring=True,
             slack_channel__is_active=True,
         ).select_related('project', 'slack_channel', 'slack_channel__account')
@@ -146,14 +146,33 @@ def run_slack_project_task_agent_task(self):
 
                 formatted_tasks = []
                 for task in existing_tasks:
-                    formatted_tasks.append({
+                    task_data = {
                         'id': task.id,
                         'name': task.name,
                         'description': task.description,
                         'status': task.status,
                         'priority': task.priority,
                         'is_ai_generated': task.is_ai_generated,
-                    })
+                        'depends_on_task_id': task.depends_on.id if task.depends_on else None,
+                        'dependent_status': task.dependent_status if task.depends_on else None,
+                    }
+                    if task.depends_on:
+                        depended_task = {
+                            "id": task.depends_on.id,
+                            "name": task.depends_on.name,
+                            "status": task.depends_on.status,
+                        }
+                        task_data['depends_on_task'] = depended_task
+
+                    if task.parent:
+                        parent_task = {
+                            "id": task.parent.id,
+                            "name": task.parent.name,
+                            "status": task.parent.status,
+                        }
+                        task_data['parent_task'] = parent_task
+
+                    formatted_tasks.append(task_data)
 
                 # Call agent with project-specific data
                 agent = SlackProjectTaskAgent()
