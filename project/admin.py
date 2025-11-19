@@ -1,4 +1,6 @@
 from django.contrib import admin
+from django.urls import reverse
+from django.utils.html import format_html
 
 from library.admin import AssetInline
 from project.models import (
@@ -29,22 +31,42 @@ admin.site.register(
         MerchCategory,
         MerchSizeOption,
         DeliveryMethod,
+        DecorationMethod,
     ]
 )
 
 
-class TaskInline(admin.StackedInline):
+class TaskInline(admin.TabularInline):
+    """Limited inline for tasks - use Task admin for full management"""
     model = Task
     extra = 0
-    autocomplete_fields = ["project"]
+    max_num = 10  # Limit to 10 tasks shown inline
+    autocomplete_fields = ["assignee", "assigned_by"]
+    readonly_fields = ["project", "status", "created_at"]
+    fields = ["name", "assignee", "status", "due_at", "priority"]
+    show_change_link = True  # Add link to edit in full Task admin
+
+    def get_queryset(self, request):
+        """Optimize queryset with select_related"""
+        qs = super().get_queryset(request)
+        return qs.select_related("assignee", "assigned_by").filter(parent__isnull=True)
 
 
-class SubTaskInline(admin.StackedInline):
+class SubTaskInline(admin.TabularInline):
+    """Limited inline for subtasks"""
     model = SubTask
     extra = 0
-    autocomplete_fields = ["parent"]
+    max_num = 5  # Limit to 5 subtasks shown inline
+    autocomplete_fields = ["parent", "assignee"]
     fk_name = "parent"
-    readonly_fields = ["project"]
+    readonly_fields = ["project", "status"]
+    fields = ["name", "assignee", "status", "due_at"]
+    show_change_link = True
+
+    def get_queryset(self, request):
+        """Optimize queryset"""
+        qs = super().get_queryset(request)
+        return qs.select_related("assignee", "parent")
 
 
 class TaskAssetInline(admin.TabularInline):
@@ -63,30 +85,145 @@ class ProjectStatusTrackingInline(admin.TabularInline):
     readonly_fields = ["created_at", "created_by"]
 
 
-class TaskRevisionInline(admin.StackedInline):
+class TaskRevisionInline(admin.TabularInline):
+    """Limited inline for task revisions"""
     model = TaskRevision
     extra = 0
+    max_num = 5  # Limit to 5 revisions shown inline
     fk_name = "parent_version"
+    readonly_fields = ["status", "created_at"]
+    fields = ["name", "assignee", "status", "created_at"]
+    show_change_link = True
+
+    def get_queryset(self, request):
+        """Optimize queryset"""
+        qs = super().get_queryset(request)
+        return qs.select_related("assignee").order_by("-created_at")
 
 
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
-    list_display = ("name", "client", "status", "start_date", "est_end_date")
-    search_fields = ("name", "description")
-    list_filter = ("client",)
+    list_display = ("name", "client", "status", "start_date", "est_end_date", "task_count", "view_tasks_link")
+    search_fields = ("name", "description", "code")
+    list_filter = ("status", "client", "complexity", "priority")
+    autocomplete_fields = ["client", "parent"]
+    readonly_fields = ["code", "created_at", "updated_at", "task_count", "view_tasks_link"]
+
+    # Don't show TaskInline by default - too many tasks can cause timeout
+    # Users can manage tasks through the Task admin or add a few manually
     inlines = [
-        AssetInline,
-        TaskInline,
         ProjectAssetInline,
         ProjectStatusTrackingInline,
     ]
 
+    fieldsets = (
+        ("Basic Information", {
+            "fields": ("name", "code", "client", "parent", "description")
+        }),
+        ("Dates", {
+            "fields": ("start_date", "est_end_date", "desired_due_date")
+        }),
+        ("Project Details", {
+            "fields": ("status", "priority", "complexity", "brief", "num_allowed_task_revisions")
+        }),
+        ("Merchandise (if applicable)", {
+            "fields": ("work_type", "merch_item", "decoration_method", "delivery_method",
+                      "ship_to_name", "ship_to_address"),
+            "classes": ("collapse",)
+        }),
+        ("Metadata", {
+            "fields": ("task_count", "view_tasks_link", "created_at", "updated_at"),
+            "classes": ("collapse",)
+        }),
+    )
 
-@admin.register(Task)  # Assuming Task is defined in project.models
+    def get_queryset(self, request):
+        """Optimize queryset with select_related"""
+        qs = super().get_queryset(request)
+        return qs.select_related("client", "parent", "work_type", "merch_item")
+
+    def task_count(self, obj):
+        """Display task count"""
+        if obj.pk:
+            return obj.tasks.count()
+        return 0
+    task_count.short_description = "Tasks"
+
+    def view_tasks_link(self, obj):
+        """Link to view all tasks for this project"""
+        if obj.pk:
+            url = reverse("admin:project_task_changelist") + f"?project__id__exact={obj.pk}"
+            count = obj.tasks.count()
+            return format_html('<a href="{}" class="button">View {} Tasks</a>', url, count)
+        return "-"
+    view_tasks_link.short_description = "Tasks"
+
+
+@admin.register(Task)
 class TaskAdmin(admin.ModelAdmin):
-    search_fields = ("name",)
-    inlines = [SubTaskInline, TaskAssetInline, TaskRevisionInline]
-    list_filter = ["status"]
+    list_display = ("name", "project", "assignee", "status", "priority", "due_at", "is_subtask")
+    search_fields = ("name", "description", "project__name")
+    list_filter = ("status", "priority", "is_ai_generated", "ai_suggestion_status")
+    autocomplete_fields = ["project", "assignee", "assigned_by", "parent", "depends_on", "parent_version"]
+    readonly_fields = ["created_at", "updated_at", "created_by", "subtask_count"]
+    list_per_page = 50  # Paginate to 50 tasks per page
+
+    # Limit inlines to prevent timeout
+    inlines = [TaskAssetInline]
+
+    fieldsets = (
+        ("Basic Information", {
+            "fields": ("name", "description", "project", "parent")
+        }),
+        ("Assignment", {
+            "fields": ("assignee", "assigned_by", "priority", "status")
+        }),
+        ("Dependencies", {
+            "fields": ("depends_on", "dependent_status"),
+            "classes": ("collapse",)
+        }),
+        ("Dates", {
+            "fields": ("due_at",)
+        }),
+        ("AI Suggestions", {
+            "fields": ("is_ai_generated", "ai_suggestion_status", "ai_suggested_name",
+                      "ai_suggested_description", "ai_suggested_priority", "ai_suggestion_reason"),
+            "classes": ("collapse",)
+        }),
+        ("Revision Management", {
+            "fields": ("parent_version", "subtask_count"),
+            "classes": ("collapse",)
+        }),
+        ("Metadata", {
+            "fields": ("created_at", "updated_at", "created_by"),
+            "classes": ("collapse",)
+        }),
+    )
+
+    def get_queryset(self, request):
+        """Optimize queryset with select_related and prefetch_related"""
+        qs = super().get_queryset(request)
+        return qs.select_related(
+            "project",
+            "assignee",
+            "assigned_by",
+            "parent",
+            "depends_on",
+            "parent_version"
+        ).prefetch_related("subtasks")
+
+    def is_subtask(self, obj):
+        """Check if task is a subtask"""
+        return obj.parent is not None
+    is_subtask.boolean = True
+    is_subtask.short_description = "Is Subtask"
+
+    def subtask_count(self, obj):
+        """Display subtask count"""
+        if obj.pk:
+            return obj.subtasks.count()
+        return 0
+    subtask_count.short_description = "Subtasks"
 
 
 @admin.register(SubTask)
