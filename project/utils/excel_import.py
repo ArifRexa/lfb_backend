@@ -190,14 +190,52 @@ class AsanaExcelImporter:
                     continue
 
                 task = Task.objects.get(id=task_id)
+                update_fields = []
 
                 # Set parent task if exists
                 parent_task_name = self._get_value(row, "Parent task")
                 if parent_task_name and not pd.isna(parent_task_name):
                     parent_id = self.task_name_to_id.get(parent_task_name)
-                    if parent_id:
+                    if parent_id and task.parent_id != parent_id:
                         task.parent_id = parent_id
-                        task.save(update_fields=["parent"])
+                        update_fields.append("parent")
+
+                # Set dependencies (Blocked By)
+                blocked_by = self._get_value(row, "Blocked By (Dependencies)")
+                if blocked_by and not pd.isna(blocked_by):
+                    # Can be a single task name or comma-separated list
+                    # For now, we'll use the first dependency (Task model supports one depends_on)
+                    dependency_names = str(blocked_by).split(",")
+                    dependency_name = dependency_names[0].strip()
+
+                    dependency_id = self.task_name_to_id.get(dependency_name)
+                    if dependency_id and task.depends_on_id != dependency_id:
+                        task.depends_on_id = dependency_id
+                        update_fields.append("depends_on")
+
+                        # Set dependent status to COMPLETED (task can start when dependency completes)
+                        if not task.dependent_status:
+                            task.dependent_status = TaskStatusChoices.COMPLETED
+                            update_fields.append("dependent_status")
+
+                        # Update task status to BLOCKED if not already completed
+                        if task.status not in [
+                            TaskStatusChoices.COMPLETED,
+                            TaskStatusChoices.CANCELLED,
+                        ]:
+                            # Check if dependency is completed
+                            dependency = Task.objects.get(id=dependency_id)
+                            if dependency.status != TaskStatusChoices.COMPLETED:
+                                task.status = TaskStatusChoices.BLOCKED
+                                update_fields.append("status")
+
+                                # Set blocked timestamp
+                                if not task.blocked_at:
+                                    task.blocked_at = timezone.now()
+                                    update_fields.append("blocked_at")
+
+                if update_fields:
+                    task.save(update_fields=list(set(update_fields)))
 
             except Exception as e:
                 error_msg = f"Error setting relationships for row {idx}: {str(e)}"
@@ -236,13 +274,16 @@ class AsanaExcelImporter:
         task_name = self._get_value(row, "Name")
         notes = self._get_value(row, "Notes", "")
         section = self._get_value(row, "Section/Column", "")
+        blocking = self._get_value(row, "Blocking (Dependencies)", "")
 
-        # Combine notes and section into description
+        # Combine notes, section, and blocking info into description
         description_parts = []
         if section:
             description_parts.append(f"Section: {section}")
         if notes:
             description_parts.append(notes)
+        if blocking:
+            description_parts.append(f"🚧 Blocking Tasks: {blocking}")
         description = "\n\n".join(description_parts)
 
         # Get assignee
