@@ -145,9 +145,7 @@ class ProjectViewSet(BaseModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-        # Get the created tasks from the database
-        task_ids = result.get("metrics", {}).get("tasks_created_ids", [])
-        tasks = Task.objects.filter(id__in=task_ids).select_related(
+        tasks = Task.objects.all().select_related(
             "project", "assignee"
         )
 

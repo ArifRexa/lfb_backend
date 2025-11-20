@@ -248,7 +248,7 @@ def generate_revision_description(
         else:
             print(f"Error: {result['error']}")
     """
-    from project.models import Task, TaskRevision, TaskComment
+    from project.models import Task, TaskComment
     from user.constants import UserRoleChoices
 
     try:

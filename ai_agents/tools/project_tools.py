@@ -131,21 +131,27 @@ class GetProjectDetailsTool(BaseTool):
 
             # Get sizes (NEW!)
             sizes = []
+            total_quantity = 0
             for project_size in project.sizes.all():
                 sizes.append({
                     'size_option_label': project_size.size_option.label,
                     'size_option_cut': project_size.size_option.cut,
                     'quantity': project_size.quantity
                 })
+                total_quantity += project_size.quantity
 
             # Get assets (NEW!)
             assets = []
             for asset in project.assets.filter(is_active=True):
+                # Get filename from the file field
+                file_name = asset.file.name.split('/')[-1] if asset.file else 'Unnamed'
                 assets.append({
                     'id': asset.id,
-                    'name': asset.name,
+                    'name': file_name,
+                    'file_type': asset.file_type,
+                    'asset_type': asset.asset_type,
                     'url': asset.file.url if asset.file else None,
-                    'content_type': str(asset.content_type) if hasattr(asset, 'content_type') else None,
+                    'tags': asset.tags if asset.tags else [],
                 })
 
             # Get proposal (NEW!)
@@ -198,13 +204,13 @@ class GetProjectDetailsTool(BaseTool):
                 if project.desired_due_date
                 else None,
                 # MERCHANDISE-SPECIFIC FIELDS (NEW!)
-                "quantity": project.quantity,
+                "quantity": total_quantity if total_quantity > 0 else getattr(project, 'quantity', 0),
                 "sizes": sizes,
-                "ship_to_name": project.ship_to_name,
-                "ship_to_address": project.ship_to_address,
+                "ship_to_name": getattr(project, 'ship_to_name', ''),
+                "ship_to_address": getattr(project, 'ship_to_address', ''),
                 # REVISION CONTROL (NEW!)
-                "num_allowed_task_revisions": project.num_allowed_task_revisions,
-                "count_used_task_revisions": project.count_used_task_revisions,
+                "num_allowed_task_revisions": getattr(project, 'num_allowed_task_revisions', 0),
+                "count_used_task_revisions": getattr(project, 'count_used_task_revisions', 0),
                 # ASSETS (NEW!)
                 "assets": assets,
                 # PROPOSAL (NEW!)

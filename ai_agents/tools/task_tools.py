@@ -3,6 +3,7 @@ LangChain tools for Task model operations.
 """
 from typing import Any, Dict, List, Optional, Type
 from datetime import datetime
+import re
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
 from django.utils import timezone
@@ -10,6 +11,66 @@ from asgiref.sync import sync_to_async
 from ai_agents.utils import clean_html
 from project.models import Task, Project
 from project.constants import TaskStatusChoices
+from user.models import User
+from user.constants import UserRoleChoices
+
+
+def map_role_to_user(role_name: str) -> Optional[User]:
+    """
+    Map friendly role name to a User with that role.
+
+    Args:
+        role_name: Human-friendly role name (e.g., "Designer", "Project Manager")
+
+    Returns:
+        First active User with matching role, or None
+    """
+    if not role_name:
+        return None
+
+    role_lower = role_name.lower().strip()
+
+    # Mapping of friendly names to UserRoleChoices
+    role_mappings = {
+        'project manager': UserRoleChoices.PROJECT_MANAGER,
+        'pm': UserRoleChoices.PROJECT_MANAGER,
+        'manager': UserRoleChoices.PROJECT_MANAGER,
+
+        'designer': UserRoleChoices.DESIGN_LEAD,  # Default to lead
+        'design lead': UserRoleChoices.DESIGN_LEAD,
+        'lead designer': UserRoleChoices.DESIGN_LEAD,
+        'senior designer': UserRoleChoices.DESIGN_LEAD,
+
+        'junior designer': UserRoleChoices.JR_DESIGNER,
+        'jr designer': UserRoleChoices.JR_DESIGNER,
+
+        'production': UserRoleChoices.PRODUCTION_LEAD,
+        'production lead': UserRoleChoices.PRODUCTION_LEAD,
+        'production manager': UserRoleChoices.PRODUCTION_LEAD,
+
+        'junior production': UserRoleChoices.JR_PRODUCTION,
+        'jr production': UserRoleChoices.JR_PRODUCTION,
+
+        'photographer': UserRoleChoices.PHOTOGRAPHER_LEAD,
+        'lead photographer': UserRoleChoices.PHOTOGRAPHER_LEAD,
+
+        'junior photographer': UserRoleChoices.JR_PHOTOGRAPHER,
+        'jr photographer': UserRoleChoices.JR_PHOTOGRAPHER,
+    }
+
+    user_role = role_mappings.get(role_lower)
+    if not user_role:
+        return None
+
+    # Find first active user with this role
+    try:
+        return User.objects.filter(
+            role=user_role.value,
+            is_active=True,
+            access_halt_reason=""
+        ).first()
+    except Exception:
+        return None
 
 
 class CreateTaskInput(BaseModel):
@@ -29,6 +90,10 @@ class CreateTaskInput(BaseModel):
     dependent_status: Optional[str] = Field(
         default="completed",
         description="Status the dependent task must reach: completed, approved, submitted, review, etc."
+    )
+    role: Optional[str] = Field(
+        default=None,
+        description="Optional role for auto-assignment (e.g., 'Designer', 'Project Manager', 'Production Lead'). If provided, task will be auto-assigned to first available user with this role."
     )
 
 
@@ -56,10 +121,11 @@ class CreateTaskTool(BaseTool):
             status: str = "awaiting_approval",
             parent_task_id: Optional[int] = None,
             depends_on_task_id: Optional[int] = None,
-            dependent_status: Optional[str] = "completed"
+            dependent_status: Optional[str] = "completed",
+            role: Optional[str] = None
     ) -> Dict[str, Any]:
         """For manual synchronous calls"""
-        return self._create_task_sync(project_id, name, description, priority, due_at, status, parent_task_id, depends_on_task_id, dependent_status)
+        return self._create_task_sync(project_id, name, description, priority, due_at, status, parent_task_id, depends_on_task_id, dependent_status, role)
 
     async def _arun(
             self,
@@ -71,11 +137,12 @@ class CreateTaskTool(BaseTool):
             status: str = "awaiting_approval",
             parent_task_id: Optional[int] = None,
             depends_on_task_id: Optional[int] = None,
-            dependent_status: Optional[str] = "completed"
+            dependent_status: Optional[str] = "completed",
+            role: Optional[str] = None
     ) -> Dict[str, Any]:
         """For async calls (agent / async API view)"""
         return await sync_to_async(self._create_task_sync)(project_id, name, description, priority, due_at, status,
-                                                           parent_task_id, depends_on_task_id, dependent_status)
+                                                           parent_task_id, depends_on_task_id, dependent_status, role)
 
     def _create_task_sync(
             self,
@@ -87,7 +154,8 @@ class CreateTaskTool(BaseTool):
             status: str = "awaiting_approval",
             parent_task_id: Optional[int] = None,
             depends_on_task_id: Optional[int] = None,
-            dependent_status: Optional[str] = "completed"
+            dependent_status: Optional[str] = "completed",
+            role: Optional[str] = None
     ) -> Dict[str, Any]:
         """Execute the tool."""
         try:
@@ -118,6 +186,11 @@ class CreateTaskTool(BaseTool):
                 except ValueError:
                     return {'error': f'Invalid due_at format: {due_at}. Use ISO format (YYYY-MM-DD HH:MM:SS)'}
 
+            # Auto-assign based on role if provided
+            assignee = None
+            if role:
+                assignee = map_role_to_user(role)
+
             # Create task
             task = Task.objects.create(
                 project=project,
@@ -127,8 +200,9 @@ class CreateTaskTool(BaseTool):
                 due_at=due_at_parsed,
                 status=status,
                 parent=parent_task,
-                depends_on=depends_on_task,  # NEW!
-                dependent_status=dependent_status or "completed",  # NEW!
+                depends_on=depends_on_task,
+                dependent_status=dependent_status or "completed",
+                assignee=assignee,  # Auto-assign if role provided
                 is_ai_generated=True,  # Mark as AI-generated
             )
 
@@ -146,13 +220,21 @@ class CreateTaskTool(BaseTool):
                 result['parent_task'] = parent_task.name
                 result['message'] = f'Subtask "{name}" created successfully under task "{parent_task.name}"'
 
-            if depends_on_task:  # NEW!
+            if depends_on_task:
                 result['depends_on'] = {
                     'task_id': depends_on_task.id,
                     'task_name': depends_on_task.name,
                     'required_status': dependent_status
                 }
                 result['message'] += f' (Depends on: {depends_on_task.name} reaching {dependent_status} status)'
+
+            if assignee:
+                result['assigned_to'] = {
+                    'user_id': assignee.id,
+                    'name': assignee.name,
+                    'role': assignee.get_role_display()
+                }
+                result['message'] += f' (Auto-assigned to: {assignee.name} - {assignee.get_role_display()})'
 
             return result
 
