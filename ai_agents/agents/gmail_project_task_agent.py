@@ -212,67 +212,50 @@ Analyze this email IN THE CONTEXT of this {work_type} project and determine what
    - Changes to existing work → UPDATE existing task (use AI suggestions)
    - Questions/info only → No task action needed
 
-3. **Decision Tree:**
-   FOR EACH actionable item in the email:
+3. **Decision Tree - Analyze EACH piece of information separately:**
 
-   a) Is this a NEW requirement not covered by existing tasks?
-      → Create NEW main task OR subtask (under appropriate main task)
+   **CRITICAL: Email may contain MULTIPLE pieces of information. For EACH piece, decide independently!**
 
-   b) Is this a change/update to an EXISTING task?
-      → Call update_task() with AI suggestions (status → awaiting_approval)
-      → Include revision budget warning if low
+   **For EACH distinct piece of information in the email, ask:**
 
-   c) Is this a revision request for COMPLETED work?
+   a) **Does this update an EXISTING task?**
+      - Email mentions specific task by name/ID/reference?
+      - Email says to "update", "change", "add to", "modify" that task?
+      - Refers to existing work that needs changes?
+      → Call update_task() for THAT specific task ONLY
+      → Do NOT create new task for this info
+
+   b) **Is this NEW work not covered by existing tasks?**
+      - No existing task handles this requirement?
+      - Email requests something completely new?
+      - Not modifying any existing task?
+      → Create NEW main task OR subtask
+      → Do NOT update any existing tasks for this info
+
+   c) **Is this a revision request for COMPLETED work?**
       → Only suggest if revisions_remaining > 0
       → Warn PM about revision budget
 
-   d) Is this just informational/questions?
+   d) **Is this just informational/questions?**
       → No task action needed
+
+   **Example:**
+   - Email says: "Please update the logo task with new colors" + "We also need business cards designed"
+   - Action 1: update_task(task_id=X, ...) for logo color change
+   - Action 2: create_task(...) for business cards
+   - Two pieces of info = Two separate actions
+
+   **🚨 KEY RULE: Don't do BOTH update AND create for the SAME piece of information!**
 
 4. **Main Task vs. Subtask Decision:**
    - Is this a major deliverable? → Main task
    - Is this a smaller piece of existing main task? → Subtask
    - Check if a related main task exists before creating subtask
 
-5. **Task Dependencies - HOW TO IDENTIFY AND CREATE:**
-
-   **What you see in task list:**
-   - Tasks with ⛓️ symbol have dependencies
-   - Format: "⛓️ Depends on: [ID: X] Task Name (must reach 'completed' status, currently: pending)"
-   - This means: Current task is BLOCKED until task X reaches the required status
-
-   **When to create a dependency:**
-   Look for these phrases in email:
-   - "once we get/have [X]..." → New task depends on X
-   - "after [X] is done..." → New task depends on X
-   - "when we receive [X]..." → New task depends on X
-   - "can't start until [X]..." → New task depends on X
-   - "need [X] before..." → New task depends on X
-
-   **HOW TO CREATE (concrete example):**
-   Email: "Once you receive our logo files, please proceed with creating the mockup designs"
-
-   Step 1: Find existing task about "logo" or "gather logo" or "brand assets"
-   → Found: [ID: 31] "Gather Company Logo and Brand Information"
-
-   Step 2: Create new task with dependency:
-   ```
-   create_task(
-       project_id=1,
-       name="Create Mockup Designs",
-       description="<p>Create design mockups using client logo...</p>",
-       depends_on_task_id=31,  ← ID of the blocking task
-       dependent_status="completed",  ← Status it must reach
-       priority=2,
-       status="awaiting_approval"
-   )
-   ```
-
-   **Common dependency patterns:**
-   - Design approval → Production (can't produce without approved design)
-   - Sample approval → Bulk order (can't order bulk without approved sample)
-   - Content gathering → Design work (need content before designing)
-   - Review → Delivery (can't deliver without review)
+5. **Task Dependencies:**
+   - Look for phrases like "once we get...", "after X is done...", "can't start until..."
+   - If found, create task with `depends_on_task_id` pointing to the blocking task
+   - See system prompt for detailed patterns and examples
 
 6. **Priority Assignment:**
    Based on deadline urgency and email tone:
@@ -290,7 +273,9 @@ Analyze this email IN THE CONTEXT of this {work_type} project and determine what
 - Create subtasks under relevant main tasks when possible
 - Include email context in descriptions ("Client emailed on {received_at}...")
 - Quote relevant parts of the email in task description
-- **Format all task descriptions as HTML inside <p> tags (e.g., <p>Description here</p>). Use <br> for line breaks, <strong> for bold, <em> for emphasis, <ul>/<li> for lists.**
+- **Use `role` parameter for auto-assignment** (e.g., role="Designer", role="Project Manager", role="Production Lead")
+- **Format all task descriptions as CLEAN HTML** (e.g., <p>Description here</p>) - NO role mentions in description!
+- Use <br> for line breaks, <strong> for bold, <em> for emphasis, <ul>/<li> for lists
 - Set status to "awaiting_approval" for PM review
 - Consider deadline urgency when setting priority
 - Be specific about what the client requested
@@ -298,6 +283,9 @@ Analyze this email IN THE CONTEXT of this {work_type} project and determine what
 ❌ **DON'T:**
 - Create tasks for emails that are just thank you notes or acknowledgments
 - Duplicate existing tasks
+- **Do BOTH update AND create for the SAME piece of information** (choose one action per info!)
+- Update multiple tasks when email only mentioned one specific task
+- Put role information in descriptions (use role parameter instead!)
 - Ignore revision budget constraints
 - Update tasks frivolously
 - Create main tasks when a subtask would suffice
@@ -314,35 +302,14 @@ Analyze this email IN THE CONTEXT of this {work_type} project and determine what
 - Distinguish requests from questions
 - Consider who the sender is (client vs. team member)
 
-**OUTPUT FORMAT:**
-Provide a clear summary of:
+**OUTPUT:**
+After calling tools (create_task/update_task), provide a brief summary of:
+- Email analysis (purpose, action items found)
+- Tasks created (with IDs)
+- Tasks updated (with IDs)
+- Decisions made (what was skipped and why)
 
-1. **Email Analysis:**
-   - What is the primary purpose of this email?
-   - What action items did you identify?
-   - What is just informational?
-
-2. **Tasks Created:**
-   - List each task created with ID and name
-   - Specify if main task or subtask (and parent)
-   - Quote relevant part of email
-   - Explain reasoning
-
-3. **Tasks Updated:**
-   - List each task updated with ID
-   - What changed and why
-   - Note revision budget impact
-
-4. **Decisions Made:**
-   - What you decided to skip and why
-   - Any warnings about deadline or revision budget
-   - Suggested email response if needed
-
-**🚨 REMINDER BEFORE YOU RESPOND:**
-- Have you called create_task for EVERY new task you identified?
-- Have you called update_task for EVERY task modification you identified?
-- Your summary should only include tasks where you ACTUALLY called the tool
-- If you haven't called tools yet, CALL THEM NOW before providing your summary!
+**🚨 CRITICAL: Call all tools BEFORE writing your summary!**
 
 Be thorough, context-aware, and actionable!
 """
