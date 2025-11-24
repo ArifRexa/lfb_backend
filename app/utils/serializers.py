@@ -28,27 +28,30 @@ class BaseModelSerializer(ModelSerializer):
 
     def get_field_names(self, declared_fields, info):
         fields = super().get_field_names(declared_fields, info)
-        excluded_fields = (
-            set(self.always_exclude_fields)
-            - set(self.Meta.ignore_always_exclude_fields)
-            if getattr(self.Meta, "ignore_always_exclude_fields", None)
-            else self.always_exclude_fields
-        )
-        return [f for f in fields if f not in excluded_fields]
+        ignored = set(getattr(self.Meta, "ignore_always_exclude_fields", ()))
+        excluded = set(self.always_exclude_fields) - ignored
+        return [name for name in fields if name not in excluded]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
         if isinstance(instance, CodeModelMixin):
             data["full_code"] = instance.full_code
-        if isinstance(instance, ModelMixin):
-            for i in self.Meta.model.get_choice_fields():
-                data[f"{i}_display"] = getattr(instance, f"get_{i}_display")()
-        for field in self.fields:
-            value = getattr(instance, field, None)
-            if field in self.representor_serializers and value:
-                data[field] = self.representor_serializers[field](
-                    getattr(instance, field)
-                ).data
+
+        model = getattr(self.Meta, "model", None)
+        if model and isinstance(instance, ModelMixin):
+            serializer_fields = set(self.fields)
+            for field_name in model.get_choice_fields():
+                if field_name in serializer_fields:
+                    getter = getattr(instance, f"get_{field_name}_display")
+                    data[f"{field_name}_display"] = getter()
+
+        for field_name, serializer_cls in self.representor_serializers.items():
+            if field_name not in self.fields:
+                continue
+            value = getattr(instance, field_name, None)
+            if value:
+                data[field_name] = serializer_cls(value).data
+
         return data
 
 
