@@ -1,4 +1,4 @@
-from __future__ import annotations
+from project.constants import ShippingMethodChoices
 from decimal import Decimal
 from typing import Any
 
@@ -127,12 +127,8 @@ class Project(ModelMixin):
     merch_brand = models.CharField(blank=True, default="", max_length=255)
 
     decoration_method = models.CharField(blank=True, default="", max_length=64)
-    delivery_method = models.ForeignKey(
-        DeliveryMethod,
-        on_delete=models.SET_NULL,
-        blank=True,
-        null=True,
-        related_name="projects",
+    delivery_method = models.CharField(
+        blank=True, default="", max_length=64, choices=ShippingMethodChoices.choices
     )
     ship_to_name = models.CharField(max_length=255, blank=True, default="")
     ship_to_address = models.TextField(default="", blank=True)

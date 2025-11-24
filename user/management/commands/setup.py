@@ -540,17 +540,17 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         user_stats = self._seed_users()
-        merch_stats = seed_merch_catalog()
+        # merch_stats = seed_merch_catalog()
 
         self.stdout.write(
             self.style.SUCCESS(
                 "Setup complete.\n"
                 f"- Users: {user_stats['created']} created, {user_stats['updated']} updated\n"
-                f"- Merch catalog: {merch_stats['work_types']} work types, "
-                f"{merch_stats['decorations']} decoration methods, "
-                f"{merch_stats['delivery_methods']} delivery methods, "
-                f"{merch_stats['categories']} categories, "
-                f"{merch_stats['items']} items"
+                # f"- Merch catalog: {merch_stats['work_types']} work types, "
+                # f"{merch_stats['decorations']} decoration methods, "
+                # f"{merch_stats['delivery_methods']} delivery methods, "
+                # f"{merch_stats['categories']} categories, "
+                # f"{merch_stats['items']} items"
             )
         )
 

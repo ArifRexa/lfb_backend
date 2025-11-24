@@ -1,3 +1,4 @@
+from project.constants import ShippingMethodChoices
 from app.utils.pagination import DummyPagination
 from rest_framework import decorators, response
 from app.utils.views import BaseModelViewSet
@@ -54,17 +55,27 @@ class WorkTypeViewSet(BaseModelViewSet):
                     },
                     {
                         "name": "Apparel",
+                        "delivery_methods": [
+                            {
+                                "name": "I want to pick up",
+                                "value": ShippingMethodChoices.PICKUP,
+                                "is_require_address": False,
+                            },
+                            {
+                                "name": "Ship to me",
+                                "value": ShippingMethodChoices.COURIER,
+                                "is_require_address": True,
+                            },
+                        ],
                         "merch_types": [
                             {
                                 "name": "T-Shirts",
                                 "brands": [
                                     {
                                         "name": "ABC",
-                                        "is_custom_input": False,
                                     },
                                     {
                                         "name": "Others",
-                                        "is_custom_input": True,
                                     },
                                 ],
                                 "size_placeholder": "sm:5, md:7, lg:9, xl:11",
