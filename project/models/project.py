@@ -124,6 +124,7 @@ class Project(ModelMixin):
     work_type = models.CharField(blank=True, default="", max_length=64)
     merch_category = models.CharField(blank=True, default="", max_length=64)
     merch_type = models.CharField(blank=True, default="", max_length=64)
+    merch_brand = models.CharField(blank=True, default="", max_length=255)
 
     decoration_method = models.CharField(blank=True, default="", max_length=64)
     delivery_method = models.ForeignKey(

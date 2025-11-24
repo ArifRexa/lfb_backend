@@ -30,21 +30,57 @@ from project.serializers import (
 from user.constants import UserRoleChoices
 
 
+def tasks_filtered_for_role(self):
+    print(self)
+    return Q()  # Default: no filtering
+
+
 # Create your views here.
 class ProjectViewSet(BaseModelViewSet):
     queryset = (
         Project.objects.select_related(
             "client",
         )
-        .alias(
+        .prefetch_related("proposal", "tasks")
+        .all()
+    )
+    serializer_class = ProjectSerializer
+    filterset_class = ProjectFilterSet
+    action_serializers = {
+        "generate_tasks": None,
+        "update_status": ProjectStatusUpdateSerializer,
+        "get_and_create_files": ProjectAssetSerializer,
+    }
+
+    audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
+        UserRoleChoices.CLIENT: "client",
+        # UserRoleChoices.PROJECT_MANAGER: lambda user: ,
+        # UserRoleChoices.DESIGN_LEAD:
+        # UserRoleChoices.PRODUCTION_LEAD:
+        # UserRoleChoices.JR_DESIGNER:
+        # UserRoleChoices.JR_PRODUCTION:
+    }
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        request = self.request
+        count_action_required_annotations_for_role = {
+            UserRoleChoices.CLIENT: Count(
+                "tasks",
+                filter=Q(
+                    tasks__status=TaskStatusChoices.REVIEW, tasks__parent__isnull=True
+                ),
+                distinct=True,
+            )  # TODO: for each role, add a filter to count the number of tasks with status 'review' for that role
+        }  # add a flag to indicate that the user has action required tasks
+
+        qs.alias(
             main_tasks=FilteredRelation(
                 "tasks",
                 condition=Q(tasks__parent__isnull=True)
                 | Q(tasks__parent_version__isnull=True),
             )
-        )
-        .prefetch_related("proposal")
-        .annotate(
+        ).annotate(
             task_summary=JSONObject(
                 count_total=Count("main_tasks"),
                 count_todo=Count(
@@ -71,43 +107,10 @@ class ProjectViewSet(BaseModelViewSet):
                 ),
             )
         )
-        .all()
-    )
-    serializer_class = ProjectSerializer
-    filterset_class = ProjectFilterSet
-    action_serializers = {
-        "generate_tasks": None,
-        "update_status": ProjectStatusUpdateSerializer,
-        "get_and_create_files": ProjectAssetSerializer,
-    }
 
-    audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
-        UserRoleChoices.CLIENT: "client",
-        # UserRoleChoices.PROJECT_MANAGER: lambda user: ,
-        # UserRoleChoices.DESIGN_LEAD:
-        # UserRoleChoices.PRODUCTION_LEAD:
-        # UserRoleChoices.JR_DESIGNER:
-        # UserRoleChoices.JR_PRODUCTION:
-    }
-
-    def get_queryset(self):
-        request = self.request
-        count_action_required_annotations_for_role = {
-            UserRoleChoices.CLIENT: Count(
-                "tasks",
-                filter=Q(
-                    tasks__status=TaskStatusChoices.REVIEW, tasks__parent__isnull=True
-                ),
-                distinct=True,
-            )  # TODO: for each role, add a filter to count the number of tasks with status 'review' for that role
-        }  # add a flag to indicate that the user has action required tasks
-        return (
-            super()
-            .get_queryset()
-            .annotate(
-                count_action_required=count_action_required_annotations_for_role.get(
-                    request.user.role, Value(0)
-                )
+        return qs.annotate(
+            count_action_required=count_action_required_annotations_for_role.get(
+                request.user.role, Value(0)
             )
         )
 

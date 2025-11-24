@@ -48,6 +48,7 @@ class TaskViewSet(BaseModelViewSet):
         "create_or_add_comments": TaskCommentSerializer,
         "create_or_add_revision": TaskRevisionSerializer,
     }
+    ordering = ["due_at"]
     # action_querysets = {
     #     "list": Task.objects.filter(parent__isnull=True).annotate(
     #         subtask_count=Count("subtasks")
