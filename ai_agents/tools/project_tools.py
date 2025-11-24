@@ -60,21 +60,27 @@ class GetActiveProjectsTool(BaseTool):
             description_clean = clean_html(project.description)
             description_preview = description_clean[:200] if description_clean else ""
 
-            projects.append({
-                'id': project.id,
-                'name': project.name,
-                'status': project.status,
-                'client_name': project.client.name if project.client else 'Unknown',
-                'client_id': project.client.id if project.client else None,
-                'description': description_preview,
-                'priority': project.priority,
-                'complexity': project.complexity,
-                'start_date': str(project.start_date) if project.start_date else None,
-                'est_end_date': str(project.est_end_date) if project.est_end_date else None,
-                'task_count': project.tasks.count(),
-                'sub_requests_count': project.revisions.count(),
-                'created_at': str(project.created_at),
-            })
+            projects.append(
+                {
+                    "id": project.id,
+                    "name": project.name,
+                    "status": project.status,
+                    "client_name": project.client.name if project.client else "Unknown",
+                    "client_id": project.client.id if project.client else None,
+                    "description": description_preview,
+                    "priority": project.priority,
+                    "complexity": project.complexity,
+                    "start_date": str(project.start_date)
+                    if project.start_date
+                    else None,
+                    "est_end_date": str(project.est_end_date)
+                    if project.est_end_date
+                    else None,
+                    "task_count": project.tasks.count(),
+                    "sub_requests_count": project.revisions.count(),
+                    "created_at": str(project.created_at),
+                }
+            )
 
         return projects
 
@@ -108,10 +114,17 @@ class GetProjectDetailsTool(BaseTool):
     def _fetch_project_details(self, project_id: int) -> Dict[str, Any]:
         """Execute the tool."""
         try:
-            project = Project.objects.select_related(
-                'client', 'work_type', 'merch_item',
-                'decoration_method', 'delivery_method'
-            ).prefetch_related('revisions', 'sizes', 'assets').get(id=project_id)
+            project = (
+                Project.objects.select_related(
+                    "client",
+                    "work_type",
+                    "merch_item",
+                    "decoration_method",
+                    "delivery_method",
+                )
+                .prefetch_related("revisions", "assets")
+                .get(id=project_id)
+            )
 
             # Clean HTML from description and brief
             description_clean = clean_html(project.description)
@@ -120,43 +133,53 @@ class GetProjectDetailsTool(BaseTool):
             # Get sub-requests (child projects)
             sub_requests = []
             for sub_req in project.revisions.all():
-                sub_requests.append({
-                    'id': sub_req.id,
-                    'name': sub_req.name,
-                    'status': sub_req.status,
-                    'description': clean_html(sub_req.description)[:200],
-                    'priority': sub_req.priority,
-                    'created_at': str(sub_req.created_at),
-                })
+                sub_requests.append(
+                    {
+                        "id": sub_req.id,
+                        "name": sub_req.name,
+                        "status": sub_req.status,
+                        "description": clean_html(sub_req.description)[:200],
+                        "priority": sub_req.priority,
+                        "created_at": str(sub_req.created_at),
+                    }
+                )
 
             # Get sizes (NEW!)
             sizes = []
             for project_size in project.sizes.all():
-                sizes.append({
-                    'size_option_label': project_size.size_option.label,
-                    'size_option_cut': project_size.size_option.cut,
-                    'quantity': project_size.quantity
-                })
+                sizes.append(
+                    {
+                        "size_option_label": project_size.size_option.label,
+                        "size_option_cut": project_size.size_option.cut,
+                        "quantity": project_size.quantity,
+                    }
+                )
 
             # Get assets (NEW!)
             assets = []
             for asset in project.assets.filter(is_active=True):
-                assets.append({
-                    'id': asset.id,
-                    'name': asset.name,
-                    'url': asset.file.url if asset.file else None,
-                    'content_type': str(asset.content_type) if hasattr(asset, 'content_type') else None,
-                })
+                assets.append(
+                    {
+                        "id": asset.id,
+                        "name": asset.name,
+                        "url": asset.file.url if asset.file else None,
+                        "content_type": str(asset.content_type)
+                        if hasattr(asset, "content_type")
+                        else None,
+                    }
+                )
 
             # Get proposal (NEW!)
             proposal_data = None
-            if hasattr(project, 'proposal'):
+            if hasattr(project, "proposal"):
                 proposal_data = {
-                    'status': project.proposal.status,
-                    'est_price': str(project.proposal.est_price),
-                    'est_delivery_date': str(project.proposal.est_delivery_date) if project.proposal.est_delivery_date else None,
-                    'num_allowed_task_revisions': project.proposal.num_allowed_task_revisions,
-                    'url': project.proposal.url if project.proposal.url else None,
+                    "status": project.proposal.status,
+                    "est_price": str(project.proposal.est_price),
+                    "est_delivery_date": str(project.proposal.est_delivery_date)
+                    if project.proposal.est_delivery_date
+                    else None,
+                    "num_allowed_task_revisions": project.proposal.num_allowed_task_revisions,
+                    "url": project.proposal.url if project.proposal.url else None,
                 }
 
             return {

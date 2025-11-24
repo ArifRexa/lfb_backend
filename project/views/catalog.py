@@ -1,3 +1,4 @@
+from app.utils.pagination import DummyPagination
 from rest_framework import decorators, response
 from app.utils.views import BaseModelViewSet
 from project.filters import (
@@ -23,24 +24,93 @@ class WorkTypeViewSet(BaseModelViewSet):
     http_method_names = ["get"]
     filterset_class = WorkTypeFilterSet
 
-    @decorators.action(detail=True, methods=["get"], url_path="merch-items")
-    def catalog(self, request, pk=None):
-        work_type = (
-            self.get_queryset()
-            .prefetch_related(
-                "merch_categories__items__sizes",
-                "merch_categories__items__decorations__decoration_method",
-            )
-            .get(pk=pk)
-        )
-
-        payload = {
-            "work_type": WorkTypeCatalogSerializer(work_type).data,
-            "delivery_methods": DeliveryMethodSerializer(
-                DeliveryMethod.objects.order_by("-is_default", "name"), many=True
-            ).data,
-        }
-        return response.Response(payload)
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="catalog",
+        pagination_class=DummyPagination,
+    )
+    def catalog(self, request, *args, **kwargs):
+        catalog = [
+            {
+                "work_type": "Digital",
+                "work_types": [
+                    {"id": 11, "name": "Presentation"},
+                    {"id": 10, "name": "Email Template"},
+                    {"id": 9, "name": "Website"},
+                ],
+            },
+            {
+                "work_type": "Merchandise",
+                "work_types": [
+                    {"id": 8, "name": "Packaging"},
+                    {"id": 7, "name": "Promotional Items"},
+                    {"id": 6, "name": "Signage"},
+                    {"id": 5, "name": "Apparel"},
+                ],
+                "merch_categories": [
+                    {
+                        "name": "Apparel",
+                        "merch_types": [
+                            {
+                                "name": "T-Shirts",
+                                "brands": [
+                                    {
+                                        "name": "ABC",
+                                        "is_custom_input": False,
+                                    },
+                                    {
+                                        "name": "Others",
+                                        "is_custom_input": True,
+                                    },
+                                ],
+                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
+                                "is_custom_input": False,
+                            },
+                            {
+                                "name": "Hats",
+                                "brands": [],
+                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
+                            },
+                            {
+                                "name": "Fleece/Outwear",
+                                "brands": [],
+                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
+                            },
+                            {
+                                "name": "Polos/Knits",
+                                "brands": [],
+                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
+                            },
+                            {
+                                "name": "Uniforms",
+                                "brands": [],
+                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
+                            },
+                            {
+                                "name": "Bags",
+                                "brands": [],
+                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
+                            },
+                            {
+                                "name": "Accessories",
+                                "brands": [],
+                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
+                            },
+                        ],
+                    }
+                ],
+            },
+            {
+                "work_type": "Design",
+                "work_types": [
+                    {"id": 4, "name": "Web Assets"},
+                    {"id": 3, "name": "Social Graphics"},
+                    {"id": 2, "name": "Print Design"},
+                ],
+            },
+        ]
+        return self.get_paginated_response(self.paginate_queryset(catalog))
 
 
 class MerchItemViewSet(BaseModelViewSet):

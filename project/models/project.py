@@ -38,11 +38,7 @@ class ProjectModelManager(ModelManager):
 
 class MerchandiseOrderManager(ProjectModelManager):
     def get_queryset(self):
-        return (
-            super()
-            .get_queryset()
-            .filter(work_type__category=WorkType.Category.MERCHANDISE)
-        )
+        return super().get_queryset().filter()
 
 
 class Project(ModelMixin):
@@ -125,32 +121,11 @@ class Project(ModelMixin):
         to=USER_MODEL, related_name="project_assignees", blank=True
     )
 
-    work_type = models.ForeignKey(
-        WorkType,
-        on_delete=models.SET_NULL,
-        blank=True,
-        null=True,
-        related_name="projects",
-    )
+    work_type = models.CharField(blank=True, default="", max_length=64)
+    merch_category = models.CharField(blank=True, default="", max_length=64)
+    merch_type = models.CharField(blank=True, default="", max_length=64)
 
-    merch_item = models.ForeignKey(
-        MerchItem,
-        on_delete=models.SET_NULL,
-        blank=True,
-        null=True,
-        related_name="projects",
-    )
-
-    # merchandise specific fields
-
-    # quantity = models.IntegerField(null=True, blank=True)
-    decoration_method = models.ForeignKey(
-        DecorationMethod,
-        on_delete=models.SET_NULL,
-        blank=True,
-        null=True,
-        related_name="projects",
-    )
+    decoration_method = models.CharField(blank=True, default="", max_length=64)
     delivery_method = models.ForeignKey(
         DeliveryMethod,
         on_delete=models.SET_NULL,
@@ -167,11 +142,7 @@ class Project(ModelMixin):
         default=0, help_text="Number of revisions allowed for this project"
     )
 
-    # sizes = models.ManyToManyField(
-    #     MerchSizeOption,
-    #     through="ProjectMerchItemSize",
-    #     related_name="projects",
-    # )
+    sizes = models.CharField(max_length=255, blank=True, default="")
 
     def generate_code(self):
         client_initial = (
@@ -227,17 +198,17 @@ class Project(ModelMixin):
         )
 
 
-class ProjectMerchItemSize(models.Model):
-    project = models.ForeignKey(
-        Project,
-        on_delete=models.CASCADE,
-        related_name="sizes",
-    )
-    size_option = models.ForeignKey(
-        MerchSizeOption,
-        on_delete=models.CASCADE,
-    )
-    quantity = models.PositiveIntegerField(default=1)
+# class ProjectMerchItemSize(models.Model):
+#     project = models.ForeignKey(
+#         Project,
+#         on_delete=models.CASCADE,
+#         related_name="sizes",
+#     )
+#     size_option = models.ForeignKey(
+#         MerchSizeOption,
+#         on_delete=models.CASCADE,
+#     )
+#     quantity = models.PositiveIntegerField(default=1)
 
 
 class MerchandiseOrder(Project):

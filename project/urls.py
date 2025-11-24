@@ -30,17 +30,15 @@ router.register(
 )
 router.register("tasks", TaskViewSet, basename="task")
 router.register("catalog/work-types", WorkTypeViewSet, basename="work-type")
-router.register("catalog/items", MerchItemViewSet, basename="merch-item")
-router.register(
-    "catalog/decoration-methods", DecorationMethodViewSet, basename="decoration-method"
-)
-router.register(
-    "catalog/delivery-methods", DeliveryMethodViewSet, basename="delivery-method"
-)
+# router.register("catalog/items", MerchItemViewSet, basename="merch-item")
+# router.register(
+#     "catalog/decoration-methods", DecorationMethodViewSet, basename="decoration-method"
+# )
+# router.register(
+#     "catalog/delivery-methods", DeliveryMethodViewSet, basename="delivery-method"
+# )
 
 urlpatterns = [
     path("import/excel/", ExcelImportView.as_view(), name="import-excel"),
-    path(
-        "import/excel/bulk/", BulkExcelImportView.as_view(), name="import-excel-bulk"
-    ),
+    path("import/excel/bulk/", BulkExcelImportView.as_view(), name="import-excel-bulk"),
 ] + router.urls

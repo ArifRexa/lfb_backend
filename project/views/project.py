@@ -35,10 +35,6 @@ class ProjectViewSet(BaseModelViewSet):
     queryset = (
         Project.objects.select_related(
             "client",
-            "work_type",
-            "merch_item",
-            "decoration_method",
-            "delivery_method",
         )
         .alias(
             main_tasks=FilteredRelation(
@@ -47,7 +43,7 @@ class ProjectViewSet(BaseModelViewSet):
                 | Q(tasks__parent_version__isnull=True),
             )
         )
-        .prefetch_related("sizes", "sizes__size_option", "proposal")
+        .prefetch_related("proposal")
         .annotate(
             task_summary=JSONObject(
                 count_total=Count("main_tasks"),

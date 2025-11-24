@@ -71,6 +71,7 @@ class TaskViewSet(BaseModelViewSet):
         UserRoleChoices.JR_DESIGNER: lambda user: Q(assignee=user),
         UserRoleChoices.JR_PRODUCTION: lambda user: Q(assignee=user),
     }
+    search_fields = ["name"]
 
     def get_queryset(self):
         user = self.request.user
