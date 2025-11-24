@@ -33,21 +33,7 @@ class WorkTypeViewSet(BaseModelViewSet):
     def catalog(self, request, *args, **kwargs):
         catalog = [
             {
-                "work_type": "Digital",
-                "work_types": [
-                    {"id": 11, "name": "Presentation"},
-                    {"id": 10, "name": "Email Template"},
-                    {"id": 9, "name": "Website"},
-                ],
-            },
-            {
                 "work_type": "Merchandise",
-                "work_types": [
-                    {"id": 8, "name": "Packaging"},
-                    {"id": 7, "name": "Promotional Items"},
-                    {"id": 6, "name": "Signage"},
-                    {"id": 5, "name": "Apparel"},
-                ],
                 "merch_categories": [
                     {
                         "name": "Apparel",
@@ -100,15 +86,7 @@ class WorkTypeViewSet(BaseModelViewSet):
                         ],
                     }
                 ],
-            },
-            {
-                "work_type": "Design",
-                "work_types": [
-                    {"id": 4, "name": "Web Assets"},
-                    {"id": 3, "name": "Social Graphics"},
-                    {"id": 2, "name": "Print Design"},
-                ],
-            },
+            }
         ]
         return self.get_paginated_response(self.paginate_queryset(catalog))
 
