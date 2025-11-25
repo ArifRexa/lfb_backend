@@ -12,7 +12,6 @@ from .catalog import (
 from .project import (
     MerchandiseOrderSerializer,
     ProjectAssetSerializer,
-    ProjectMerchItemSizeSerializer,
     ProjectMiniSerializer,
     ProjectProposalSerializer,
     ProjectSerializer,
@@ -43,7 +42,6 @@ __all__ = [
     # Project serializers
     "MerchandiseOrderSerializer",
     "ProjectAssetSerializer",
-    "ProjectMerchItemSizeSerializer",
     "ProjectMiniSerializer",
     "ProjectProposalSerializer",
     "ProjectSerializer",

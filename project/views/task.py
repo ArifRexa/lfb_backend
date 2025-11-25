@@ -29,6 +29,23 @@ from project.serializers import (
 )
 from user.constants import UserRoleChoices
 
+role_audience_lookups = {
+    UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
+    | Q(assigned_by=user)
+    | Q(assignee__isnull=True)
+    | Q(assigned_by__isnull=True),
+    UserRoleChoices.DESIGN_LEAD: lambda user: Q(assignee=user)
+    | Q(assigned_by=user)
+    | Q(assignee__superior=user)
+    | Q(parent__assignee=user),
+    UserRoleChoices.PRODUCTION_LEAD: lambda user: Q(assignee=user)
+    | Q(assigned_by=user)
+    | Q(assignee__superior=user)
+    | Q(parent__assignee=user),
+    UserRoleChoices.JR_DESIGNER: lambda user: Q(assignee=user),
+    UserRoleChoices.JR_PRODUCTION: lambda user: Q(assignee=user),
+}
+
 
 class TaskViewSet(BaseModelViewSet):
     queryset = Task.objects.all().annotate(
@@ -48,6 +65,7 @@ class TaskViewSet(BaseModelViewSet):
         "create_or_add_comments": TaskCommentSerializer,
         "create_or_add_revision": TaskRevisionSerializer,
     }
+    ordering = ["due_at"]
     # action_querysets = {
     #     "list": Task.objects.filter(parent__isnull=True).annotate(
     #         subtask_count=Count("subtasks")
@@ -55,22 +73,8 @@ class TaskViewSet(BaseModelViewSet):
     # }
 
     """either the task was assigned by the user or assigned to the user or assigned to a jr under the user or the main task was assigned to the user"""
-    audience_lookups = {
-        UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
-        | Q(assigned_by=user)
-        | Q(assignee__isnull=True)
-        | Q(assigned_by__isnull=True),
-        UserRoleChoices.DESIGN_LEAD: lambda user: Q(assignee=user)
-        | Q(assigned_by=user)
-        | Q(assignee__superior=user)
-        | Q(parent__assignee=user),
-        UserRoleChoices.PRODUCTION_LEAD: lambda user: Q(assignee=user)
-        | Q(assigned_by=user)
-        | Q(assignee__superior=user)
-        | Q(parent__assignee=user),
-        UserRoleChoices.JR_DESIGNER: lambda user: Q(assignee=user),
-        UserRoleChoices.JR_PRODUCTION: lambda user: Q(assignee=user),
-    }
+    audience_lookups = role_audience_lookups
+    search_fields = ["name"]
 
     def get_queryset(self):
         user = self.request.user
