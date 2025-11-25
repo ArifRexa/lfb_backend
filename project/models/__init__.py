@@ -1,6 +1,6 @@
 from .catalog import (
     DecorationMethod,
-    MerchItem,
+    # MerchItem,
     WorkType,
 )
 from .project import (

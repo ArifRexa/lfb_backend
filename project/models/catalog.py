@@ -28,6 +28,9 @@ class MerchItem(NameModelMixin):
         WorkType, related_name="merch_items", on_delete=models.CASCADE
     )
     sizing_notes = models.TextField(blank=True, default="")
+    decoration_methods = models.ManyToManyField(
+        DecorationMethod, related_name="merch_items", blank=True
+    )
 
     class Meta:
         ordering = ["name"]

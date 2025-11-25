@@ -18,11 +18,6 @@ from project.constants import (
     ProjectProposalStatusChoices,
     ProjectStatusChoices,
 )
-from project.models.catalog import (
-    DecorationMethod,
-    MerchItem,
-    WorkType,
-)
 import re
 
 
