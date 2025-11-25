@@ -5,7 +5,6 @@ from django.utils.html import format_html
 from library.admin import AssetInline
 from project.models import (
     DecorationMethod,
-    DeliveryMethod,
     MerchItem,
     MerchandiseOrder,
     Project,
@@ -18,7 +17,6 @@ from project.models import (
     TaskRevision,
     WorkType,
 )
-from project.models.catalog import MerchCategory, MerchSizeOption
 from project.models import SubTask
 
 admin.site.register(
@@ -28,9 +26,6 @@ admin.site.register(
         ProjectProposal,
         WorkType,
         MerchItem,
-        MerchCategory,
-        MerchSizeOption,
-        DeliveryMethod,
         DecorationMethod,
     ]
 )
@@ -38,6 +33,7 @@ admin.site.register(
 
 class TaskInline(admin.TabularInline):
     """Limited inline for tasks - use Task admin for full management"""
+
     model = Task
     extra = 0
     max_num = 10  # Limit to 10 tasks shown inline
@@ -54,6 +50,7 @@ class TaskInline(admin.TabularInline):
 
 class SubTaskInline(admin.TabularInline):
     """Limited inline for subtasks"""
+
     model = SubTask
     extra = 0
     max_num = 5  # Limit to 5 subtasks shown inline
@@ -87,6 +84,7 @@ class ProjectStatusTrackingInline(admin.TabularInline):
 
 class TaskRevisionInline(admin.TabularInline):
     """Limited inline for task revisions"""
+
     model = TaskRevision
     extra = 0
     max_num = 5  # Limit to 5 revisions shown inline
@@ -103,11 +101,25 @@ class TaskRevisionInline(admin.TabularInline):
 
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
-    list_display = ("name", "client", "status", "start_date", "est_end_date", "task_count", "view_tasks_link")
+    list_display = (
+        "name",
+        "client",
+        "status",
+        "start_date",
+        "est_end_date",
+        "task_count",
+        "view_tasks_link",
+    )
     search_fields = ("name", "description", "code")
     list_filter = ("status", "client", "complexity", "priority")
     autocomplete_fields = ["client", "parent"]
-    readonly_fields = ["code", "created_at", "updated_at", "task_count", "view_tasks_link"]
+    readonly_fields = [
+        "code",
+        "created_at",
+        "updated_at",
+        "task_count",
+        "view_tasks_link",
+    ]
 
     # Don't show TaskInline by default - too many tasks can cause timeout
     # Users can manage tasks through the Task admin or add a few manually
@@ -117,24 +129,44 @@ class ProjectAdmin(admin.ModelAdmin):
     ]
 
     fieldsets = (
-        ("Basic Information", {
-            "fields": ("name", "code", "client", "parent", "description")
-        }),
-        ("Dates", {
-            "fields": ("start_date", "est_end_date", "desired_due_date")
-        }),
-        ("Project Details", {
-            "fields": ("status", "priority", "complexity", "brief", "num_allowed_task_revisions")
-        }),
-        ("Merchandise (if applicable)", {
-            "fields": ("work_type", "merch_item", "decoration_method", "delivery_method",
-                      "ship_to_name", "ship_to_address"),
-            "classes": ("collapse",)
-        }),
-        ("Metadata", {
-            "fields": ("task_count", "view_tasks_link", "created_at", "updated_at"),
-            "classes": ("collapse",)
-        }),
+        (
+            "Basic Information",
+            {"fields": ("name", "code", "client", "parent", "description")},
+        ),
+        ("Dates", {"fields": ("start_date", "est_end_date", "desired_due_date")}),
+        (
+            "Project Details",
+            {
+                "fields": (
+                    "status",
+                    "priority",
+                    "complexity",
+                    "brief",
+                    "num_allowed_task_revisions",
+                )
+            },
+        ),
+        (
+            "Merchandise (if applicable)",
+            {
+                "fields": (
+                    "work_type",
+                    "merch_item",
+                    "decoration_method",
+                    "delivery_method",
+                    "ship_to_name",
+                    "ship_to_address",
+                ),
+                "classes": ("collapse",),
+            },
+        ),
+        (
+            "Metadata",
+            {
+                "fields": ("task_count", "view_tasks_link", "created_at", "updated_at"),
+                "classes": ("collapse",),
+            },
+        ),
     )
 
     def get_queryset(self, request):
@@ -147,24 +179,46 @@ class ProjectAdmin(admin.ModelAdmin):
         if obj.pk:
             return obj.tasks.count()
         return 0
+
     task_count.short_description = "Tasks"
 
     def view_tasks_link(self, obj):
         """Link to view all tasks for this project"""
         if obj.pk:
-            url = reverse("admin:project_task_changelist") + f"?project__id__exact={obj.pk}"
+            url = (
+                reverse("admin:project_task_changelist")
+                + f"?project__id__exact={obj.pk}"
+            )
             count = obj.tasks.count()
-            return format_html('<a href="{}" class="button">View {} Tasks</a>', url, count)
+            return format_html(
+                '<a href="{}" class="button">View {} Tasks</a>', url, count
+            )
         return "-"
+
     view_tasks_link.short_description = "Tasks"
 
 
 @admin.register(Task)
 class TaskAdmin(admin.ModelAdmin):
-    list_display = ("name", "project", "assignee", "status", "priority", "due_at", "is_subtask")
+    list_display = (
+        "name",
+        "project",
+        "assignee",
+        "status",
+        "priority",
+        "due_at",
+        "is_subtask",
+    )
     search_fields = ("name", "description", "project__name")
     list_filter = ("status", "priority", "is_ai_generated", "ai_suggestion_status")
-    autocomplete_fields = ["project", "assignee", "assigned_by", "parent", "depends_on", "parent_version"]
+    autocomplete_fields = [
+        "project",
+        "assignee",
+        "assigned_by",
+        "parent",
+        "depends_on",
+        "parent_version",
+    ]
     readonly_fields = ["created_at", "updated_at", "created_by", "subtask_count"]
     list_per_page = 50  # Paginate to 50 tasks per page
 
@@ -172,32 +226,38 @@ class TaskAdmin(admin.ModelAdmin):
     inlines = [TaskAssetInline]
 
     fieldsets = (
-        ("Basic Information", {
-            "fields": ("name", "description", "project", "parent")
-        }),
-        ("Assignment", {
-            "fields": ("assignee", "assigned_by", "priority", "status")
-        }),
-        ("Dependencies", {
-            "fields": ("depends_on", "dependent_status"),
-            "classes": ("collapse",)
-        }),
-        ("Dates", {
-            "fields": ("due_at",)
-        }),
-        ("AI Suggestions", {
-            "fields": ("is_ai_generated", "ai_suggestion_status", "ai_suggested_name",
-                      "ai_suggested_description", "ai_suggested_priority", "ai_suggestion_reason"),
-            "classes": ("collapse",)
-        }),
-        ("Revision Management", {
-            "fields": ("parent_version", "subtask_count"),
-            "classes": ("collapse",)
-        }),
-        ("Metadata", {
-            "fields": ("created_at", "updated_at", "created_by"),
-            "classes": ("collapse",)
-        }),
+        ("Basic Information", {"fields": ("name", "description", "project", "parent")}),
+        ("Assignment", {"fields": ("assignee", "assigned_by", "priority", "status")}),
+        (
+            "Dependencies",
+            {"fields": ("depends_on", "dependent_status"), "classes": ("collapse",)},
+        ),
+        ("Dates", {"fields": ("due_at",)}),
+        (
+            "AI Suggestions",
+            {
+                "fields": (
+                    "is_ai_generated",
+                    "ai_suggestion_status",
+                    "ai_suggested_name",
+                    "ai_suggested_description",
+                    "ai_suggested_priority",
+                    "ai_suggestion_reason",
+                ),
+                "classes": ("collapse",),
+            },
+        ),
+        (
+            "Revision Management",
+            {"fields": ("parent_version", "subtask_count"), "classes": ("collapse",)},
+        ),
+        (
+            "Metadata",
+            {
+                "fields": ("created_at", "updated_at", "created_by"),
+                "classes": ("collapse",),
+            },
+        ),
     )
 
     def get_queryset(self, request):
@@ -209,12 +269,13 @@ class TaskAdmin(admin.ModelAdmin):
             "assigned_by",
             "parent",
             "depends_on",
-            "parent_version"
+            "parent_version",
         ).prefetch_related("subtasks")
 
     def is_subtask(self, obj):
         """Check if task is a subtask"""
         return obj.parent is not None
+
     is_subtask.boolean = True
     is_subtask.short_description = "Is Subtask"
 
@@ -223,6 +284,7 @@ class TaskAdmin(admin.ModelAdmin):
         if obj.pk:
             return obj.subtasks.count()
         return 0
+
     subtask_count.short_description = "Subtasks"
 
 

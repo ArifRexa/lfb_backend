@@ -20,9 +20,7 @@ from project.constants import (
 )
 from project.models.catalog import (
     DecorationMethod,
-    DeliveryMethod,
     MerchItem,
-    MerchSizeOption,
     WorkType,
 )
 import re

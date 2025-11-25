@@ -10,9 +10,7 @@ from project.models import (
 )
 from project.serializers.catalog import (
     DecorationMethodSerializer,
-    DeliveryMethodSerializer,
     MerchItemSerializer,
-    MerchSizeOptionSerializer,
     WorkTypeSerializer,
 )
 from user.serializers import MiniUserSerializer

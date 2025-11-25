@@ -5,7 +5,6 @@ from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import (
     DecorationMethod,
-    DeliveryMethod,
     MerchItem,
     WorkType,
 )
@@ -88,19 +87,15 @@ class ProjectProposalFilterSet(BaseModelFilterSet):
 class MerchItemFilterSet(BaseModelFilterSet):
     class Meta:
         model = MerchItem
-        fields = ["category", "default_work_type"]
+        fields = [
+            "work_type",
+        ]
 
 
 class DecorationMethodFilterSet(BaseModelFilterSet):
     class Meta:
         model = DecorationMethod
         fields = []
-
-
-class DeliveryMethodFilterSet(BaseModelFilterSet):
-    class Meta:
-        model = DeliveryMethod
-        fields = ["is_default"]
 
 
 class WorkTypeFilterSet(BaseModelFilterSet):
