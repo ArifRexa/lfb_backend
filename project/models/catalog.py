@@ -7,6 +7,13 @@ class DeliveryMethod(NameModelMixin):
         default=True,
         help_text="If true, delivery requires a physical address",
     )
+    order = models.PositiveIntegerField(
+        default=0,
+        help_text="Order in which this delivery method appears in lists",
+    )
+
+    class Meta:
+        ordering = ["order", "name"]
 
 
 class WorkType(NameModelMixin):
@@ -20,6 +27,10 @@ class WorkType(NameModelMixin):
     delivery_methods = models.ManyToManyField(
         DeliveryMethod, blank=True, related_name="+"
     )
+    order = models.PositiveIntegerField(
+        default=0,
+        help_text="Order in which this work type appears in lists",
+    )
 
     class Meta:
         ordering = ["name"]
@@ -28,9 +39,13 @@ class WorkType(NameModelMixin):
 class DecorationMethod(NameModelMixin):
     description = models.TextField(blank=True, default="")
     best_for = models.TextField(blank=True, default="")  # glossary text
+    order = models.PositiveIntegerField(
+        default=0,
+        help_text="Order in which this decoration method appears in lists",
+    )
 
     class Meta:
-        ordering = ["name"]
+        ordering = ["order", "name"]
 
 
 class MerchItem(NameModelMixin):
@@ -49,9 +64,13 @@ class MerchItem(NameModelMixin):
         default=False,
         help_text="If true, users can input their own size for this merch item",
     )
+    order = models.PositiveIntegerField(
+        default=0,
+        help_text="Order in which this merch item appears in lists",
+    )
 
     class Meta:
-        ordering = ["name"]
+        ordering = ["order", "name"]
 
 
 class MerchItemBrandSuggestion(NameModelMixin):

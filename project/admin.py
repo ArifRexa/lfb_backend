@@ -9,6 +9,7 @@ from project.models import (
     MerchandiseOrder,
     Project,
     ProjectAsset,
+    ProjectMerchItem,
     ProjectProposal,
     ProjectStatusTracking,
     Task,
@@ -18,6 +19,7 @@ from project.models import (
     WorkType,
 )
 from project.models import SubTask
+from project.models.catalog import DeliveryMethod, MerchItemBrandSuggestion
 
 admin.site.register(
     [
@@ -27,6 +29,8 @@ admin.site.register(
         WorkType,
         MerchItem,
         DecorationMethod,
+        MerchItemBrandSuggestion,
+        DeliveryMethod,
     ]
 )
 
@@ -74,6 +78,11 @@ class TaskAssetInline(admin.TabularInline):
 class ProjectAssetInline(admin.TabularInline):
     model = ProjectAsset
     extra = 0
+
+
+class ProjectMerchItemInline(admin.StackedInline):
+    model = ProjectMerchItem
+    extra = 1
 
 
 class ProjectStatusTrackingInline(admin.TabularInline):
@@ -125,6 +134,7 @@ class ProjectAdmin(admin.ModelAdmin):
     # Users can manage tasks through the Task admin or add a few manually
     inlines = [
         ProjectAssetInline,
+        ProjectMerchItemInline,
         ProjectStatusTrackingInline,
     ]
 
@@ -150,9 +160,6 @@ class ProjectAdmin(admin.ModelAdmin):
             "Merchandise (if applicable)",
             {
                 "fields": (
-                    "work_type",
-                    "merch_item",
-                    "decoration_method",
                     "delivery_method",
                     "ship_to_name",
                     "ship_to_address",
@@ -172,7 +179,7 @@ class ProjectAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         """Optimize queryset with select_related"""
         qs = super().get_queryset(request)
-        return qs.select_related("client", "parent", "work_type", "merch_item")
+        return qs.select_related("client", "parent")
 
     def task_count(self, obj):
         """Display task count"""
@@ -325,5 +332,5 @@ class MerchandiseOrderAdmin(admin.ModelAdmin):
         elif db_field.name == "decoration_method":
             kwargs["queryset"] = DecorationMethod.objects.order_by("name")
         elif db_field.name == "delivery_method":
-            kwargs["queryset"] = DeliveryMethod.objects.order_by("-is_default", "name")
+            kwargs["queryset"] = DeliveryMethod.objects.order_by("name")
         return super().formfield_for_foreignkey(db_field, request, **kwargs)

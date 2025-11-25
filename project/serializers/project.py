@@ -12,6 +12,7 @@ from project.models import (
 from project.models.project import ProjectMerchItem
 from project.serializers.catalog import (
     DecorationMethodSerializer,
+    DeliveryMethodSerializer,
     MerchItemSerializer,
     WorkTypeSerializer,
 )
@@ -49,6 +50,11 @@ class ProjectProposalSerializer(BaseModelSerializer):
 
 
 class ProjectMerchItemSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "merch_item": MerchItemSerializer,
+        "decoration_method": DecorationMethodSerializer,
+    }
+
     class Meta:
         model = ProjectMerchItem
         exclude = ["project"]
@@ -60,6 +66,7 @@ class ProjectSerializer(BaseModelSerializer):
     task_summary = serializers.JSONField(read_only=True)
     representor_serializers = {
         "client": MiniUserSerializer,
+        "delivery_method": DeliveryMethodSerializer,
     }
     merch_items = ProjectMerchItemSerializer(many=True, required=False)
 
@@ -116,9 +123,7 @@ class ProjectSerializer(BaseModelSerializer):
         if new_items:
             ProjectMerchItem.objects.bulk_create(new_items)
 
-        obsolete_ids = [
-            pk for pk in existing_items.keys() if pk not in retained_ids
-        ]
+        obsolete_ids = [pk for pk in existing_items.keys() if pk not in retained_ids]
         if obsolete_ids:
             ProjectMerchItem.objects.filter(id__in=obsolete_ids).delete()
 
