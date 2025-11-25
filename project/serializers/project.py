@@ -81,11 +81,56 @@ class ProjectSerializer(BaseModelSerializer):
     def create(self, validated_data):
         merch_items_data = validated_data.pop("merch_items", [])
         project = super().create(validated_data)
-        create_merch_items = []
-        for merch_item_data in merch_items_data:
-            create_merch_items.append(project=project, **merch_item_data)
-        ProjectMerchItem.objects.bulk_create(create_merch_items)
+        if merch_items_data:
+            self._sync_merch_items(project, merch_items_data)
         return project
+
+    def update(self, instance, validated_data):
+        merch_items_data = validated_data.pop("merch_items", serializers.empty)
+        project = super().update(instance, validated_data)
+        if merch_items_data is not serializers.empty:
+            self._sync_merch_items(project, merch_items_data or [])
+        return project
+
+    def _sync_merch_items(
+        self,
+        project: Project,
+        merch_items_data: list[dict],
+    ) -> None:
+        existing_items = {item.id: item for item in project.merch_items.all()}
+        retained_ids: set[int] = set()
+        new_items: list[ProjectMerchItem] = []
+
+        for item_data in merch_items_data:
+            payload = dict(item_data)
+            item_id = payload.pop("id", None)
+
+            if item_id and item_id in existing_items:
+                merch_instance = existing_items[item_id]
+                retained_ids.add(item_id)
+                self._update_instance_fields(merch_instance, payload)
+                continue
+
+            new_items.append(ProjectMerchItem(project=project, **payload))
+
+        if new_items:
+            ProjectMerchItem.objects.bulk_create(new_items)
+
+        obsolete_ids = [
+            pk for pk in existing_items.keys() if pk not in retained_ids
+        ]
+        if obsolete_ids:
+            ProjectMerchItem.objects.filter(id__in=obsolete_ids).delete()
+
+    @staticmethod
+    def _update_instance_fields(instance: ProjectMerchItem, payload: dict) -> None:
+        dirty_fields: list[str] = []
+        for field, value in payload.items():
+            if getattr(instance, field) != value:
+                setattr(instance, field, value)
+                dirty_fields.append(field)
+        if dirty_fields:
+            instance.save(update_fields=dirty_fields)
 
 
 class MerchandiseOrderSerializer(ProjectSerializer):

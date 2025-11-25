@@ -2,6 +2,7 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from project.models.catalog import (
     DecorationMethod,
+    DeliveryMethod,
     MerchItem,
     MerchItemBrandSuggestion,
     WorkType,
@@ -14,10 +15,18 @@ class DecorationMethodSerializer(BaseModelSerializer):
         fields = ["id", "name", "description", "best_for"]
 
 
+class DeliveryMethodSerializer(BaseModelSerializer):
+    class Meta:
+        model = DeliveryMethod
+        fields = ["id", "name", "requires_address"]
+
+
 class WorkTypeSerializer(BaseModelSerializer):
+    delivery_methods = DeliveryMethodSerializer(many=True, read_only=True)
+
     class Meta:
         model = WorkType
-        fields = ["id", "name", "category", "description"]
+        fields = ["id", "name", "category", "description", "delivery_methods"]
 
 
 class MerchItemSerializer(BaseModelSerializer):

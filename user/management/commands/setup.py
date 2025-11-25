@@ -6,7 +6,12 @@ from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from project.models.catalog import DecorationMethod, MerchItem, WorkType
+from project.models.catalog import (
+    DecorationMethod,
+    DeliveryMethod,
+    MerchItem,
+    WorkType,
+)
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -410,6 +415,7 @@ def seed_merch_catalog() -> dict[str, int]:
     stats = {
         "work_types_created": 0,
         "decorations_created": 0,
+        "delivery_methods_created": 0,
         "merch_items_created": 0,
     }
     with transaction.atomic():
@@ -432,6 +438,16 @@ def seed_merch_catalog() -> dict[str, int]:
             _ensure_fields(obj, description=name, best_for=best_for)
             decoration_objs[key] = obj
             stats["decorations_created"] += int(created)
+
+        delivery_method_objs: list[DeliveryMethod] = []
+        for name, requires_address in DELIVERY_METHOD_CHOICES:
+            obj, created = DeliveryMethod.objects.get_or_create(
+                name=name,
+                defaults={"requires_address": requires_address},
+            )
+            _ensure_fields(obj, requires_address=requires_address)
+            delivery_method_objs.append(obj)
+            stats["delivery_methods_created"] += int(created)
 
         for item in MERCH_ITEMS:
             work_type = work_type_objs[item["work_type"]]
@@ -464,6 +480,10 @@ def seed_merch_catalog() -> dict[str, int]:
             ]
             merch_item.decoration_methods.set(decoration_methods)
 
+        for work_type in work_type_objs.values():
+            if work_type.category == WorkType.Category.MERCHANDISE:
+                work_type.delivery_methods.set(delivery_method_objs)
+
     return stats
 
 
@@ -480,6 +500,7 @@ class Command(BaseCommand):
                 f"- Users: {user_stats['created']} created, {user_stats['updated']} updated\n"
                 f"- Merch catalog: {merch_stats['work_types_created']} work types created, "
                 f"{merch_stats['decorations_created']} decoration methods created, "
+                f"{merch_stats['delivery_methods_created']} delivery methods created, "
                 f"{merch_stats['merch_items_created']} merch items created"
             )
         )
@@ -565,3 +586,7 @@ class Command(BaseCommand):
             stats["created" if created else "updated"] += 1
 
         return user
+DELIVERY_METHOD_CHOICES: list[tuple[str, bool]] = [
+    ("I will pickup", False),
+    ("Deliver to Me", True),
+]

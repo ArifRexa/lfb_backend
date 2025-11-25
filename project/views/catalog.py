@@ -12,12 +12,14 @@ from project.filters import (
 )
 from project.models.catalog import (
     DecorationMethod,
+    DeliveryMethod,
     MerchItem,
     MerchItemBrandSuggestion,
     WorkType,
 )
 from project.serializers.catalog import (
     DecorationMethodSerializer,
+    DeliveryMethodSerializer,
     MerchItemBrandSuggestionSerializer,
     MerchItemSerializer,
     WorkTypeSerializer,
@@ -29,7 +31,8 @@ class WorkTypeViewSet(BaseModelViewSet):
         Prefetch(
             "merch_items",
             queryset=MerchItem.objects.prefetch_related("decoration_methods", "brands"),
-        )
+        ),
+        "delivery_methods",
     ).order_by("name")
     serializer_class = WorkTypeSerializer
     filterset_class = WorkTypeFilterSet
@@ -83,6 +86,11 @@ class WorkTypeViewSet(BaseModelViewSet):
                 "id": work_type.id,
                 "name": work_type.name,
                 "description": work_type.description,
+                "delivery_methods": DeliveryMethodSerializer(
+                    work_type.delivery_methods.all(),
+                    many=True,
+                    context=serializer_context,
+                ).data,
                 "merch_items": merch_items,
             }
             category_map[work_type.category]["work_types"].append(work_type_payload)

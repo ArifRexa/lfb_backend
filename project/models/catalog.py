@@ -2,6 +2,13 @@ from django.db import models, transaction
 from app.utils.mixins.models import NameModelMixin
 
 
+class DeliveryMethod(NameModelMixin):
+    requires_address = models.BooleanField(
+        default=True,
+        help_text="If true, delivery requires a physical address",
+    )
+
+
 class WorkType(NameModelMixin):
     class Category(models.TextChoices):
         DESIGN = "design", "Design"
@@ -10,6 +17,9 @@ class WorkType(NameModelMixin):
 
     category = models.CharField(max_length=32, choices=Category.choices)
     description = models.TextField(blank=True, default="")
+    delivery_methods = models.ManyToManyField(
+        DeliveryMethod, blank=True, related_name="+"
+    )
 
     class Meta:
         ordering = ["name"]

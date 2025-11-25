@@ -12,6 +12,7 @@ from app.utils.mixins.models import ModelManager, ModelMixin
 from library.models import Asset
 
 from project.models import DecorationMethod, MerchItem, WorkType
+from project.models.catalog import DeliveryMethod
 from user.constants import UserRoleChoices
 
 from project.constants import (
@@ -114,8 +115,8 @@ class Project(ModelMixin):
     assignees = models.ManyToManyField(
         to=USER_MODEL, related_name="project_assignees", blank=True
     )
-    delivery_method = models.CharField(
-        blank=True, default="", max_length=64, choices=ShippingMethodChoices.choices
+    delivery_method = models.ForeignKey(
+        DeliveryMethod, on_delete=models.SET_NULL, null=True, blank=True
     )
     ship_to_name = models.CharField(max_length=255, blank=True, default="")
     ship_to_address = models.TextField(default="", blank=True)
