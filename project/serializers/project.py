@@ -7,6 +7,7 @@ from project.models import (
     Project,
     ProjectAsset,
     ProjectProposal,
+    ProjectStatusTracking,
 )
 from project.serializers.catalog import (
     DecorationMethodSerializer,
@@ -171,3 +172,74 @@ class ProjectAssetSerializer(BaseModelSerializer):
     class Meta:
         model = ProjectAsset
         fields = "__all__"
+
+
+class ProjectCalendarSerializer(BaseModelSerializer):
+    """
+    Lightweight serializer for calendar view with essential project information.
+    Shows estimated delivery dates, completion status, and overdue flag.
+    """
+
+    client = MiniUserSerializer(read_only=True)
+    is_overdue = serializers.SerializerMethodField()
+    status_display = serializers.CharField(source='get_status_display', read_only=True)
+
+    class Meta:
+        model = Project
+        fields = [
+            "id",
+            "code",
+            "name",
+            "status",
+            "status_display",
+            "est_end_date",
+            "completed_at",
+            "start_date",
+            "desired_due_date",
+            "priority",
+            "client",
+            "is_overdue",
+        ]
+
+    def get_is_overdue(self, obj):
+        """
+        Check if project is overdue:
+        - Must have an estimated end date
+        - Must not be completed/cancelled/archived
+        - Current date must be past the estimated end date
+        """
+        from django.utils import timezone
+
+        if not obj.est_end_date:
+            return False
+
+        if obj.status in [
+            ProjectStatusChoices.COMPLETED,
+            ProjectStatusChoices.CANCELLED,
+            ProjectStatusChoices.ARCHIVED,
+        ]:
+            return False
+
+        return timezone.now().date() > obj.est_end_date
+
+
+class ProjectStatusTrackingSerializer(BaseModelSerializer):
+    """
+    Serializer for project status timeline showing status changes with timestamps.
+    """
+    old_status_display = serializers.CharField(source='get_old_status_display', read_only=True)
+    new_status_display = serializers.CharField(source='get_new_status_display', read_only=True)
+
+    class Meta:
+        model = ProjectStatusTracking
+        fields = [
+            "id",
+            "project",
+            "old_status",
+            "old_status_display",
+            "new_status",
+            "new_status_display",
+            "comment",
+            "created_at",
+            "updated_at",
+        ]

@@ -127,8 +127,9 @@ class ProjectAdmin(admin.ModelAdmin):
             "fields": ("status", "priority", "complexity", "brief", "num_allowed_task_revisions")
         }),
         ("Merchandise (if applicable)", {
-            "fields": ("work_type", "merch_item", "decoration_method", "delivery_method",
-                      "ship_to_name", "ship_to_address"),
+            "fields": ("work_type", "merch_category", "merch_type", "merch_brand",
+                      "decoration_method", "delivery_method",
+                      "ship_to_name", "ship_to_address", "sizes"),
             "classes": ("collapse",)
         }),
         ("Metadata", {
@@ -140,7 +141,7 @@ class ProjectAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         """Optimize queryset with select_related"""
         qs = super().get_queryset(request)
-        return qs.select_related("client", "parent", "work_type", "merch_item")
+        return qs.select_related("client", "parent")
 
     def task_count(self, obj):
         """Display task count"""
@@ -240,28 +241,15 @@ class MerchandiseOrderAdmin(admin.ModelAdmin):
         "start_date",
         "est_end_date",
         "work_type",
-        "merch_item",
+        "merch_category",
+        "merch_type",
+        "merch_brand",
         "complexity",
         "status",
-        "quantity",
+        "sizes",
         "decoration_method",
         "delivery_method",
         "ship_to_name",
         "ship_to_address",
         "desired_due_date",
     )
-
-    def formfield_for_foreignkey(self, db_field, request, **kwargs):
-        if db_field.name == "work_type":
-            kwargs["queryset"] = WorkType.objects.filter(
-                category=WorkType.Category.MERCHANDISE
-            )
-        elif db_field.name == "merch_item":
-            kwargs["queryset"] = MerchItem.objects.filter(
-                default_work_type__category=WorkType.Category.MERCHANDISE
-            ).select_related("category")
-        elif db_field.name == "decoration_method":
-            kwargs["queryset"] = DecorationMethod.objects.order_by("name")
-        elif db_field.name == "delivery_method":
-            kwargs["queryset"] = DeliveryMethod.objects.order_by("-is_default", "name")
-        return super().formfield_for_foreignkey(db_field, request, **kwargs)

@@ -53,11 +53,13 @@ def add_project_status_timing(sender, instance, *args, **kwargs):
 
 @receiver(signal=post_save, sender=Project)
 def add_project_status_tracking(sender, instance: Project, created, *args, **kwargs):
-    ProjectStatusTracking.objects.create(
-        project=instance,
-        old_status=instance._old_status or "",
-        new_status=instance.status,
-    )
+    # Only create tracking record if project is newly created or status has changed
+    if created or instance._old_status != instance.status:
+        ProjectStatusTracking.objects.create(
+            project=instance,
+            old_status=instance._old_status or "",
+            new_status=instance.status,
+        )
 
 
 @receiver(signal=post_save, sender=Task)
