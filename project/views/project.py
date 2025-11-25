@@ -28,10 +28,11 @@ from project.serializers import (
     TaskSerializer,
 )
 from user.constants import UserRoleChoices
+from project.views.task import role_audience_lookups
 
 
-def tasks_filtered_for_role(self):
-    print(self)
+def tasks_filtered_for_user(user):
+    role_audience_lookups[user.role]
     return Q()  # Default: no filtering
 
 
@@ -74,11 +75,14 @@ class ProjectViewSet(BaseModelViewSet):
             )  # TODO: for each role, add a filter to count the number of tasks with status 'review' for that role
         }  # add a flag to indicate that the user has action required tasks
 
-        qs.alias(
+        qs = qs.alias(
             main_tasks=FilteredRelation(
-                "tasks",
-                condition=Q(tasks__parent__isnull=True)
-                | Q(tasks__parent_version__isnull=True),
+                relation_name="tasks",
+                condition=tasks_filtered_for_user(self.request.user)
+                & (
+                    Q(tasks__parent__isnull=True)
+                    | Q(tasks__parent_version__isnull=True)
+                ),
             )
         ).annotate(
             task_summary=JSONObject(
