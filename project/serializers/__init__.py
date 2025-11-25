@@ -1,9 +1,11 @@
 from .project import (
     MerchandiseOrderSerializer,
     ProjectAssetSerializer,
+    ProjectCalendarSerializer,
     ProjectMiniSerializer,
     ProjectProposalSerializer,
     ProjectSerializer,
+    ProjectStatusTrackingSerializer,
     ProjectStatusUpdateSerializer,
 )
 from .task import (
@@ -28,9 +30,11 @@ __all__ = [
     # Project serializers
     "MerchandiseOrderSerializer",
     "ProjectAssetSerializer",
+    "ProjectCalendarSerializer",
     "ProjectMiniSerializer",
     "ProjectProposalSerializer",
     "ProjectSerializer",
+    "ProjectStatusTrackingSerializer",
     "ProjectStatusUpdateSerializer",
     "ProjectTaskImportSerializer",
     # Task serializers

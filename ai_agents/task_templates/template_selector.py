@@ -26,9 +26,9 @@ def get_template_for_project(project_details: Dict[str, Any]) -> Dict[str, Any]:
         >>> template['work_type']
         'Apparel (Merchandise)'
     """
-    work_type_category = project_details.get('work_type_category', '').lower()
-    work_type_name = project_details.get('work_type', '')
-    merch_item = project_details.get('merch_item', '')
+    work_type_category = (project_details.get('work_type_category') or '').lower()
+    work_type_name = project_details.get('work_type') or ''
+    merch_item = project_details.get('merch_item') or ''
 
     # ===== MERCHANDISE CATEGORY =====
     if work_type_category == "merchandise":

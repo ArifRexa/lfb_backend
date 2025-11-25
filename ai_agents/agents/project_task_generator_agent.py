@@ -1,12 +1,27 @@
 """
-Project Task Generator Agent - Template-based task generation for projects.
+Project Task Generator Agent - AI-powered project manager for task breakdown.
 
-This agent:
-1. Fetches project details
-2. Selects appropriate task template based on work_type
-3. Generates main tasks with dependencies
-4. Creates subtasks for complex tasks
-5. Returns structured task breakdown
+This agent acts as an experienced PM, analyzing projects and creating detailed task breakdowns:
+
+**Key Features:**
+1. **Complexity Assessment:** Evaluates project as Simple/Medium/Complex
+2. **Subtask Decision Tree:** Applies 4-question framework to determine when to break tasks down
+3. **Dependency Management:** Identifies hard blockers vs parallel work
+4. **Template-Guided:** Uses domain templates as reference, not rigid rules
+5. **Role-Aware:** Includes department/specialist hints in task descriptions
+
+**Workflow:**
+1. Agent fetches project details and selects appropriate template
+2. LLM receives project info + template reference + PM frameworks
+3. LLM analyzes complexity and applies decision tree to each task
+4. LLM creates tasks/subtasks with proper dependencies via CreateTaskTool
+5. Returns comprehensive task breakdown ready for team execution
+
+**Benefits:**
+- Creates subtasks for complex work (not just main tasks)
+- Sets up proper task dependencies (only hard blockers)
+- Adapts to project complexity (doesn't over/under-engineer)
+- Provides role hints for team assignment
 """
 from typing import Any, Dict, List
 
@@ -16,16 +31,21 @@ from ai_agents.agents.base import BaseAgent
 from ai_agents.tools import (
     GetProjectDetailsTool,
     CreateTaskTool,
+    UpdateTaskTool,
 )
 from ai_agents.task_templates import get_template_for_project, fill_template_with_project_data
 
 
 class ProjectTaskGeneratorAgent(BaseAgent):
     """
-    Agent that generates tasks from templates based on project work_type.
+    AI Project Manager agent for intelligent task breakdown.
 
-    This agent uses pre-defined task templates to ensure consistent,
-    domain-specific task breakdowns.
+    Uses PM frameworks to:
+    - Assess project complexity (Simple/Medium/Complex)
+    - Apply subtask decision tree (4-question framework)
+    - Identify hard blocker dependencies vs parallel work
+    - Create tasks with role hints for team assignment
+    - Generate subtasks for complex work
 
     Usage:
         agent = ProjectTaskGeneratorAgent()
@@ -34,29 +54,24 @@ class ProjectTaskGeneratorAgent(BaseAgent):
 
     agent_name = "project_task_generator_agent"
     default_model = "gpt-4o-mini"
-    default_temperature = 0.1  # Low temperature for consistent task generation
-    default_max_tokens = 4000
+    default_temperature = 0.3  # Moderate temperature for creative but consistent generation
+    default_max_tokens = 6000  # Increased for comprehensive task generation
 
     def get_system_prompt(self) -> str:
-        """Return minimal system prompt - templates handle most logic."""
-        return """You are a task generation assistant that creates project tasks from templates.
-
-Your job is simple:
-1. Get project details
-2. Use the provided template to generate tasks
-3. Call create_task for each task in the template
-4. Set up dependencies between tasks
-
-Be systematic and thorough.
-*Note:*
-- For the description of the each task generate the html format (inside the <p> tags). It will help to identify actionable items.
-"""
+        """Return system prompt for task generation."""
+        from ai_agents.prompts import PROJECT_TASK_GENERATOR_PROMPT
+        return PROJECT_TASK_GENERATOR_PROMPT
 
     def get_tools(self) -> List[BaseTool]:
-        """Return list of tools available to this agent."""
+        """
+        Return list of tools available to LLM.
+
+        Note: LLM only needs task creation/update tools.
+        The agent handles fetching project details and template preparation.
+        """
         return [
-            GetProjectDetailsTool(),
             CreateTaskTool(),
+            UpdateTaskTool(),
         ]
 
     def validate_input(self, **kwargs) -> bool:
@@ -72,21 +87,24 @@ Be systematic and thorough.
 
     def run(self, **kwargs) -> Dict[str, Any]:
         """
-        Generate tasks for a project using template-based approach.
+        Generate tasks for a project using PM frameworks.
 
-        This overrides the base run() method to use templates directly
-        instead of relying entirely on LLM generation.
+        Process:
+        1. Fetches project details and selects domain template
+        2. Prepares prompt with project info + template reference + PM frameworks
+        3. LLM applies complexity assessment and decision trees
+        4. LLM creates tasks/subtasks with dependencies via tools
 
         Args:
             project_id: ID of the project
 
         Returns:
-            Dictionary with success status, created tasks, and summary
+            Dictionary with success status, LLM output, and metrics
         """
         project_id = kwargs.get('project_id')
 
         try:
-            # 1. Get project details
+            # Step 1: Agent fetches project details (not LLM)
             project_tool = GetProjectDetailsTool()
             project_details = project_tool._run(project_id)
 
@@ -96,73 +114,16 @@ Be systematic and thorough.
                     'error': project_details['error']
                 }
 
-            # 2. Select appropriate template
+            # Step 2: Agent gets template and fills it with project data
             template = get_template_for_project(project_details)
-
-            # 3. Fill template with project data
             filled_template = fill_template_with_project_data(template, project_details)
 
-            # 4. Create tasks from template
-            created_tasks = []
-            task_id_mapping = {}  # order -> actual task_id
+            # Step 3: Add this data to kwargs for prepare_input to use
+            kwargs['project_details'] = project_details
+            kwargs['filled_template'] = filled_template
 
-            create_tool = CreateTaskTool()
-
-            for main_task_template in filled_template['main_tasks']:
-                # Determine dependency task ID
-                depends_on_task_id = None
-                if main_task_template.get('depends_on_order'):
-                    depends_on_task_id = task_id_mapping.get(
-                        main_task_template['depends_on_order']
-                    )
-
-                # Create main task
-                task_result = create_tool._run(
-                    project_id=project_id,
-                    name=main_task_template['name'],
-                    description=main_task_template.get('description', ''),
-                    priority=main_task_template.get('priority', 3),
-                    status="awaiting_approval",
-                    depends_on_task_id=depends_on_task_id,
-                    dependent_status=main_task_template.get('dependent_status', 'completed')
-                )
-
-                if task_result.get('success'):
-                    main_task_id = task_result['task_id']
-                    task_id_mapping[main_task_template['order']] = main_task_id
-                    created_tasks.append(task_result)
-
-                    # Create subtasks if any
-                    for subtask_template in main_task_template.get('subtasks', []):
-                        subtask_result = create_tool._run(
-                            project_id=project_id,
-                            name=subtask_template['name'],
-                            description=subtask_template.get('description', ''),
-                            priority=subtask_template.get('priority', 3),
-                            status="awaiting_approval",
-                            parent_task_id=main_task_id  # This is a subtask!
-                        )
-
-                        if subtask_result.get('success'):
-                            created_tasks.append(subtask_result)
-                else:
-                    # Log error but continue
-                    print(f"Failed to create task: {task_result.get('error')}")
-
-            # 5. Generate summary
-            summary = self._generate_summary(project_details, filled_template, created_tasks)
-
-            return {
-                'success': True,
-                'output': summary,
-                'metrics': {
-                    'total_tool_calls': len(created_tasks) + 1,  # +1 for get_project_details
-                    'tasks_created': len(created_tasks),
-                    'tasks_created_ids': [t['task_id'] for t in created_tasks if t.get('success')],
-                    'tool_calls': ['get_project_details'] + ['create_task'] * len(created_tasks),
-                },
-                'input': f"Generate tasks for project {project_id}"
-            }
+            # Step 4: Call base agent run() which will invoke LLM
+            return super().run(**kwargs)
 
         except Exception as e:
             import traceback
@@ -172,91 +133,142 @@ Be systematic and thorough.
                 'traceback': traceback.format_exc()
             }
 
-    def _generate_summary(self, project_details: Dict, template: Dict, created_tasks: List[Dict]) -> str:
-        """Generate human-readable summary of task generation."""
-        project_name = project_details.get('name', 'Unknown Project')
-        work_type = project_details.get('work_type', 'Unknown Type')
-        complexity = project_details.get('complexity', 'medium')
-
-        main_tasks = [t for t in created_tasks if 'parent_task' not in t]
-        subtasks = [t for t in created_tasks if 'parent_task' in t]
-
-        summary = f"""
-**Task Generation Complete for: {project_name}**
-
-**Project Details:**
-- Type: {work_type}
-- Complexity: {complexity}
-- Template Used: {template['work_type']}
-
-**Tasks Created:**
-- Main Tasks: {len(main_tasks)}
-- Subtasks: {len(subtasks)}
-- Total: {len(created_tasks)}
-
-**Main Task Breakdown:**
-"""
-        for i, task in enumerate(main_tasks, 1):
-            task_name = task.get('name', 'Unnamed Task')
-            depends_on = task.get('depends_on', {})
-            if depends_on:
-                summary += f"\n{i}. {task_name} (Depends on: {depends_on.get('task_name')})"
-            else:
-                summary += f"\n{i}. {task_name}"
-
-        summary += f"""
-
-**Status:**
-All tasks created with status "awaiting_approval" for PM review.
-Tasks with dependencies will be blocked until prerequisite tasks reach required status.
-
-**Next Steps:**
-1. Review generated tasks in project management system
-2. Approve tasks that are ready to start
-3. Assign tasks to appropriate team members
-4. Monitor task dependencies and workflow
-"""
-
-        return summary.strip()
-
     def prepare_input(self, **kwargs) -> str:
         """
-        Not used in template-based approach, but required by base class.
+        Prepare comprehensive prompt with project info and filled template reference.
         """
         project_id = kwargs.get('project_id')
-        return f"Generate tasks for project ID: {project_id}"
+        project_details = kwargs.get('project_details', {})
+        filled_template = kwargs.get('filled_template', {})
+
+        # Compact project information
+        project_info = f"""
+## PROJECT DETAILS
+
+**ID:** {project_details.get('id')} | **Name:** {project_details.get('name')}
+**Work Type:** {project_details.get('work_type')} ({project_details.get('work_type_category', '').lower()})
+**Complexity:** {project_details.get('complexity')} | **Priority:** {project_details.get('priority')}
+
+**Client:** {project_details.get('client', {}).get('name', 'N/A')} ({project_details.get('client', {}).get('email', 'N/A')})
+
+**Description:**
+{project_details.get('description', 'No description provided')}
+
+**Brief:**
+{project_details.get('brief', 'No brief provided')}
+
+**Timeline:**
+- Desired Due: {project_details.get('desired_due_date', 'Not set')}
+- Est End: {project_details.get('est_end_date', 'Not set')}
+"""
+
+        # Add merchandise-specific info if applicable
+        if project_details.get('work_type_category', '').upper() == 'MERCHANDISE':
+            sizes_list = project_details.get('sizes', [])
+            sizes_str = ", ".join([f"{s['size_option_label']} {s['size_option_cut']}: {s['quantity']}" for s in sizes_list]) if sizes_list else "N/A"
+
+            project_info += f"""
+**Merchandise:**
+- Item: {project_details.get('merch_item', 'N/A')} | Quantity: {project_details.get('quantity', 0)}
+- Decoration: {project_details.get('decoration_method', 'N/A')} | Delivery: {project_details.get('delivery_method', 'N/A')}
+- Ship To: {project_details.get('ship_to_name', 'N/A')} at {project_details.get('ship_to_address', 'N/A')}
+- Sizes: {sizes_str}
+"""
+
+        # Compact template reference
+        template_ref = f"""
+## TEMPLATE REFERENCE ({filled_template.get('work_type')})
+
+Below is a suggested structure for {filled_template.get('work_type')} projects.
+Use as inspiration, but adapt to THIS project's actual needs!
+
+"""
+
+        for idx, main_task in enumerate(filled_template.get('main_tasks', []), 1):
+            deps = f"→ depends on #{main_task.get('depends_on_order')}" if main_task.get('depends_on_order') else ""
+            subtask_count = len(main_task.get('subtasks', []))
+            subtasks_note = f" [{subtask_count} subtasks]" if subtask_count > 0 else ""
+
+            template_ref += f"{idx}. {main_task.get('name')}{subtasks_note} {deps}\n"
+
+            # Show subtask names only
+            if main_task.get('subtasks'):
+                for subtask in main_task.get('subtasks', []):
+                    template_ref += f"   - {subtask.get('name')}\n"
+
+        # Final instructions
+        instructions = f"""
+
+## YOUR TASK: Create Tasks for Project #{project_id}
+
+Follow the framework from your system prompt:
+1. **ASSESS:** Review complexity ({project_details.get('complexity')})
+2. **APPLY DECISION TREE:** For each main task, determine if subtasks needed
+3. **IDENTIFY DEPENDENCIES:** Only use depends_on_task_id for HARD BLOCKERS
+4. **CREATE TASKS:** Call create_task() for each task/subtask
+
+**Key Points:**
+- Use template above as reference, NOT rigid copy
+- Adapt to THIS project's specific needs
+- **Use `role` parameter for auto-assignment** (e.g., role="Designer", role="Project Manager")
+- Keep descriptions CLEAN - pure task description, no role mentions needed
+- Use HTML formatting for descriptions
+- status="awaiting_approval" for all tasks
+- Save returned task_id for creating subtasks/dependencies
+
+**Role Auto-Assignment:**
+Available roles: "Designer", "Project Manager", "Production Lead", "Junior Designer", "Photographer"
+Example:
+```python
+create_task(
+    project_id={project_id},
+    name="Create Design Mockups",
+    description="<p>Create 3 mockup concepts for client review</p>",
+    role="Designer",  # ← Auto-assigns to first available Designer
+    priority=1,
+    status="awaiting_approval"
+)
+```
+
+**Remember:** Apply SUBTASK DECISION TREE and DEPENDENCY LOGIC from your training!
+
+Begin creating tasks NOW using create_task() tool!
+"""
+
+        return project_info + template_ref + instructions
 
 
 # Convenience function for easy usage
 def generate_tasks_for_project(project_id: int, model_name: str = None) -> Dict[str, Any]:
     """
-    Convenience function to generate tasks for a project using templates.
+    Generate tasks for a project using AI Project Manager agent.
 
-    This is the main entry point for task generation. It creates an agent
-    and runs it on the specified project.
+    The agent applies PM frameworks:
+    1. Complexity assessment (Simple/Medium/Complex)
+    2. Subtask decision tree (4-question framework)
+    3. Dependency identification (hard blockers only)
+    4. Role-aware task creation
 
     Args:
         project_id: ID of the project to generate tasks for
-        model_name: Optional OpenAI model name (default: gpt-4o-mini) - not used in template approach
+        model_name: Optional OpenAI model name (default: gpt-4o-mini)
 
     Returns:
         Dictionary with agent output and metrics:
         {
             'success': True/False,
-            'output': 'Summary of generated tasks...',
+            'output': 'LLM summary of task creation...',
             'metrics': {
-                'tasks_created': 7,
-                'tasks_created_ids': [1, 2, 3, 4, 5, 6, 7],
-                ...
+                'total_tool_calls': X,
+                'tool_calls': ['create_task', ...],
             }
         }
 
     Example:
-        # Basic usage
         result = generate_tasks_for_project(project_id=123)
         if result['success']:
-            print(f"Created {result['metrics']['tasks_created']} tasks")
-            print(f"Task IDs: {result['metrics']['tasks_created_ids']}")
+            print(result['output'])
+            print(f"Created {result['metrics']['total_tool_calls']} tasks")
     """
     agent = ProjectTaskGeneratorAgent(model_name=model_name)
     return agent.run(project_id=project_id)

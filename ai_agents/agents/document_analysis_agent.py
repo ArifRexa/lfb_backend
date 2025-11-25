@@ -147,8 +147,8 @@ Always return your analysis as a JSON object with these keys:
         prompt = f"""
 **DOCUMENT ANALYSIS REQUEST**
 
-File: {asset_name}
-Path: {file_path}
+Asset Name: {asset_name}
+File Path: {file_path}
 Type: {file_type}
 MIME: {mime_type}
 Analysis Depth: {analysis_depth}
@@ -156,14 +156,17 @@ Analysis Depth: {analysis_depth}
 **YOUR TASK:**
 Analyze this file and extract comprehensive, searchable information.
 
+**CRITICAL: When calling any tool, you MUST use the File Path above: {file_path}**
+Do NOT use the Asset Name as a file path - it is only a display name.
+
 **INSTRUCTIONS:**
 
-1. **USE THE APPROPRIATE TOOL:**
-   - For images: Use analyze_image tool
-   - For PDFs: Use extract_pdf_text tool
-   - For documents: Use extract_document_text tool
-   - For fonts: Use analyze_font tool
-   - For metadata: Use extract_metadata tool
+1. **USE THE APPROPRIATE TOOL WITH THE CORRECT PATH:**
+   - For images: Use analyze_image tool with file_path="{file_path}"
+   - For PDFs: Use extract_pdf_text tool with file_path="{file_path}"
+   - For documents: Use extract_document_text tool with file_path="{file_path}"
+   - For fonts: Use analyze_font tool with file_path="{file_path}"
+   - For metadata: Use extract_metadata tool with file_path="{file_path}"
 
 2. **EXTRACT INFORMATION:**
    Based on the file type, extract:
