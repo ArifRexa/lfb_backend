@@ -3,6 +3,7 @@ from app.utils.serializers import BaseModelSerializer
 from project.models.catalog import (
     DecorationMethod,
     MerchItem,
+    MerchItemBrandSuggestion,
     WorkType,
 )
 
@@ -22,4 +23,10 @@ class WorkTypeSerializer(BaseModelSerializer):
 class MerchItemSerializer(BaseModelSerializer):
     class Meta:
         model = MerchItem
+        fields = "__all__"
+
+
+class MerchItemBrandSuggestionSerializer(BaseModelSerializer):
+    class Meta:
+        model = MerchItemBrandSuggestion
         fields = "__all__"

@@ -6,15 +6,7 @@ from django.contrib.auth.hashers import make_password
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
-from project.models.catalog import (
-    DecorationMethod,
-    DeliveryMethod,
-    MerchCategory,
-    MerchItem,
-    MerchItemDecoration,
-    MerchSizeOption,
-    WorkType,
-)
+from project.models.catalog import DecorationMethod, MerchItem, WorkType
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -173,19 +165,6 @@ DECORATION_METHODS: dict[str, tuple[str, str]] = {
         "Umbrellas or odd shapes needing flexible prints.",
     ),
     "woven_logo": ("Woven Logo", "Woven decoration for lanyards or fabric."),
-}
-
-DELIVERY_METHODS: dict[str, tuple[str, int, bool]] = {
-    "pickup": ("Pickup", 0, True),
-    "courier": ("Courier", 3, False),
-}
-
-MERCH_CATEGORIES: dict[str, tuple[str, str]] = {
-    "apparel": ("Apparel", "merch_apparel"),
-    "accessories": ("Accessories", "merch_swag"),
-    "drinkware": ("Drinkware", "merch_swag"),
-    "office_tech": ("Office & Tech", "merch_swag"),
-    "lifestyle": ("Lifestyle / Miscellaneous", "merch_swag"),
 }
 
 MERCH_ITEMS: list[dict[str, Any]] = [
@@ -428,111 +407,58 @@ def _ensure_fields(instance, **fields):
 
 
 def seed_merch_catalog() -> dict[str, int]:
+    stats = {
+        "work_types_created": 0,
+        "decorations_created": 0,
+        "merch_items_created": 0,
+    }
     with transaction.atomic():
         work_type_objs: dict[str, WorkType] = {}
         for key, (name, category) in MERCH_WORK_TYPES.items():
-            obj, _ = WorkType.objects.get_or_create(
+            obj, created = WorkType.objects.get_or_create(
                 name=name,
                 defaults={"category": category, "description": name},
             )
             _ensure_fields(obj, category=category, description=name)
             work_type_objs[key] = obj
+            stats["work_types_created"] += int(created)
 
         decoration_objs: dict[str, DecorationMethod] = {}
         for key, (name, best_for) in DECORATION_METHODS.items():
-            obj, _ = DecorationMethod.objects.get_or_create(
+            obj, created = DecorationMethod.objects.get_or_create(
                 name=name,
                 defaults={"description": name, "best_for": best_for},
             )
             _ensure_fields(obj, description=name, best_for=best_for)
             decoration_objs[key] = obj
-
-        delivery_objs: dict[str, DeliveryMethod] = {}
-        for key, (name, transit_days, is_default) in DELIVERY_METHODS.items():
-            requires_address = key != "pickup"
-            obj, _ = DeliveryMethod.objects.get_or_create(
-                name=name,
-                defaults={
-                    "transit_days": transit_days,
-                    "is_default": is_default,
-                    "requires_address": requires_address,
-                },
-            )
-            _ensure_fields(
-                obj,
-                transit_days=transit_days,
-                is_default=is_default,
-                requires_address=requires_address,
-            )
-            delivery_objs[key] = obj
-
-        category_objs: dict[str, MerchCategory] = {}
-        for key, (name, work_type_key) in MERCH_CATEGORIES.items():
-            obj, _ = MerchCategory.objects.get_or_create(
-                name=name,
-                defaults={
-                    "work_type": work_type_objs[work_type_key],
-                    "description": name,
-                },
-            )
-            _ensure_fields(
-                obj,
-                work_type=work_type_objs[work_type_key],
-                description=name,
-            )
-            category_objs[key] = obj
-
-        default_delivery = delivery_objs.get("courier") or next(
-            iter(delivery_objs.values())
-        )
+            stats["decorations_created"] += int(created)
 
         for item in MERCH_ITEMS:
-            category = category_objs[item["category"]]
             work_type = work_type_objs[item["work_type"]]
             sizing_notes = ", ".join(size[0] for size in item["sizes"])
 
-            merch_item, _ = MerchItem.objects.get_or_create(
+            merch_item, created = MerchItem.objects.get_or_create(
                 name=item["name"],
                 defaults={
-                    "category": category,
-                    "default_work_type": work_type,
-                    "default_delivery_method": default_delivery,
+                    "work_type": work_type,
                     "sizing_notes": sizing_notes,
                 },
             )
             _ensure_fields(
                 merch_item,
-                category=category,
-                default_work_type=work_type,
-                default_delivery_method=default_delivery,
+                work_type=work_type,
                 sizing_notes=sizing_notes,
             )
+            stats["merch_items_created"] += int(created)
 
-            for size in item["sizes"]:
-                label, cut, moq = size
-                size_obj, _ = MerchSizeOption.objects.get_or_create(
-                    item=merch_item,
-                    label=label,
-                    cut=cut,
-                    defaults={"minimum_order_quantity": moq},
-                )
-                if moq and size_obj.minimum_order_quantity != moq:
-                    size_obj.minimum_order_quantity = moq
-                    size_obj.save(update_fields=["minimum_order_quantity"])
+            decoration_methods = [
+                decoration_objs[deco_key]
+                for deco_key in item.get("decorations", [])
+                if deco_key in decoration_objs
+            ]
+            merch_item.decoration_methods.set(decoration_methods)
 
-            for deco_key in item["decorations"]:
-                MerchItemDecoration.objects.get_or_create(
-                    item=merch_item,
-                    decoration_method=decoration_objs[deco_key],
-                )
-
-    return {
-        "work_types": len(work_type_objs),
-        "decorations": len(decoration_objs),
-        "delivery_methods": len(delivery_objs),
-        "categories": len(category_objs),
-        "items": len(MERCH_ITEMS),
-    }
+    return stats
 
 
 class Command(BaseCommand):
@@ -540,17 +466,15 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         user_stats = self._seed_users()
-        # merch_stats = seed_merch_catalog()
+        merch_stats = seed_merch_catalog()
 
         self.stdout.write(
             self.style.SUCCESS(
                 "Setup complete.\n"
                 f"- Users: {user_stats['created']} created, {user_stats['updated']} updated\n"
-                # f"- Merch catalog: {merch_stats['work_types']} work types, "
-                # f"{merch_stats['decorations']} decoration methods, "
-                # f"{merch_stats['delivery_methods']} delivery methods, "
-                # f"{merch_stats['categories']} categories, "
-                # f"{merch_stats['items']} items"
+                f"- Merch catalog: {merch_stats['work_types_created']} work types created, "
+                f"{merch_stats['decorations_created']} decoration methods created, "
+                f"{merch_stats['merch_items_created']} merch items created"
             )
         )
 

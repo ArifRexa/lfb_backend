@@ -32,7 +32,7 @@ from project.views.task import role_audience_lookups
 
 
 def tasks_filtered_for_user(user):
-    role_audience_lookups[user.role]
+    # role_audience_lookups.get(user.role)
     return Q()  # Default: no filtering
 
 

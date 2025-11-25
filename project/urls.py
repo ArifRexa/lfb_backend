@@ -2,10 +2,14 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from project.views import (
+    DecorationMethodViewSet,
+    MerchItemBrandSuggestionViewSet,
+    MerchItemViewSet,
     MerchandiseOrderViewSet,
     ProjectProposalViewSet,
     ProjectViewSet,
     TaskViewSet,
+    WorkTypeViewSet,
 )
 
 from project.views.import_excel import BulkExcelImportView, ExcelImportView
@@ -23,6 +27,7 @@ router.register(
 router.register(
     "project-proposals", ProjectProposalViewSet, basename="project-proposal"
 )
+router.register("catalog/work-types", WorkTypeViewSet, basename="work-type")
 router.register("tasks", TaskViewSet, basename="task")
 
 
