@@ -436,18 +436,24 @@ def seed_merch_catalog() -> dict[str, int]:
         for item in MERCH_ITEMS:
             work_type = work_type_objs[item["work_type"]]
             sizing_notes = ", ".join(size[0] for size in item["sizes"])
+            allow_brand_input = True
+            allow_size_input = bool(item.get("sizes"))
 
             merch_item, created = MerchItem.objects.get_or_create(
                 name=item["name"],
                 defaults={
                     "work_type": work_type,
                     "sizing_notes": sizing_notes,
+                    "allow_brand_input": allow_brand_input,
+                    "allow_size_input": allow_size_input,
                 },
             )
             _ensure_fields(
                 merch_item,
                 work_type=work_type,
                 sizing_notes=sizing_notes,
+                allow_brand_input=allow_brand_input,
+                allow_size_input=allow_size_input,
             )
             stats["merch_items_created"] += int(created)
 

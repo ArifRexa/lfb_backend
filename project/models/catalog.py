@@ -31,6 +31,14 @@ class MerchItem(NameModelMixin):
     decoration_methods = models.ManyToManyField(
         DecorationMethod, related_name="merch_items", blank=True
     )
+    allow_brand_input = models.BooleanField(
+        default=False,
+        help_text="If true, users can suggest their own brand for this merch item",
+    )
+    allow_size_input = models.BooleanField(
+        default=False,
+        help_text="If true, users can input their own size for this merch item",
+    )
 
     class Meta:
         ordering = ["name"]

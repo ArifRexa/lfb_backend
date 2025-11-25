@@ -64,6 +64,8 @@ class WorkTypeViewSet(BaseModelViewSet):
                         "id": item.id,
                         "name": item.name,
                         "sizing_notes": item.sizing_notes,
+                        "allow_brand_input": item.allow_brand_input,
+                        "allow_size_input": item.allow_size_input,
                         "decoration_methods": DecorationMethodSerializer(
                             item.decoration_methods.all(),
                             many=True,
@@ -117,6 +119,8 @@ class MerchItemViewSet(BaseModelViewSet):
                     "id": item.id,
                     "name": item.name,
                     "sizing_notes": item.sizing_notes,
+                    "allow_brand_input": item.allow_brand_input,
+                    "allow_size_input": item.allow_size_input,
                     "work_type": item.work_type_id,
                     "decoration_methods": [
                         {"id": dm.id, "name": dm.name}

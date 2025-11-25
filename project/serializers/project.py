@@ -1,3 +1,4 @@
+from django.conf.locale import fi
 from django.core.validators import FileExtensionValidator
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
@@ -8,6 +9,7 @@ from project.models import (
     ProjectAsset,
     ProjectProposal,
 )
+from project.models.project import ProjectMerchItem
 from project.serializers.catalog import (
     DecorationMethodSerializer,
     MerchItemSerializer,
@@ -46,6 +48,12 @@ class ProjectProposalSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
+class ProjectMerchItemSerializer(BaseModelSerializer):
+    class Meta:
+        model = ProjectMerchItem
+        exclude = ["project"]
+
+
 class ProjectSerializer(BaseModelSerializer):
     count_action_required = serializers.IntegerField(read_only=True)
     proposal = ProjectProposalPlainSerializer(read_only=True)
@@ -53,6 +61,7 @@ class ProjectSerializer(BaseModelSerializer):
     representor_serializers = {
         "client": MiniUserSerializer,
     }
+    merch_items = ProjectMerchItemSerializer(many=True, required=False)
 
     class Meta:
         model = Project
@@ -68,17 +77,15 @@ class ProjectSerializer(BaseModelSerializer):
             "cancelled_at",
             "status",
         ]
-        # extra_kwargs = {
-        #     "pending_at": {"read_only": True},
-        #     "owner_approved_at": {"read_only": True},
-        #     "in_progress_at": {"read_only": True},
-        #     "review_at": {"read_only": True},
-        #     "revision_at": {"read_only": True},
-        #     "approved_at": {"read_only": True},
-        #     "completed_at": {"read_only": True},
-        #     "cancelled_at": {"read_only": True},
-        #     "status": {"read_only": True},
-        # }
+
+    def create(self, validated_data):
+        merch_items_data = validated_data.pop("merch_items", [])
+        project = super().create(validated_data)
+        create_merch_items = []
+        for merch_item_data in merch_items_data:
+            create_merch_items.append(project=project, **merch_item_data)
+        ProjectMerchItem.objects.bulk_create(create_merch_items)
+        return project
 
 
 class MerchandiseOrderSerializer(ProjectSerializer):
