@@ -2,7 +2,7 @@
 Task templates for Merchandise projects.
 
 Includes templates for:
-- Apparel (T-Shirts, Hoodies, Jackets, etc.)
+- Apparel (T-Shirts, Hats, Fleece/Outerwear, etc.)
 - Promotional Items (Mugs, Pens, Bags, etc.)
 - Signage
 - Packaging
@@ -10,7 +10,7 @@ Includes templates for:
 
 MERCHANDISE_APPAREL_TEMPLATE = {
     "work_type": "Apparel (Merchandise)",
-    "description": "Template for t-shirts, hoodies, jackets, caps, and other apparel items",
+    "description": "Template for t-shirts, hats, fleece/outerwear, polos, and other apparel items",
     "main_tasks": [
         {
             "order": 1,

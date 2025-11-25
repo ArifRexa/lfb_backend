@@ -33,10 +33,27 @@ from project.serializers import (
     TaskSerializer,
 )
 from user.constants import UserRoleChoices
-from project.views.task import role_audience_lookups
+from project.views.task import role_audience_lookups as tasks_role_audience_lookups
 
 
 def tasks_filtered_for_user(user):
+    role_audience_lookups = {
+        UserRoleChoices.PROJECT_MANAGER: Q(tasks__assignee=user)
+        | Q(tasks__assigned_by=user)
+        | Q(tasks__assignee__isnull=True)
+        | Q(tasks__assigned_by__isnull=True),
+        UserRoleChoices.DESIGN_LEAD: Q(tasks__assignee=user)
+        | Q(tasks__assigned_by=user)
+        | Q(tasks__assignee__superior=user)
+        | Q(tasks__parent__assignee=user),
+        UserRoleChoices.PRODUCTION_LEAD: Q(tasks__assignee=user)
+        | Q(tasks__assigned_by=user)
+        | Q(tasks__assignee__superior=user)
+        | Q(tasks__parent__assignee=user),
+        UserRoleChoices.JR_DESIGNER: Q(tasks__assignee=user),
+        UserRoleChoices.JR_PRODUCTION: Q(tasks__assignee=user),
+    }
+
     return role_audience_lookups.get(user.role, Q())
 
 

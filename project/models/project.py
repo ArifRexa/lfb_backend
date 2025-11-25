@@ -118,8 +118,12 @@ class Project(ModelMixin):
     delivery_method = models.ForeignKey(
         DeliveryMethod, on_delete=models.SET_NULL, null=True, blank=True
     )
+
     ship_to_name = models.CharField(max_length=255, blank=True, default="")
     ship_to_address = models.TextField(default="", blank=True)
+    ship_to_city = models.CharField(max_length=255, blank=True, default="")
+    ship_to_state = models.CharField(max_length=255, blank=True, default="")
+    ship_to_zip = models.CharField(max_length=20, blank=True, default="")
 
     assets = GenericRelation("library.Asset", related_query_name="projects")
 

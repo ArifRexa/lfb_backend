@@ -190,44 +190,7 @@ MERCH_ITEMS: list[dict[str, Any]] = [
         ],
     },
     {
-        "name": "Polo Shirts",
-        "category": "apparel",
-        "work_type": "merch_apparel",
-        "sizes": [("XS-4XL", "Unisex/Ladies", 12)],
-        "decorations": [
-            "embroidery",
-            "heat_transfer_vinyl",
-            "screen_print",
-        ],
-    },
-    {
-        "name": "Hoodies & Sweatshirts",
-        "category": "apparel",
-        "work_type": "merch_apparel",
-        "sizes": [
-            ("XS–5XL", "Unisex", 24),
-            ("S–3XL", "Ladies", 24),
-            ("Youth sizes", "", 12),
-        ],
-        "decorations": [
-            "screen_print",
-            "embroidery",
-            "dtg",
-            "chenille_patch",
-        ],
-    },
-    {
-        "name": "Jackets",
-        "category": "apparel",
-        "work_type": "merch_apparel",
-        "sizes": [
-            ("XS–4XL", "Unisex", 12),
-            ("S–3XL", "Ladies", 12),
-        ],
-        "decorations": ["embroidery", "woven_patch", "heat_transfer"],
-    },
-    {
-        "name": "Caps & Hats",
+        "name": "Hats",
         "category": "apparel",
         "work_type": "merch_apparel",
         "sizes": [
@@ -242,14 +205,36 @@ MERCH_ITEMS: list[dict[str, Any]] = [
         ],
     },
     {
-        "name": "Pants & Shorts",
+        "name": "Fleece/Outerwear",
         "category": "apparel",
         "work_type": "merch_apparel",
-        "sizes": [("XS–3XL", "Unisex", 24)],
-        "decorations": ["embroidery", "heat_transfer"],
+        "sizes": [
+            ("XS–5XL", "Unisex", 24),
+            ("S–3XL", "Ladies", 24),
+            ("Youth sizes", "", 12),
+        ],
+        "decorations": [
+            "screen_print",
+            "embroidery",
+            "dtg",
+            "chenille_patch",
+            "woven_patch",
+            "heat_transfer",
+        ],
     },
     {
-        "name": "Workwear",
+        "name": "Polos/Knits",
+        "category": "apparel",
+        "work_type": "merch_apparel",
+        "sizes": [("XS-4XL", "Unisex/Ladies", 12)],
+        "decorations": [
+            "embroidery",
+            "heat_transfer_vinyl",
+            "screen_print",
+        ],
+    },
+    {
+        "name": "Uniforms/Workwear",
         "category": "apparel",
         "work_type": "merch_apparel",
         "sizes": [("S-5XL", "Unisex", 24)],
@@ -258,6 +243,35 @@ MERCH_ITEMS: list[dict[str, Any]] = [
             "screen_print",
             "reflective_heat_transfer",
         ],
+    },
+    {
+        "name": "Bags",
+        "category": "apparel",
+        "work_type": "merch_apparel",
+        "sizes": [("One size", "", 25)],
+        "decorations": [
+            "embroidery",
+            "screen_print",
+            "woven_patch",
+        ],
+    },
+    {
+        "name": "Accessories",
+        "category": "apparel",
+        "work_type": "merch_apparel",
+        "sizes": [("One size", "", 100)],
+        "decorations": [
+            "embroidery",
+            "screen_print",
+            "laser_engraving",
+        ],
+    },
+    {
+        "name": "I'm not sure - looking for ideas",
+        "category": "apparel",
+        "work_type": "merch_apparel",
+        "sizes": [],
+        "decorations": [],
     },
     {
         "name": "Tote Bags",
