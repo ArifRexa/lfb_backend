@@ -27,6 +27,7 @@ from project.serializers import (
     MerchandiseOrderSerializer,
     ProjectAssetSerializer,
     ProjectCalendarSerializer,
+    ProjectMiniSerializer,
     ProjectProposalSerializer,
     ProjectSerializer,
     ProjectStatusTrackingSerializer,
@@ -76,6 +77,7 @@ class ProjectViewSet(BaseModelViewSet):
         "get_and_create_files": ProjectAssetSerializer,
         "calendar": ProjectCalendarSerializer,
         "merch_items": ProjectMerchItemSerializer,
+        "list_mini": ProjectMiniSerializer,
     }
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
@@ -577,6 +579,16 @@ class ProjectViewSet(BaseModelViewSet):
             "merch_item", "decoration_method"
         )
         page = self.paginate_queryset(merch_items)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["get"], detail=False, url_path="list-mini")
+    def list_mini(self, request, *args, **kwargs):
+        """
+        Mini list of projects with only essential fields.
+        """
+        qs = self.filter_queryset(Project.objects.all().select_related("client"))
+        page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 

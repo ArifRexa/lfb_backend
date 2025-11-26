@@ -1,16 +1,10 @@
-from curses import qiflush
-from django.conf.locale import de
 from django.db import models
 
-from app.utils.mixins.models import ModelMixin, NameModelMixin
+from app.utils.mixins.models import ModelMixin
 from user.constants import UserRoleChoices
 
 
-class Vendor(NameModelMixin):
-    email = models.EmailField(null=True, blank=True)
-
-
-class PurchaseOrder(ModelMixin):
+class Order(ModelMixin):
     project = models.ForeignKey(
         "project.Project",
         on_delete=models.CASCADE,
@@ -19,14 +13,16 @@ class PurchaseOrder(ModelMixin):
         blank=True,
     )
     vendor = models.ForeignKey(
-        Vendor,
+        "Vendor",
         on_delete=models.CASCADE,
         related_name="purchase_orders",
     )
     client = models.ForeignKey(
         "user.User",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         limit_choices_to={"role": UserRoleChoices.CLIENT},
+        null=True,
+        blank=True,
     )
     order_date = models.DateField()
     due_date = models.DateField(
@@ -43,11 +39,14 @@ class PurchaseOrder(ModelMixin):
 
 class OrderItem(ModelMixin):
     purchase_order = models.ForeignKey(
-        PurchaseOrder,
+        Order,
         on_delete=models.CASCADE,
         related_name="items",
     )
-    description = models.TextField()
+    product = models.CharField(
+        max_length=255, blank=True, default="", help_text="product or service"
+    )
+    description = models.TextField(default="", blank=True)
     rate = models.DecimalField(max_digits=20, decimal_places=2)
     quantity = models.PositiveIntegerField(default=0)
     amount = models.GeneratedField(

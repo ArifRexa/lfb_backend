@@ -303,3 +303,11 @@ class ProjectStatusTrackingSerializer(BaseModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
+class ProjectMiniSerializer(BaseModelSerializer):
+    client = MiniUserSerializer(read_only=True)
+
+    class Meta:
+        model = Project
+        fields = ["id", "code", "name", "status", "client"]
