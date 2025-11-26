@@ -9,3 +9,4 @@ class Vendor(NameModelMixin):
     address = models.TextField(null=True, blank=True)
     tax_id = models.CharField(max_length=100, null=True, blank=True)
     notes = models.TextField(null=True, blank=True)
+    mailing_address = models.TextField(default="", blank=True)
