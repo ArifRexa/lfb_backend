@@ -15,6 +15,7 @@ from project.serializers.catalog import (
     DecorationMethodSerializer,
     DeliveryMethodSerializer,
     MerchItemSerializer,
+    WorkTypeSerializer,
 )
 from user.serializers import MiniUserSerializer
 from user.constants import UserRoleChoices
@@ -69,6 +70,7 @@ class ProjectSerializer(BaseModelSerializer):
     representor_serializers = {
         "client": MiniUserSerializer,
         "delivery_method": DeliveryMethodSerializer,
+        "work_type": WorkTypeSerializer,
     }
 
     class Meta:

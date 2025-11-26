@@ -116,6 +116,14 @@ class Project(ModelMixin):
         to=USER_MODEL, related_name="project_assignees", blank=True
     )
 
+    work_type = models.ForeignKey(
+        WorkType,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="projects",
+    )
+
     delivery_method = models.ForeignKey(
         DeliveryMethod, on_delete=models.SET_NULL, null=True, blank=True
     )
