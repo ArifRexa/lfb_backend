@@ -160,9 +160,6 @@ class ProjectAdmin(admin.ModelAdmin):
             "Merchandise (if applicable)",
             {
                 "fields": (
-                    "work_type",
-                    "merch_item",
-                    "decoration_method",
                     "delivery_method",
                     "ship_to_name",
                     "ship_to_address",

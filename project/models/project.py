@@ -115,6 +115,7 @@ class Project(ModelMixin):
     assignees = models.ManyToManyField(
         to=USER_MODEL, related_name="project_assignees", blank=True
     )
+
     delivery_method = models.ForeignKey(
         DeliveryMethod, on_delete=models.SET_NULL, null=True, blank=True
     )

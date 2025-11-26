@@ -9,6 +9,12 @@ from project.models.catalog import (
 )
 
 
+class WorkTypeStandaloneSerializer(BaseModelSerializer):
+    class Meta:
+        model = WorkType
+        fields = "__all__"
+
+
 class DecorationMethodSerializer(BaseModelSerializer):
     class Meta:
         model = DecorationMethod

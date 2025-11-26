@@ -15,7 +15,6 @@ from project.serializers.catalog import (
     DecorationMethodSerializer,
     DeliveryMethodSerializer,
     MerchItemSerializer,
-    WorkTypeSerializer,
 )
 from user.serializers import MiniUserSerializer
 from user.constants import UserRoleChoices
@@ -65,11 +64,12 @@ class ProjectSerializer(BaseModelSerializer):
     count_action_required = serializers.IntegerField(read_only=True)
     proposal = ProjectProposalPlainSerializer(read_only=True)
     task_summary = serializers.JSONField(read_only=True)
+    merch_items = ProjectMerchItemSerializer(many=True, required=False)
+
     representor_serializers = {
         "client": MiniUserSerializer,
         "delivery_method": DeliveryMethodSerializer,
     }
-    merch_items = ProjectMerchItemSerializer(many=True, required=False)
 
     class Meta:
         model = Project
@@ -237,7 +237,7 @@ class ProjectCalendarSerializer(BaseModelSerializer):
 
     client = MiniUserSerializer(read_only=True)
     is_overdue = serializers.SerializerMethodField()
-    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    status_display = serializers.CharField(source="get_status_display", read_only=True)
 
     class Meta:
         model = Project
@@ -282,8 +282,13 @@ class ProjectStatusTrackingSerializer(BaseModelSerializer):
     """
     Serializer for project status timeline showing status changes with timestamps.
     """
-    old_status_display = serializers.CharField(source='get_old_status_display', read_only=True)
-    new_status_display = serializers.CharField(source='get_new_status_display', read_only=True)
+
+    old_status_display = serializers.CharField(
+        source="get_old_status_display", read_only=True
+    )
+    new_status_display = serializers.CharField(
+        source="get_new_status_display", read_only=True
+    )
 
     class Meta:
         model = ProjectStatusTracking

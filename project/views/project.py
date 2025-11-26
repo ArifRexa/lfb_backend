@@ -17,6 +17,7 @@ from project.models import (
     MerchandiseOrder,
     Project,
     ProjectAsset,
+    ProjectMerchItem,
     ProjectProposal,
     ProjectStatusTracking,
     Task,
@@ -32,6 +33,7 @@ from project.serializers import (
     ProjectStatusUpdateSerializer,
     TaskSerializer,
 )
+from project.serializers.project import ProjectMerchItemSerializer
 from user.constants import UserRoleChoices
 from project.views.task import role_audience_lookups as tasks_role_audience_lookups
 
@@ -73,6 +75,7 @@ class ProjectViewSet(BaseModelViewSet):
         "update_status": ProjectStatusUpdateSerializer,
         "get_and_create_files": ProjectAssetSerializer,
         "calendar": ProjectCalendarSerializer,
+        "merch_items": ProjectMerchItemSerializer,
     }
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
@@ -567,6 +570,15 @@ class ProjectViewSet(BaseModelViewSet):
         paginated_response.data["statistics"] = statistics
 
         return paginated_response
+
+    @decorators.action(methods=["get"], detail=True, url_path="merch-items")
+    def merch_items(self, request, pk, *args, **kwargs):
+        merch_items = ProjectMerchItem.objects.filter(project=pk).select_related(
+            "merch_item", "decoration_method"
+        )
+        page = self.paginate_queryset(merch_items)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class ProjectProposalViewSet(BaseModelViewSet):
