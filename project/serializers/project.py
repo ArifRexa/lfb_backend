@@ -182,7 +182,9 @@ class ProjectCalendarSerializer(BaseModelSerializer):
 
     client = MiniUserSerializer(read_only=True)
     is_overdue = serializers.SerializerMethodField()
-    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    order_status = serializers.SerializerMethodField()
+    order_confirmed = serializers.SerializerMethodField()
+    display_date = serializers.SerializerMethodField()
 
     class Meta:
         model = Project
@@ -191,15 +193,23 @@ class ProjectCalendarSerializer(BaseModelSerializer):
             "code",
             "name",
             "status",
-            "status_display",
+            "order_status",
+            "order_confirmed",
             "est_end_date",
             "completed_at",
             "start_date",
             "desired_due_date",
+            "owner_approved_at",
             "priority",
             "client",
             "is_overdue",
+            "display_date",
         ]
+
+    def get_order_status(self, obj):
+        if obj.status in [ProjectStatusChoices.COMPLETED, ProjectStatusChoices.CANCELLED, ProjectStatusChoices.ARCHIVED]:
+            return "Completed"
+        return "Ongoing"
 
     def get_is_overdue(self, obj):
         """
@@ -221,6 +231,27 @@ class ProjectCalendarSerializer(BaseModelSerializer):
             return False
 
         return timezone.now().date() > obj.est_end_date
+
+    def get_order_confirmed(self, obj):
+        """
+        Returns True if order is confirmed (not in PENDING, CANCELLED, or ARCHIVED status).
+        This indicates the project has been approved and is in execution phase.
+        """
+        return obj.status not in [
+            ProjectStatusChoices.PENDING,
+            ProjectStatusChoices.CANCELLED,
+            ProjectStatusChoices.ARCHIVED,
+        ]
+
+    def get_display_date(self, obj):
+        """
+        Returns the date to display this project on the calendar.
+        For completed projects: use completed_at date
+        For active projects: use est_end_date or desired_due_date
+        """
+        if obj.status == ProjectStatusChoices.COMPLETED and obj.completed_at:
+            return obj.completed_at.date()
+        return obj.est_end_date or obj.desired_due_date
 
 
 class ProjectStatusTrackingSerializer(BaseModelSerializer):

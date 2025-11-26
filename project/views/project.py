@@ -34,10 +34,12 @@ from project.serializers import (
 )
 from user.constants import UserRoleChoices
 from project.views.task import role_audience_lookups
+from project.services.calendar_service import ProjectCalendarService
 
 
 def tasks_filtered_for_user(user):
-    return role_audience_lookups.get(user.role, Q())
+    filter_fn = role_audience_lookups.get(user.role, lambda u: Q())
+    return filter_fn(user)
 
 
 # Create your views here.
@@ -218,23 +220,27 @@ class ProjectViewSet(BaseModelViewSet):
     @extend_schema(
         summary="Project Calendar View",
         description=(
-            "Calendar view API for projects with estimated delivery dates. "
-            "Returns paginated list of projects with minimal information suitable for calendar display, "
-            "including summary statistics. "
-            "\n\n**Role-based filtering:**\n"
+            "Calendar view API for projects grouped by date for calendar display. "
+            "Returns calendar events grouped by date with summary statistics. "
+            "\n\n**Date Filtering Logic:**\n"
+            "Projects are shown on the calendar based on multiple date fields:\n"
+            "- For completed projects: shown on completed_at date\n"
+            "- For active projects: shown on est_end_date or desired_due_date\n"
+            "- Filters check est_end_date, owner_approved_at, and completed_at fields\n\n"
+            "**Role-based filtering:**\n"
             "- Clients see only their own projects\n"
             "- Managers/staff see all projects\n\n"
             "**Response includes:**\n"
-            "- Paginated project list (with embedded timeline if requested)\n"
-            "- Summary statistics: active projects, total projects, completed projects in query period\n"
-            "- Optional timeline embedded in each project object showing status periods with durations"
+            "- calendar_events: Projects grouped by date {\"YYYY-MM-DD\": [projects]}\n"
+            "- metrics: Summary statistics (active, total, completed counts)\n"
+            "- Optional timeline embedded in each project when timeline=true"
         ),
         parameters=[
             OpenApiParameter(
                 name="month",
                 type=OpenApiTypes.INT,
                 location=OpenApiParameter.QUERY,
-                description="Filter by month (1-12). Must be used together with 'year' parameter.",
+                description="Filter by month (1-12). Must be used together with 'year' parameter. Checks est_end_date, owner_approved_at, and completed_at.",
                 required=False,
             ),
             OpenApiParameter(
@@ -248,14 +254,14 @@ class ProjectViewSet(BaseModelViewSet):
                 name="start_date",
                 type=OpenApiTypes.DATE,
                 location=OpenApiParameter.QUERY,
-                description="Filter projects with estimated end date >= this date (YYYY-MM-DD format)",
+                description="Filter projects with date fields >= this date (YYYY-MM-DD format). Checks est_end_date, owner_approved_at, and completed_at.",
                 required=False,
             ),
             OpenApiParameter(
                 name="end_date",
                 type=OpenApiTypes.DATE,
                 location=OpenApiParameter.QUERY,
-                description="Filter projects with estimated end date <= this date (YYYY-MM-DD format)",
+                description="Filter projects with date fields <= this date (YYYY-MM-DD format). Checks est_end_date, owner_approved_at, and completed_at.",
                 required=False,
             ),
             OpenApiParameter(
@@ -297,7 +303,7 @@ class ProjectViewSet(BaseModelViewSet):
                 location=OpenApiParameter.QUERY,
                 description=(
                     "Include timeline data showing status periods with durations. "
-                    "If true, returns timeline for projects in the current page (paginated results only). "
+                    "Timeline is embedded in each project object. "
                     "Timeline shows when each status started, ended, and how long it lasted."
                 ),
                 required=False,
@@ -311,7 +317,7 @@ class ProjectViewSet(BaseModelViewSet):
     @decorators.action(detail=False, url_path="calendar")
     def calendar(self, request):
         """
-        Calendar view API for projects with estimated delivery dates.
+        Calendar view API for projects grouped by date.
 
         Query Parameters:
         - month: Filter by month (1-12)
@@ -322,223 +328,44 @@ class ProjectViewSet(BaseModelViewSet):
         - search: Search by project name or code
         - project_id: Filter by specific project ID
         - timeline: Include timeline data (true/false)
-
-        Returns:
-        Projects with minimal info including:
-        - id, code, name, status, status_display
-        - est_end_date, completed_at, start_date
-        - client info
-        - is_overdue flag
-
-        Response includes summary statistics (project-only):
-        - active_projects: Count of active projects in filtered queryset
-        - total_projects: Total count of projects in filtered queryset
-        - completed_this_month: Count of projects completed in the query period (month/year)
-
-        Optional timeline data (when timeline=true):
-        - Timeline is embedded in each project object in results
-        - Each project has a 'timeline' array with status periods
-        - Only includes timeline for projects in the current page (paginated results)
-        - Each status period in timeline shows:
-          - status: Status code (e.g., "pending", "in_progress")
-          - status_display: Human-readable status name
-          - started_at: When the status began (timestamp)
-          - ended_at: When the status changed (timestamp, or null if current status)
-          - duration_seconds: Duration in seconds (null if ongoing)
-          - duration_display: Human-readable duration (e.g., "2d 5h 30m" or "3h 15m (ongoing)")
-          - comment: Any comment associated with the status change
-        - Timeline sorted chronologically (earliest to latest) within each project
-
-        Role-based filtering:
-        - Clients see only their own projects
-        - Managers/staff see all projects
         """
-        from project.constants import ProjectStatusChoices
+        # Initialize calendar service
+        calendar_service = ProjectCalendarService(
+            queryset=self.get_queryset(),
+            user=request.user,
+            query_params=request.query_params
+        )
 
-        qs = self.get_queryset()
+        # Apply filters to queryset
+        filtered_qs = calendar_service.apply_filters()
 
-        # Apply role-based filtering (clients see only their projects)
-        if request.user.role == UserRoleChoices.CLIENT:
-            qs = qs.filter(client=request.user)
+        # Calculate metrics
+        metrics = calendar_service.calculate_metrics(filtered_qs)
 
-        # Filter by project_id if provided
-        project_id = request.query_params.get("project_id")
-        if project_id:
-            qs = qs.filter(id=project_id)
+        # Fetch all projects (no pagination for calendar view)
+        projects = filtered_qs.all()
 
-        # Filter by month and year
-        month = request.query_params.get("month")
-        year = request.query_params.get("year")
+        # Serialize projects
+        serializer = self.get_serializer(projects, many=True)
+        projects_data = serializer.data
 
-        # Track if we have month/year for statistics
-        has_month_year_filter = bool(month and year)
+        # Include timeline data if requested
+        if calendar_service.should_include_timeline() and projects:
+            timeline_by_project = calendar_service.build_timeline_data(projects)
 
-        if month and year:
-            try:
-                month = int(month)
-                year = int(year)
-                # Filter projects with est_end_date in the specified month
-                qs = qs.filter(
-                    est_end_date__month=month,
-                    est_end_date__year=year,
-                )
-            except (ValueError, TypeError):
-                pass
-
-        # Filter by date range
-        start_date = request.query_params.get("start_date")
-        end_date = request.query_params.get("end_date")
-
-        if start_date:
-            qs = qs.filter(est_end_date__gte=start_date)
-        if end_date:
-            qs = qs.filter(est_end_date__lte=end_date)
-
-        # Filter by status
-        status_param = request.query_params.get("status")
-        if status_param:
-            qs = qs.filter(status=status_param)
-
-        # Search by name or code
-        search = request.query_params.get("search")
-        if search:
-            qs = qs.filter(Q(name__icontains=search) | Q(code__icontains=search))
-
-        # Order by estimated end date (ascending - earlier dates first)
-        qs = qs.order_by("est_end_date")
-
-        # Calculate summary statistics based on filtered queryset
-        # Active statuses exclude terminal states
-        active_statuses = ~Q(status__in=[
-            ProjectStatusChoices.COMPLETED,
-            ProjectStatusChoices.CANCELLED,
-            ProjectStatusChoices.ARCHIVED
-        ])
-
-        # Count active projects in filtered queryset
-        active_projects_count = qs.filter(active_statuses).count()
-
-        # Total projects in filtered queryset
-        total_projects_count = qs.count()
-
-        # Count completed projects based on query month/year
-        if has_month_year_filter and month and year:
-            completed_projects_count = qs.filter(
-                completed_at__month=month,
-                completed_at__year=year
-            ).count()
-        else:
-            # If no month/year filter, count all completed projects in queryset
-            completed_projects_count = qs.filter(
-                status=ProjectStatusChoices.COMPLETED
-            ).count()
-
-        # Build statistics dictionary
-        statistics = {
-            'active_projects': active_projects_count,
-            'total_projects': total_projects_count,
-            'completed_this_month': completed_projects_count,
-        }
-
-        # Paginate and serialize
-        page = self.paginate_queryset(qs)
-        serializer = self.get_serializer(page, many=True)
-        results_data = serializer.data
-
-        # Include timeline data if requested - embed in each project
-        timeline_param = request.query_params.get("timeline", "").lower()
-        include_timeline = timeline_param in ["true", "1", "yes"]
-
-        if include_timeline and page:
-            from django.utils import timezone
-
-            # Get project IDs from the paginated results only
-            project_ids = [project.id for project in page]
-
-            # Fetch status tracking for these projects
-            timeline_qs = ProjectStatusTracking.objects.filter(
-                project_id__in=project_ids
-            ).select_related('project').order_by('project_id', 'created_at')
-
-            # Build timeline data for each project
-            timeline_by_project = {}
-            for project_id in project_ids:
-                project_tracking = timeline_qs.filter(project_id=project_id).order_by('created_at')
-
-                status_periods = []
-                tracking_list = list(project_tracking)
-
-                for i, tracking in enumerate(tracking_list):
-                    # Determine when this status started
-                    started_at = tracking.created_at
-
-                    # Determine when this status ended
-                    # If there's a next status change, use its created_at
-                    # Otherwise, it's the current status (ended_at = None)
-                    if i + 1 < len(tracking_list):
-                        ended_at = tracking_list[i + 1].created_at
-                        # Calculate duration
-                        duration_delta = ended_at - started_at
-                        duration_seconds = int(duration_delta.total_seconds())
-
-                        # Format duration in a human-readable way
-                        days = duration_delta.days
-                        hours = duration_delta.seconds // 3600
-                        minutes = (duration_delta.seconds % 3600) // 60
-
-                        duration_parts = []
-                        if days > 0:
-                            duration_parts.append(f"{days}d")
-                        if hours > 0:
-                            duration_parts.append(f"{hours}h")
-                        if minutes > 0:
-                            duration_parts.append(f"{minutes}m")
-
-                        duration_display = " ".join(duration_parts) if duration_parts else "< 1m"
-                    else:
-                        # Current status - no end time yet
-                        ended_at = None
-                        duration_seconds = None
-
-                        # Calculate duration from start to now
-                        duration_delta = timezone.now() - started_at
-                        days = duration_delta.days
-                        hours = duration_delta.seconds // 3600
-                        minutes = (duration_delta.seconds % 3600) // 60
-
-                        duration_parts = []
-                        if days > 0:
-                            duration_parts.append(f"{days}d")
-                        if hours > 0:
-                            duration_parts.append(f"{hours}h")
-                        if minutes > 0:
-                            duration_parts.append(f"{minutes}m")
-
-                        duration_display = " ".join(duration_parts) + " (ongoing)" if duration_parts else "< 1m (ongoing)"
-
-                    status_periods.append({
-                        'status': tracking.new_status,
-                        'status_display': tracking.get_new_status_display(),
-                        'started_at': started_at,
-                        'ended_at': ended_at,
-                        'duration_seconds': duration_seconds,
-                        'duration_display': duration_display,
-                        'comment': tracking.comment,
-                    })
-
-                timeline_by_project[project_id] = status_periods
-
-            # Add timeline to each project in results
-            for project_data in results_data:
+            # Embed timeline data in each project
+            for project_data in projects_data:
                 project_id = project_data['id']
                 project_data['timeline'] = timeline_by_project.get(project_id, [])
 
-        paginated_response = self.get_paginated_response(results_data)
+        # Build final response
+        response_data = {
+            'month': calendar_service.get_month_string(),
+            'metrics': metrics,
+            'projects': list(projects_data),
+        }
 
-        # Add statistics to response
-        paginated_response.data['statistics'] = statistics
-
-        return paginated_response
+        return response.Response(response_data)
 
 
 class ProjectProposalViewSet(BaseModelViewSet):
