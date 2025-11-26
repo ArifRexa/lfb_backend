@@ -32,10 +32,16 @@ def get_template_for_project(project_details: Dict[str, Any]) -> Dict[str, Any]:
 
     # ===== MERCHANDISE CATEGORY =====
     if work_type_category == "merchandise":
-        # Apparel items (T-Shirts, Hoodies, Jackets, etc.)
+        # Apparel items (T-Shirts, Hats, Fleece/Outerwear, etc.)
         if merch_item in [
-            "T-Shirts", "Polo Shirts", "Hoodies & Sweatshirts",
-            "Jackets", "Caps & Hats", "Pants & Shorts", "Workwear"
+            "T-Shirts",
+            "Hats",
+            "Fleece/Outerwear",
+            "Polos/Knits",
+            "Uniforms/Workwear",
+            "Bags",
+            "Accessories",
+            "I'm not sure - looking for ideas",
         ]:
             return merchandise_templates.MERCHANDISE_APPAREL_TEMPLATE
 

@@ -2,17 +2,16 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from project.views import (
+    DecorationMethodViewSet,
+    MerchItemBrandSuggestionViewSet,
+    MerchItemViewSet,
     MerchandiseOrderViewSet,
     ProjectProposalViewSet,
     ProjectViewSet,
     TaskViewSet,
-)
-from project.views.catalog import (
-    DecorationMethodViewSet,
-    DeliveryMethodViewSet,
-    MerchItemViewSet,
     WorkTypeViewSet,
 )
+
 from project.views.import_excel import BulkExcelImportView, ExcelImportView
 
 
@@ -28,15 +27,9 @@ router.register(
 router.register(
     "project-proposals", ProjectProposalViewSet, basename="project-proposal"
 )
-router.register("tasks", TaskViewSet, basename="task")
 router.register("catalog/work-types", WorkTypeViewSet, basename="work-type")
-# router.register("catalog/items", MerchItemViewSet, basename="merch-item")
-# router.register(
-#     "catalog/decoration-methods", DecorationMethodViewSet, basename="decoration-method"
-# )
-# router.register(
-#     "catalog/delivery-methods", DeliveryMethodViewSet, basename="delivery-method"
-# )
+router.register("tasks", TaskViewSet, basename="task")
+
 
 urlpatterns = [
     path("import/excel/", ExcelImportView.as_view(), name="import-excel"),

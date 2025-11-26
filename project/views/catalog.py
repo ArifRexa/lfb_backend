@@ -1,29 +1,42 @@
-from project.constants import ShippingMethodChoices
-from app.utils.pagination import DummyPagination
+from __future__ import annotations
+
+from django.db.models import Prefetch
 from rest_framework import decorators, response
+
+from app.utils.pagination import DummyPagination
 from app.utils.views import BaseModelViewSet
 from project.filters import (
     DecorationMethodFilterSet,
-    DeliveryMethodFilterSet,
     MerchItemFilterSet,
     WorkTypeFilterSet,
 )
-from project.models.catalog import DecorationMethod, DeliveryMethod, MerchItem, WorkType
+from project.models.catalog import (
+    DecorationMethod,
+    DeliveryMethod,
+    MerchItem,
+    MerchItemBrandSuggestion,
+    WorkType,
+)
 from project.serializers.catalog import (
-    DeliveryMethodSerializer,
     DecorationMethodSerializer,
-    MerchItemSelectorSerializer,
+    DeliveryMethodSerializer,
+    MerchItemBrandSuggestionSerializer,
     MerchItemSerializer,
-    WorkTypeCatalogSerializer,
     WorkTypeSerializer,
 )
 
 
 class WorkTypeViewSet(BaseModelViewSet):
-    queryset = WorkType.objects.order_by("name")
+    queryset = WorkType.objects.prefetch_related(
+        Prefetch(
+            "merch_items",
+            queryset=MerchItem.objects.prefetch_related("decoration_methods", "brands"),
+        ),
+        "delivery_methods",
+    ).order_by("name")
     serializer_class = WorkTypeSerializer
-    http_method_names = ["get"]
     filterset_class = WorkTypeFilterSet
+    pagination_class = DummyPagination
 
     @decorators.action(
         methods=["get"],
@@ -32,206 +45,102 @@ class WorkTypeViewSet(BaseModelViewSet):
         pagination_class=DummyPagination,
     )
     def catalog(self, request, *args, **kwargs):
-        catalog = [
-            {
-                "work_type": "Digital",
-                "merch_categories": [
-                    {"name": "Presentation"},
-                    {"name": "Email Template"},
-                    {"name": "Website"},
-                ],
-            },
-            {
-                "work_type": "Merchandise",
-                "merch_categories": [
-                    {
-                        "name": "Packaging",
-                        "decoration_methods": [
-                            "Screen Printing",
-                            "DTG (Direct to Garment)",
-                            "Heat Transfer",
-                            "Heat Transfer Vinyl",
-                            "Embroidery",
-                            "Chenille Patch",
-                            "Woven Patch",
-                            "3D Puff Embroidery",
-                            "Laser Engraving",
-                            "Reflective Heat Transfer",
-                            "Dye Sublimation",
-                            "Sublimation",
-                            "UV Printing",
-                            "Pad Printing",
-                            "Offset Printing",
-                            "Digital Printing",
-                            "Full-Color Print",
-                            "Die-Cast",
-                            "Enamel Fill",
-                            "Debossed",
-                            "Embossed",
-                            "Kiss Cut",
-                            "Die Cut",
-                            "Digital Transfer",
-                            "Woven Logo",
-                        ],
-                    },
-                    {
-                        "name": "Promotional Items",
-                        "decoration_methods": [
-                            "Screen Printing",
-                            "DTG (Direct to Garment)",
-                            "Heat Transfer",
-                            "Heat Transfer Vinyl",
-                            "Embroidery",
-                            "Chenille Patch",
-                            "Woven Patch",
-                            "3D Puff Embroidery",
-                            "Laser Engraving",
-                            "Reflective Heat Transfer",
-                            "Dye Sublimation",
-                            "Sublimation",
-                            "UV Printing",
-                            "Pad Printing",
-                            "Offset Printing",
-                            "Digital Printing",
-                            "Full-Color Print",
-                            "Die-Cast",
-                            "Enamel Fill",
-                            "Debossed",
-                            "Embossed",
-                            "Kiss Cut",
-                            "Die Cut",
-                            "Digital Transfer",
-                            "Woven Logo",
-                        ],
-                    },
-                    {
-                        "name": "Signage",
-                        "decoration_methods": [
-                            "Screen Printing",
-                            "DTG (Direct to Garment)",
-                            "Heat Transfer",
-                            "Heat Transfer Vinyl",
-                            "Embroidery",
-                            "Chenille Patch",
-                            "Woven Patch",
-                            "3D Puff Embroidery",
-                            "Laser Engraving",
-                            "Reflective Heat Transfer",
-                            "Dye Sublimation",
-                            "Sublimation",
-                            "UV Printing",
-                            "Pad Printing",
-                            "Offset Printing",
-                            "Digital Printing",
-                            "Full-Color Print",
-                            "Die-Cast",
-                            "Enamel Fill",
-                            "Debossed",
-                            "Embossed",
-                            "Kiss Cut",
-                            "Die Cut",
-                            "Digital Transfer",
-                            "Woven Logo",
-                        ],
-                    },
-                    {
-                        "name": "Apparel",
-                        "delivery_methods": [
-                            {
-                                "name": "I want to pick up",
-                                "value": ShippingMethodChoices.PICKUP,
-                                "is_require_address": False,
-                            },
-                            {
-                                "name": "Ship to me",
-                                "value": ShippingMethodChoices.COURIER,
-                                "is_require_address": True,
-                            },
-                        ],
-                        "merch_types": [
-                            {
-                                "name": "T-Shirts",
-                                "brands": [
-                                    {
-                                        "name": "ABC",
-                                    },
-                                    {
-                                        "name": "Others",
-                                    },
-                                ],
-                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
-                                "is_custom_input": False,
-                            },
-                            {
-                                "name": "Hats",
-                                "brands": [],
-                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
-                            },
-                            {
-                                "name": "Fleece/Outwear",
-                                "brands": [],
-                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
-                            },
-                            {
-                                "name": "Polos/Knits",
-                                "brands": [],
-                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
-                            },
-                            {
-                                "name": "Uniforms",
-                                "brands": [],
-                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
-                            },
-                            {
-                                "name": "Bags",
-                                "brands": [],
-                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
-                            },
-                            {
-                                "name": "Accessories",
-                                "brands": [],
-                                "size_placeholder": "sm:5, md:7, lg:9, xl:11",
-                            },
-                        ],
-                    },
-                ],
-            },
-            {
-                "work_type": "Design",
-                "merch_categories": [
-                    {"name": "Web Assets"},
-                    {"name": "Social Graphics"},
-                    {"name": "Print Design"},
-                ],
-            },
-        ]
+        """Return work types with their merch items, decoration methods, and brands."""
+        queryset = self.filter_queryset(self.get_queryset())
+        payload: list[dict] = []
+        category_map: dict[str, dict] = {}
 
-        return self.get_paginated_response(self.paginate_queryset(catalog))
+        for choice in WorkType.Category:
+            category_map[choice.value] = {
+                "name": choice.label,
+                "value": choice.value,
+                "work_types": [],
+            }
+
+        serializer_context = self.get_serializer_context()
+
+        for work_type in queryset:
+            merch_items = []
+            for item in work_type.merch_items.all():
+                merch_items.append(
+                    {
+                        "id": item.id,
+                        "name": item.name,
+                        "sizing_notes": item.sizing_notes,
+                        "allow_brand_input": item.allow_brand_input,
+                        "allow_size_input": item.allow_size_input,
+                        "decoration_methods": DecorationMethodSerializer(
+                            item.decoration_methods.all(),
+                            many=True,
+                            context=serializer_context,
+                        ).data,
+                        "brand_suggestions": MerchItemBrandSuggestionSerializer(
+                            item.brands.all(),
+                            many=True,
+                            context=serializer_context,
+                        ).data,
+                    }
+                )
+
+            work_type_payload = {
+                "id": work_type.id,
+                "name": work_type.name,
+                "description": work_type.description,
+                "delivery_methods": DeliveryMethodSerializer(
+                    work_type.delivery_methods.all(),
+                    many=True,
+                    context=serializer_context,
+                ).data,
+                "merch_items": merch_items,
+            }
+            category_map[work_type.category]["work_types"].append(work_type_payload)
+
+        for category in WorkType.Category:
+            entry = category_map[category.value]
+            if entry["work_types"]:
+                payload.append(entry)
+
+        return response.Response(payload)
 
 
 class MerchItemViewSet(BaseModelViewSet):
     queryset = (
-        MerchItem.objects.select_related(
-            "category",
-            "default_work_type",
-            "default_delivery_method",
-        )
-        .prefetch_related("sizes", "decorations__decoration_method")
-        .all()
+        MerchItem.objects.select_related("work_type")
+        .prefetch_related("decoration_methods", "brands")
+        .order_by("name")
     )
     serializer_class = MerchItemSerializer
     filterset_class = MerchItemFilterSet
     extra_search_fields = ["name", "sizing_notes"]
     action_serializers = {
-        "selector": MerchItemSelectorSerializer,
+        "selector": MerchItemSerializer,
     }
 
     @decorators.action(detail=False, methods=["get"], url_path="selector")
     def selector(self, request, *args, **kwargs):
-        """Return lightweight merch item data (sizes + decoration options)."""
+        """Return simplified merch item data for dropdowns."""
         queryset = self.filter_queryset(self.get_queryset())
-        serializer = self.get_serializer(queryset, many=True)
-        return response.Response(serializer.data)
+        data = []
+        for item in queryset:
+            data.append(
+                {
+                    "id": item.id,
+                    "name": item.name,
+                    "sizing_notes": item.sizing_notes,
+                    "allow_brand_input": item.allow_brand_input,
+                    "allow_size_input": item.allow_size_input,
+                    "work_type": item.work_type_id,
+                    "decoration_methods": [
+                        {"id": dm.id, "name": dm.name}
+                        for dm in item.decoration_methods.all()
+                    ],
+                    "brands": [
+                        {"id": brand.id, "name": brand.name}
+                        for brand in item.brands.all()
+                    ],
+                }
+            )
+        return response.Response(data)
 
 
 class DecorationMethodViewSet(BaseModelViewSet):
@@ -241,8 +150,9 @@ class DecorationMethodViewSet(BaseModelViewSet):
     extra_search_fields = ["name", "description", "best_for"]
 
 
-class DeliveryMethodViewSet(BaseModelViewSet):
-    queryset = DeliveryMethod.objects.order_by("-is_default", "name")
-    serializer_class = DeliveryMethodSerializer
-    filterset_class = DeliveryMethodFilterSet
-    extra_search_fields = ["name"]
+class MerchItemBrandSuggestionViewSet(BaseModelViewSet):
+    queryset = MerchItemBrandSuggestion.objects.select_related("merch_item").order_by(
+        "name"
+    )
+    serializer_class = MerchItemBrandSuggestionSerializer
+    filterset_fields = ["merch_item"]

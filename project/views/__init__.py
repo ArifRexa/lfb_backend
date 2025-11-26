@@ -1,20 +1,16 @@
 from .catalog import (
     DecorationMethodViewSet,
-    DeliveryMethodViewSet,
+    MerchItemBrandSuggestionViewSet,
     MerchItemViewSet,
     WorkTypeViewSet,
 )
-from .project import (
-    MerchandiseOrderViewSet,
-    ProjectProposalViewSet,
-    ProjectViewSet,
-)
+from .project import MerchandiseOrderViewSet, ProjectProposalViewSet, ProjectViewSet
 from .task import TaskViewSet
 
 __all__ = [
     # Catalog viewsets
     "DecorationMethodViewSet",
-    "DeliveryMethodViewSet",
+    "MerchItemBrandSuggestionViewSet",
     "MerchItemViewSet",
     "WorkTypeViewSet",
     # Project viewsets

@@ -3,18 +3,16 @@ from app.utils.serializers import BaseModelSerializer
 from project.models.catalog import (
     DecorationMethod,
     DeliveryMethod,
-    MerchCategory,
     MerchItem,
-    MerchItemDecoration,
-    MerchSizeOption,
+    MerchItemBrandSuggestion,
     WorkType,
 )
 
 
-class DeliveryMethodSerializer(BaseModelSerializer):
+class WorkTypeStandaloneSerializer(BaseModelSerializer):
     class Meta:
-        model = DeliveryMethod
-        fields = ["id", "name", "transit_days", "is_default", "requires_address"]
+        model = WorkType
+        fields = "__all__"
 
 
 class DecorationMethodSerializer(BaseModelSerializer):
@@ -23,24 +21,18 @@ class DecorationMethodSerializer(BaseModelSerializer):
         fields = ["id", "name", "description", "best_for"]
 
 
+class DeliveryMethodSerializer(BaseModelSerializer):
+    class Meta:
+        model = DeliveryMethod
+        fields = ["id", "name", "requires_address"]
+
+
 class WorkTypeSerializer(BaseModelSerializer):
+    delivery_methods = DeliveryMethodSerializer(many=True, read_only=True)
+
     class Meta:
         model = WorkType
-        fields = ["id", "name", "category", "description"]
-
-
-class MerchSizeOptionSerializer(BaseModelSerializer):
-    class Meta:
-        model = MerchSizeOption
-        fields = ["id", "label", "cut", "minimum_order_quantity"]
-
-
-class MerchItemDecorationSerializer(BaseModelSerializer):
-    representor_serializers = {"decoration_method": DecorationMethodSerializer}
-
-    class Meta:
-        model = MerchItemDecoration
-        fields = ["id", "decoration_method", "notes"]
+        fields = ["id", "name", "category", "description", "delivery_methods"]
 
 
 class MerchItemSerializer(BaseModelSerializer):
@@ -49,41 +41,7 @@ class MerchItemSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
-class MerchItemSelectorSerializer(BaseModelSerializer):
-    """
-    A simplified serializer for selecting merch items without all details. used in "new request" forms to generate dropdowns.
-    """
-
-    sizes = MerchSizeOptionSerializer(many=True, read_only=True)
-    decorations = serializers.SerializerMethodField()
-
+class MerchItemBrandSuggestionSerializer(BaseModelSerializer):
     class Meta:
-        model = MerchItem
-        fields = [
-            "id",
-            "name",
-            "sizing_notes",
-            "sizes",
-            "decorations",
-        ]
-
-    def get_decorations(self, obj):
-        decorations = [link.decoration_method for link in obj.decorations.all()]
-        return DecorationMethodSerializer(decorations, many=True).data
-
-
-class MerchCategorySerializer(BaseModelSerializer):
-    items = MerchItemSelectorSerializer(many=True, read_only=True)
-
-    class Meta:
-        model = MerchCategory
-        fields = ["id", "name", "description", "items"]
-
-
-class WorkTypeCatalogSerializer(WorkTypeSerializer):
-    categories = MerchCategorySerializer(
-        many=True, read_only=True, source="merch_categories"
-    )
-
-    class Meta(WorkTypeSerializer.Meta):
-        fields = WorkTypeSerializer.Meta.fields + ["categories"]
+        model = MerchItemBrandSuggestion
+        fields = "__all__"

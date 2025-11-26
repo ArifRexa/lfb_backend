@@ -17,6 +17,7 @@ from project.models import (
     MerchandiseOrder,
     Project,
     ProjectAsset,
+    ProjectMerchItem,
     ProjectProposal,
     ProjectStatusTracking,
     Task,
@@ -32,14 +33,31 @@ from project.serializers import (
     ProjectStatusUpdateSerializer,
     TaskSerializer,
 )
+from project.serializers.project import ProjectMerchItemSerializer
 from user.constants import UserRoleChoices
-from project.views.task import role_audience_lookups
+from project.views.task import role_audience_lookups as tasks_role_audience_lookups
 from project.services.calendar_service import ProjectCalendarService
 
 
 def tasks_filtered_for_user(user):
-    filter_fn = role_audience_lookups.get(user.role, lambda u: Q())
-    return filter_fn(user)
+    role_audience_lookups = {
+        UserRoleChoices.PROJECT_MANAGER: Q(tasks__assignee=user)
+        | Q(tasks__assigned_by=user)
+        | Q(tasks__assignee__isnull=True)
+        | Q(tasks__assigned_by__isnull=True),
+        UserRoleChoices.DESIGN_LEAD: Q(tasks__assignee=user)
+        | Q(tasks__assigned_by=user)
+        | Q(tasks__assignee__superior=user)
+        | Q(tasks__parent__assignee=user),
+        UserRoleChoices.PRODUCTION_LEAD: Q(tasks__assignee=user)
+        | Q(tasks__assigned_by=user)
+        | Q(tasks__assignee__superior=user)
+        | Q(tasks__parent__assignee=user),
+        UserRoleChoices.JR_DESIGNER: Q(tasks__assignee=user),
+        UserRoleChoices.JR_PRODUCTION: Q(tasks__assignee=user),
+    }
+
+    return role_audience_lookups.get(user.role, Q())
 
 
 # Create your views here.
@@ -58,6 +76,7 @@ class ProjectViewSet(BaseModelViewSet):
         "update_status": ProjectStatusUpdateSerializer,
         "get_and_create_files": ProjectAssetSerializer,
         "calendar": ProjectCalendarSerializer,
+        "merch_items": ProjectMerchItemSerializer,
     }
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
@@ -155,9 +174,7 @@ class ProjectViewSet(BaseModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-        tasks = Task.objects.all().select_related(
-            "project", "assignee"
-        )
+        tasks = Task.objects.all().select_related("project", "assignee")
 
         # Serialize and paginate
         page = self.paginate_queryset(tasks)

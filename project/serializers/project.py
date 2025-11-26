@@ -9,12 +9,11 @@ from project.models import (
     ProjectProposal,
     ProjectStatusTracking,
 )
+from project.models.project import ProjectMerchItem
 from project.serializers.catalog import (
     DecorationMethodSerializer,
     DeliveryMethodSerializer,
     MerchItemSerializer,
-    MerchSizeOptionSerializer,
-    WorkTypeSerializer,
 )
 from user.serializers import MiniUserSerializer
 from user.constants import UserRoleChoices
@@ -49,12 +48,26 @@ class ProjectProposalSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
+class ProjectMerchItemSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "merch_item": MerchItemSerializer,
+        "decoration_method": DecorationMethodSerializer,
+    }
+
+    class Meta:
+        model = ProjectMerchItem
+        exclude = ["project"]
+
+
 class ProjectSerializer(BaseModelSerializer):
     count_action_required = serializers.IntegerField(read_only=True)
     proposal = ProjectProposalPlainSerializer(read_only=True)
     task_summary = serializers.JSONField(read_only=True)
+    merch_items = ProjectMerchItemSerializer(many=True, required=False)
+
     representor_serializers = {
         "client": MiniUserSerializer,
+        "delivery_method": DeliveryMethodSerializer,
     }
 
     class Meta:
@@ -71,17 +84,58 @@ class ProjectSerializer(BaseModelSerializer):
             "cancelled_at",
             "status",
         ]
-        # extra_kwargs = {
-        #     "pending_at": {"read_only": True},
-        #     "owner_approved_at": {"read_only": True},
-        #     "in_progress_at": {"read_only": True},
-        #     "review_at": {"read_only": True},
-        #     "revision_at": {"read_only": True},
-        #     "approved_at": {"read_only": True},
-        #     "completed_at": {"read_only": True},
-        #     "cancelled_at": {"read_only": True},
-        #     "status": {"read_only": True},
-        # }
+
+    def create(self, validated_data):
+        merch_items_data = validated_data.pop("merch_items", [])
+        project = super().create(validated_data)
+        if merch_items_data:
+            self._sync_merch_items(project, merch_items_data)
+        return project
+
+    def update(self, instance, validated_data):
+        merch_items_data = validated_data.pop("merch_items", serializers.empty)
+        project = super().update(instance, validated_data)
+        if merch_items_data is not serializers.empty:
+            self._sync_merch_items(project, merch_items_data or [])
+        return project
+
+    def _sync_merch_items(
+        self,
+        project: Project,
+        merch_items_data: list[dict],
+    ) -> None:
+        existing_items = {item.id: item for item in project.merch_items.all()}
+        retained_ids: set[int] = set()
+        new_items: list[ProjectMerchItem] = []
+
+        for item_data in merch_items_data:
+            payload = dict(item_data)
+            item_id = payload.pop("id", None)
+
+            if item_id and item_id in existing_items:
+                merch_instance = existing_items[item_id]
+                retained_ids.add(item_id)
+                self._update_instance_fields(merch_instance, payload)
+                continue
+
+            new_items.append(ProjectMerchItem(project=project, **payload))
+
+        if new_items:
+            ProjectMerchItem.objects.bulk_create(new_items)
+
+        obsolete_ids = [pk for pk in existing_items.keys() if pk not in retained_ids]
+        if obsolete_ids:
+            ProjectMerchItem.objects.filter(id__in=obsolete_ids).delete()
+
+    @staticmethod
+    def _update_instance_fields(instance: ProjectMerchItem, payload: dict) -> None:
+        dirty_fields: list[str] = []
+        for field, value in payload.items():
+            if getattr(instance, field) != value:
+                setattr(instance, field, value)
+                dirty_fields.append(field)
+        if dirty_fields:
+            instance.save(update_fields=dirty_fields)
 
 
 class MerchandiseOrderSerializer(ProjectSerializer):

@@ -1,18 +1,14 @@
 from .catalog import (
     DecorationMethod,
-    DeliveryMethod,
-    MerchCategory,
     MerchItem,
-    MerchItemDecoration,
-    MerchSizeOption,
     WorkType,
-    create_default_merch_instances,
 )
 from .project import (
     MerchandiseOrder,
     MerchandiseOrderManager,
     Project,
     ProjectAsset,
+    ProjectMerchItem,
     ProjectModelManager,
     ProjectProposal,
     ProjectStatusTracking,
@@ -31,18 +27,14 @@ from .task import (
 __all__ = [
     # Catalog models/utilities
     "DecorationMethod",
-    "DeliveryMethod",
-    "MerchCategory",
     "MerchItem",
-    "MerchItemDecoration",
-    "MerchSizeOption",
     "WorkType",
-    "create_default_merch_instances",
     # Project models/managers
     "MerchandiseOrder",
     "MerchandiseOrderManager",
     "Project",
     "ProjectAsset",
+    "ProjectMerchItem",
     "ProjectModelManager",
     "ProjectProposal",
     "ProjectStatusTracking",

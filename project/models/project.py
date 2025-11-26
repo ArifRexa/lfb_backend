@@ -11,19 +11,14 @@ from django.utils import timezone
 from app.utils.mixins.models import ModelManager, ModelMixin
 from library.models import Asset
 
+from project.models import DecorationMethod, MerchItem, WorkType
+from project.models.catalog import DeliveryMethod
 from user.constants import UserRoleChoices
 
 from project.constants import (
     ProjectComplexityChoices,
     ProjectProposalStatusChoices,
     ProjectStatusChoices,
-)
-from project.models.catalog import (
-    DecorationMethod,
-    DeliveryMethod,
-    MerchItem,
-    MerchSizeOption,
-    WorkType,
 )
 import re
 
@@ -121,25 +116,21 @@ class Project(ModelMixin):
         to=USER_MODEL, related_name="project_assignees", blank=True
     )
 
-    work_type = models.CharField(blank=True, default="", max_length=64)
-    merch_category = models.CharField(blank=True, default="", max_length=64)
-    merch_type = models.CharField(blank=True, default="", max_length=64)
-    merch_brand = models.CharField(blank=True, default="", max_length=255)
-
-    decoration_method = models.CharField(blank=True, default="", max_length=64)
-    delivery_method = models.CharField(
-        blank=True, default="", max_length=64, choices=ShippingMethodChoices.choices
+    delivery_method = models.ForeignKey(
+        DeliveryMethod, on_delete=models.SET_NULL, null=True, blank=True
     )
+
     ship_to_name = models.CharField(max_length=255, blank=True, default="")
     ship_to_address = models.TextField(default="", blank=True)
+    ship_to_city = models.CharField(max_length=255, blank=True, default="")
+    ship_to_state = models.CharField(max_length=255, blank=True, default="")
+    ship_to_zip = models.CharField(max_length=20, blank=True, default="")
 
     assets = GenericRelation("library.Asset", related_query_name="projects")
 
     num_allowed_task_revisions = models.PositiveSmallIntegerField(
         default=0, help_text="Number of revisions allowed for this project"
     )
-
-    sizes = models.CharField(max_length=255, blank=True, default="")
 
     def generate_code(self):
         client_initial = (
@@ -195,17 +186,22 @@ class Project(ModelMixin):
         )
 
 
-# class ProjectMerchItemSize(models.Model):
-#     project = models.ForeignKey(
-#         Project,
-#         on_delete=models.CASCADE,
-#         related_name="sizes",
-#     )
-#     size_option = models.ForeignKey(
-#         MerchSizeOption,
-#         on_delete=models.CASCADE,
-#     )
-#     quantity = models.PositiveIntegerField(default=1)
+class ProjectMerchItem(models.Model):
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE, related_name="merch_items"
+    )
+    merch_item = models.ForeignKey(
+        MerchItem, on_delete=models.CASCADE, related_name="+"
+    )  # no reverse relation needed
+    brand = models.TextField(blank=True, default="")
+    sizes = models.TextField(blank=True, default="")
+    decoration_method = models.ForeignKey(
+        DecorationMethod,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )  # no reverse relation needed
 
 
 class MerchandiseOrder(Project):
