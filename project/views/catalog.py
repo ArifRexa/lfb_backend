@@ -156,3 +156,8 @@ class MerchItemBrandSuggestionViewSet(BaseModelViewSet):
     )
     serializer_class = MerchItemBrandSuggestionSerializer
     filterset_fields = ["merch_item"]
+
+
+class DeliveryMethodViewSet(BaseModelViewSet):
+    queryset = DeliveryMethod.objects.all()
+    serializer_class = DeliveryMethodSerializer
