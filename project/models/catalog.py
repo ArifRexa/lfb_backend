@@ -75,7 +75,7 @@ class MerchItem(NameModelMixin):
 
 class MerchItemBrandSuggestion(NameModelMixin):
     merch_item = models.ForeignKey(
-        MerchItem, related_name="brands", on_delete=models.CASCADE
+        MerchItem, related_name="brand_suggestions", on_delete=models.CASCADE
     )
     url = models.URLField(blank=True, default="")
 

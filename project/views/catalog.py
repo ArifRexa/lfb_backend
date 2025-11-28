@@ -104,10 +104,8 @@ class WorkTypeViewSet(BaseModelViewSet):
 
 
 class MerchItemViewSet(BaseModelViewSet):
-    queryset = (
-        MerchItem.objects.select_related("work_type")
-        .prefetch_related("decoration_methods", "brands")
-        .order_by("name")
+    queryset = MerchItem.objects.select_related("work_type").prefetch_related(
+        "decoration_methods", "brand_suggestions"
     )
     serializer_class = MerchItemSerializer
     filterset_class = MerchItemFilterSet
