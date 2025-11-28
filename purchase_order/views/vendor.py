@@ -1,9 +1,29 @@
 from app.utils.views import BaseModelViewSet
+from purchase_order.filters import VendorServiceFilterSet
 from purchase_order.models import Vendor
 from purchase_order.serializers import VendorSerializer
+from purchase_order.models.vendor import VendorService, PricingGroup
+from purchase_order.serializers.vendor import (
+    PricingGroupSerializer,
+    VendorServiceSerializer,
+)
 
 
 class VendorViewSet(BaseModelViewSet):
     queryset = Vendor.objects.all()
     serializer_class = VendorSerializer
     search_fields = ["name", "email", "phone_number", "tax_id"]
+
+
+class VendorServiceViewSet(BaseModelViewSet):
+    queryset = VendorService.objects.all()
+    serializer_class = VendorServiceSerializer
+    search_fields = ["name", "vendor__name"]
+    filterset_fields = ["vendor"]
+    filterset_class = VendorServiceFilterSet
+
+
+class PricingGroupViewSet(BaseModelViewSet):
+    queryset = PricingGroup.objects.all()
+    serializer_class = PricingGroupSerializer
+    search_fields = ["name"]

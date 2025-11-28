@@ -1,5 +1,6 @@
 from django.contrib import admin
 from purchase_order.models import Order, OrderItem, Vendor
+from purchase_order.models.vendor import VendorService, VendorServicePricing
 
 admin.site.register([Vendor, OrderItem])
 
@@ -8,6 +9,19 @@ class OrderItemInline(admin.TabularInline):
     model = OrderItem
     extra = 1
     readonly_fields = ("amount",)
+
+
+class VendorServicePricingInline(admin.TabularInline):
+    model = VendorServicePricing
+    extra = 1
+
+
+@admin.register(VendorService)
+class VendorServiceAdmin(admin.ModelAdmin):
+    list_display = ("name", "vendor")
+    search_fields = ("name", "vendor__name")
+    list_filter = ("vendor",)
+    inlines = [VendorServicePricingInline]
 
 
 @admin.register(Order)

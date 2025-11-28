@@ -2,6 +2,10 @@ from django.db import models
 from app.utils.mixins.models import NameModelMixin
 
 
+class PricingGroup(NameModelMixin):
+    description = models.TextField(default="", blank=True)
+
+
 class Vendor(NameModelMixin):
     email = models.EmailField(null=True, blank=True)
     website = models.URLField(null=True, blank=True)
@@ -10,3 +14,46 @@ class Vendor(NameModelMixin):
     tax_id = models.CharField(max_length=100, null=True, blank=True)
     notes = models.TextField(null=True, blank=True)
     mailing_address = models.TextField(default="", blank=True)
+
+
+class VendorService(NameModelMixin):
+    vendor = models.ForeignKey(
+        Vendor,
+        on_delete=models.CASCADE,
+        related_name="services",
+    )
+    description = models.TextField(default="", blank=True)
+
+
+class VendorServicePricing(NameModelMixin):
+    PRICE_TYPE_CHOICES = [
+        ("per_unit", "Per Unit"),
+        ("flat", "Flat Fee"),
+        ("percent", "Percentage"),
+    ]
+
+    service = models.ForeignKey(
+        VendorService,
+        on_delete=models.CASCADE,
+        related_name="pricing",
+    )
+    min_qty = models.PositiveIntegerField(null=True, blank=True)
+    max_qty = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+    )
+    price = models.DecimalField(max_digits=20, decimal_places=2)
+    price_type = models.CharField(
+        max_length=20,
+        choices=PRICE_TYPE_CHOICES,
+        default="per_unit",
+        blank=True,
+        null=True,
+    )
+    group = models.ForeignKey(
+        PricingGroup,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_pricing",
+    )

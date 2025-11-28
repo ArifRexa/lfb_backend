@@ -1,11 +1,12 @@
 from rest_framework.routers import DefaultRouter
 from purchase_order.views import OrderViewSet, VendorViewSet
+from purchase_order.views.vendor import PricingGroupViewSet, VendorServiceViewSet
 
 app_name = "purchase_order"
 
 router = DefaultRouter()
 router.register(r"orders", OrderViewSet, basename="order")
 router.register(r"vendors", VendorViewSet, basename="vendor")
-
-
+router.register(r"vendor-services", VendorServiceViewSet, basename="vendor_service")
+router.register(r"pricing-groups", PricingGroupViewSet, basename="pricing_group")
 urlpatterns = router.urls
