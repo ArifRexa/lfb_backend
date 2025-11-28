@@ -48,9 +48,20 @@ class BaseModelSerializer(ModelSerializer):
         for field_name, serializer_cls in self.representor_serializers.items():
             if field_name not in self.fields:
                 continue
+
             value = getattr(instance, field_name, None)
-            if value:
-                data[field_name] = serializer_cls(value).data
+            if value is None:
+                continue
+
+            serializer_kwargs = {}
+            field = self.fields[field_name]
+            if getattr(field, "many", False):
+                serializer_kwargs["many"] = True
+                # When the value is a RelatedManager we need the queryset behind it.
+                if hasattr(value, "all"):
+                    value = value.all()
+
+            data[field_name] = serializer_cls(value, **serializer_kwargs).data
 
         return data
 
