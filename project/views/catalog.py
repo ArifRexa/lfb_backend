@@ -113,6 +113,7 @@ class MerchItemViewSet(BaseModelViewSet):
     action_serializers = {
         "selector": MerchItemSerializer,
     }
+    ordering = ["order", "name"]
 
     @decorators.action(detail=False, methods=["get"], url_path="selector")
     def selector(self, request, *args, **kwargs):
