@@ -106,8 +106,9 @@ class ProjectViewSet(BaseModelViewSet):
         qs = qs.alias(
             main_tasks=FilteredRelation(
                 relation_name="tasks",
-                condition=tasks_filtered_for_user(self.request.user)
-                & (
+                # tasks_filtered_for_user(self.request.user)
+                # &
+                condition=(
                     Q(tasks__parent__isnull=True)
                     | Q(tasks__parent_version__isnull=True)
                 ),
@@ -250,7 +251,7 @@ class ProjectViewSet(BaseModelViewSet):
             "- Clients see only their own projects\n"
             "- Managers/staff see all projects\n\n"
             "**Response includes:**\n"
-            "- calendar_events: Projects grouped by date {\"YYYY-MM-DD\": [projects]}\n"
+            '- calendar_events: Projects grouped by date {"YYYY-MM-DD": [projects]}\n'
             "- metrics: Summary statistics (active, total, completed counts)\n"
             "- Optional timeline embedded in each project when timeline=true"
         ),
@@ -352,7 +353,7 @@ class ProjectViewSet(BaseModelViewSet):
         calendar_service = ProjectCalendarService(
             queryset=self.get_queryset(),
             user=request.user,
-            query_params=request.query_params
+            query_params=request.query_params,
         )
 
         # Apply filters to queryset
@@ -374,14 +375,14 @@ class ProjectViewSet(BaseModelViewSet):
 
             # Embed timeline data in each project
             for project_data in projects_data:
-                project_id = project_data['id']
-                project_data['timeline'] = timeline_by_project.get(project_id, [])
+                project_id = project_data["id"]
+                project_data["timeline"] = timeline_by_project.get(project_id, [])
 
         # Build final response
         response_data = {
-            'month': calendar_service.get_month_string(),
-            'metrics': metrics,
-            'projects': list(projects_data),
+            "month": calendar_service.get_month_string(),
+            "metrics": metrics,
+            "projects": list(projects_data),
         }
 
         return response.Response(response_data)
