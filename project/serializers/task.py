@@ -58,7 +58,6 @@ class TaskSerializer(BaseModelSerializer):
         model = Task
         fields = "__all__"
         read_only_fields = [
-            "status",
             "awaiting_approval_at",
             "pending_at",
             "in_progress_at",
@@ -77,6 +76,17 @@ class TaskSerializer(BaseModelSerializer):
             "ai_suggestion_created_at",
             "ai_suggestion_reason",
         ]
+
+    def validate_status(self, value):
+        """
+        setting the task status during update is not allowed via this serializer
+        """
+        if self.instance is not None:
+            raise serializers.ValidationError(
+                "Use the `update api` to update task status."
+            )
+        parent_validator = getattr(super(), "validate_status", None)
+        return parent_validator(value) if parent_validator else value
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

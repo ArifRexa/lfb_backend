@@ -2,7 +2,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from django.db.models import Q, Count, FilteredRelation, Value
+from django.db.models import Q, Count, Value
 from django.db.models.functions import JSONObject
 from django.http import JsonResponse
 from drf_spectacular.types import OpenApiTypes
@@ -105,40 +105,37 @@ class ProjectViewSet(BaseModelViewSet):
             )  # TODO: for each role, add a filter to count the number of tasks with status 'review' for that role
         }  # add a flag to indicate that the user has action required tasks
 
-        qs = qs.alias(
-            main_tasks=FilteredRelation(
-                relation_name="tasks",
-                # tasks_filtered_for_user(self.request.user)
-                # &
-                condition=(
-                    Q(tasks__parent__isnull=True)
-                    | Q(tasks__parent_version__isnull=True)
-                ),
-            )
-        ).annotate(
+        main_tasks_filter = tasks_filtered_for_user(request.user) & (
+            Q(tasks__parent__isnull=True) | Q(tasks__parent_version__isnull=True)
+        )
+
+        qs = qs.annotate(
             task_summary=JSONObject(
-                count_total=Count("main_tasks"),
+                count_total=Count("tasks", filter=main_tasks_filter),
                 count_todo=Count(
-                    "main_tasks",
+                    "tasks",
                     filter=Q(
-                        main_tasks__status__in=[
+                        tasks__status__in=[
                             TaskStatusChoices.PENDING,
                             TaskStatusChoices.AWAITING_APPROVAL,
-                        ]
-                    ),
+                        ],
+                    )
+                    & main_tasks_filter,
                 ),
                 count_ongoing=Count(
-                    "main_tasks",
+                    "tasks",
                     filter=Q(
-                        main_tasks__status__in=[
+                        tasks__status__in=[
                             TaskStatusChoices.IN_PROGRESS,
                             TaskStatusChoices.REVIEW,
-                        ]
-                    ),
+                        ],
+                    )
+                    & main_tasks_filter,
                 ),
                 count_completed=Count(
-                    "main_tasks",
-                    filter=Q(main_tasks__status__in=[TaskStatusChoices.COMPLETED]),
+                    "tasks",
+                    filter=Q(tasks__status__in=[TaskStatusChoices.COMPLETED])
+                    & main_tasks_filter,
                 ),
             )
         )

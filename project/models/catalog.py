@@ -64,6 +64,10 @@ class MerchItem(NameModelMixin):
         default=False,
         help_text="If true, users can input their own size for this merch item",
     )
+    requires_single_item = models.BooleanField(
+        default=False,
+        help_text="If true, this merch item must be ordered individually (e.g., `for personalization`,'I am not sure`, etc.)",
+    )
     order = models.PositiveIntegerField(
         default=0,
         help_text="Order in which this merch item appears in lists",

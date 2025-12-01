@@ -82,6 +82,7 @@ MERCH_ITEMS: list[dict[str, Any]] = [
         "order": 8,
         "allow_brand_input": True,
         "allow_size_input": True,
+        "requires_single_item": True,
     },
     {"name": "Tote Bags", "work_type": "swag", "order": 1},
     {"name": "Backpacks & Duffels", "work_type": "swag", "order": 2},
@@ -229,6 +230,7 @@ def seed_catalog() -> dict[str, int]:
             sizing_notes = ", ".join(size[0] for size in sizes)
             allow_brand_input = item.get("allow_brand_input", True)
             allow_size_input = item.get("allow_size_input", bool(sizes))
+            requires_single_item = item.get("requires_single_item", False)
             order = item.get("order", 0)
 
             merch_item, created = MerchItem.objects.get_or_create(
@@ -238,6 +240,7 @@ def seed_catalog() -> dict[str, int]:
                     "sizing_notes": sizing_notes,
                     "allow_brand_input": allow_brand_input,
                     "allow_size_input": allow_size_input,
+                    "requires_single_item": requires_single_item,
                     "order": order,
                 },
             )
@@ -247,6 +250,7 @@ def seed_catalog() -> dict[str, int]:
                 sizing_notes=sizing_notes,
                 allow_brand_input=allow_brand_input,
                 allow_size_input=allow_size_input,
+                requires_single_item=requires_single_item,
                 order=order,
             )
             stats["merch_items_created"] += int(created)
