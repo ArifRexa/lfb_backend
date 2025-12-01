@@ -1,8 +1,10 @@
 import tempfile
+import traceback
 from pathlib import Path
 
 from django.db.models import Q, Count, Value
 from django.db.models.functions import JSONObject
+from django.http import JsonResponse
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, response, status
@@ -161,8 +163,12 @@ class ProjectViewSet(BaseModelViewSet):
         """
         project = self.get_object()
 
-        # Run the AI agent to generate tasks
-        result = generate_tasks_for_project(project.id)
+        try:
+            # Run the AI agent to generate tasks
+            result = generate_tasks_for_project(project.id)
+        except Exception as e:
+            traceback.print_exc()
+            return JsonResponse({"success": False, "error": str(e), "message": f"Failed to generate tasks for project {project.id}"})
 
         if not result.get("success"):
             return response.Response(
@@ -174,7 +180,7 @@ class ProjectViewSet(BaseModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-        tasks = Task.objects.all().select_related("project", "assignee")
+        tasks = Task.objects.filter(project=project).select_related("project", "assignee")
 
         # Serialize and paginate
         page = self.paginate_queryset(tasks)

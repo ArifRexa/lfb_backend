@@ -119,18 +119,31 @@ class GmailProjectTaskAgent(BaseAgent):
 
         domain_notes = ""
         if work_type_category == 'merchandise':
-            quantity = project_details.get('quantity', 'N/A')
-            merch_item = project_details.get('merch_item', 'item')
-            decoration = project_details.get('decoration_method', 'N/A')
-            sizes_list = project_details.get('sizes', [])
-            sizes_text = ', '.join([f"{s['size_option_label']} {s['size_option_cut']}: {s['quantity']}" for s in sizes_list]) if sizes_list else 'N/A'
+            # Get merchandise items
+            merch_items = project_details.get('merch_items', [])
+            merch_items_text = 'N/A'
+            if merch_items:
+                items_list = []
+                for item in merch_items:
+                    item_name = item.get('merch_item_name', 'N/A')
+                    brand = item.get('brand', '')
+                    decoration = item.get('decoration_method', '')
+                    sizes = item.get('sizes', '')
+
+                    item_text = item_name
+                    if brand:
+                        item_text += f" ({brand})"
+                    if decoration:
+                        item_text += f" - {decoration}"
+                    if sizes:
+                        item_text += f" - Sizes: {sizes}"
+                    items_list.append(item_text)
+                merch_items_text = '; '.join(items_list)
 
             domain_notes = f"""
 **MERCHANDISE PROJECT SPECIFICS:**
-- Item: {merch_item}
-- Quantity: {quantity}
-- Sizes: {sizes_text}
-- Decoration: {decoration}
+- Items: {merch_items_text}
+- Delivery: {project_details.get('delivery_method', 'N/A')}
 - Shipping to: {project_details.get('ship_to_name', 'N/A')}
 
 **What to watch for in emails:**
@@ -156,6 +169,10 @@ class GmailProjectTaskAgent(BaseAgent):
         main_tasks_text = self._format_tasks(main_tasks) if main_tasks else "(No main tasks yet)"
         subtasks_text = self._format_tasks(subtasks) if subtasks else "(No subtasks yet)"
 
+        # Safe client access
+        client_info = project_details.get('client') or {}
+        client_name = client_info.get('name', 'N/A') if isinstance(client_info, dict) else 'N/A'
+
         prompt = f"""
 You are analyzing an email for project: **{project_name}** (ID: {project_id})
 
@@ -164,7 +181,7 @@ You are analyzing an email for project: **{project_name}** (ID: {project_id})
 - Category: {work_type_category}
 - Status: {project_details.get('status', 'unknown')}
 - Priority: {project_details.get('priority', 'N/A')}
-- Client: {project_details.get('client', {}).get('name', 'N/A')}
+- Client: {client_name}
 
 **⏰ TIMELINE:**
 - Deadline: {deadline_str or 'Not set'}

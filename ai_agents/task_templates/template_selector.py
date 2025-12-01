@@ -15,7 +15,7 @@ def get_template_for_project(project_details: Dict[str, Any]) -> Dict[str, Any]:
         project_details: Dictionary from GetProjectDetailsTool containing:
             - work_type: str (e.g., "Apparel", "Logo Design", "Website")
             - work_type_category: str ("design", "merchandise", "digital")
-            - merch_item: str (e.g., "T-Shirts", "Mugs") - for merchandise projects
+            - merch_item: str (e.g., "T-Shirts", "Mugs") - for merchandise projects (flattened from first merch_items[0])
 
     Returns:
         Task template dictionary with main_tasks structure
@@ -28,6 +28,8 @@ def get_template_for_project(project_details: Dict[str, Any]) -> Dict[str, Any]:
     """
     work_type_category = (project_details.get('work_type_category') or '').lower()
     work_type_name = project_details.get('work_type') or ''
+
+    # Extract merch_item - now available as flattened field from GetProjectDetailsTool
     merch_item = project_details.get('merch_item') or ''
 
     # ===== MERCHANDISE CATEGORY =====

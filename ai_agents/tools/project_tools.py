@@ -118,11 +118,9 @@ class GetProjectDetailsTool(BaseTool):
                 Project.objects.select_related(
                     "client",
                     "work_type",
-                    "merch_item",
-                    "decoration_method",
                     "delivery_method",
                 )
-                .prefetch_related("revisions", "assets")
+                .prefetch_related("revisions", "assets", "merch_items__merch_item", "merch_items__decoration_method")
                 .get(id=project_id)
             )
 
@@ -144,47 +142,80 @@ class GetProjectDetailsTool(BaseTool):
                     }
                 )
 
-            # Get sizes (NEW!)
-            sizes = []
-            total_quantity = 0
-            for project_size in project.sizes.all():
-                sizes.append(
-                    {
-                        "size_option_label": project_size.size_option.label,
-                        "size_option_cut": project_size.size_option.cut,
-                        "quantity": project_size.quantity,
-                    }
-                )
-                sizes.append({
-                    'size_option_label': project_size.size_option.label,
-                    'size_option_cut': project_size.size_option.cut,
-                    'quantity': project_size.quantity
-                })
-                total_quantity += project_size.quantity
-
-            # Get assets (NEW!)
+            # Get assets (using GenericRelation)
             assets = []
             for asset in project.assets.filter(is_active=True):
-                assets.append(
-                    {
-                        "id": asset.id,
-                        "name": asset.name,
-                        "url": asset.file.url if asset.file else None,
-                        "content_type": str(asset.content_type)
-                        if hasattr(asset, "content_type")
-                        else None,
-                    }
-                )
                 # Get filename from the file field
                 file_name = asset.file.name.split('/')[-1] if asset.file else 'Unnamed'
                 assets.append({
                     'id': asset.id,
-                    'name': file_name,
+                    'file_name': file_name,
                     'file_type': asset.file_type,
                     'asset_type': asset.asset_type,
                     'url': asset.file.url if asset.file else None,
                     'tags': asset.tags if asset.tags else [],
+                    'details': asset.details,
                 })
+
+            # Get merchandise items (from ProjectMerchItem relationship)
+            merch_items = []
+            for project_merch in project.merch_items.all():
+                merch_items.append({
+                    "merch_item_name": project_merch.merch_item.name if project_merch.merch_item else None,
+                    "merch_item_id": project_merch.merch_item_id,
+                    "brand": project_merch.brand,
+                    "sizes": project_merch.sizes,  # This is a TextField containing size info
+                    "decoration_method": project_merch.decoration_method.name if project_merch.decoration_method else None,
+                    "decoration_method_id": project_merch.decoration_method_id,
+                })
+
+            # Calculate total quantity from merch_items sizes (Option B)
+            def _calculate_quantity_from_sizes(merch_items_list):
+                """
+                Extract total quantity from sizes field.
+                Sizes can be in formats like:
+                - "S, M, L, XL" (no quantities)
+                - "S: 10, M: 20, L: 15" (with quantities)
+                - "Small (10), Medium (20)" (parentheses format)
+                """
+                total_qty = 0
+                import re
+
+                for item in merch_items_list:
+                    sizes_text = item.get('sizes', '')
+                    if not sizes_text:
+                        continue
+
+                    # Try to find patterns like "Size: Number" or "Size (Number)"
+                    # Pattern 1: "S: 10" or "Small: 20"
+                    qty_matches = re.findall(r':\s*(\d+)', sizes_text)
+                    if qty_matches:
+                        total_qty += sum(int(q) for q in qty_matches)
+                        continue
+
+                    # Pattern 2: "S (10)" or "Small (20)"
+                    qty_matches = re.findall(r'\((\d+)\)', sizes_text)
+                    if qty_matches:
+                        total_qty += sum(int(q) for q in qty_matches)
+
+                return total_qty if total_qty > 0 else None
+
+            calculated_quantity = _calculate_quantity_from_sizes(merch_items)
+
+            # Flatten first merch_item data for template compatibility
+            first_merch = merch_items[0] if merch_items else {}
+
+            # Build full shipping address
+            ship_address_parts = []
+            if project.ship_to_address:
+                ship_address_parts.append(project.ship_to_address)
+            if project.ship_to_city:
+                ship_address_parts.append(project.ship_to_city)
+            if project.ship_to_state:
+                ship_address_parts.append(project.ship_to_state)
+            if project.ship_to_zip:
+                ship_address_parts.append(project.ship_to_zip)
+            full_ship_address = ', '.join(ship_address_parts) if ship_address_parts else ''
 
             # Get proposal (NEW!)
             proposal_data = None
@@ -220,12 +251,6 @@ class GetProjectDetailsTool(BaseTool):
                 if project.work_type
                 else None,
                 "work_type_id": project.work_type_id,
-                "merch_item": project.merch_item.name if project.merch_item else None,
-                "merch_item_id": project.merch_item_id,
-                "decoration_method": project.decoration_method.name
-                if project.decoration_method
-                else None,
-                "decoration_method_id": project.decoration_method_id,
                 "delivery_method": project.delivery_method.name
                 if project.delivery_method
                 else None,
@@ -237,14 +262,24 @@ class GetProjectDetailsTool(BaseTool):
                 "desired_due_date": str(project.desired_due_date)
                 if project.desired_due_date
                 else None,
-                # MERCHANDISE-SPECIFIC FIELDS (NEW!)
-                "quantity": total_quantity if total_quantity > 0 else getattr(project, 'quantity', 0),
-                "sizes": sizes,
-                "ship_to_name": getattr(project, 'ship_to_name', ''),
-                "ship_to_address": getattr(project, 'ship_to_address', ''),
+                # MERCHANDISE-SPECIFIC FIELDS (ARRAY)
+                "merch_items": merch_items,
+                "ship_to_name": project.ship_to_name,
+                "ship_to_address": project.ship_to_address,
+                "ship_to_city": project.ship_to_city,
+                "ship_to_state": project.ship_to_state,
+                "ship_to_zip": project.ship_to_zip,
+                "full_ship_address": full_ship_address,
+                # FLATTENED MERCH FIELDS (for template compatibility - uses first item)
+                "merch_item": first_merch.get("merch_item_name"),
+                "brand": first_merch.get("brand"),
+                "decoration_method": first_merch.get("decoration_method"),
+                "sizes": first_merch.get("sizes"),
+                "sizes_breakdown": first_merch.get("sizes"),  # alias for template
+                "quantity": calculated_quantity,
                 # REVISION CONTROL (NEW!)
-                "num_allowed_task_revisions": getattr(project, 'num_allowed_task_revisions', 0),
-                "count_used_task_revisions": getattr(project, 'count_used_task_revisions', 0),
+                "num_allowed_task_revisions": project.num_allowed_task_revisions,
+                "count_used_task_revisions": project.count_used_task_revisions,
                 # ASSETS (NEW!)
                 "assets": assets,
                 # PROPOSAL (NEW!)

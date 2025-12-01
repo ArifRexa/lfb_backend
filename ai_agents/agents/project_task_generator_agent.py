@@ -141,38 +141,71 @@ class ProjectTaskGeneratorAgent(BaseAgent):
         project_details = kwargs.get('project_details', {})
         filled_template = kwargs.get('filled_template', {})
 
-        # Compact project information
+        # Compact project information with None-safe handling
+        work_type = project_details.get('work_type') or 'Not specified'
+        work_type_category = project_details.get('work_type_category') or ''
+        work_type_category_display = f"({work_type_category.lower()})" if work_type_category else ''
+
+        complexity = project_details.get('complexity') or 'Not set'
+        priority = project_details.get('priority', 3)
+
+        client_info = project_details.get('client') or {}
+        client_name = client_info.get('name', 'N/A') if isinstance(client_info, dict) else 'N/A'
+        client_email = client_info.get('email', 'N/A') if isinstance(client_info, dict) else 'N/A'
+
+        description = project_details.get('description') or 'No description provided'
+        brief = project_details.get('brief') or 'No brief provided'
+
         project_info = f"""
 ## PROJECT DETAILS
 
-**ID:** {project_details.get('id')} | **Name:** {project_details.get('name')}
-**Work Type:** {project_details.get('work_type')} ({project_details.get('work_type_category', '').lower()})
-**Complexity:** {project_details.get('complexity')} | **Priority:** {project_details.get('priority')}
+**ID:** {project_details.get('id')} | **Name:** {project_details.get('name', 'Unnamed Project')}
+**Work Type:** {work_type} {work_type_category_display}
+**Complexity:** {complexity} | **Priority:** {priority}
 
-**Client:** {project_details.get('client', {}).get('name', 'N/A')} ({project_details.get('client', {}).get('email', 'N/A')})
+**Client:** {client_name} ({client_email})
 
 **Description:**
-{project_details.get('description', 'No description provided')}
+{description}
 
 **Brief:**
-{project_details.get('brief', 'No brief provided')}
+{brief}
 
 **Timeline:**
-- Desired Due: {project_details.get('desired_due_date', 'Not set')}
-- Est End: {project_details.get('est_end_date', 'Not set')}
+- Desired Due: {project_details.get('desired_due_date') or 'Not set'}
+- Est End: {project_details.get('est_end_date') or 'Not set'}
 """
 
-        # Add merchandise-specific info if applicable
-        if project_details.get('work_type_category', '').upper() == 'MERCHANDISE':
-            sizes_list = project_details.get('sizes', [])
-            sizes_str = ", ".join([f"{s['size_option_label']} {s['size_option_cut']}: {s['quantity']}" for s in sizes_list]) if sizes_list else "N/A"
+        # Add merchandise-specific info if applicable (None-safe)
+        if work_type_category and work_type_category.upper() == 'MERCHANDISE':
+            # Handle multiple merch items
+            merch_items = project_details.get('merch_items', [])
+            merch_items_str = ""
+            if merch_items:
+                for idx, item in enumerate(merch_items, 1):
+                    sizes_info = item.get('sizes') or 'N/A'
+                    merch_items_str += f"\n  {idx}. {item.get('merch_item_name') or 'N/A'}"
+                    if item.get('brand'):
+                        merch_items_str += f" - Brand: {item.get('brand')}"
+                    if item.get('decoration_method'):
+                        merch_items_str += f", Decoration: {item.get('decoration_method')}"
+                    if sizes_info and sizes_info != 'N/A':
+                        merch_items_str += f", Sizes: {sizes_info}"
+            else:
+                merch_items_str = "\n  None specified"
+
+            shipping_address = (project_details.get('ship_to_address') or '').strip()
+            if project_details.get('ship_to_city'):
+                shipping_address += f", {project_details.get('ship_to_city')}"
+            if project_details.get('ship_to_state'):
+                shipping_address += f", {project_details.get('ship_to_state')}"
+            if project_details.get('ship_to_zip'):
+                shipping_address += f" {project_details.get('ship_to_zip')}"
 
             project_info += f"""
-**Merchandise:**
-- Item: {project_details.get('merch_item', 'N/A')} | Quantity: {project_details.get('quantity', 0)}
-- Decoration: {project_details.get('decoration_method', 'N/A')} | Delivery: {project_details.get('delivery_method', 'N/A')}
-- Ship To: {project_details.get('ship_to_name', 'N/A')} at {project_details.get('ship_to_address', 'N/A')}
-- Sizes: {sizes_str}
+**Merchandise:**{merch_items_str}
+- Delivery: {project_details.get('delivery_method') or 'N/A'}
+- Ship To: {project_details.get('ship_to_name') or 'N/A'} at {shipping_address if shipping_address else 'N/A'}
 """
 
         # Compact template reference

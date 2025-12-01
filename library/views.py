@@ -16,6 +16,7 @@ from library.serializers import (
     ListAssetSerializer,
     AssetSerializer,
 )
+from user.constants import UserRoleChoices
 
 
 class AssetViewSet(BaseModelViewSet):
@@ -35,13 +36,20 @@ class AssetViewSet(BaseModelViewSet):
         pagination_class=MeiliSearchPagination,
     )
     def ai_search(self, request):
+        # Build filter dict from query params
+        filter_params = dict(request.query_params)
+
+        # Auto-inject created_by_id filter for CLIENT role users
+        if request.user.role == UserRoleChoices.CLIENT:
+            filter_params['created_by_id'] = request.user.id
+
         if request.query_params.get("show_similar"):
             similar_for_id = request.query_params.get("similar_for_id")
             response = get_similar_documents(
                 document_id=similar_for_id,
                 limit=request.query_params.get("limit"),
                 offset=request.query_params.get("offset"),
-                filter=request.query_params,
+                filter=filter_params,
             )
         else:
             response = search_documents(
@@ -49,7 +57,7 @@ class AssetViewSet(BaseModelViewSet):
                 limit=request.query_params.get("limit"),
                 offset=request.query_params.get("offset"),
                 enable_ai_search=request.query_params.get("enable_ai_search"),
-                filter=request.query_params,
+                filter=filter_params,
             )
         page = self.paginate_queryset(response)
         return self.get_paginated_response(page)

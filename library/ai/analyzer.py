@@ -106,6 +106,11 @@ def analyze_asset_file(asset) -> FileData:
         content_type_name = f"{asset.content_type.app_label}.{asset.content_type.model}"
         content_type_id = asset.content_type.id
 
+    # Get created_by_id from asset
+    created_by_id = None
+    if hasattr(asset, 'created_by') and asset.created_by:
+        created_by_id = asset.created_by.id
+
     # Prepare file data structure
     file_data = FileData(
         id=asset.pk,
@@ -114,6 +119,7 @@ def analyze_asset_file(asset) -> FileData:
         client_id=None,
         project_name="",
         client_name="",
+        created_by_id=created_by_id,
         created_at=asset.created_at,
         updated_at=asset.updated_at,
         file=asset.file.url,
@@ -228,6 +234,10 @@ def analyze_asset_batch(assets: list) -> list[FileData]:
                 content_type_name = f"{asset.content_type.app_label}.{asset.content_type.model}"
                 content_type_id = asset.content_type.id
 
+            created_by_id = None
+            if hasattr(asset, 'created_by') and asset.created_by:
+                created_by_id = asset.created_by.id
+
             file_data = FileData(
                 id=asset.pk,
                 name=os.path.splitext(asset.file.name)[0],
@@ -237,6 +247,7 @@ def analyze_asset_batch(assets: list) -> list[FileData]:
                 file_size=filesizeformat(asset.file.size),
                 asset_type=asset.asset_type,
                 tags=[],
+                created_by_id=created_by_id,
                 content_type_name=content_type_name,
                 content_type_id=content_type_id,
             )
