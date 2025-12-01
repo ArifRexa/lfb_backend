@@ -56,7 +56,7 @@ role_audience_lookups = {
     UserRoleChoices.JR_DESIGNER: filter_jr_tasks,
     UserRoleChoices.JR_PRODUCTION: filter_jr_tasks,
     UserRoleChoices.JR_PHOTOGRAPHER: filter_jr_tasks,
-    UserRoleChoices.OTHER: lambda user: filter_jr_tasks,
+    UserRoleChoices.OTHER: filter_jr_tasks,
 }
 
 
