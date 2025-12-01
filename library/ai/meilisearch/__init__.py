@@ -10,6 +10,7 @@ filterable_attributes = [
     "file_type",
     "project_id",
     "client_id",
+    "created_by_id",
     "content_type_name",
     "content_type_id",
 ]  # attributes that can be used to filter search results
@@ -58,8 +59,12 @@ def dict_to_filter(filter):
             if isinstance(value, list):
                 result.append([f"{key} = {v}" for v in value])
             else:
-                # Add quotes if the value is a string
-                result.append(f'{key} = "{value}"')
+                # Add quotes only if the value is a string
+                if isinstance(value, str):
+                    result.append(f'{key} = "{value}"')
+                else:
+                    # For integers, booleans, etc., no quotes
+                    result.append(f'{key} = {value}')
     return result
 
 

@@ -13,6 +13,7 @@ class FileData(BaseModel):
     project_name: str = ""
     client_id: int | None = None
     client_name: str = ""
+    created_by_id: int | None = None
     created_at: str | None = None
     updated_at: str | None = None
     file: str = ""
