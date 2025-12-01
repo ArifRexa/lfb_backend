@@ -1,3 +1,4 @@
+from app.utils.pagination import DummyPagination
 from django.db.models import Q, Count, Value
 from rest_framework import decorators, response, status
 from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
@@ -29,21 +30,33 @@ from project.serializers import (
 )
 from user.constants import UserRoleChoices
 
+
+def filter_leads_task(user):
+    return (
+        Q(assignee=user)
+        | Q(assigned_by=user)
+        | Q(assignee__superior=user)
+        | Q(parent__assignee=user)
+    )
+
+
+def filter_jr_tasks(user):
+    return Q(assignee=user)
+
+
 role_audience_lookups = {
+    UserRoleChoices.OWNER: lambda user: Q(),
     UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
     | Q(assigned_by=user)
     | Q(assignee__isnull=True)
     | Q(assigned_by__isnull=True),
-    UserRoleChoices.DESIGN_LEAD: lambda user: Q(assignee=user)
-    | Q(assigned_by=user)
-    | Q(assignee__superior=user)
-    | Q(parent__assignee=user),
-    UserRoleChoices.PRODUCTION_LEAD: lambda user: Q(assignee=user)
-    | Q(assigned_by=user)
-    | Q(assignee__superior=user)
-    | Q(parent__assignee=user),
-    UserRoleChoices.JR_DESIGNER: lambda user: Q(assignee=user),
-    UserRoleChoices.JR_PRODUCTION: lambda user: Q(assignee=user),
+    UserRoleChoices.DESIGN_LEAD: filter_leads_task,
+    UserRoleChoices.PRODUCTION_LEAD: filter_leads_task,
+    UserRoleChoices.PHOTOGRAPHER_LEAD: filter_leads_task,
+    UserRoleChoices.JR_DESIGNER: filter_jr_tasks,
+    UserRoleChoices.JR_PRODUCTION: filter_jr_tasks,
+    UserRoleChoices.JR_PHOTOGRAPHER: filter_jr_tasks,
+    UserRoleChoices.OTHER: lambda user: filter_jr_tasks,
 }
 
 
@@ -60,10 +73,10 @@ class TaskViewSet(BaseModelViewSet):
     filterset_class = TaskFilterSet
     action_serializers = {
         "assign_user": TaskAssignmentSerializer,
-        "get_and_create_files": TaskAssetSerializer,
         "update_status": TaskUpdateStatusSerializer,
-        "create_or_add_comments": TaskCommentSerializer,
-        "create_or_add_revision": TaskRevisionSerializer,
+        "list_or_add_asset": TaskAssetSerializer,
+        "list_or_add_comment": TaskCommentSerializer,
+        "list_or_add_revision": TaskRevisionSerializer,
     }
     ordering = ["due_at"]
     # action_querysets = {
@@ -113,25 +126,26 @@ class TaskViewSet(BaseModelViewSet):
             )  # only top-level tasks, not revisions
         return qs
 
-    @decorators.action(methods=["get"], detail=False, url_path="summary")
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="summary",
+        pagination_class=DummyPagination,
+    )
     def get_task_summary(self, request, *args, **kwargs):
         user = request.user
         role = user.role
-        data = {}
-        if role in [UserRoleChoices.DESIGN_LEAD, UserRoleChoices.PRODUCTION_LEAD]:
-            data = Task.objects.filter(
-                parent__isnull=True, assignee=user, pending_at__isnull=False
-            ).aggregate(
-                count_total=Count("id"),
-                count_pending=Count("id", filter=Q(status=TaskStatusChoices.PENDING)),
-                count_completed=Count(
-                    "id", filter=Q(status=TaskStatusChoices.COMPLETED)
-                ),
-                count_in_progress=Count(
-                    "id", filter=Q(status=TaskStatusChoices.IN_PROGRESS)
-                ),
-            )
-        return response.Response(data)
+        role_audience_filtering = role_audience_lookups.get(role)
+        filters = Q(parent__isnull=True)
+        if role_audience_filtering:
+            filters = filters & role_audience_filtering(user)
+        qs = (
+            Task.objects.filter(filters)
+            .values("status")
+            .annotate(count=Count("status"))
+            .values("status", "count")
+        )
+        return self.get_paginated_response(self.paginate_queryset(qs))
 
     @decorators.action(methods=["post"], detail=True, url_path="assign-user")
     def assign_user(self, request, pk=None, *args, **kwargs):
@@ -164,7 +178,7 @@ class TaskViewSet(BaseModelViewSet):
         detail=True,
         url_path="files",
     )
-    def get_and_create_files(self, request, pk=None, *args, **kwargs):
+    def list_or_add_asset(self, request, pk=None, *args, **kwargs):
         if request.method == "POST":
             serializer = self.get_serializer(data=request.data)
             serializer.is_valid(raise_exception=True)
@@ -291,7 +305,7 @@ class TaskViewSet(BaseModelViewSet):
             )
 
     @decorators.action(methods=["post", "get"], detail=True, url_path="comments")
-    def create_or_add_comments(self, request, pk, *args, **kwargs):
+    def list_or_add_comment(self, request, pk, *args, **kwargs):
         if request.method == "POST":
             serializer = self.get_serializer(data=request.data)
             serializer.is_valid(raise_exception=True)
@@ -304,7 +318,7 @@ class TaskViewSet(BaseModelViewSet):
             return self.get_paginated_response(serializer.data)
 
     @decorators.action(methods=["get", "post"], detail=True, url_path="revisions")
-    def create_or_add_revision(self, request, pk, *args, **kwargs):
+    def list_or_add_revision(self, request, pk, *args, **kwargs):
         if request.method == "POST":
             data = request.data
             data["parent_version_id"] = pk
