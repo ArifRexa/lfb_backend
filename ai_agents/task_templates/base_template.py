@@ -76,39 +76,52 @@ class TaskTemplate:
         - {ship_to_address}
         - {desired_due_date}
         - {sizes_breakdown}
+        - {brand}
         - etc.
 
         Returns HTML formatted description.
         """
-        # Create safe replacement dict with defaults
-        replacement_dict = {
-            'quantity': project_data.get('quantity', 'N/A'),
-            'merch_item': project_data.get('merch_item', 'item'),
-            'decoration_method': project_data.get('decoration_method', 'N/A'),
-            'delivery_method': project_data.get('delivery_method', 'N/A'),
-            'ship_to_name': project_data.get('ship_to_name', 'N/A'),
-            'ship_to_address': project_data.get('ship_to_address', 'N/A'),
-            'desired_due_date': project_data.get('desired_due_date', 'TBD'),
-            'work_type': project_data.get('work_type', 'work'),
-            'client_name': project_data.get('client', {}).get('name', 'client'),
-        }
+        # Get client info safely
+        client_info = project_data.get('client', {})
+        client_name = client_info.get('name', 'client') if isinstance(client_info, dict) else 'client'
 
-        # Format sizes breakdown
-        sizes = project_data.get('sizes', [])
-        if sizes:
-            sizes_breakdown = ', '.join([
-                f"{s['size_option_label']} {s['size_option_cut']}: {s['quantity']}"
-                for s in sizes
-            ])
-        else:
-            sizes_breakdown = 'N/A'
-        replacement_dict['sizes_breakdown'] = sizes_breakdown
+        # Build full shipping address
+        full_address = project_data.get('full_ship_address', '')
+        if not full_address:
+            # Fallback: construct from individual fields
+            addr_parts = []
+            if project_data.get('ship_to_address'):
+                addr_parts.append(project_data['ship_to_address'])
+            if project_data.get('ship_to_city'):
+                addr_parts.append(project_data['ship_to_city'])
+            if project_data.get('ship_to_state'):
+                addr_parts.append(project_data['ship_to_state'])
+            if project_data.get('ship_to_zip'):
+                addr_parts.append(project_data['ship_to_zip'])
+            full_address = ', '.join(addr_parts) if addr_parts else 'N/A'
+
+        # Create safe replacement dict with defaults
+        # All fields now come from flattened structure in GetProjectDetailsTool
+        replacement_dict = {
+            'quantity': str(project_data.get('quantity')) if project_data.get('quantity') else 'N/A',
+            'merch_item': project_data.get('merch_item') or 'item',
+            'brand': project_data.get('brand') or 'N/A',
+            'decoration_method': project_data.get('decoration_method') or 'N/A',
+            'delivery_method': project_data.get('delivery_method') or 'N/A',
+            'ship_to_name': project_data.get('ship_to_name') or 'N/A',
+            'ship_to_address': full_address,
+            'desired_due_date': project_data.get('desired_due_date') or 'TBD',
+            'work_type': project_data.get('work_type') or 'work',
+            'client_name': client_name,
+            'sizes_breakdown': project_data.get('sizes_breakdown') or project_data.get('sizes') or 'N/A',
+        }
 
         # Safe format - only replace placeholders that exist
         try:
             filled_text = template.format(**replacement_dict)
-        except KeyError:
+        except KeyError as e:
             # If placeholder not found, use template as-is
+            # This allows templates to use optional placeholders
             filled_text = template
 
         # Convert to HTML format

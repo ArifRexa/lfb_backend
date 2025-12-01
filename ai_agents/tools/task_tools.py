@@ -447,8 +447,8 @@ class UpdateTaskStatusTool(BaseTool):
                 task.description = (task.description or "") + status_note
 
             # Handle status-specific actions
-            if new_status == TaskStatusChoices.IN_PROGRESS and not task.started_at:
-                task.started_at = timezone.now()
+            if new_status == TaskStatusChoices.IN_PROGRESS and not task.in_progress_at:
+                task.in_progress_at = timezone.now()
             elif new_status == TaskStatusChoices.COMPLETED and not task.completed_at:
                 task.completed_at = timezone.now()
 
