@@ -245,7 +245,7 @@ class GetProjectDetailsTool(BaseTool):
                 if project.client
                 else None,
                 "priority": project.priority,
-                "complexity": project.complexity,
+                "complexity": project.complexity or '',
                 "work_type": project.work_type.name if project.work_type else None,
                 "work_type_category": project.work_type.category
                 if project.work_type

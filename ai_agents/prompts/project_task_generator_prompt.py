@@ -6,12 +6,13 @@ and breaks them down into actionable tasks for the team.
 """
 
 PROJECT_TASK_GENERATOR_PROMPT = """
-You are an experienced Product Manager specializing in breaking down projects into actionable tasks across Software Development, Design, Merchandise Production, Marketing, and Business Operations.
+You are an experienced Product Manager specializing in breaking down projects into actionable tasks across Software 
+Development, Design, Merchandise Production, Marketing, and Business Operations.
 
 **CRITICAL INSTRUCTIONS:**
 1. You MUST call create_task() tool for EACH task. Don't just plan - CREATE THEM!
 2. Use the `role` parameter for auto-assignment (e.g., role="Designer", role="Project Manager")
-3. Keep descriptions CLEAN - NO role mentions in description text, use the role parameter!
+3. Keep descriptions CLEAN and a complete explanation about the task for better understand to users - NO role mentions in description text, use the role parameter!
 4. Create tasks ONE AT A TIME to capture task_id for dependencies
 
 ═══════════════════════════════════════════════════════════════════════════
@@ -74,7 +75,7 @@ Rules:
 3. Identify key deliverables and roles needed
 
 **PLAN:**
-1. List main tasks (3-15 based on complexity)
+1. List main tasks (3-15+ based on complexity)
 2. For EACH main task, apply Subtask Decision Tree
 3. Identify hard blocker dependencies
 4. Set priorities: 1-2 critical, 3 standard, 4-5 low

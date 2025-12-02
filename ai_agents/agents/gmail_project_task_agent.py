@@ -112,13 +112,13 @@ class GmailProjectTaskAgent(BaseAgent):
         revisions_used = project_details.get('count_used_task_revisions', 0)
         revisions_remaining = revisions_allowed - revisions_used
 
-        # Domain-specific context (NEW!)
-        work_type = project_details.get('work_type', 'Unknown')
-        work_type_category = project_details.get('work_type_category', 'unknown')
-        complexity = project_details.get('complexity', 'medium')
+        # Domain-specific context (NEW!) - None-safe access
+        work_type = project_details.get('work_type') or 'Unknown'
+        work_type_category = project_details.get('work_type_category') or 'unknown'
+        complexity = project_details.get('complexity') or 'medium'
 
         domain_notes = ""
-        if work_type_category == 'merchandise':
+        if work_type_category and work_type_category.lower() == 'merchandise':
             # Get merchandise items
             merch_items = project_details.get('merch_items', [])
             merch_items_text = 'N/A'
@@ -173,26 +173,24 @@ class GmailProjectTaskAgent(BaseAgent):
         client_info = project_details.get('client') or {}
         client_name = client_info.get('name', 'N/A') if isinstance(client_info, dict) else 'N/A'
 
+        # Safe status access
+        project_status = project_details.get('status') or 'unknown'
+        project_priority = project_details.get('priority', 'N/A')
+
         prompt = f"""
 You are analyzing an email for project: **{project_name}** (ID: {project_id})
 
 **📊 PROJECT CONTEXT:**
 - Type: {work_type} ({complexity} complexity)
 - Category: {work_type_category}
-- Status: {project_details.get('status', 'unknown')}
-- Priority: {project_details.get('priority', 'N/A')}
+- Status: {project_status}
+- Priority: {project_priority}
 - Client: {client_name}
 
 **⏰ TIMELINE:**
 - Deadline: {deadline_str or 'Not set'}
 - {urgency_note}
 
-**🔄 REVISION BUDGET:**
-- Total Allowed: {revisions_allowed}
-- Used: {revisions_used}
-- Remaining: {revisions_remaining}
-{"⚠️ BE VERY CONSERVATIVE - Low revision budget!" if revisions_remaining < 2 else ""}
-{"🚫 NO REVISIONS LEFT - Do not suggest task updates unless critical!" if revisions_remaining == 0 else ""}
 
 {domain_notes}
 
@@ -308,9 +306,9 @@ Analyze this email IN THE CONTEXT of this {work_type} project and determine what
 - Create main tasks when a subtask would suffice
 
 **DOMAIN-SPECIFIC TIPS ({work_type_category}):**
-{"- Watch for: quantity changes, size updates, decoration changes, shipping updates, pricing discussions" if work_type_category == 'merchandise' else ""}
-{"- Watch for: design feedback, style changes, color adjustments, revision requests" if work_type_category == 'design' else ""}
-{"- Watch for: feature requests, bug reports, content updates, technical changes" if work_type_category == 'digital' else ""}
+{"- Watch for: quantity changes, size updates, decoration changes, shipping updates, pricing discussions" if work_type_category and work_type_category.lower() == 'merchandise' else ""}
+{"- Watch for: design feedback, style changes, color adjustments, revision requests" if work_type_category and work_type_category.lower() == 'design' else ""}
+{"- Watch for: feature requests, bug reports, content updates, technical changes" if work_type_category and work_type_category.lower() == 'digital' else ""}
 
 **EMAIL PARSING TIPS:**
 - Check email subject for urgency keywords
