@@ -181,7 +181,7 @@ class Task(ModelMixin):
         if self.depends_on_id and self.depends_on_id == self.pk:
             raise ValidationError("A task cannot depend on itself.")
 
-        if (
+        if self.status != self._old_status and (
             self.depends_on
             and self.dependent_status
             and self.status
