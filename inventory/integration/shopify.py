@@ -9,7 +9,42 @@ from pydantic import BaseModel, Field, field_validator
 APP_SECRET_KEY = os.getenv("SHOPIFY_APP_SECRET_KEY")
 APP_CLIENT_ID = os.getenv("SHOPIFY_APP_CLIENT_ID")
 
-stores = ["hattie-bs-online-shop"]
+# stores = ["hattie-bs-online-shop"]
+stores = ["lfb-store-2"]
+
+WEBHOOK_TOPIC_INVENTORY_UPDATE = "inventory_levels/update"
+GRAPHQL_API_VERSION = "2025-10"
+
+
+class ShopifyVariant(BaseModel):
+    shopify_object_id: str = Field(alias="id")
+    name: str = Field(alias="title")
+    sku: str | None = Field(alias="sku", default="")
+    quantity: int = Field(alias="inventoryQuantity", default=0)
+    price: Optional[Decimal] = Field(alias="price", default=None)
+
+    @field_validator("price", mode="before")
+    def convert_price(cls, v):
+        if v in (None, ""):
+            return None
+        try:
+            return Decimal(str(v))
+        except Exception:
+            return None
+
+
+class ShopifyProduct(BaseModel):
+    shopify_object_id: str = Field(alias="id")
+    name: str = Field(alias="title")
+    quantity: int = Field(alias="totalInventory")
+    category: str | None = Field(alias="category")
+    variants: List[ShopifyVariant] = Field(default_factory=list, alias="variants")
+
+    @field_validator("category", mode="before")
+    def extract_category(cls, v):
+        if isinstance(v, dict):
+            return v.get("name")
+        return v
 
 
 def get_access_token(
@@ -79,35 +114,125 @@ def get_admin_graphql_url(store_code, api_version="2025-10"):
     return f"https://{store_code}.myshopify.com/admin/api/{api_version}/graphql.json"
 
 
-class ShopifyVariant(BaseModel):
-    shopify_object_id: str = Field(alias="id")
-    name: str = Field(alias="title")
-    sku: str | None = Field(alias="sku", default="")
-    quantity: int = Field(alias="inventoryQuantity", default=0)
-    price: Optional[Decimal] = Field(alias="price", default=None)
+def ensure_inventory_webhook(
+    store_code: str,
+    access_token: str,
+    callback_url: str,
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = 15.0,
+) -> tuple[dict, bool]:
+    """
+    Ensure an inventory update webhook exists for the store.
 
-    @field_validator("price", mode="before")
-    def convert_price(cls, v):
-        if v in (None, ""):
-            return None
-        try:
-            return Decimal(str(v))
-        except Exception:
-            return None
+    Returns a tuple of (webhook data, created_flag).
+    """
+    endpoint = (
+        f"https://{store_code}.myshopify.com/admin/api/{api_version}/webhooks.json"
+    )
+    headers = {"X-Shopify-Access-Token": access_token}
+
+    with httpx.Client(timeout=timeout) as client:
+        response = client.get(
+            endpoint,
+            headers=headers,
+            params={"topic": WEBHOOK_TOPIC_INVENTORY_UPDATE},
+        )
+        response.raise_for_status()
+        existing = response.json().get("webhooks", [])
+
+        for webhook in existing:
+            if (
+                webhook.get("topic") == WEBHOOK_TOPIC_INVENTORY_UPDATE
+                and webhook.get("address") == callback_url
+            ):
+                return webhook, False
+
+        create_response = client.post(
+            endpoint,
+            headers=headers,
+            json={
+                "webhook": {
+                    "topic": WEBHOOK_TOPIC_INVENTORY_UPDATE,
+                    "address": callback_url,
+                    "format": "json",
+                }
+            },
+        )
+        create_response.raise_for_status()
+        payload = create_response.json()
+        return payload.get("webhook", payload), True
 
 
-class ShopifyProduct(BaseModel):
-    shopify_object_id: str = Field(alias="id")
-    name: str = Field(alias="title")
-    quantity: int = Field(alias="totalInventory")
-    category: str | None = Field(alias="category")
-    variants: List[ShopifyVariant] = Field(default_factory=list, alias="variants")
+def fetch_product_for_inventory_item(
+    store_code: str,
+    access_token: str,
+    inventory_item_id: str | int,
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = 15.0,
+) -> ShopifyProduct:
+    """
+    Fetch the parent product (and variant) for a given inventory item id.
+    """
+    inventory_gid = f"gid://shopify/InventoryItem/{inventory_item_id}"
+    query = """
+        query($id: ID!) {
+            inventoryItem(id: $id) {
+                id
+                sku
+                variants(first: 1) {
+                    edges {
+                        node {
+                            id
+                            title
+                            sku
+                            price
+                            inventoryQuantity
+                            product {
+                                id
+                                title
+                                totalInventory
+                                category: productCategory { name }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    """
 
-    @field_validator("category", mode="before")
-    def extract_category(cls, v):
-        if isinstance(v, dict):
-            return v.get("name")
-        return v
+    with httpx.Client(timeout=timeout) as client:
+        data = _execute_graphql(
+            client,
+            store_code,
+            access_token,
+            query,
+            variables={"id": inventory_gid},
+            api_version=api_version,
+        )
+
+    item = data.get("inventoryItem") or {}
+    variants = item.get("variants", {}).get("edges", [])
+    if not variants:
+        raise ValueError("No variant found for inventory item.")
+
+    variant_node = variants[0]["node"]
+    product_node = variant_node["product"]
+
+    variant = ShopifyVariant.model_validate(variant_node, from_attributes=True)
+    shopify_product = ShopifyProduct.model_validate(
+        {
+            "id": product_node["id"],
+            "title": product_node["title"],
+            "totalInventory": product_node.get("totalInventory"),
+            "category": product_node.get("category"),
+            "variants": [variant.model_dump(by_alias=True)],
+        },
+        from_attributes=True,
+    )
+
+    return shopify_product
 
 
 def _execute_graphql(
