@@ -1,4 +1,5 @@
 import os
+from decimal import Decimal
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import httpx
@@ -8,10 +9,12 @@ from pydantic import BaseModel, Field, field_validator
 APP_SECRET_KEY = os.getenv("SHOPIFY_APP_SECRET_KEY")
 APP_CLIENT_ID = os.getenv("SHOPIFY_APP_CLIENT_ID")
 
+stores = ["hattie-bs-online-shop"]
+
 
 def get_access_token(
     store_code: str,
-    code: str,
+    code: Optional[str] = None,
     *,
     client_id: Optional[str] = None,
     client_secret: Optional[str] = None,
@@ -43,11 +46,12 @@ def get_access_token(
     if not client_id or not client_secret:
         raise ValueError("Shopify app credentials are required to fetch access token.")
 
-    payload = {
-        "client_id": client_id,
-        "client_secret": client_secret,
-        "code": code,
-    }
+    payload = {"client_id": client_id, "client_secret": client_secret}
+    if code:
+        payload["code"] = code
+    else:
+        payload["grant_type"] = "client_credentials"
+
     if redirect_uri:
         payload["redirect_uri"] = redirect_uri
 
@@ -75,11 +79,29 @@ def get_admin_graphql_url(store_code, api_version="2025-10"):
     return f"https://{store_code}.myshopify.com/admin/api/{api_version}/graphql.json"
 
 
+class ShopifyVariant(BaseModel):
+    shopify_object_id: str = Field(alias="id")
+    name: str = Field(alias="title")
+    sku: str | None = Field(alias="sku", default="")
+    quantity: int = Field(alias="inventoryQuantity", default=0)
+    price: Optional[Decimal] = Field(alias="price", default=None)
+
+    @field_validator("price", mode="before")
+    def convert_price(cls, v):
+        if v in (None, ""):
+            return None
+        try:
+            return Decimal(str(v))
+        except Exception:
+            return None
+
+
 class ShopifyProduct(BaseModel):
     shopify_object_id: str = Field(alias="id")
     name: str = Field(alias="title")
     quantity: int = Field(alias="totalInventory")
-    category: str = Field(alias="category")
+    category: str | None = Field(alias="category")
+    variants: List[ShopifyVariant] = Field(default_factory=list, alias="variants")
 
     @field_validator("category", mode="before")
     def extract_category(cls, v):
@@ -139,6 +161,17 @@ def fetch_products_page(
                         title
                         totalInventory
                         category { name }
+                        variants(first: 100) {
+                            edges {
+                                node {
+                                    id
+                                    title
+                                    sku
+                                    price
+                                    inventoryQuantity
+                                }
+                            }
+                        }
                     }
                 }
                 pageInfo {
@@ -162,7 +195,18 @@ def fetch_products_page(
 
     products_data = data["products"]["edges"]
     products = [
-        ShopifyProduct.model_validate(edge["node"], from_attributes=True)
+        ShopifyProduct.model_validate(
+            {
+                **edge["node"],
+                "variants": [
+                    variant_edge["node"]
+                    for variant_edge in edge["node"]
+                    .get("variants", {})
+                    .get("edges", [])
+                ],
+            },
+            from_attributes=True,
+        )
         for edge in products_data
     ]
 
@@ -226,7 +270,13 @@ def sync_product_to_inventory(shopify_product: ShopifyProduct, store_code: str):
         product.category = shopify_product.category or ""
         product.shopify_integration = shopify_integration
         product.save(
-            update_fields=["name", "quantity", "category", "shopify_integration", "updated_at"]
+            update_fields=[
+                "name",
+                "quantity",
+                "category",
+                "shopify_integration",
+                "updated_at",
+            ]
             if hasattr(product, "updated_at")
             else ["name", "quantity", "category", "shopify_integration"]
         )
@@ -239,3 +289,78 @@ def sync_product_to_inventory(shopify_product: ShopifyProduct, store_code: str):
         )
 
     return product
+
+
+def sync_product_with_variants(shopify_product: ShopifyProduct, store_code: str):
+    """
+    Upsert a Shopify product and all of its variants into inventory.Product.
+    """
+    from django.utils import timezone
+    from inventory.models import Product
+
+    parent = sync_product_to_inventory(shopify_product, store_code)
+    now_iso = timezone.now().isoformat()
+    synced_variants = []
+
+    for variant in shopify_product.variants:
+        integration_data = {
+            store_code: {
+                "id": variant.shopify_object_id,
+                "last_sync_at": now_iso,
+            }
+        }
+
+        variant_obj = Product.objects.filter(
+            shopify_integration__contains={
+                store_code: {"id": variant.shopify_object_id}
+            }
+        ).first()
+
+        if not variant_obj and variant.sku:
+            variant_obj = Product.objects.filter(
+                sku=variant.sku,
+                parent=parent,
+            ).first()
+
+        if variant_obj:
+            shopify_integration = variant_obj.shopify_integration or {}
+            shopify_integration.update(integration_data)
+
+            variant_obj.name = variant.name
+            variant_obj.parent = parent
+            variant_obj.sku = variant.sku or variant_obj.sku
+            variant_obj.quantity = variant.quantity
+            variant_obj.category = parent.category
+            variant_obj.shopify_integration = shopify_integration
+
+            update_fields = [
+                "name",
+                "parent",
+                "sku",
+                "quantity",
+                "category",
+                "shopify_integration",
+            ]
+
+            if variant.price is not None:
+                variant_obj.unit_price = variant.price
+                update_fields.append("unit_price")
+
+            if hasattr(variant_obj, "updated_at"):
+                update_fields.append("updated_at")
+
+            variant_obj.save(update_fields=update_fields)
+        else:
+            variant_obj = Product.objects.create(
+                name=variant.name,
+                parent=parent,
+                sku=variant.sku or "",
+                quantity=variant.quantity,
+                unit_price=variant.price,
+                category=parent.category,
+                shopify_integration=integration_data,
+            )
+
+        synced_variants.append(variant_obj)
+
+    return parent, synced_variants

@@ -25,9 +25,11 @@ class Product(ModelMixin):
     name = models.CharField(
         max_length=512,
     )
-    parent = models.ForeignKey("self", blank=True, null=True, on_delete=models.CASCADE)
+    parent = models.ForeignKey(
+        "self", blank=True, null=True, on_delete=models.CASCADE, related_name="variants"
+    )
     image = models.ImageField(upload_to="inventory/products", null=True, blank=True)
-    sku = models.CharField(max_length=512, default="")
+    sku = models.CharField(max_length=512, default="", blank=True)
     quantity = models.PositiveIntegerField(default=0)
     alert_on_quantity = models.PositiveIntegerField(
         null=True,
@@ -38,7 +40,7 @@ class Product(ModelMixin):
         blank=True, null=True, decimal_places=2, max_digits=16
     )
     order = models.PositiveSmallIntegerField(default=0)
-    category = models.CharField(max_length=512, default="")
+    category = models.CharField(max_length=512, default="", blank=True)
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
