@@ -1,8 +1,18 @@
+import logging
 from decimal import Decimal
+
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
 from django.utils.dateparse import parse_datetime
+
 from app.utils.mixins.models import ModelMixin
+from notification.constants import NotificationTypeChoices
+from notification.models import Notification
+from project.models import Task
+from user.constants import UserRoleChoices
+from user.models import User
+
+logger = logging.getLogger(__name__)
 
 SHOPIFY_INTEGRATION_SCHEMA = {
     "type": "object",
@@ -22,6 +32,13 @@ SHOPIFY_INTEGRATION_SCHEMA = {
 
 
 class Product(ModelMixin):
+    _old_quantity = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_quantity = self.quantity
+
     name = models.CharField(
         max_length=512,
     )
@@ -46,3 +63,52 @@ class Product(ModelMixin):
         null=True,
         help_text="Schema: {<store_name>: {id, last_sync_at}}",
     )
+
+    def save(self, *args, **kwargs):
+        instance = super().save(*args, **kwargs)
+        # fire low stock alerts only when the quantity actually dropped and is now at/below the alert threshold
+        if (
+            self._old_quantity is not None
+            and self.alert_on_quantity is not None
+            and self.quantity < self._old_quantity
+            and self.quantity <= self.alert_on_quantity
+        ):
+            self._handle_low_stock_alert()
+        return instance
+
+    def _handle_low_stock_alert(self):
+        # if stock is lower than or equal to the `alert_on_quantity`, add task and notification for the `PRODUCTION_LEAD`s and add task
+        managers = User.objects.filter(
+            role=UserRoleChoices.PRODUCTION_LEAD,
+            is_active=True,
+        ).order_by("id")
+
+        if not managers:
+            self.logger.info(
+                "Low stock alert skipped for product %s (%s): no active product manager found",
+                self.pk,
+                self.name,
+            )
+            return
+
+        self._create_low_stock_task_and_notification(managers)
+
+    def _create_low_stock_task_and_notification(self, managers):
+        description = (
+            f"Inventory for {self.name} dropped below the alert threshold "
+            f"({self.quantity}/{self.alert_on_quantity}). Please investigate and restock."
+        )
+
+        with transaction.atomic():
+            Task.objects.create(
+                name=f"Restock {self.parent.name + ': ' + self.name if self.parent else self.name}",
+                description=description,
+                assignee=managers.first() if managers else None,
+            )
+            Notification.add_notification(
+                title=f"Low stock alert: {self.name}",
+                message=description,
+                notification_type=NotificationTypeChoices.LOW_STOCK_ALERT,
+                content_object=self,
+                recipients=managers,
+            )

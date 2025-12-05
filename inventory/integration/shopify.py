@@ -108,7 +108,7 @@ def get_access_token(
         return access_token
 
 
-def get_admin_graphql_url(store_code, api_version="2025-10"):
+def get_admin_graphql_url(store_code, api_version=GRAPHQL_API_VERSION):
     """
     Build the admin GraphQL endpoint URL for a given Shopify store.
 
@@ -246,7 +246,7 @@ def _execute_graphql(
     access_token: str,
     query: str,
     variables: Optional[Dict] = None,
-    api_version: str = "2025-10",
+    api_version: str = GRAPHQL_API_VERSION,
 ) -> Dict:
     """Execute a Shopify GraphQL request and return the JSON payload."""
     response = client.post(
@@ -272,7 +272,7 @@ def fetch_products_page(
     *,
     cursor: Optional[str] = None,
     limit: int = 100,
-    api_version: str = "2025-10",
+    api_version: str = GRAPHQL_API_VERSION,
     timeout: float = 20.0,
 ) -> Tuple[List[ShopifyProduct], Optional[str]]:
     """
@@ -350,7 +350,7 @@ def iter_products(
     access_token: str,
     *,
     limit: int = 100,
-    api_version: str = "2025-10",
+    api_version: str = GRAPHQL_API_VERSION,
 ) -> Iterable[ShopifyProduct]:
     """
     Iterate through all products available to the Shopify app using efficient paging.
