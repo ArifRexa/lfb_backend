@@ -30,6 +30,7 @@ class Task(ModelMixin):
 
     _old_assignee = None
     _old_status = None
+    _old_due_at = None
 
     class AISuggestionStatus(models.TextChoices):
         NONE = "none", "None"
@@ -42,6 +43,7 @@ class Task(ModelMixin):
         if self.pk:
             self._old_assignee = self.assignee
             self._old_status = self.status
+            self._old_due_at = self.due_at
 
     project = models.ForeignKey(
         Project,
@@ -337,6 +339,13 @@ class TaskRevision(Task):
             parent_task.save(update_fields=list(dict.fromkeys(update_fields)))
 
 
+class TaskArchive(Task):
+    """tasks that are archived"""
+
+    class Meta:
+        proxy = True
+
+
 class TaskComment(ModelMixin):
     task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="comments")
     comment = models.TextField()
@@ -381,3 +390,5 @@ class TaskStatusTracking(ModelMixin):
         null=True,
         related_name="new_assignee_task_status_trackings",
     )
+    old_due_at = models.DateTimeField(null=True, blank=True)
+    new_due_at = models.DateTimeField(null=True, blank=True)
