@@ -9,7 +9,7 @@ class ProductVariantSerializer(BaseModelSerializer):
 
 
 class ProductSerializer(BaseModelSerializer):
-    variants = ProductVariantSerializer(many=True)
+    variants = ProductVariantSerializer(many=True, read_only=True)
 
     class Meta:
         model = Product
