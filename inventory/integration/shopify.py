@@ -8,12 +8,11 @@ from pydantic import BaseModel, Field, field_validator
 
 APP_SECRET_KEY = os.getenv("SHOPIFY_APP_SECRET_KEY")
 APP_CLIENT_ID = os.getenv("SHOPIFY_APP_CLIENT_ID")
+WEBHOOK_TOPIC_INVENTORY_UPDATE = "inventory_levels/update"
+GRAPHQL_API_VERSION = "2025-10"
 
 # stores = ["hattie-bs-online-shop"]
 stores = ["lfb-store-2"]
-
-WEBHOOK_TOPIC_INVENTORY_UPDATE = "inventory_levels/update"
-GRAPHQL_API_VERSION = "2025-10"
 
 
 class ShopifyVariant(BaseModel):

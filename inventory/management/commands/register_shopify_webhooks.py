@@ -8,7 +8,7 @@ from inventory.integration.shopify import (
     stores as configured_stores,
 )
 
-DEFAULT_CALLBACK_URL = "https://webhook.site/cf564be7-d34f-4156-aeec-c333ea07dd4c"
+DEFAULT_CALLBACK_URL = os.getenv("SHOPIFY_APP_INVENTORY_CALLBACK_URL")
 
 
 class Command(BaseCommand):
@@ -57,12 +57,16 @@ class Command(BaseCommand):
             )
 
         for store in store_list:
-            access_token = self._resolve_access_token(store, options.get("access_token"))
+            access_token = self._resolve_access_token(
+                store, options.get("access_token")
+            )
             self.stdout.write(
                 f"Ensuring webhook '{WEBHOOK_TOPIC_INVENTORY_UPDATE}' for '{store}' points to {callback_url}..."
             )
 
-            webhook, created = ensure_inventory_webhook(store, access_token, callback_url)
+            webhook, created = ensure_inventory_webhook(
+                store, access_token, callback_url
+            )
             status = "created" if created else "already exists"
             self.stdout.write(
                 self.style.SUCCESS(
