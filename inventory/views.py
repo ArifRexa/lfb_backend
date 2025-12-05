@@ -1,3 +1,4 @@
+from inventory.integration.shopify import get_access_token
 import logging
 import os
 
@@ -33,7 +34,9 @@ class ShopifyInventoryWebhookView(APIView):
         store_code = store_domain.split(".")[0] if store_domain else ""
 
         if not inventory_item_id or not store_code:
-            logger.warning("Missing inventory_item_id or store_code in Shopify webhook.")
+            logger.warning(
+                "Missing inventory_item_id or store_code in Shopify webhook."
+            )
             return Response(
                 {"detail": "Missing inventory_item_id or store_code"},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -43,8 +46,8 @@ class ShopifyInventoryWebhookView(APIView):
         if not access_token:
             logger.error("Missing access token for Shopify store %s", store_code)
             return Response(
-                {"detail": "Missing access token"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                {"detail": "Missing access token for the store"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
@@ -70,5 +73,4 @@ class ShopifyInventoryWebhookView(APIView):
 
     @staticmethod
     def _resolve_access_token(store_code: str) -> str | None:
-        env_key = f"SHOPIFY_ACCESS_TOKEN_{store_code.replace('-', '_').upper()}"
-        return os.getenv(env_key) or os.getenv("SHOPIFY_ACCESS_TOKEN")
+        return get_access_token(store_code)

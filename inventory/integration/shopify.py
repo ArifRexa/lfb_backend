@@ -3,6 +3,7 @@ from decimal import Decimal
 from typing import Dict, Iterable, List, Optional, Tuple
 
 import httpx
+from django.core.cache import cache
 from pydantic import BaseModel, Field, field_validator
 
 
@@ -64,7 +65,7 @@ def get_access_token(
         client_id: Override app client id; defaults to env `SHOPIFY_APP_CLIENT_ID`.
         client_secret: Override app client secret; defaults to env `SHOPIFY_APP_SECRET_KEY`.
         redirect_uri: Optional redirect URI used during OAuth (if required by setup).
-        timeout: Request timeout in seconds.
+        timeout: Request timeout and cache TTL in seconds.
 
     Returns:
         Access token string.
@@ -74,6 +75,11 @@ def get_access_token(
         KeyError: If token is missing in response.
         ValueError: If required credentials are missing.
     """
+    cache_key = f"shopify_access_token:{store_code}"
+    cached_token = cache.get(cache_key)
+    if cached_token:
+        return cached_token
+
     client_id = client_id or APP_CLIENT_ID
     client_secret = client_secret or APP_SECRET_KEY
 
@@ -96,7 +102,10 @@ def get_access_token(
         )
         response.raise_for_status()
         data = response.json()
-        return data["access_token"]
+        access_token = data["access_token"]
+        ttl = int(data.get("expires_in") or timeout)
+        cache.set(cache_key, access_token, timeout=ttl)
+        return access_token
 
 
 def get_admin_graphql_url(store_code, api_version="2025-10"):
@@ -180,21 +189,17 @@ def fetch_product_for_inventory_item(
             inventoryItem(id: $id) {
                 id
                 sku
-                variants(first: 1) {
-                    edges {
-                        node {
-                            id
-                            title
-                            sku
-                            price
-                            inventoryQuantity
-                            product {
-                                id
-                                title
-                                totalInventory
-                                category: productCategory { name }
-                            }
-                        }
+                variant {
+                    id
+                    title
+                    sku
+                    price
+                    inventoryQuantity
+                    product {
+                        id
+                        title
+                        totalInventory
+                        category { name }
                     }
                 }
             }
@@ -212,12 +217,13 @@ def fetch_product_for_inventory_item(
         )
 
     item = data.get("inventoryItem") or {}
-    variants = item.get("variants", {}).get("edges", [])
-    if not variants:
+    variant_node = item.get("variant")
+    if not variant_node:
         raise ValueError("No variant found for inventory item.")
 
-    variant_node = variants[0]["node"]
-    product_node = variant_node["product"]
+    product_node = variant_node.get("product")
+    if not product_node:
+        raise ValueError("No product found for variant.")
 
     variant = ShopifyVariant.model_validate(variant_node, from_attributes=True)
     shopify_product = ShopifyProduct.model_validate(
