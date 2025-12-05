@@ -16,4 +16,8 @@ urlpatterns = [
         r"v1/purchase-order/",
         include("purchase_order.urls", namespace="v1:purchase_order"),
     ),
+    re_path(
+        r"v1/inventory/",
+        include("inventory.urls", namespace="v1:inventory"),
+    ),
 ]
