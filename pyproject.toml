@@ -40,6 +40,9 @@ dependencies = [
     "langchain>=1.0.1",
     "langchain-openai>=1.0.1",
     "openai>=2.6.0",
+    "langgraph>=1.0.4",
+    "qdrant-client>=1.16.1",
+    "langchain-qdrant>=1.1.0",
 ]
 
 [dependency-groups]
