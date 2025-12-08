@@ -8,6 +8,12 @@ from purchase_order.models.vendor import (
 )
 
 
+class PricingGroupSerializer(BaseModelSerializer):
+    class Meta:
+        model = PricingGroup
+        fields = "__all__"
+
+
 class VendorSerializer(BaseModelSerializer):
     class Meta:
         model = Vendor
@@ -15,6 +21,8 @@ class VendorSerializer(BaseModelSerializer):
 
 
 class VendorServicePricingSerializer(BaseModelSerializer):
+    representor_serializers = {"pricing_group": PricingGroupSerializer}
+
     class Meta:
         model = VendorServicePricing
         exclude = ["service"]
@@ -79,7 +87,7 @@ class VendorServiceSerializer(BaseModelSerializer):
         return instance
 
 
-class PricingGroupSerializer(BaseModelSerializer):
+class MiniVendorServiceSerializer(BaseModelSerializer):
     class Meta:
-        model = PricingGroup
+        model = VendorService
         fields = "__all__"

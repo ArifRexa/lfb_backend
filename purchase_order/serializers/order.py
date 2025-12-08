@@ -1,3 +1,9 @@
+from purchase_order.serializers.vendor import MiniVendorServiceSerializer
+from project.serializers.project import (
+    OnlyProjectDetailsMiniSerializer,
+    ProjectMiniSerializer,
+)
+from user.serializers import MiniUserSerializer
 from typing import Any
 from app.utils.serializers import BaseModelSerializer
 from purchase_order.models import Order, OrderItem
@@ -8,6 +14,7 @@ from rest_framework import serializers
 
 class OrderItemSerializer(BaseModelSerializer):
     amount = serializers.DecimalField(read_only=True, max_digits=20, decimal_places=2)
+    representor_serializers = {"vendor_service": MiniVendorServiceSerializer}
 
     class Meta:
         model = OrderItem
@@ -21,7 +28,9 @@ class OrderSerializer(BaseModelSerializer):
     items = OrderItemSerializer(many=True)
 
     representor_serializers = {
+        "project": OnlyProjectDetailsMiniSerializer,
         "vendor": VendorSerializer,
+        "client": MiniUserSerializer,
     }
 
     class Meta:

@@ -263,7 +263,11 @@ class ProjectCalendarSerializer(BaseModelSerializer):
         ]
 
     def get_order_status(self, obj):
-        if obj.status in [ProjectStatusChoices.COMPLETED, ProjectStatusChoices.CANCELLED, ProjectStatusChoices.ARCHIVED]:
+        if obj.status in [
+            ProjectStatusChoices.COMPLETED,
+            ProjectStatusChoices.CANCELLED,
+            ProjectStatusChoices.ARCHIVED,
+        ]:
             return "Completed"
         return "Ongoing"
 
@@ -314,8 +318,13 @@ class ProjectStatusTrackingSerializer(BaseModelSerializer):
     """
     Serializer for project status timeline showing status changes with timestamps.
     """
-    old_status_display = serializers.CharField(source='get_old_status_display', read_only=True)
-    new_status_display = serializers.CharField(source='get_new_status_display', read_only=True)
+
+    old_status_display = serializers.CharField(
+        source="get_old_status_display", read_only=True
+    )
+    new_status_display = serializers.CharField(
+        source="get_new_status_display", read_only=True
+    )
 
     class Meta:
         model = ProjectStatusTracking
@@ -338,3 +347,9 @@ class ProjectMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Project
         fields = ["id", "code", "name", "status", "client"]
+
+
+class OnlyProjectDetailsMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Project
+        fields = ["id", "code", "name", "status"]
