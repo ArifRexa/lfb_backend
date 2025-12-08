@@ -1,3 +1,5 @@
+from unittest import mock
+
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 
@@ -49,3 +51,61 @@ class StockMovementModelTests(TestCase):
                 movement_type=StockMovement.MovementTypeChoices.PICKUP,
                 quantity_delta=-500,
             )
+
+
+class ProductShopifySyncTests(TestCase):
+    def setUp(self):
+        self.client_user = ClientUser.objects.create(
+            username="client-sync@example.com",
+            email="client-sync@example.com",
+            name="Sync Client",
+            role=UserRoleChoices.CLIENT,
+            password="test-pass",
+            is_shopify_inventory=True,
+            shopify_store_code="sync-store",
+        )
+        self.product = Product.objects.create(
+            client=self.client_user,
+            name="Existing",
+            quantity=10,
+        )
+
+    @mock.patch("inventory.models.sync_product_with_variants")
+    @mock.patch("inventory.models.iter_products")
+    @mock.patch("inventory.models.ensure_inventory_webhook")
+    def test_sync_shopify_inventory_for_client(self, mock_ensure, mock_iter, mock_sync):
+        mock_iter.return_value = [object(), object()]
+        mock_sync.side_effect = [
+            (self.product, [self.product]),
+            (self.product, []),
+        ]
+
+        result = Product.sync_shopify_inventory_for_client(
+            self.client_user,
+            register_webhook=True,
+            callback_url="https://example.com/webhook",
+            access_token="token",
+        )
+
+        mock_ensure.assert_called_once_with(
+            "sync-store", "token", "https://example.com/webhook"
+        )
+        self.assertEqual(mock_sync.call_count, 2)
+        for call in mock_sync.call_args_list:
+            self.assertEqual(call.kwargs["client"], self.client_user)
+
+        self.assertEqual(result["products_synced"], 2)
+        self.assertEqual(result["variants_synced"], 1)
+
+    def test_sync_requires_shopify_client(self):
+        invalid_client = ClientUser.objects.create(
+            username="nosync@example.com",
+            email="nosync@example.com",
+            name="No Sync",
+            role=UserRoleChoices.CLIENT,
+            password="test-pass",
+            is_shopify_inventory=False,
+        )
+
+        with self.assertRaises(ValidationError):
+            Product.sync_shopify_inventory_for_client(invalid_client)

@@ -7,6 +7,7 @@ from inventory.integration.shopify import get_access_token
 from app.utils.views import BaseModelViewSet, NestedViewSetMixin
 from inventory.models import Product, StockMovement
 from inventory.serializers import ProductSerializer, StockMovementSerializer
+from user.models import ClientUser
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -61,13 +62,35 @@ class ShopifyInventoryWebhookView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        client = (
+            ClientUser.objects.filter(
+                is_shopify_inventory=True,
+                shopify_store_code__iexact=store_code,
+            )
+            .order_by("id")
+            .first()
+        )
+
+        if not client:
+            logger.error(
+                "No client configured for Shopify store %s during webhook", store_code
+            )
+            return Response(
+                {"detail": "No client configured for Shopify store"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         try:
             shopify_product = fetch_product_for_inventory_item(
                 store_code,
                 access_token,
                 inventory_item_id,
             )
-            parent, variants = sync_product_with_variants(shopify_product, store_code)
+            parent, variants = sync_product_with_variants(
+                shopify_product,
+                store_code,
+                client=client,
+            )
             return Response(
                 {
                     "status": "ok",

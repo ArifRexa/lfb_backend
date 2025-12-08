@@ -1,4 +1,5 @@
 import logging
+import os
 from decimal import Decimal
 
 from django.core.exceptions import ValidationError
@@ -7,6 +8,12 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
+from inventory.integration.shopify import (
+    ensure_inventory_webhook,
+    get_access_token,
+    iter_products,
+    sync_product_with_variants,
+)
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.models import Task
@@ -109,7 +116,7 @@ class Product(ModelMixin):
         ).order_by("id")
 
         if not managers:
-            self.logger.info(
+            logger.info(
                 "Low stock alert skipped for product %s (%s): no active product manager found",
                 self.pk,
                 self.name,
@@ -137,6 +144,42 @@ class Product(ModelMixin):
                 content_object=self,
                 recipients=managers,
             )
+
+    @classmethod
+    def sync_shopify_inventory_for_client(
+        cls,
+        client: ClientUser,
+        *,
+        register_webhook: bool = True,
+        limit: int = 100,
+    ) -> dict:
+        if not client.is_shopify_inventory or not client.shopify_store_code:
+            raise ValidationError(
+                "Client must have Shopify inventory enabled with a store code."
+            )
+
+        store_code = client.shopify_store_code.strip().lower()
+        token = get_access_token(store_code=store_code)
+
+        if register_webhook:
+            ensure_inventory_webhook(store_code, token)
+
+        products_synced = 0
+        variants_synced = 0
+        for shopify_product in iter_products(store_code, token, limit=limit):
+            _, variants = sync_product_with_variants(
+                shopify_product,
+                store_code,
+                client=client,
+            )
+            products_synced += 1
+            variants_synced += len(variants)
+
+        return {
+            "store_code": store_code,
+            "products_synced": products_synced,
+            "variants_synced": variants_synced,
+        }
 
 
 class InventoryLocation(ModelMixin):
@@ -209,9 +252,7 @@ class StockMovement(ModelMixin):
             return super().save(*args, **kwargs)
 
         with transaction.atomic():
-            product = Product._base_manager.select_for_update().get(
-                pk=self.product_id
-            )
+            product = Product._base_manager.select_for_update().get(pk=self.product_id)
             current_quantity = product.quantity
             new_quantity = current_quantity + self.quantity_delta
 
