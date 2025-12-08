@@ -21,7 +21,9 @@ logger = logging.getLogger(__name__)
 
 
 class ProductViewSet(BaseModelViewSet):
-    queryset = Product.objects.select_related("client").prefetch_related("variants")
+    queryset = Product.objects.select_related("client").prefetch_related(
+        "variants", "inventory_locations", "variants__inventory_locations"
+    )
     serializer_class = ProductSerializer
     filterset_class = ProductFilterSet
 
