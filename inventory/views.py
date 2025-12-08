@@ -1,12 +1,12 @@
+import logging
+
 from rest_framework.request import Request
 from inventory.filtlers import ProductFilterSet
 from inventory.integration.shopify import get_access_token
-import logging
-import os
 
-from app.utils.views import BaseModelViewSet
-from inventory.models import Product
-from inventory.serializers import ProductSerializer
+from app.utils.views import BaseModelViewSet, NestedViewSetMixin
+from inventory.models import Product, StockMovement
+from inventory.serializers import ProductSerializer, StockMovementSerializer
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -30,11 +30,8 @@ class ProductViewSet(BaseModelViewSet):
     def list(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))
         page = self.paginate_queryset(queryset)
-        if page is not None:
-            serializer = self.get_serializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-        serializer = self.get_serializer(queryset, many=True)
-        return Response(serializer.data)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class ShopifyInventoryWebhookView(APIView):
@@ -88,3 +85,17 @@ class ShopifyInventoryWebhookView(APIView):
     @staticmethod
     def _resolve_access_token(store_code: str) -> str | None:
         return get_access_token(store_code)
+
+
+class ProductStockMovementViewSet(NestedViewSetMixin):
+    queryset = StockMovement.objects.select_related(
+        "product",
+        "product__client",
+        "staff",
+    )
+    serializer_class = StockMovementSerializer
+    parent_lookup_kwargs = {"product_pk": "product_id"}
+    http_method_names = ["get", "post", "head", "options"]
+
+    def perform_create(self, serializer):
+        serializer.save(product_id=self.kwargs["product_pk"])

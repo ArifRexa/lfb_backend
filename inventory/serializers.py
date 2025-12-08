@@ -1,12 +1,21 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from inventory.models import InventoryLocation, Product
+from inventory.models import InventoryLocation, Product, StockMovement
+from user.models import User
+from user.serializers import UserBasicInfoSerializer
 
 
 class InventoryLocationSerializer(BaseModelSerializer):
     class Meta:
         model = InventoryLocation
         fields = "__all__"
+
+
+class StockMovementSerializer(BaseModelSerializer):
+    class Meta:
+        model = StockMovement
+        fields = "__all__"
+        read_only_fields = ["quantity_before", "quantity_after"]
 
 
 class ProductVariantSerializer(BaseModelSerializer):

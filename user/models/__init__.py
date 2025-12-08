@@ -79,6 +79,11 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         verbose_name="Access Halt Reason Description",
     )
 
+    is_shopify_inventory = models.BooleanField(
+        default=False, help_text="whether inventory is maintained by shopify or not"
+    )
+    shopify_store_code = models.CharField(max_length=255, default="", blank=True)
+
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username", "name"]
@@ -87,6 +92,11 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         return convert_to_webp(value, 20)
 
     objects: UserManager = UserManager()
+
+    def clean_is_shopify_inventory(self, value):
+        if value and not self.shopify_store_code:
+            raise ValidationError("Must provide `Shopify Store Code`")
+        return value
 
     @property
     def is_email_verified(self) -> bool:

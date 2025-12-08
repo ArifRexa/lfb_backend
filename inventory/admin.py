@@ -1,5 +1,5 @@
 from django.contrib import admin
-from inventory.models import InventoryLocation, Product
+from inventory.models import InventoryLocation, Product, StockMovement
 
 
 class InventoryLocationInline(admin.TabularInline):
@@ -10,3 +10,17 @@ class InventoryLocationInline(admin.TabularInline):
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
     inlines = [InventoryLocationInline]
+
+
+@admin.register(StockMovement)
+class StockMovementAdmin(admin.ModelAdmin):
+    list_display = (
+        "product",
+        "movement_type",
+        "quantity_delta",
+        "source",
+        "performed_at",
+        "staff",
+    )
+    list_filter = ("movement_type", "source")
+    search_fields = ("product__name", "product__sku", "note")

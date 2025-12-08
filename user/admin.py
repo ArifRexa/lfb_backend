@@ -1,5 +1,5 @@
 from django.contrib import admin
-from .models import User
+from .models import ClientUser, User
 from django.contrib.auth.admin import UserAdmin as _UserAdmin
 from django.utils.translation import gettext_lazy as _
 
@@ -40,3 +40,33 @@ class UserAdmin(_UserAdmin):
     autocomplete_fields = ["superior"]
     list_display = ["id", "name", "phone", "email"]
     inlines = [SubordinatesInline]
+
+
+@admin.register(ClientUser)
+class ClientUserAdmin(UserAdmin):
+    fieldsets = (
+        (None, {"fields": ("username", "password")}),
+        (
+            _("Personal info"),
+            {"fields": ("name", "email", "image", "dob")},
+        ),
+        (
+            _("Client Info"),
+            {
+                "fields": (
+                    "is_shopify_inventory",
+                    "shopify_store_code",
+                ),
+            },
+        ),
+        (
+            _("Permissions"),
+            {
+                "fields": (
+                    "is_active",
+                    "superior",
+                ),
+            },
+        ),
+        (_("Important dates"), {"fields": ("last_login",)}),
+    )

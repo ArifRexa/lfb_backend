@@ -3,6 +3,7 @@ from decimal import Decimal
 
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
@@ -148,3 +149,81 @@ class InventoryLocation(ModelMixin):
         default="Default Location",
         help_text="shelf number or wherever the product is physically located",
     )
+
+
+class StockMovement(ModelMixin):
+    class MovementTypeChoices(models.TextChoices):
+        SHIPMENT = "shipment", "Shipment"
+        PICKUP = "pickup", "Pickup"
+        RECEIVING = "receiving", "Receiving"
+        MANUAL_ENTRY = "manual_entry", "Manual Entry"
+        ADJUSTMENT = "adjustment", "Adjustment"
+
+    class SourceChoices(models.TextChoices):
+        SHOPIFY = "shopify", "Shopify"
+        EMAIL = "email", "Email"
+        FORM = "form", "Form"
+        SYSTEM = "system", "System"
+        OTHER = "other", "Other"
+        MANUAL = "manual", "Manual"
+
+    product = models.ForeignKey(
+        "Product",
+        on_delete=models.CASCADE,
+        related_name="stock_movements",
+    )
+    movement_type = models.CharField(
+        max_length=32,
+        choices=MovementTypeChoices.choices,
+    )
+    quantity_delta = models.IntegerField(
+        help_text="Positive values add stock, negative values remove stock",
+    )
+    quantity_before = models.IntegerField(editable=False)
+    quantity_after = models.IntegerField(editable=False)
+    performed_at = models.DateTimeField(default=timezone.now)
+    source = models.CharField(
+        max_length=32,
+        choices=SourceChoices.choices,
+        default=SourceChoices.MANUAL,
+    )
+    note = models.CharField(max_length=512, blank=True, default="")
+    staff = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+    )
+
+    class Meta:
+        ordering = ["-performed_at", "-id"]
+
+    def clean_quantity_delta(self, value: int) -> int:
+        if value == 0:
+            raise ValidationError("Quantity delta cannot be zero.")
+        return value
+
+    def save(self, *args, **kwargs):
+        if self.pk:
+            return super().save(*args, **kwargs)
+
+        with transaction.atomic():
+            product = Product._base_manager.select_for_update().get(
+                pk=self.product_id
+            )
+            current_quantity = product.quantity
+            new_quantity = current_quantity + self.quantity_delta
+
+            if new_quantity < 0:
+                raise ValidationError("Stock cannot be negative.")
+
+            self.quantity_before = current_quantity
+            self.quantity_after = new_quantity
+
+            instance = super().save(*args, **kwargs)
+
+            product.quantity = new_quantity
+            product.save(update_fields=["quantity", "updated_at"])
+
+            return instance
