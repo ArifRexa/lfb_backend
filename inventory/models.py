@@ -5,7 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils.dateparse import parse_datetime
 
-from app.utils.mixins.models import ModelMixin
+from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.models import Task
@@ -29,6 +29,25 @@ SHOPIFY_INTEGRATION_SCHEMA = {
     },
     "additionalProperties": False,
 }
+
+
+class ProductModelQuerySet(ModelQuerySet):
+    def with_mismatch_annotations(self):
+        """
+        - Annotate each product with `location_qty_mismatch`, the difference between
+          `quantity` and summed `inventory_locations` quantities (positive means
+          missing units, negative means overcount).
+        """
+
+        return self.annotate(
+            location_qty_mismatch=models.F("quantity")
+            - models.Sum("inventory_locations__quantity"),
+        )
+
+
+class ProductModelManager(ModelManager):
+    def get_queryset(self):
+        return ProductModelQuerySet(self.model).with_mismatch_annotations()
 
 
 class Product(ModelMixin):
@@ -66,6 +85,8 @@ class Product(ModelMixin):
         null=True,
         help_text="Schema: {<store_name>: {id, last_sync_at}}",
     )
+
+    objects = ProductModelManager()
 
     def save(self, *args, **kwargs):
         instance = super().save(*args, **kwargs)
@@ -118,7 +139,9 @@ class Product(ModelMixin):
 
 
 class InventoryLocation(ModelMixin):
-    product = models.ForeignKey(Product, on_delete=models.CASCADE)
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="inventory_locations"
+    )
     quantity = models.PositiveIntegerField()
     location = models.CharField(
         max_length=255,
