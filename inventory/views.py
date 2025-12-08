@@ -1,3 +1,5 @@
+from rest_framework.request import Request
+from inventory.filtlers import ProductFilterSet
 from inventory.integration.shopify import get_access_token
 import logging
 import os
@@ -19,8 +21,18 @@ logger = logging.getLogger(__name__)
 
 
 class ProductViewSet(BaseModelViewSet):
-    queryset = Product.objects.filter(parent__isnull=True).prefetch_related("variants")
+    queryset = Product.objects.select_related("client").prefetch_related("variants")
     serializer_class = ProductSerializer
+    filterset_class = ProductFilterSet
+
+    def list(self, request: Request, *args, **kwargs) -> Response:
+        queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))
+        page = self.paginate_queryset(queryset)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
+        serializer = self.get_serializer(queryset, many=True)
+        return Response(serializer.data)
 
 
 class ShopifyInventoryWebhookView(APIView):

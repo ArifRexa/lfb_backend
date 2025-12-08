@@ -1,3 +1,4 @@
+from drf_spectacular.types import OpenApiTypes
 from app.utils.pagination import DummyPagination
 from django.db.models import Q, Count, Value
 from rest_framework import decorators, response, status
@@ -126,6 +127,17 @@ class TaskViewSet(BaseModelViewSet):
             )  # only top-level tasks, not revisions
         return qs
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="project",
+                description="Project ID",
+                required=False,
+                type=OpenApiTypes.NUMBER,
+                location=OpenApiParameter.QUERY,
+            )
+        ]
+    )
     @decorators.action(
         methods=["get"],
         detail=False,
@@ -133,16 +145,19 @@ class TaskViewSet(BaseModelViewSet):
         pagination_class=DummyPagination,
     )
     def get_task_summary(self, request, *args, **kwargs):
+        project_id = request.query_params.get("project")
         user = request.user
         role = user.role
         role_audience_filtering = role_audience_lookups.get(role)
         filters = Q(parent__isnull=True)
         if role_audience_filtering:
             filters = filters & role_audience_filtering(user)
+        if project_id:
+            filters = filters & Q(project_id=project_id)
         qs = (
             Task.objects.filter(filters)
             .values("status")
-            .annotate(count=Count("status"))
+            .annotate(count=Count("id", distinct=True))
             .values("status", "count")
         )
         return self.get_paginated_response(self.paginate_queryset(qs))

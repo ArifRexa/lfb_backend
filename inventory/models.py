@@ -10,7 +10,7 @@ from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.models import Task
 from user.constants import UserRoleChoices
-from user.models import User
+from user.models import ClientUser, User
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +39,9 @@ class Product(ModelMixin):
         if self.pk:
             self._old_quantity = self.quantity
 
+    client = models.ForeignKey(
+        ClientUser, on_delete=models.CASCADE, related_name="products"
+    )
     name = models.CharField(
         max_length=512,
     )
@@ -112,3 +115,13 @@ class Product(ModelMixin):
                 content_object=self,
                 recipients=managers,
             )
+
+
+class InventoryLocation(ModelMixin):
+    product = models.ForeignKey(Product, on_delete=models.CASCADE)
+    quantity = models.PositiveIntegerField()
+    location = models.CharField(
+        max_length=255,
+        default="Default Location",
+        help_text="shelf number or wherever the product is physically located",
+    )
