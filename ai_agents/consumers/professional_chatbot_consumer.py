@@ -11,7 +11,7 @@ from datetime import date, datetime
 from typing import Any
 from channels.generic.websocket import AsyncWebsocketConsumer
 from asgiref.sync import sync_to_async
-from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, BaseMessage
+from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, BaseMessage, ToolMessage
 
 from ai_agents.session import ChatbotSessionManager
 from ai_agents.session.manager import serialize_messages
@@ -159,6 +159,10 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             if stream_mode == "messages":
                 # Token streaming
                 message_chunk, metadata = data
+
+                # Skip ToolMessage - don't show raw tool results to user
+                if isinstance(message_chunk, ToolMessage):
+                    continue
 
                 # Extract content
                 content = ""
