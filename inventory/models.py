@@ -1,7 +1,5 @@
+from __future__ import annotations
 import logging
-import os
-from decimal import Decimal
-
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
@@ -19,6 +17,7 @@ from notification.models import Notification
 from project.models import Task
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
+from inventory.constants import MovementTypeChoices, SourceChoices
 
 logger = logging.getLogger(__name__)
 
@@ -145,6 +144,28 @@ class Product(ModelMixin):
                 recipients=managers,
             )
 
+    def build_stock_movement(
+        self,
+        movement_type: MovementTypeChoices = MovementTypeChoices.ADJUSTMENT,
+        performed_at=timezone.now(),
+        source: SourceChoices = SourceChoices.SYSTEM,
+        note="",
+        staff=None,
+    ):
+        old_quantity = 0 if self._old_quantity is None else self._old_quantity
+        if self.quantity != old_quantity:
+            return StockMovement(
+                product=self,
+                quantity_before=old_quantity,
+                quantity_after=self.quantity,
+                quantity_delta=self.quantity - old_quantity,
+                movement_type=movement_type,
+                note=note,
+                source=source,
+                performed_at=performed_at,
+                staff=staff,
+            )
+
     @classmethod
     def sync_shopify_inventory_for_client(
         cls,
@@ -195,21 +216,6 @@ class InventoryLocation(ModelMixin):
 
 
 class StockMovement(ModelMixin):
-    class MovementTypeChoices(models.TextChoices):
-        SHIPMENT = "shipment", "Shipment"
-        PICKUP = "pickup", "Pickup"
-        RECEIVING = "receiving", "Receiving"
-        MANUAL_ENTRY = "manual_entry", "Manual Entry"
-        ADJUSTMENT = "adjustment", "Adjustment"
-
-    class SourceChoices(models.TextChoices):
-        SHOPIFY = "shopify", "Shopify"
-        EMAIL = "email", "Email"
-        FORM = "form", "Form"
-        SYSTEM = "system", "System"
-        OTHER = "other", "Other"
-        MANUAL = "manual", "Manual"
-
     product = models.ForeignKey(
         "Product",
         on_delete=models.CASCADE,
@@ -247,24 +253,31 @@ class StockMovement(ModelMixin):
             raise ValidationError("Quantity delta cannot be zero.")
         return value
 
-    def save(self, *args, **kwargs):
+    def save(
+        self,
+        update_product=True,  # if true, this will update product quantity
+        *args,
+        **kwargs,
+    ):
         if self.pk:
             return super().save(*args, **kwargs)
+        if update_product:
+            with transaction.atomic():
+                product = Product._base_manager.select_for_update().get(
+                    pk=self.product_id
+                )
+                current_quantity = product.quantity
+                new_quantity = current_quantity + self.quantity_delta
 
-        with transaction.atomic():
-            product = Product.objects.select_for_update().get(pk=self.product_id)
-            current_quantity = product.quantity
-            new_quantity = current_quantity + self.quantity_delta
+                if new_quantity < 0:
+                    raise ValidationError("Stock cannot be negative.")
 
-            if new_quantity < 0:
-                raise ValidationError("Stock cannot be negative.")
+                self.quantity_before = current_quantity
+                self.quantity_after = new_quantity
 
-            self.quantity_before = current_quantity
-            self.quantity_after = new_quantity
+                instance = super().save(*args, **kwargs)
 
-            instance = super().save(*args, **kwargs)
+                product.quantity = new_quantity
+                product.save(update_fields=["quantity", "updated_at"])
 
-            product.quantity = new_quantity
-            product.save(update_fields=["quantity", "updated_at"])
-
-            return instance
+                return instance
