@@ -252,7 +252,7 @@ class StockMovement(ModelMixin):
             return super().save(*args, **kwargs)
 
         with transaction.atomic():
-            product = Product._base_manager.select_for_update().get(pk=self.product_id)
+            product = Product.objects.select_for_update().get(pk=self.product_id)
             current_quantity = product.quantity
             new_quantity = current_quantity + self.quantity_delta
 

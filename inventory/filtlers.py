@@ -1,7 +1,7 @@
 from django.db.models import F, Q
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
-from inventory.models import Product
+from inventory.models import InventoryLocation, Product
 
 
 class ProductFilterSet(BaseModelFilterSet):
@@ -21,3 +21,9 @@ class ProductFilterSet(BaseModelFilterSet):
     class Meta:
         model = Product
         fields = ["client", "is_low_stock"]
+
+
+class InventoryLocationFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = InventoryLocation
+        fields = ["product"]

@@ -1,14 +1,22 @@
 import logging
 
+from django.db.models import F, Q
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import response
 from rest_framework.request import Request
-from inventory.filtlers import ProductFilterSet
+from inventory.filtlers import InventoryLocationFilterSet, ProductFilterSet
 from inventory.integration.shopify import get_access_token
 
 from app.utils.views import BaseModelViewSet, NestedViewSetMixin
-from inventory.models import Product, StockMovement
-from inventory.serializers import ProductSerializer, StockMovementSerializer
+from inventory.models import InventoryLocation, Product, StockMovement
+from inventory.serializers import (
+    InventoryLocationSerializer,
+    ProductSerializer,
+    StockMovementSerializer,
+)
 from user.models import ClientUser
-from rest_framework import status
+from rest_framework import decorators, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -33,6 +41,37 @@ class ProductViewSet(BaseModelViewSet):
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+
+class InventoryLocationViewSet(BaseModelViewSet):
+    serializer_class = InventoryLocationSerializer
+    queryset = InventoryLocation.objects.all()
+    filterset_class = InventoryLocationFilterSet
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="search",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+            )
+        ]
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="location-names")
+    def get_location_names(self, request, *args, **kwargs):
+        "location names from the existing locations"
+        q = Q()
+        if search_value := request.query_params.get("search"):
+            q = Q(location__icontains=search_value)
+        qs = (
+            InventoryLocation.objects.filter(q)
+            .annotate(value=F("location"))
+            .values("value")
+            .distinct()
+        )
+        page = self.paginate_queryset(qs)
+        return self.get_paginated_response(page)
 
 
 class ShopifyInventoryWebhookView(APIView):
