@@ -35,12 +35,24 @@ class ProductViewSet(BaseModelViewSet):
     )
     serializer_class = ProductSerializer
     filterset_class = ProductFilterSet
+    search_fields = ["name", "sku"]
+    action_serializers = {"cr_stock_movements": StockMovementSerializer}
 
     def list(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["get", "post"], detail=True, url_path="stock-movements")
+    def cr_stock_movements(self, request, pk, **kwargs):
+        if request.method == "GET":
+            qs = StockMovement.objects.filter(
+                Q(product=pk) | Q(product__parent=pk)
+            ).distinct()
+            page = self.paginate_queryset(qs)
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
 
 
 class InventoryLocationViewSet(BaseModelViewSet):
@@ -147,17 +159,3 @@ class ShopifyInventoryWebhookView(APIView):
     @staticmethod
     def _resolve_access_token(store_code: str) -> str | None:
         return get_access_token(store_code)
-
-
-class ProductStockMovementViewSet(NestedViewSetMixin):
-    queryset = StockMovement.objects.select_related(
-        "product",
-        "product__client",
-        "staff",
-    )
-    serializer_class = StockMovementSerializer
-    parent_lookup_kwargs = {"product_pk": "product_id"}
-    http_method_names = ["get", "post", "head", "options"]
-
-    def perform_create(self, serializer):
-        serializer.save(product_id=self.kwargs["product_pk"])

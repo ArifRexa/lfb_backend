@@ -9,9 +9,18 @@ class InventoryLocationSerializer(BaseModelSerializer):
     class Meta:
         model = InventoryLocation
         fields = "__all__"
+        extra_kwargs = {"product": {"required": False}}
+
+
+class MiniProductSerializer(BaseModelSerializer):
+    class Meta:
+        model = Product
+        fields = ["id", "name"]
 
 
 class StockMovementSerializer(BaseModelSerializer):
+    representor_serializers = {"product": MiniProductSerializer}
+
     class Meta:
         model = StockMovement
         fields = "__all__"
@@ -20,12 +29,161 @@ class StockMovementSerializer(BaseModelSerializer):
 
 class ProductVariantSerializer(BaseModelSerializer):
     location_qty_mismatch = serializers.IntegerField(read_only=True)
-    inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
+    inventory_locations = InventoryLocationSerializer(many=True)
+
+    class Meta:
+        model = Product
+        exclude = ["shopify_integration", "parent", "client"]
+
+    @staticmethod
+    def _upsert_locations(product: Product, locations_data):
+        if locations_data is None:
+            return
+
+        to_update = []
+        to_create = []
+
+        existing_ids = [
+            location.get("id")
+            for location in locations_data
+            if location.get("id") is not None
+        ]
+        existing_locations = (
+            InventoryLocation.objects.filter(product=product, id__in=existing_ids)
+            if existing_ids
+            else InventoryLocation.objects.none()
+        )
+        existing_map = {loc.id: loc for loc in existing_locations}
+
+        for location in locations_data:
+            loc_id = location.get("id")
+            location = {k: v for k, v in location.items() if k != "id"}
+
+            if loc_id and loc_id in existing_map:
+                loc_obj = existing_map[loc_id]
+                for attr, value in location.items():
+                    setattr(loc_obj, attr, value)
+                to_update.append(loc_obj)
+            else:
+                to_create.append(InventoryLocation(**location | {"product": product}))
+
+        if to_update:
+            InventoryLocation.objects.bulk_update(to_update, ["quantity", "location"])
+        if to_create:
+            InventoryLocation.objects.bulk_create(to_create)
+
+    def create(self, validated_data):
+        locations_data = validated_data.pop("inventory_locations", [])
+        product = Product.objects.create(**validated_data)
+        if locations_data:
+            InventoryLocation.objects.bulk_create(
+                [
+                    InventoryLocation(**location | {"product": product})
+                    for location in locations_data
+                ]
+            )
+        return product
+
+    def update(self, instance, validated_data):
+        locations_data = validated_data.pop("inventory_locations", None)
+        validated_data.pop("variants", None)  # ignore nested variants on updates here
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        if locations_data is not None:
+            self._upsert_locations(instance, locations_data)
+        return instance
+
+
+class ProductSerializer(ProductVariantSerializer):
+    variants = ProductVariantSerializer(many=True)
 
     class Meta:
         model = Product
         exclude = ["shopify_integration", "parent"]
 
+    def _upsert_variants(self, parent: Product, variants_data):
+        if variants_data is None:
+            return
 
-class ProductSerializer(ProductVariantSerializer):
-    variants = ProductVariantSerializer(many=True, read_only=True)
+        existing_variants = {variant.id: variant for variant in parent.variants.all()}
+        to_update: list[tuple[Product, list | None]] = []
+        to_create: list[tuple[Product, list | None]] = []
+        update_fields: set[str] = set()
+
+        for variant_data in variants_data:
+            variant_locations = variant_data.pop("inventory_locations", None)
+            variant_id = variant_data.pop("id", None)
+
+            if variant_id and variant_id in existing_variants:
+                variant = existing_variants[variant_id]
+                for attr, value in variant_data.items():
+                    if attr in ("parent", "client"):
+                        continue
+                    setattr(variant, attr, value)
+                    update_fields.add(attr)
+                to_update.append((variant, variant_locations))
+            else:
+                variant_data.setdefault("client", parent.client)
+                to_create.append(
+                    (Product(parent=parent, **variant_data), variant_locations)
+                )
+
+        if to_update and update_fields:
+            Product.objects.bulk_update(
+                [variant for variant, _ in to_update], list(update_fields)
+            )
+        for variant, variant_locations in to_update:
+            if variant_locations is not None:
+                self._upsert_locations(variant, variant_locations)
+
+        if to_create:
+            created_variants = Product.objects.bulk_create(
+                [variant for variant, _ in to_create]
+            )
+            for created_variant, (_, variant_locations) in zip(
+                created_variants, to_create
+            ):
+                if variant_locations is not None:
+                    self._upsert_locations(created_variant, variant_locations)
+
+    def create(self, validated_data):
+        variants_data = validated_data.pop("variants", [])
+        locations_data = validated_data.pop("inventory_locations", [])
+        product = Product.objects.create(**validated_data)
+        if locations_data:
+            InventoryLocation.objects.bulk_create(
+                [
+                    InventoryLocation(**location | {"product": product})
+                    for location in locations_data
+                ]
+            )
+        for variant_data in variants_data:
+            variant_locations = variant_data.pop("inventory_locations", [])
+            variant_data.setdefault("client", product.client)
+            variant = Product.objects.create(parent=product, **variant_data)
+            if variant_locations:
+                InventoryLocation.objects.bulk_create(
+                    [
+                        InventoryLocation(**location | {"product": variant})
+                        for location in variant_locations
+                    ]
+                )
+        return product
+
+    def update(self, instance, validated_data):
+        variants_data = validated_data.pop("variants", None)
+        locations_data = validated_data.pop("inventory_locations", None)
+        validated_data.pop("parent", None)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        if locations_data is not None:
+            self._upsert_locations(instance, locations_data)
+
+        self._upsert_variants(instance, variants_data)
+        return instance
