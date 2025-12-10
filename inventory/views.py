@@ -5,7 +5,11 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
 from rest_framework.request import Request
-from inventory.filtlers import InventoryLocationFilterSet, ProductFilterSet
+from inventory.filtlers import (
+    InventoryLocationFilterSet,
+    ProductFilterSet,
+    StockMovementFilterSet,
+)
 from inventory.integration.shopify import get_access_token
 
 from app.utils.views import BaseModelViewSet, NestedViewSetMixin
@@ -44,26 +48,6 @@ class ProductViewSet(BaseModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
-    @decorators.action(methods=["get", "post"], detail=True, url_path="stock-movements")
-    def cr_stock_movements(self, request, pk, **kwargs):
-        if request.method == "GET":
-            qs = StockMovement.objects.filter(
-                Q(product=pk) | Q(product__parent=pk)
-            ).distinct()
-            page = self.paginate_queryset(qs)
-            serializer = self.get_serializer(page, many=True)
-            return self.get_paginated_response(serializer.data)
-        elif request.method == "POST":
-            payload = request.data.copy()
-            payload["product"] = pk or request.data.get("product")
-            payload["staff"] = (
-                request.data.get("staff") or request.user
-            )  # if staff is not provided, using the logged in user as the staff
-            serializer = self.get_serializer(data=payload)
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-
 
 class InventoryLocationViewSet(BaseModelViewSet):
     serializer_class = InventoryLocationSerializer
@@ -94,6 +78,15 @@ class InventoryLocationViewSet(BaseModelViewSet):
         )
         page = self.paginate_queryset(qs)
         return self.get_paginated_response(page)
+
+
+class StockMovementViewSet(BaseModelViewSet):
+    serializer_class = StockMovementSerializer
+    queryset = StockMovement.objects.select_related(
+        "product", "product__parent", "staff"
+    ).all()
+    http_method_names = ["get", "post"]
+    filterset_class = StockMovementFilterSet
 
 
 class ShopifyInventoryWebhookView(APIView):

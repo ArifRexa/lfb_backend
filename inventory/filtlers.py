@@ -1,7 +1,7 @@
 from django.db.models import F, Q
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
-from inventory.models import InventoryLocation, Product
+from inventory.models import InventoryLocation, Product, StockMovement
 
 
 class ProductFilterSet(BaseModelFilterSet):
@@ -26,4 +26,16 @@ class ProductFilterSet(BaseModelFilterSet):
 class InventoryLocationFilterSet(BaseModelFilterSet):
     class Meta:
         model = InventoryLocation
+        fields = ["product"]
+
+
+class StockMovementFilterSet(BaseModelFilterSet):
+    product = filters.NumberFilter(method="filter_product")
+
+    def filter_product(self, queryset, name, value):
+        if value:
+            return queryset.filter(Q(product=value) | Q(product__parent=value))
+
+    class Meta:
+        model = StockMovement
         fields = ["product"]

@@ -1,7 +1,6 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from inventory.models import InventoryLocation, Product, StockMovement
-from user.models import User
 from user.serializers import UserBasicInfoSerializer
 
 
@@ -17,9 +16,17 @@ class MiniProductSerializer(BaseModelSerializer):
         model = Product
         fields = ["id", "name"]
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["parent"] = __class__(instance.parent).data if instance.parent else None
+        return data
+
 
 class StockMovementSerializer(BaseModelSerializer):
-    representor_serializers = {"product": MiniProductSerializer}
+    representor_serializers = {
+        "product": MiniProductSerializer,
+        "staff": UserBasicInfoSerializer,
+    }
 
     class Meta:
         model = StockMovement
