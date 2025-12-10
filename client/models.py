@@ -5,7 +5,7 @@ from app.utils.mixins.models import ModelMixin
 from learning.models import NameModelMixin
 from user.models import UserRoleChoices
 
-CLIENT_USER = "user.Client"
+CLIENT_USER = "user.ClientUser"
 
 
 class ClientProfile(ModelMixin):
