@@ -9,7 +9,7 @@ from .gmail_project_task_agent import GmailProjectTaskAgent, run_gmail_task_agen
 from .project_task_generator_agent import ProjectTaskGeneratorAgent, generate_tasks_for_project
 from .document_analysis_agent import DocumentAnalysisAgent, analyze_document
 from .task_revision_description_agent import TaskRevisionDescriptionAgent, generate_revision_description
-from .project_request_chat_agent import ProjectRequestChatAgent, create_project_request_chat
+from .professional_project_manager import ProfessionalProjectManagerAgent
 
 
 __all__ = [
@@ -24,6 +24,5 @@ __all__ = [
     'analyze_document',
     'TaskRevisionDescriptionAgent',
     'generate_revision_description',
-    'ProjectRequestChatAgent',
-    'create_project_request_chat',
+    'ProfessionalProjectManagerAgent',
 ]

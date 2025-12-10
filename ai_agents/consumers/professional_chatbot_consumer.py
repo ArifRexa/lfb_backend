@@ -7,7 +7,7 @@ Handles ALL project types with complete information extraction and HTML brief ge
 
 import json
 import traceback
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from channels.generic.websocket import AsyncWebsocketConsumer
 from asgiref.sync import sync_to_async
@@ -75,6 +75,16 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
                 if user_message:
                     await self.handle_user_message(user_message)
 
+            elif message_type == "reset":
+                # Clear session and start fresh
+                await sync_to_async(self.session_manager.clear_state)()
+                print("🔄 Session manually reset by user")
+                await self.send_greeting()
+                await self.send(text_data=json.dumps({
+                    "type": "reset_complete",
+                    "content": "Conversation reset. Ready to start a new project!"
+                }))
+
             elif message_type == "ping":
                 await self.send(text_data=json.dumps({"type": "pong"}))
 
@@ -113,6 +123,25 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
 
             # Load current state
             current_state = await self._load_state()
+
+            # Check if we should reset the session
+            message_count = len(current_state.get("messages", []))
+
+            # Reset if: 1) Previous project completed, OR 2) Too many messages (>50)
+            should_reset = (
+                (current_state.get("project_created") and message_count > 0) or
+                message_count > 50
+            )
+
+            if should_reset:
+                if current_state.get("project_created"):
+                    print("🔄 Previous project completed. Starting fresh conversation.")
+                else:
+                    print(f"⚠️  Too many messages ({message_count}). Resetting session.")
+
+                # Clear the session and start fresh
+                await sync_to_async(self.session_manager.clear_state)()
+                current_state = await self._load_state()
 
             # Add user info if not set
             if not current_state.get("user_id"):
@@ -252,9 +281,10 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             conversation_text = self._format_conversation(messages)
 
             # Extract comprehensive information
+            today = date.today()
             extraction_prompt = f"""Analyze this conversation and extract ALL project information accurately.
 
-Today's date is: {date.today().strftime("%B %d, %Y")}
+**IMPORTANT - Today's date is: {today.strftime("%B %d, %Y")} ({today.strftime("%Y-%m-%d")})**
 
 Conversation:
 {conversation_text}
@@ -268,7 +298,7 @@ EXTRACT ALL OF THE FOLLOWING (if mentioned):
 - detailed_requirements: ALL specific requirements, quantities, specifications
 
 **Timeline:**
-- deadline_mentioned: When they need it (exact text like "next week", "December 15", "in 2 weeks")
+- deadline_mentioned: CONVERT relative dates to absolute dates! If they say "tomorrow", write "{(today + timedelta(days=1)).strftime('%B %d, %Y')}". If they say "next week", write a specific date 7 days from today. If they say "in 2 weeks", calculate and write the actual date. ALWAYS provide absolute dates in format "Month DD, YYYY" (e.g., "December 15, 2025").
 - urgency_level: urgent/high/medium/low (infer from conversation tone and deadline)
 
 **For Merchandise/Apparel Projects:**
@@ -282,7 +312,7 @@ EXTRACT ALL OF THE FOLLOWING (if mentioned):
 
 **Delivery Information (IMPORTANT for merchandise):**
 - delivery_method_mentioned: How they want delivery (shipping, pickup, digital)
-- delivery_date_mentioned: When they need it delivered (e.g., "December 20th", "by next Friday")
+- delivery_date_mentioned: When they need it delivered - CONVERT to absolute date! If they say "by next Friday", calculate the actual date. Format: "Month DD, YYYY"
 - needs_shipping_address: true if physical shipping is needed
 - shipping_name: Recipient name
 - shipping_address: Street address
@@ -709,6 +739,54 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
             # Fallback to short description
             return extracted.short_description or f"Project request for {extracted.work_type_name}"
 
+    def _parse_relative_date(self, deadline_text: str) -> date | None:
+        """
+        Parse relative dates like 'tomorrow', 'next week', 'in 2 weeks'.
+
+        Returns parsed date or None if cannot parse.
+        """
+        if not deadline_text:
+            return None
+
+        deadline_lower = deadline_text.lower().strip()
+        today = date.today()
+
+        # Handle common relative dates
+        if deadline_lower in ["tomorrow", "tmr", "tmrw"]:
+            return today + timedelta(days=1)
+        elif deadline_lower in ["day after tomorrow", "2 days"]:
+            return today + timedelta(days=2)
+        elif "next week" in deadline_lower or "1 week" in deadline_lower:
+            return today + timedelta(weeks=1)
+        elif "2 weeks" in deadline_lower or "two weeks" in deadline_lower:
+            return today + timedelta(weeks=2)
+        elif "3 weeks" in deadline_lower or "three weeks" in deadline_lower:
+            return today + timedelta(weeks=3)
+        elif "next month" in deadline_lower or "1 month" in deadline_lower:
+            return today + timedelta(days=30)
+        elif "2 months" in deadline_lower or "two months" in deadline_lower:
+            return today + timedelta(days=60)
+
+        # Try to extract "in X days/weeks"
+        import re
+
+        # Match "in X days"
+        match = re.search(r'in (\d+) days?', deadline_lower)
+        if match:
+            return today + timedelta(days=int(match.group(1)))
+
+        # Match "in X weeks"
+        match = re.search(r'in (\d+) weeks?', deadline_lower)
+        if match:
+            return today + timedelta(weeks=int(match.group(1)))
+
+        # Match "in X months"
+        match = re.search(r'in (\d+) months?', deadline_lower)
+        if match:
+            return today + timedelta(days=int(match.group(1)) * 30)
+
+        return None
+
     async def _save_comprehensive_project(self, extracted: Any, html_brief: str, state: dict):
         """Save complete project with all details to database."""
         from project.models import Project, WorkType, ProjectMerchItem, MerchItem, DecorationMethod, DeliveryMethod
@@ -722,22 +800,31 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
             # Generate elaborate description from conversation
             elaborate_description = await self._generate_elaborate_description(extracted, state)
 
-            # Parse deadline
+            # Parse deadline with multiple strategies
             desired_due_date = None
             if extracted.deadline_mentioned:
                 try:
-                    # Try to parse the deadline
-                    parsed_date = dateutil.parser.parse(extracted.deadline_mentioned, fuzzy=True, default=datetime.now())
-                    desired_due_date = parsed_date.date()
+                    # Strategy 1: Try relative date parsing first
+                    desired_due_date = self._parse_relative_date(extracted.deadline_mentioned)
+
+                    if desired_due_date:
+                        print(f"✅ Parsed relative date '{extracted.deadline_mentioned}' -> {desired_due_date}")
+                    else:
+                        # Strategy 2: Try dateutil parser for absolute dates
+                        parsed_date = dateutil.parser.parse(extracted.deadline_mentioned, fuzzy=True, default=datetime.now())
+                        desired_due_date = parsed_date.date()
+                        print(f"✅ Parsed absolute date '{extracted.deadline_mentioned}' -> {desired_due_date}")
+
                 except Exception as e:
                     print(f"⚠️  Could not parse deadline '{extracted.deadline_mentioned}': {e}")
-                    # Fallback: estimate based on urgency
+                    # Strategy 3: Fallback based on urgency
                     if extracted.urgency_level == "urgent":
                         desired_due_date = date.today() + timedelta(days=3)
                     elif extracted.urgency_level == "high":
                         desired_due_date = date.today() + timedelta(days=7)
                     else:
                         desired_due_date = date.today() + timedelta(days=14)
+                    print(f"⚠️  Using urgency-based fallback: {desired_due_date}")
 
             # Map urgency to priority
             priority_map = {
