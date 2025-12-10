@@ -53,6 +53,16 @@ class ProductViewSet(BaseModelViewSet):
             page = self.paginate_queryset(qs)
             serializer = self.get_serializer(page, many=True)
             return self.get_paginated_response(serializer.data)
+        elif request.method == "POST":
+            payload = request.data.copy()
+            payload["product"] = pk or request.data.get("product")
+            payload["staff"] = (
+                request.data.get("staff") or request.user
+            )  # if staff is not provided, using the logged in user as the staff
+            serializer = self.get_serializer(data=payload)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
 
 
 class InventoryLocationViewSet(BaseModelViewSet):
