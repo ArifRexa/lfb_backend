@@ -5,10 +5,12 @@ from app.utils.mixins.models import ModelMixin
 from learning.models import NameModelMixin
 from user.models import UserRoleChoices
 
+CLIENT_USER = "user.Client"
+
 
 class ClientProfile(ModelMixin):
     user = models.OneToOneField(
-        "user.User",
+        CLIENT_USER,
         on_delete=models.CASCADE,
         limit_choices_to={"role": UserRoleChoices.CLIENT},
         related_name="client_profile",
@@ -91,3 +93,17 @@ class BrandKit(NameModelMixin):
             },
         }""",
     )
+
+
+class Order(ModelMixin):
+    client = models.ForeignKey(
+        CLIENT_USER, on_delete=models.CASCADE, related_name="orders"
+    )
+
+
+class OrderItem(ModelMixin):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="orders")
+    product = models.ForeignKey(
+        "inventory.Product", on_delete=models.CASCADE, related_name="order_items"
+    )
+    quantity = models.PositiveBigIntegerField()

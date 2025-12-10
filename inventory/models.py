@@ -1,5 +1,6 @@
 from __future__ import annotations
 import logging
+from typing import Iterable
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils import timezone
@@ -56,6 +57,15 @@ class ProductModelManager(ModelManager):
     def get_queryset(self):
         return ProductModelQuerySet(self.model).with_mismatch_annotations()
 
+    def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
+        to_create_stock_movements = []
+        for obj in objs:
+            if stock_movement := obj.build_stock_movement():
+                to_create_stock_movements.append(stock_movement)
+        products = super().bulk_create(objs, *args, **kwargs)
+        StockMovement.objects.bulk_create(to_create_stock_movements)
+        return products
+
 
 class Product(ModelMixin):
     _old_quantity = None
@@ -85,7 +95,6 @@ class Product(ModelMixin):
     unit_price = models.DecimalField(
         blank=True, null=True, decimal_places=2, max_digits=16
     )
-    order = models.PositiveSmallIntegerField(default=0)
     category = models.CharField(max_length=512, default="", blank=True)
     shopify_integration = models.JSONField(
         blank=True,
@@ -94,6 +103,9 @@ class Product(ModelMixin):
     )
 
     objects = ProductModelManager()
+
+    class Meta:
+        ordering = ["name"]
 
     def save(self, *args, **kwargs):
         instance = super().save(*args, **kwargs)
@@ -105,6 +117,8 @@ class Product(ModelMixin):
             and self.quantity <= self.alert_on_quantity
         ):
             self._handle_low_stock_alert()
+        if stock_movement := self.build_stock_movement():
+            stock_movement.save(update_product=False)
         return instance
 
     def _handle_low_stock_alert(self):
@@ -259,25 +273,20 @@ class StockMovement(ModelMixin):
         *args,
         **kwargs,
     ):
-        if self.pk:
-            return super().save(*args, **kwargs)
-        if update_product:
-            with transaction.atomic():
-                product = Product._base_manager.select_for_update().get(
-                    pk=self.product_id
-                )
-                current_quantity = product.quantity
-                new_quantity = current_quantity + self.quantity_delta
+        return super().save(*args, **kwargs)
+        # with transaction.atomic():
+        #     product = Product._base_manager.select_for_update().get(pk=self.product_id)
+        #     current_quantity = product.quantity
+        #     new_quantity = current_quantity + self.quantity_delta
 
-                if new_quantity < 0:
-                    raise ValidationError("Stock cannot be negative.")
+        #     if new_quantity < 0:
+        #         raise ValidationError("Stock cannot be negative.")
 
-                self.quantity_before = current_quantity
-                self.quantity_after = new_quantity
+        #     self.quantity_before = current_quantity
+        #     self.quantity_after = new_quantity
 
-                instance = super().save(*args, **kwargs)
-
-                product.quantity = new_quantity
-                product.save(update_fields=["quantity", "updated_at"])
-
-                return instance
+        #     instance = super().save(*args, **kwargs)
+        #     if update_product:
+        #         product.quantity = new_quantity
+        #         product.save(update_fields=["quantity", "updated_at"])
+        #     return instance
