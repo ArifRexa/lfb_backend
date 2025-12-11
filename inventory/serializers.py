@@ -37,6 +37,7 @@ class StockMovementSerializer(BaseModelSerializer):
 class ProductVariantSerializer(BaseModelSerializer):
     location_qty_mismatch = serializers.IntegerField(read_only=True)
     inventory_locations = InventoryLocationSerializer(many=True)
+    representor_serializers = {"client": UserBasicInfoSerializer}
 
     class Meta:
         model = Product
@@ -45,6 +46,10 @@ class ProductVariantSerializer(BaseModelSerializer):
     @staticmethod
     def _upsert_locations(product: Product, locations_data):
         if locations_data is None:
+            return
+
+        if locations_data == []:
+            InventoryLocation.objects.filter(product=product).delete()
             return
 
         to_update = []
@@ -114,7 +119,9 @@ class ProductSerializer(ProductVariantSerializer):
     def _upsert_variants(self, parent: Product, variants_data):
         if variants_data is None:
             return
-
+        if variants_data == []:
+            Product.objects.filter(parent=parent).delete()
+            return
         existing_variants = {variant.id: variant for variant in parent.variants.all()}
         to_update: list[tuple[Product, list | None]] = []
         to_create: list[tuple[Product, list | None]] = []
@@ -190,7 +197,7 @@ class ProductSerializer(ProductVariantSerializer):
         instance.save()
 
         if locations_data is not None:
-            self._upsert_locations(instance, locations_data)
+            self._upsert_locations(product=instance, locations_data=locations_data)
 
-        self._upsert_variants(instance, variants_data)
+        self._upsert_variants(parent=instance, variants_data=variants_data)
         return instance

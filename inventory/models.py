@@ -55,7 +55,10 @@ class ProductModelQuerySet(ModelQuerySet):
 
 class ProductModelManager(ModelManager):
     def get_queryset(self):
-        return ProductModelQuerySet(self.model).with_mismatch_annotations()
+        return ProductModelQuerySet(self.model)
+
+    def with_mismatch_annotations(self):
+        return self.get_queryset().with_mismatch_annotations()
 
     def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
         to_create_stock_movements = []
@@ -102,7 +105,7 @@ class Product(ModelMixin):
         help_text="Schema: {<store_name>: {id, last_sync_at}}",
     )
 
-    objects = ProductModelManager()
+    objects: ProductModelManager = ProductModelManager()
 
     class Meta:
         ordering = ["name"]

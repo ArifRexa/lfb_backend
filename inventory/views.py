@@ -1,5 +1,5 @@
+from django.db.models.aggregates import Count
 import logging
-
 from django.db.models import F, Q
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -12,7 +12,7 @@ from inventory.filtlers import (
 )
 from inventory.integration.shopify import get_access_token
 
-from app.utils.views import BaseModelViewSet, NestedViewSetMixin
+from app.utils.views import BaseModelViewSet
 from inventory.models import InventoryLocation, Product, StockMovement
 from inventory.serializers import (
     InventoryLocationSerializer,
@@ -34,8 +34,12 @@ logger = logging.getLogger(__name__)
 
 
 class ProductViewSet(BaseModelViewSet):
-    queryset = Product.objects.select_related("client").prefetch_related(
-        "variants", "inventory_locations", "variants__inventory_locations"
+    queryset = (
+        Product.objects.with_mismatch_annotations()
+        .select_related("client")
+        .prefetch_related(
+            "variants", "inventory_locations", "variants__inventory_locations"
+        )
     )
     serializer_class = ProductSerializer
     filterset_class = ProductFilterSet
@@ -47,6 +51,16 @@ class ProductViewSet(BaseModelViewSet):
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["get"], detail=False, url_path="summary")
+    def product_summary(self, request, *args, **kwargs):
+        qs = self.filter_queryset(Product.objects.all())
+        data = qs.aggregate(
+            count_main_total=Count("id", filter=Q(parent__isnull=True)),
+            count_variants_total=Count("id", filter=Q(parent__isnull=False)),
+            # count_low_stock_alert=Count("id", filter=Q(parent__isnull=False)),
+        )
+        return response.Response(data)
 
 
 class InventoryLocationViewSet(BaseModelViewSet):
