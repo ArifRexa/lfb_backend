@@ -18,7 +18,11 @@ class MiniProductSerializer(BaseModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        data["parent"] = __class__(instance.parent).data if instance.parent else None
+        data["parent"] = (
+            __class__(instance.parent, context=self.context).data
+            if instance.parent
+            else None
+        )
         return data
 
 

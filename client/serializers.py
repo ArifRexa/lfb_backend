@@ -2,7 +2,9 @@ from django.contrib.auth import get_user_model
 from rest_framework import serializers
 
 from app.utils.serializers import BaseModelSerializer
-from client.models import BrandKit
+from client.models import BrandKit, Order, OrderItem
+from inventory.serializers import MiniProductSerializer
+from user.serializers import UserBasicInfoSerializer
 
 User = get_user_model()
 
@@ -47,3 +49,22 @@ class BrandKitPublicSerializer(BaseModelSerializer):
             "colors",
             "typography",
         ]
+
+
+class OrderItemSerializer(BaseModelSerializer):
+    representor_serializers = {"product": MiniProductSerializer}
+
+    class Meta:
+        model = OrderItem
+        fields = "__all__"
+        extra_kwargs = {"order": {"required": False}}
+
+
+class OrderSerializer(BaseModelSerializer):
+    representor_serializers = {"client": UserBasicInfoSerializer}
+
+    items = OrderItemSerializer(many=True)
+
+    class Meta:
+        model = Order
+        fields = "__all__"
