@@ -337,10 +337,10 @@ AWS_S3_ENDPOINT_URL = os.getenv(
     "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
 )
 # STATIC_URL = f"https://{AWS_S3_ENDPOINT_URL}/static/"
-STATIC_URL = "static/"
-MEDIA_URL = "media/"
+STATIC_URL = "/static/"
+MEDIA_URL = "/media/"
 MEDIA_ROOT = "/"
-# STATIC_ROOT = "staticfiles"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 CELERY_ACCEPT_CONTENT = ["application/json"]
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
