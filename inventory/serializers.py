@@ -18,11 +18,18 @@ class MiniProductSerializer(BaseModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        data["parent"] = (
-            __class__(instance.parent, context=self.context).data
-            if instance.parent
-            else None
-        )
+        depth = self.context.get("depth", 1)
+        if depth > 5:
+            data["parent"] = None
+            return data
+        if instance.parent:
+            serializer = MiniProductSerializer(
+                instance.parent,
+                context={**self.context, "depth": depth + 1},
+            )
+            data["parent"] = serializer.to_representation(instance.parent)
+        else:
+            data["parent"] = None
         return data
 
 

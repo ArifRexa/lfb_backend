@@ -68,3 +68,12 @@ class OrderSerializer(BaseModelSerializer):
     class Meta:
         model = Order
         fields = "__all__"
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["staffs"] = (
+            UserBasicInfoSerializer(instance.staffs, many=True).data
+            if instance.staffs
+            else None
+        )
+        return data

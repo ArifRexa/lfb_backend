@@ -24,5 +24,9 @@ class BrandKitViewSet(BaseModelViewSet):
 
 class OrderViewSet(BaseModelViewSet):
     serializer_class = OrderSerializer
-    queryset = Order.objects.all()
+    queryset = (
+        Order.objects.select_related("client")
+        .prefetch_related("staffs", "items", "items__product")
+        .all()
+    )
     filterset_class = OrderFilterSet

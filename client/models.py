@@ -8,12 +8,13 @@ from client.constants import OrderStatusChoices
 from learning.models import NameModelMixin
 from user.models import UserRoleChoices
 
-CLIENT_USER = "user.ClientUser"
+CLIENT_USER_MODEL = "user.ClientUser"
+USER_MODEL = "user.User"
 
 
 class ClientProfile(ModelMixin):
     user = models.OneToOneField(
-        CLIENT_USER,
+        CLIENT_USER_MODEL,
         on_delete=models.CASCADE,
         limit_choices_to={"role": UserRoleChoices.CLIENT},
         related_name="client_profile",
@@ -107,7 +108,7 @@ class Order(ModelMixin):
             self._old_status = self.status
 
     client = models.ForeignKey(
-        CLIENT_USER, on_delete=models.CASCADE, related_name="orders"
+        CLIENT_USER_MODEL, on_delete=models.CASCADE, related_name="orders"
     )
     status = models.CharField(
         max_length=32,
@@ -120,6 +121,10 @@ class Order(ModelMixin):
     in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
 
+    staffs = models.ManyToManyField(
+        to=USER_MODEL, blank=True, related_name="assigned_sale_orders"
+    )
+
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
             setattr(self, f"{value}_at", timezone.now())
@@ -131,4 +136,4 @@ class OrderItem(ModelMixin):
     product = models.ForeignKey(
         "inventory.Product", on_delete=models.CASCADE, related_name="so_items"
     )
-    quantity = models.PositiveBigIntegerField()
+    quantity = models.PositiveIntegerField()
