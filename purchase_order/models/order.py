@@ -40,7 +40,7 @@ class Order(ModelMixin):
 
 
 class OrderVendorService(ModelMixin):
-    purchase_order = models.ForeignKey(
+    order = models.ForeignKey(
         Order,
         on_delete=models.CASCADE,
         related_name="vendor_services",

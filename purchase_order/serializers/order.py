@@ -1,3 +1,4 @@
+from inventory.serializers import MiniProductSerializer
 from purchase_order.serializers.vendor import MiniVendorServiceSerializer
 from project.serializers.project import (
     OnlyProjectDetailsMiniSerializer,
@@ -14,20 +15,27 @@ from rest_framework import serializers
 
 class OrderItemSerializer(BaseModelSerializer):
     amount = serializers.DecimalField(read_only=True, max_digits=20, decimal_places=2)
-    representor_serializers = {"vendor_service": MiniVendorServiceSerializer}
+    representor_serializers = {"product": MiniProductSerializer}
 
     class Meta:
         model = OrderItem
         fields = "__all__"
         extra_kwargs = {
-            "purchase_order": {"required": False},
+            "order": {"required": False},
         }
+        ref_name = "purchase_order_item"
 
 
 class OrderVendorServiceSerializer(BaseModelSerializer):
+    amount = serializers.DecimalField(read_only=True, max_digits=20, decimal_places=2)
+    representor_serializers = {"vendor_service": MiniVendorServiceSerializer}
+
     class Meta:
         model = OrderVendorService
         fields = "__all__"
+        extra_kwargs = {
+            "order": {"required": False},
+        }
 
 
 class OrderSerializer(BaseModelSerializer):
@@ -42,6 +50,7 @@ class OrderSerializer(BaseModelSerializer):
     class Meta:
         model = Order
         fields = "__all__"
+        ref_name = "purchase_order"
 
     def create(self, validated_data: dict[str, Any]) -> Any:
         items_data = validated_data.pop("items", [])
@@ -49,11 +58,11 @@ class OrderSerializer(BaseModelSerializer):
         purchase_order = Order.objects.create(**validated_data)
 
         to_create_vendor_services = [
-            OrderVendorService(**data | {"purchase_order": purchase_order})
+            OrderVendorService(**data | {"order": purchase_order})
             for data in items_data
         ]
         to_create_order_items = [
-            OrderItem(**data | {"purchase_order": purchase_order})
+            OrderItem(**data | {"order": purchase_order})
             for data in vendor_services_data
         ]
         OrderVendorService.objects.bulk_create(to_create_vendor_services)
@@ -86,7 +95,7 @@ class OrderSerializer(BaseModelSerializer):
 
             item_data = dict(item_data)
             item_data.pop("id", None)
-            item_data["purchase_order"] = instance
+            item_data["order"] = instance
             to_create.append(OrderItem(**item_data))
 
         if to_update:
