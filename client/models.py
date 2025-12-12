@@ -1,3 +1,4 @@
+from rest_framework.exceptions import ValidationError
 from typing import Any
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -107,8 +108,20 @@ class Order(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
+    project = models.ForeignKey(
+        "project.Project",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="sale_orders",
+    )
+
     client = models.ForeignKey(
-        CLIENT_USER_MODEL, on_delete=models.CASCADE, related_name="orders"
+        CLIENT_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="sale_orders",
+        null=True,
+        blank=True,
     )
     status = models.CharField(
         max_length=32,
@@ -128,6 +141,16 @@ class Order(ModelMixin):
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
             setattr(self, f"{value}_at", timezone.now())
+        return value
+
+    def clean_client(self, value):
+        """
+        if order has project, use the client from project
+        """
+        if self.project:
+            return self.project.client
+        if not value:
+            raise ValidationError("Client is required.")
         return value
 
 
