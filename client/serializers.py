@@ -77,3 +77,54 @@ class OrderSerializer(BaseModelSerializer):
             else None
         )
         return data
+
+    def create(self, validated_data):
+        items_data = validated_data.pop("items", [])
+        order = Order.objects.create(**validated_data)
+        to_create_items = [
+            OrderItem(**item_data | {"order": order}) for item_data in items_data
+        ]
+        OrderItem.objects.bulk_create(to_create_items)
+        return order
+
+    def update(self, instance, validated_data):
+        items_data = validated_data.pop("items", None)
+        instance = super().update(instance, validated_data)
+
+        if items_data is None:
+            return instance
+        if items_data == []:
+            instance.items.all().delete()
+            return instance
+        existing_items = {item.id: item for item in instance.items.all()}
+        item_fields = ("product", "quantity")
+        to_update: list[OrderItem] = []
+        to_create: list[OrderItem] = []
+        processed_ids: set[int] = set()
+
+        for item_data in items_data:
+            item_id = item_data.get("id")
+            if item_id and item_id in existing_items:
+                order_item = existing_items[item_id]
+                for field in item_fields:
+                    if field in item_data:
+                        setattr(order_item, field, item_data[field])
+                to_update.append(order_item)
+                processed_ids.add(item_id)
+                continue
+
+            item_data = dict(item_data)
+            item_data.pop("id", None)
+            item_data["order"] = instance
+            to_create.append(OrderItem(**item_data))
+
+        if to_update:
+            OrderItem.objects.bulk_update(to_update, item_fields)
+        if to_create:
+            OrderItem.objects.bulk_create(to_create)
+
+        stale_ids = set(existing_items) - processed_ids
+        if stale_ids:
+            OrderItem.objects.filter(id__in=stale_ids).delete()
+
+        return instance
