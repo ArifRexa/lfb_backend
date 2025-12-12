@@ -1,18 +1,27 @@
 import os
 from decimal import Decimal
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List, Optional, Tuple, TYPE_CHECKING
 
 import httpx
+from django.core.cache import cache
 from pydantic import BaseModel, Field, field_validator
 
 
 APP_SECRET_KEY = os.getenv("SHOPIFY_APP_SECRET_KEY")
 APP_CLIENT_ID = os.getenv("SHOPIFY_APP_CLIENT_ID")
+WEBHOOK_CALLBACK_URL = (
+    os.getenv(
+        "SHOPIFY_APP_INVENTORY_CALLBACK_BASEURL", "https://lfb-api.new901.io"
+    )  # TODO: UPDATE THE DEFAULT
+    + "/api/v1/inventory/webhooks/shopify/inventory/"
+)
+
 WEBHOOK_TOPIC_INVENTORY_UPDATE = "inventory_levels/update"
 GRAPHQL_API_VERSION = "2025-10"
 
-# stores = ["hattie-bs-online-shop"]
-stores = ["lfb-store-2"]
+
+if TYPE_CHECKING:
+    from user.models import ClientUser
 
 
 class ShopifyVariant(BaseModel):
@@ -64,7 +73,7 @@ def get_access_token(
         client_id: Override app client id; defaults to env `SHOPIFY_APP_CLIENT_ID`.
         client_secret: Override app client secret; defaults to env `SHOPIFY_APP_SECRET_KEY`.
         redirect_uri: Optional redirect URI used during OAuth (if required by setup).
-        timeout: Request timeout in seconds.
+        timeout: Request timeout and cache TTL in seconds.
 
     Returns:
         Access token string.
@@ -74,6 +83,11 @@ def get_access_token(
         KeyError: If token is missing in response.
         ValueError: If required credentials are missing.
     """
+    cache_key = f"shopify_access_token:{store_code}"
+    cached_token = cache.get(cache_key)
+    if cached_token:
+        return cached_token
+
     client_id = client_id or APP_CLIENT_ID
     client_secret = client_secret or APP_SECRET_KEY
 
@@ -96,10 +110,13 @@ def get_access_token(
         )
         response.raise_for_status()
         data = response.json()
-        return data["access_token"]
+        access_token = data["access_token"]
+        ttl = int(data.get("expires_in") or timeout)
+        cache.set(cache_key, access_token, timeout=ttl)
+        return access_token
 
 
-def get_admin_graphql_url(store_code, api_version="2025-10"):
+def get_admin_graphql_url(store_code, api_version=GRAPHQL_API_VERSION):
     """
     Build the admin GraphQL endpoint URL for a given Shopify store.
 
@@ -116,7 +133,7 @@ def get_admin_graphql_url(store_code, api_version="2025-10"):
 def ensure_inventory_webhook(
     store_code: str,
     access_token: str,
-    callback_url: str,
+    callback_url: str = WEBHOOK_CALLBACK_URL,
     *,
     api_version: str = GRAPHQL_API_VERSION,
     timeout: float = 15.0,
@@ -180,21 +197,17 @@ def fetch_product_for_inventory_item(
             inventoryItem(id: $id) {
                 id
                 sku
-                variants(first: 1) {
-                    edges {
-                        node {
-                            id
-                            title
-                            sku
-                            price
-                            inventoryQuantity
-                            product {
-                                id
-                                title
-                                totalInventory
-                                category: productCategory { name }
-                            }
-                        }
+                variant {
+                    id
+                    title
+                    sku
+                    price
+                    inventoryQuantity
+                    product {
+                        id
+                        title
+                        totalInventory
+                        category { name }
                     }
                 }
             }
@@ -212,12 +225,13 @@ def fetch_product_for_inventory_item(
         )
 
     item = data.get("inventoryItem") or {}
-    variants = item.get("variants", {}).get("edges", [])
-    if not variants:
+    variant_node = item.get("variant")
+    if not variant_node:
         raise ValueError("No variant found for inventory item.")
 
-    variant_node = variants[0]["node"]
-    product_node = variant_node["product"]
+    product_node = variant_node.get("product")
+    if not product_node:
+        raise ValueError("No product found for variant.")
 
     variant = ShopifyVariant.model_validate(variant_node, from_attributes=True)
     shopify_product = ShopifyProduct.model_validate(
@@ -240,7 +254,7 @@ def _execute_graphql(
     access_token: str,
     query: str,
     variables: Optional[Dict] = None,
-    api_version: str = "2025-10",
+    api_version: str = GRAPHQL_API_VERSION,
 ) -> Dict:
     """Execute a Shopify GraphQL request and return the JSON payload."""
     response = client.post(
@@ -266,7 +280,7 @@ def fetch_products_page(
     *,
     cursor: Optional[str] = None,
     limit: int = 100,
-    api_version: str = "2025-10",
+    api_version: str = GRAPHQL_API_VERSION,
     timeout: float = 20.0,
 ) -> Tuple[List[ShopifyProduct], Optional[str]]:
     """
@@ -344,7 +358,7 @@ def iter_products(
     access_token: str,
     *,
     limit: int = 100,
-    api_version: str = "2025-10",
+    api_version: str = GRAPHQL_API_VERSION,
 ) -> Iterable[ShopifyProduct]:
     """
     Iterate through all products available to the Shopify app using efficient paging.
@@ -364,10 +378,13 @@ def iter_products(
             break
 
 
-def sync_product_to_inventory(shopify_product: ShopifyProduct, store_code: str):
-    """
-    Create or update an inventory.Product record from a Shopify product payload.
-    """
+def sync_product_to_inventory(
+    shopify_product: ShopifyProduct,
+    store_code: str,
+    *,
+    client: "ClientUser",
+):
+    """Create or update a Product for the provided client from Shopify data."""
     from django.utils import timezone
     from inventory.models import Product
 
@@ -380,9 +397,10 @@ def sync_product_to_inventory(shopify_product: ShopifyProduct, store_code: str):
     }
 
     product = Product.objects.filter(
+        client=client,
         shopify_integration__contains={
             store_code: {"id": shopify_product.shopify_object_id}
-        }
+        },
     ).first()
 
     if product:
@@ -406,6 +424,7 @@ def sync_product_to_inventory(shopify_product: ShopifyProduct, store_code: str):
         )
     else:
         product = Product.objects.create(
+            client=client,
             name=shopify_product.name,
             quantity=shopify_product.quantity,
             category=shopify_product.category or "",
@@ -415,14 +434,17 @@ def sync_product_to_inventory(shopify_product: ShopifyProduct, store_code: str):
     return product
 
 
-def sync_product_with_variants(shopify_product: ShopifyProduct, store_code: str):
-    """
-    Upsert a Shopify product and all of its variants into inventory.Product.
-    """
+def sync_product_with_variants(
+    shopify_product: ShopifyProduct,
+    store_code: str,
+    *,
+    client: "ClientUser",
+):
+    """Upsert a Shopify product and variants for a particular client."""
     from django.utils import timezone
     from inventory.models import Product
 
-    parent = sync_product_to_inventory(shopify_product, store_code)
+    parent = sync_product_to_inventory(shopify_product, store_code, client=client)
     now_iso = timezone.now().isoformat()
     synced_variants = []
 
@@ -435,13 +457,15 @@ def sync_product_with_variants(shopify_product: ShopifyProduct, store_code: str)
         }
 
         variant_obj = Product.objects.filter(
+            client=client,
             shopify_integration__contains={
                 store_code: {"id": variant.shopify_object_id}
-            }
+            },
         ).first()
 
         if not variant_obj and variant.sku:
             variant_obj = Product.objects.filter(
+                client=client,
                 sku=variant.sku,
                 parent=parent,
             ).first()
@@ -476,6 +500,7 @@ def sync_product_with_variants(shopify_product: ShopifyProduct, store_code: str)
             variant_obj.save(update_fields=update_fields)
         else:
             variant_obj = Product.objects.create(
+                client=client,
                 name=variant.name,
                 parent=parent,
                 sku=variant.sku or "",

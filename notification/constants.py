@@ -14,6 +14,7 @@ class NotificationTypeChoices(TextChoices):
     PROJECT_REJECTED = "project_rejected", "Project Rejected"
 
     TASK_ASSIGNED = "task_assigned", "Task Assigned"
+    LOW_STOCK_ALERT = "low_stock_alert", "Low Stock Alert"
     OTHER = "other", "Other"
 
     @classmethod
@@ -25,6 +26,12 @@ class NotificationTypeChoices(TextChoices):
             NotificationTypeChoices.TASK_ASSIGNED: (
                 Template("Hey, {{name}}! New task assigned to you"),
                 Template(""),
+            ),
+            NotificationTypeChoices.LOW_STOCK_ALERT: (
+                Template("Inventory alert for {{product_name}}"),
+                Template(
+                    "Current stock ({{current_quantity}}) is below the alert threshold {{threshold}}."
+                ),
             ),
         }
         if notification_type:

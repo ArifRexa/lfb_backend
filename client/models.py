@@ -1,14 +1,20 @@
+from typing import Any
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.utils import timezone
 
 from app.utils.mixins.models import ModelMixin
+from client.constants import OrderStatusChoices
 from learning.models import NameModelMixin
 from user.models import UserRoleChoices
+
+CLIENT_USER_MODEL = "user.ClientUser"
+USER_MODEL = "user.User"
 
 
 class ClientProfile(ModelMixin):
     user = models.OneToOneField(
-        "user.User",
+        CLIENT_USER_MODEL,
         on_delete=models.CASCADE,
         limit_choices_to={"role": UserRoleChoices.CLIENT},
         related_name="client_profile",
@@ -91,3 +97,43 @@ class BrandKit(NameModelMixin):
             },
         }""",
     )
+
+
+class Order(ModelMixin):
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
+    client = models.ForeignKey(
+        CLIENT_USER_MODEL, on_delete=models.CASCADE, related_name="orders"
+    )
+    status = models.CharField(
+        max_length=32,
+        choices=OrderStatusChoices.choices,
+        default=OrderStatusChoices.PENDING,
+    )
+
+    pending_at = models.DateTimeField(auto_now_add=True, editable=False)
+    confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)
+    delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    staffs = models.ManyToManyField(
+        to=USER_MODEL, blank=True, related_name="assigned_sale_orders"
+    )
+
+    def clean_status(self, value):
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
+
+
+class OrderItem(ModelMixin):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey(
+        "inventory.Product", on_delete=models.CASCADE, related_name="so_items"
+    )
+    quantity = models.PositiveIntegerField()

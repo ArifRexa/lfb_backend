@@ -1,8 +1,26 @@
-from decimal import Decimal
+from __future__ import annotations
+import logging
+from typing import Iterable
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, transaction
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
-from app.utils.mixins.models import ModelMixin
+
+from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
+from inventory.integration.shopify import (
+    ensure_inventory_webhook,
+    get_access_token,
+    iter_products,
+    sync_product_with_variants,
+)
+from notification.constants import NotificationTypeChoices
+from notification.models import Notification
+from project.models import Task
+from user.constants import UserRoleChoices
+from user.models import ClientUser, User
+from inventory.constants import MovementTypeChoices, SourceChoices
+
+logger = logging.getLogger(__name__)
 
 SHOPIFY_INTEGRATION_SCHEMA = {
     "type": "object",
@@ -21,7 +39,48 @@ SHOPIFY_INTEGRATION_SCHEMA = {
 }
 
 
+class ProductModelQuerySet(ModelQuerySet):
+    def with_mismatch_annotations(self):
+        """
+        - Annotate each product with `location_qty_mismatch`, the difference between
+          `quantity` and summed `inventory_locations` quantities (positive means
+          missing units, negative means overcount).
+        """
+
+        return self.annotate(
+            location_qty_mismatch=models.F("quantity")
+            - models.Sum("inventory_locations__quantity"),
+        )
+
+
+class ProductModelManager(ModelManager):
+    def get_queryset(self):
+        return ProductModelQuerySet(self.model)
+
+    def with_mismatch_annotations(self):
+        return self.get_queryset().with_mismatch_annotations()
+
+    def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
+        to_create_stock_movements = []
+        for obj in objs:
+            if stock_movement := obj.build_stock_movement():
+                to_create_stock_movements.append(stock_movement)
+        products = super().bulk_create(objs, *args, **kwargs)
+        StockMovement.objects.bulk_create(to_create_stock_movements)
+        return products
+
+
 class Product(ModelMixin):
+    _old_quantity = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_quantity = self.quantity
+
+    client = models.ForeignKey(
+        ClientUser, on_delete=models.CASCADE, related_name="products"
+    )
     name = models.CharField(
         max_length=512,
     )
@@ -39,10 +98,198 @@ class Product(ModelMixin):
     unit_price = models.DecimalField(
         blank=True, null=True, decimal_places=2, max_digits=16
     )
-    order = models.PositiveSmallIntegerField(default=0)
     category = models.CharField(max_length=512, default="", blank=True)
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
         help_text="Schema: {<store_name>: {id, last_sync_at}}",
     )
+
+    objects: ProductModelManager = ProductModelManager()
+
+    class Meta:
+        ordering = ["name"]
+
+    def save(self, *args, **kwargs):
+        instance = super().save(*args, **kwargs)
+        # fire low stock alerts only when the quantity actually dropped and is now at/below the alert threshold
+        if (
+            self._old_quantity is not None
+            and self.alert_on_quantity is not None
+            and self.quantity < self._old_quantity
+            and self.quantity <= self.alert_on_quantity
+        ):
+            self._handle_low_stock_alert()
+        if stock_movement := self.build_stock_movement():
+            stock_movement.save(update_product=False)
+        return instance
+
+    def _handle_low_stock_alert(self):
+        # if stock is lower than or equal to the `alert_on_quantity`, add task and notification for the `PRODUCTION_LEAD`s and add task
+        managers = User.objects.filter(
+            role=UserRoleChoices.PRODUCTION_LEAD,
+            is_active=True,
+        ).order_by("id")
+
+        if not managers:
+            logger.info(
+                "Low stock alert skipped for product %s (%s): no active product manager found",
+                self.pk,
+                self.name,
+            )
+            return
+
+        self._create_low_stock_task_and_notification(managers)
+
+    def _create_low_stock_task_and_notification(self, managers):
+        description = (
+            f"Inventory for {self.name} dropped below the alert threshold "
+            f"({self.quantity}/{self.alert_on_quantity}). Please investigate and restock."
+        )
+
+        with transaction.atomic():
+            Task.objects.create(
+                name=f"Restock {self.parent.name + ': ' + self.name if self.parent else self.name}",
+                description=description,
+                assignee=managers.first() if managers else None,
+            )
+            Notification.add_notification(
+                title=f"Low stock alert: {self.name}",
+                message=description,
+                notification_type=NotificationTypeChoices.LOW_STOCK_ALERT,
+                content_object=self,
+                recipients=managers,
+            )
+
+    def build_stock_movement(
+        self,
+        movement_type: MovementTypeChoices = MovementTypeChoices.ADJUSTMENT,
+        performed_at=timezone.now(),
+        source: SourceChoices = SourceChoices.SYSTEM,
+        note="",
+        staff=None,
+    ):
+        old_quantity = 0 if self._old_quantity is None else self._old_quantity
+        if self.quantity != old_quantity:
+            return StockMovement(
+                product=self,
+                quantity_before=old_quantity,
+                quantity_after=self.quantity,
+                quantity_delta=self.quantity - old_quantity,
+                movement_type=movement_type,
+                note=note,
+                source=source,
+                performed_at=performed_at,
+                staff=staff,
+            )
+
+    @classmethod
+    def sync_shopify_inventory_for_client(
+        cls,
+        client: ClientUser,
+        *,
+        register_webhook: bool = True,
+        limit: int = 100,
+    ) -> dict:
+        if not client.is_shopify_inventory or not client.shopify_store_code:
+            raise ValidationError(
+                "Client must have Shopify inventory enabled with a store code."
+            )
+
+        store_code = client.shopify_store_code.strip().lower()
+        token = get_access_token(store_code=store_code)
+
+        if register_webhook:
+            ensure_inventory_webhook(store_code, token)
+
+        products_synced = 0
+        variants_synced = 0
+        for shopify_product in iter_products(store_code, token, limit=limit):
+            _, variants = sync_product_with_variants(
+                shopify_product,
+                store_code,
+                client=client,
+            )
+            products_synced += 1
+            variants_synced += len(variants)
+
+        return {
+            "store_code": store_code,
+            "products_synced": products_synced,
+            "variants_synced": variants_synced,
+        }
+
+
+class InventoryLocation(ModelMixin):
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="inventory_locations"
+    )
+    quantity = models.PositiveIntegerField()
+    location = models.CharField(
+        max_length=255,
+        default="Default Location",
+        help_text="shelf number or wherever the product is physically located",
+    )
+
+
+class StockMovement(ModelMixin):
+    product = models.ForeignKey(
+        "Product",
+        on_delete=models.CASCADE,
+        related_name="stock_movements",
+    )
+    movement_type = models.CharField(
+        max_length=32,
+        choices=MovementTypeChoices.choices,
+    )
+    quantity_delta = models.IntegerField(
+        help_text="Positive values add stock, negative values remove stock",
+    )
+    quantity_before = models.IntegerField(editable=False)
+    quantity_after = models.IntegerField(editable=False)
+    performed_at = models.DateTimeField(default=timezone.now)
+    source = models.CharField(
+        max_length=32,
+        choices=SourceChoices.choices,
+        default=SourceChoices.MANUAL,
+    )
+    note = models.CharField(max_length=512, blank=True, default="")
+    staff = models.ForeignKey(
+        User,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="stock_movements",
+    )
+
+    class Meta:
+        ordering = ["-performed_at", "-id"]
+
+    def clean_quantity_delta(self, value: int) -> int:
+        if value == 0:
+            raise ValidationError("Quantity delta cannot be zero.")
+        return value
+
+    def save(
+        self,
+        update_product=True,  # if true, this will update product quantity
+        *args,
+        **kwargs,
+    ):
+        return super().save(*args, **kwargs)
+        # with transaction.atomic():
+        #     product = Product._base_manager.select_for_update().get(pk=self.product_id)
+        #     current_quantity = product.quantity
+        #     new_quantity = current_quantity + self.quantity_delta
+
+        #     if new_quantity < 0:
+        #         raise ValidationError("Stock cannot be negative.")
+
+        #     self.quantity_before = current_quantity
+        #     self.quantity_after = new_quantity
+
+        #     instance = super().save(*args, **kwargs)
+        #     if update_product:
+        #         product.quantity = new_quantity
+        #         product.save(update_fields=["quantity", "updated_at"])
+        #     return instance

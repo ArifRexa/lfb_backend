@@ -26,6 +26,11 @@ class UserManager(UserManager_):
         return self._create_user(username, email, password, **extra_fields)
 
 
+class ClientManger(UserManager):
+    def get_queryset(self) -> models.QuerySet:
+        return super().get_queryset().filter(role=UserRoleChoices.CLIENT)
+
+
 class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     username_validator = UnicodeUsernameValidator()
     name = models.CharField(max_length=255)
@@ -74,14 +79,24 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         verbose_name="Access Halt Reason Description",
     )
 
+    is_shopify_inventory = models.BooleanField(
+        default=False, help_text="whether inventory is maintained by shopify or not"
+    )
+    shopify_store_code = models.CharField(max_length=255, default="", blank=True)
+
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
-    REQUIRED_FIELDS = ["username",'name']
+    REQUIRED_FIELDS = ["username", "name"]
 
     def clean_image(self, value):
         return convert_to_webp(value, 20)
 
     objects: UserManager = UserManager()
+
+    def clean_is_shopify_inventory(self, value):
+        if value and not self.shopify_store_code:
+            raise ValidationError("Must provide `Shopify Store Code`")
+        return value
 
     @property
     def is_email_verified(self) -> bool:
@@ -101,3 +116,19 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
 
     def __str__(self) -> str:
         return f"{self.name} <{self.get_role_display()}>"
+
+
+class ClientUser(User):
+    """
+    a proxy model of User class that returns only the business clients (role=client)
+    """
+
+    objects = ClientManger()
+
+    class Meta:
+        proxy = True
+
+    def save(self, *args, **kwargs) -> None:
+        if not self.role or self.role != UserRoleChoices.CLIENT:
+            self.role = UserRoleChoices.CLIENT
+        return super().save(*args, **kwargs)

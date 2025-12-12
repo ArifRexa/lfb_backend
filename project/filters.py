@@ -27,19 +27,19 @@ class TaskFilterSet(BaseModelFilterSet):
         - For CLIENT role: Tasks that are in the REVIEW status and belong to their projects.
 
         """
-        user = self.request.user
-        role = getattr(user, "role", None)
+        if value:
+            user = self.request.user
+            role = getattr(user, "role", None)
 
-        role_based_filters = {
-            UserRoleChoices.CLIENT: Q(
-                parent__isnull=True,
-                status=TaskStatusChoices.REVIEW,
-                project__client=user,
-            ),
-            # TODO: FILTER FOR OTHER ROLES
-        }
-
-        return queryset.filter(role_based_filters.get(role, Q()))
+            role_based_filters = {
+                UserRoleChoices.CLIENT: Q(
+                    parent__isnull=True,
+                    status=TaskStatusChoices.REVIEW,
+                    project__client=user,
+                ),
+                # TODO: FILTER FOR OTHER ROLES
+            }
+            return queryset.filter(role_based_filters.get(role, Q()))
 
     class Meta:
         model = Task

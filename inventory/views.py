@@ -1,10 +1,26 @@
+from django.db.models.aggregates import Count
 import logging
-import os
+from django.db.models import F, Q
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import response
+from rest_framework.request import Request
+from inventory.filtlers import (
+    InventoryLocationFilterSet,
+    ProductFilterSet,
+    StockMovementFilterSet,
+)
+from inventory.integration.shopify import get_access_token
 
 from app.utils.views import BaseModelViewSet
-from inventory.models import Product
-from inventory.serializers import ProductSerializer
-from rest_framework import status
+from inventory.models import InventoryLocation, Product, StockMovement
+from inventory.serializers import (
+    InventoryLocationSerializer,
+    ProductSerializer,
+    StockMovementSerializer,
+)
+from user.models import ClientUser
+from rest_framework import decorators, status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -18,8 +34,73 @@ logger = logging.getLogger(__name__)
 
 
 class ProductViewSet(BaseModelViewSet):
-    queryset = Product.objects.filter(parent__isnull=True).prefetch_related("variants")
+    queryset = (
+        Product.objects.with_mismatch_annotations()
+        .select_related("client")
+        .prefetch_related(
+            "variants", "inventory_locations", "variants__inventory_locations"
+        )
+    )
     serializer_class = ProductSerializer
+    filterset_class = ProductFilterSet
+    search_fields = ["name", "sku"]
+    action_serializers = {"cr_stock_movements": StockMovementSerializer}
+
+    def list(self, request: Request, *args, **kwargs) -> Response:
+        queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["get"], detail=False, url_path="summary")
+    def product_summary(self, request, *args, **kwargs):
+        qs = self.filter_queryset(Product.objects.all())
+        data = qs.aggregate(
+            count_main_total=Count("id", filter=Q(parent__isnull=True)),
+            count_variants_total=Count("id", filter=Q(parent__isnull=False)),
+            # count_low_stock_alert=Count("id", filter=Q(parent__isnull=False)),
+        )
+        return response.Response(data)
+
+
+class InventoryLocationViewSet(BaseModelViewSet):
+    serializer_class = InventoryLocationSerializer
+    queryset = InventoryLocation.objects.all()
+    filterset_class = InventoryLocationFilterSet
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="search",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+            )
+        ]
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="location-names")
+    def get_location_names(self, request, *args, **kwargs):
+        "location names from the existing locations"
+        q = Q()
+        if search_value := request.query_params.get("search"):
+            q = Q(location__icontains=search_value)
+        qs = (
+            InventoryLocation.objects.filter(q)
+            .annotate(value=F("location"))
+            .values("value")
+            .distinct()
+        )
+        page = self.paginate_queryset(qs)
+        return self.get_paginated_response(page)
+
+
+class StockMovementViewSet(BaseModelViewSet):
+    serializer_class = StockMovementSerializer
+    queryset = StockMovement.objects.select_related(
+        "product", "product__parent", "staff"
+    ).all()
+    http_method_names = ["get", "post"]
+    filterset_class = StockMovementFilterSet
 
 
 class ShopifyInventoryWebhookView(APIView):
@@ -33,7 +114,9 @@ class ShopifyInventoryWebhookView(APIView):
         store_code = store_domain.split(".")[0] if store_domain else ""
 
         if not inventory_item_id or not store_code:
-            logger.warning("Missing inventory_item_id or store_code in Shopify webhook.")
+            logger.warning(
+                "Missing inventory_item_id or store_code in Shopify webhook."
+            )
             return Response(
                 {"detail": "Missing inventory_item_id or store_code"},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -43,8 +126,26 @@ class ShopifyInventoryWebhookView(APIView):
         if not access_token:
             logger.error("Missing access token for Shopify store %s", store_code)
             return Response(
-                {"detail": "Missing access token"},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                {"detail": "Missing access token for the store"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        client = (
+            ClientUser.objects.filter(
+                is_shopify_inventory=True,
+                shopify_store_code__iexact=store_code,
+            )
+            .order_by("id")
+            .first()
+        )
+
+        if not client:
+            logger.error(
+                "No client configured for Shopify store %s during webhook", store_code
+            )
+            return Response(
+                {"detail": "No client configured for Shopify store"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         try:
@@ -53,7 +154,11 @@ class ShopifyInventoryWebhookView(APIView):
                 access_token,
                 inventory_item_id,
             )
-            parent, variants = sync_product_with_variants(shopify_product, store_code)
+            parent, variants = sync_product_with_variants(
+                shopify_product,
+                store_code,
+                client=client,
+            )
             return Response(
                 {
                     "status": "ok",
@@ -70,5 +175,4 @@ class ShopifyInventoryWebhookView(APIView):
 
     @staticmethod
     def _resolve_access_token(store_code: str) -> str | None:
-        env_key = f"SHOPIFY_ACCESS_TOKEN_{store_code.replace('-', '_').upper()}"
-        return os.getenv(env_key) or os.getenv("SHOPIFY_ACCESS_TOKEN")
+        return get_access_token(store_code)

@@ -55,13 +55,13 @@ class ModelMixin(models.Model):
         auto_user_add=True,
         null=True,
         blank=True,
-        related_name="%(class)s_created_by",
+        related_name="+",
     )  # type: ignore
     updated_by = UserForeignKey(
         auto_user=True,
         null=True,
         blank=True,
-        related_name="%(class)s_updated_by",
+        related_name="+",
     )  # type: ignore
     created_at = models.DateTimeField(
         auto_now_add=True,

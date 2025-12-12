@@ -68,6 +68,7 @@ def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
         created
         or instance._old_status != instance.status
         or instance._old_assignee != instance.assignee
+        or instance._old_due_at != instance.due_at
     ):
         task_tracking = TaskStatusTracking(
             task=instance,
@@ -75,6 +76,8 @@ def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
             new_status=instance.status,
             old_assignee=instance._old_assignee,
             new_assignee=instance.assignee,
+            old_due_at=instance._old_due_at,
+            new_due_at=instance.due_at,
         )
         task_tracking.save()
 

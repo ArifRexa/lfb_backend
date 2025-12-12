@@ -45,12 +45,21 @@ dependencies = [
     "langchain-qdrant>=1.1.0",
 ]
 
+[tool.pyrefly]
+project-includes = [
+    "**/*.py*",
+    "**/*.ipynb",
+]
+
 [dependency-groups]
 dev = [
-    "django-stubs[compatible-mypy]==1.2.0",
+    "django-stubs[compatible-mypy]==5.2.8",
+    "djangorestframework-stubs==3.16.6",
     "djangorestframework-types>=0.9.0",
     "ipykernel>=6.30.1",
     "ipywidgets>=8.1.2",
     "notebook>=7.4.7",
     "pyrefly>=0.42.2",
 ]
+
+[tool]

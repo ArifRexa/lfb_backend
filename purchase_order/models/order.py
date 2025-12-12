@@ -1,3 +1,4 @@
+from purchase_order.models.vendor import VendorService
 from django.db import models
 
 from app.utils.mixins.models import ModelMixin
@@ -32,7 +33,7 @@ class Order(ModelMixin):
     mailing_address = models.TextField(default="", blank=True)
     shipping_address = models.TextField(default="", blank=True)
     ship_via = models.CharField(max_length=255, blank=True, default="")
-    permit_no = models.CharField(max_length=255, blank=True, default="")
+    vendor_account_number = models.CharField(max_length=255, blank=True, default="")
 
     message_to_vendor = models.TextField(blank=True, default="")
 
@@ -43,8 +44,12 @@ class OrderItem(ModelMixin):
         on_delete=models.CASCADE,
         related_name="items",
     )
-    product = models.CharField(
-        max_length=255, blank=True, default="", help_text="product or service"
+    vendor_service = models.ForeignKey(
+        VendorService,
+        on_delete=models.PROTECT,
+        related_name="order_items",
+        null=True,
+        help_text="vendor service or product",
     )
     description = models.TextField(default="", blank=True)
     rate = models.DecimalField(max_digits=20, decimal_places=2)
