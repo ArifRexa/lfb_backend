@@ -1,0 +1,177 @@
+"""
+Comprehensive Project Information Extraction
+
+Enhanced Pydantic schemas for extracting ALL project information
+from natural language conversations.
+"""
+
+from typing import Optional, List
+from pydantic import BaseModel, Field
+from datetime import date
+
+
+class MerchItemDetails(BaseModel):
+    """Details for a single merchandise item."""
+    item_name: str = Field(description="Name of merchandise item (e.g., 'T-Shirt', 'Mug', 'Hat')")
+    quantity: Optional[int] = Field(None, description="Number of items requested")
+    sizes: Optional[str] = Field(None, description="Sizes requested (e.g., 'S, M, L, XL' or '10 Small, 20 Medium')")
+    brand_preference: Optional[str] = Field(None, description="Brand preference if mentioned (e.g., 'Gildan', 'Nike')")
+    decoration_method: Optional[str] = Field(None, description="Decoration method (e.g., 'Screen Printing', 'Embroidery')")
+    additional_notes: Optional[str] = Field(None, description="Any additional notes about this item")
+
+
+class ComprehensiveProjectExtraction(BaseModel):
+    """
+    Complete extraction of all project information from conversation.
+
+    This schema captures EVERYTHING discussed about the project.
+    """
+
+    # === BASIC PROJECT INFO ===
+    project_name: str = Field(
+        description="Project name/title. REQUIRED - extract even if informal."
+    )
+
+    work_type_name: str = Field(
+        description=(
+            "Type of project work. Examples: 'Design', 'Merchandise', 'Website', "
+            "'Digital Marketing', 'Logo Design', 'T-Shirts', 'Banner', 'Flyer', etc. "
+            "Be specific - extract the exact type mentioned."
+        )
+    )
+
+    # === DESCRIPTIONS ===
+    short_description: str = Field(
+        description=(
+            "Brief 1-2 sentence description of what the client wants. "
+            "Focus on the main deliverable. Keep it concise and clear."
+        )
+    )
+
+    detailed_requirements: str = Field(
+        description=(
+            "Detailed list of ALL specific requirements, features, items, quantities, "
+            "specifications mentioned. Include everything: pages, features, items, sizes, "
+            "colors, dimensions, file formats, special requests, etc. "
+            "Be comprehensive - capture every detail discussed."
+        )
+    )
+
+    # === TIMELINE & PRIORITY ===
+    deadline_mentioned: Optional[str] = Field(
+        None,
+        description=(
+            "When they need it completed. Examples: 'next week', 'end of month', "
+            "'January 15', 'in 2 weeks', 'ASAP'. Extract exactly as mentioned."
+        )
+    )
+
+    urgency_level: str = Field(
+        default="medium",
+        description=(
+            "How urgent is this project? Options: 'urgent' (ASAP, rush, emergency), "
+            "'high' (soon, important, tight deadline), 'medium' (normal timeline), "
+            "'low' (flexible, no rush). Infer from deadline and tone."
+        )
+    )
+
+    # === MERCHANDISE-SPECIFIC ===
+    is_merchandise: bool = Field(
+        default=False,
+        description="True if this is a merchandise/product order (t-shirts, mugs, promotional items, etc.)"
+    )
+
+    merchandise_items: List[MerchItemDetails] = Field(
+        default_factory=list,
+        description="List of all merchandise items discussed. Only populate if is_merchandise=True."
+    )
+
+    # === DELIVERY & SHIPPING ===
+    delivery_method_mentioned: Optional[str] = Field(
+        None,
+        description="How they want to receive it: 'shipping', 'pickup', 'digital delivery', 'email', etc."
+    )
+
+    delivery_date_mentioned: Optional[str] = Field(
+        None,
+        description=(
+            "When they need it delivered. Examples: 'December 20th', 'by next Friday', "
+            "'same as deadline'. Extract exactly as mentioned."
+        )
+    )
+
+    needs_shipping_address: bool = Field(
+        default=False,
+        description="True if physical shipping address is needed"
+    )
+
+    shipping_name: Optional[str] = Field(None, description="Name for shipping")
+    shipping_address: Optional[str] = Field(None, description="Street address")
+    shipping_city: Optional[str] = Field(None, description="City")
+    shipping_state: Optional[str] = Field(None, description="State/Province")
+    shipping_zip: Optional[str] = Field(None, description="ZIP/Postal code")
+
+    # === DESIGN & STYLE ===
+    style_preferences: Optional[str] = Field(
+        None,
+        description=(
+            "Design style preferences: colors, fonts, mood, aesthetic, inspirations. "
+            "Examples: 'modern and minimal', 'bright colors', 'professional corporate look'"
+        )
+    )
+
+    target_audience: Optional[str] = Field(
+        None,
+        description="Who is the target audience? Who will use/see this?"
+    )
+
+    file_formats_needed: Optional[str] = Field(
+        None,
+        description="File formats needed (PDF, PNG, AI, EPS, JPG, etc.)"
+    )
+
+    dimensions_or_size: Optional[str] = Field(
+        None,
+        description="Physical dimensions or size specifications (e.g., '8.5x11', 'large', '1920x1080px')"
+    )
+
+    # === SPECIAL REQUIREMENTS ===
+    special_requirements: Optional[str] = Field(
+        None,
+        description="Any special requirements, constraints, technical needs, or unique requests"
+    )
+
+    budget_mentioned: Optional[str] = Field(
+        None,
+        description="Budget or price range if mentioned"
+    )
+
+    existing_materials: Optional[str] = Field(
+        None,
+        description="Existing materials, branding, content, or assets they have"
+    )
+
+    # === METADATA ===
+    extraction_confidence: str = Field(
+        default="high",
+        description="Confidence level: 'high' (clearly stated), 'medium' (implied), 'low' (uncertain)"
+    )
+
+    missing_info: List[str] = Field(
+        default_factory=list,
+        description="List of information that seems important but wasn't discussed"
+    )
+
+
+class BriefGenerationContext(BaseModel):
+    """Context for generating professional HTML brief."""
+    project_name: str
+    work_type: str
+    short_description: str
+    detailed_requirements: str
+    deadline: Optional[str]
+    style_preferences: Optional[str]
+    target_audience: Optional[str]
+    merchandise_items: List[MerchItemDetails]
+    special_requirements: Optional[str]
+    conversation_summary: str

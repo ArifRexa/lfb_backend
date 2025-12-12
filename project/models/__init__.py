@@ -1,5 +1,6 @@
 from .catalog import (
     DecorationMethod,
+    DeliveryMethod,
     MerchItem,
     WorkType,
 )
@@ -27,6 +28,7 @@ from .task import (
 __all__ = [
     # Catalog models/utilities
     "DecorationMethod",
+    "DeliveryMethod",
     "MerchItem",
     "WorkType",
     # Project models/managers
