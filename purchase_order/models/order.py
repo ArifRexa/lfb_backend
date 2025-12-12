@@ -1,3 +1,4 @@
+from inventory.models import Product
 from purchase_order.models.vendor import VendorService
 from django.db import models
 
@@ -38,22 +39,36 @@ class Order(ModelMixin):
     message_to_vendor = models.TextField(blank=True, default="")
 
 
-class OrderItem(ModelMixin):
+class OrderVendorService(ModelMixin):
     purchase_order = models.ForeignKey(
         Order,
         on_delete=models.CASCADE,
-        related_name="items",
+        related_name="vendor_services",
     )
     vendor_service = models.ForeignKey(
         VendorService,
         on_delete=models.PROTECT,
-        related_name="order_items",
+        related_name="vendor_services",
         null=True,
         help_text="vendor service or product",
     )
     description = models.TextField(default="", blank=True)
     rate = models.DecimalField(max_digits=20, decimal_places=2)
     quantity = models.PositiveIntegerField(default=0)
+    amount = models.GeneratedField(
+        expression=models.F("rate") * models.F("quantity"),
+        output_field=models.DecimalField(max_digits=20, decimal_places=2),
+        db_persist=True,
+    )
+
+
+class OrderItem(ModelMixin):
+    order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="purchase_orders"
+    )
+    quantity = models.PositiveIntegerField()
+    rate = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
     amount = models.GeneratedField(
         expression=models.F("rate") * models.F("quantity"),
         output_field=models.DecimalField(max_digits=20, decimal_places=2),

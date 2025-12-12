@@ -6,7 +6,7 @@ from project.serializers.project import (
 from user.serializers import MiniUserSerializer
 from typing import Any
 from app.utils.serializers import BaseModelSerializer
-from purchase_order.models import Order, OrderItem
+from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers.vendor import VendorSerializer
 
 from rest_framework import serializers
@@ -24,9 +24,15 @@ class OrderItemSerializer(BaseModelSerializer):
         }
 
 
+class OrderVendorServiceSerializer(BaseModelSerializer):
+    class Meta:
+        model = OrderVendorService
+        fields = "__all__"
+
+
 class OrderSerializer(BaseModelSerializer):
     items = OrderItemSerializer(many=True)
-
+    vendor_services = OrderVendorServiceSerializer(many=True)
     representor_serializers = {
         "project": OnlyProjectDetailsMiniSerializer,
         "vendor": VendorSerializer,
@@ -39,11 +45,18 @@ class OrderSerializer(BaseModelSerializer):
 
     def create(self, validated_data: dict[str, Any]) -> Any:
         items_data = validated_data.pop("items", [])
-        to_create_order_items = []
+        vendor_services_data = validated_data.pop("vendor_services", [])
         purchase_order = Order.objects.create(**validated_data)
-        for item_data in items_data:
-            item_data["purchase_order"] = purchase_order
-            to_create_order_items.append(OrderItem(**item_data))
+
+        to_create_vendor_services = [
+            OrderVendorService(**data | {"purchase_order": purchase_order})
+            for data in items_data
+        ]
+        to_create_order_items = [
+            OrderItem(**data | {"purchase_order": purchase_order})
+            for data in vendor_services_data
+        ]
+        OrderVendorService.objects.bulk_create(to_create_vendor_services)
         OrderItem.objects.bulk_create(to_create_order_items)
         return purchase_order
 
