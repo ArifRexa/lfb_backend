@@ -32,11 +32,12 @@ class OrderVendorServiceSerializer(BaseModelSerializer):
     representor_serializers = {"vendor_service": MiniVendorServiceSerializer}
 
     class Meta:
-        model = OrderVendorService
+        model = OrderVendorService 
         fields = "__all__"
         extra_kwargs = {
             "order": {"required": False},
         }
+        ref_name = "purchase_order_vendor_service"
 
 
 class OrderSerializer(BaseModelSerializer):

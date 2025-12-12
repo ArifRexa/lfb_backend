@@ -26,6 +26,13 @@ class Order(ModelMixin):
         null=True,
         blank=True,
     )
+    sale_order = models.ForeignKey(
+        "client.order",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="purchase_orders",
+    )
     order_date = models.DateField()
     due_date = models.DateField(
         null=True,
