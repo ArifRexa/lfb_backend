@@ -1,6 +1,4 @@
 from django.core.management.base import BaseCommand, CommandError
-
-from inventory.integration.shopify import stores as configured_stores
 from inventory.models import Product
 from user.models import ClientUser
 
@@ -37,7 +35,6 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         store_code = options["store_code"]
-        access_token_option = options.get("access_token") if store_code else None
         limit = options["limit"]
 
         clients = self._resolve_clients(store_code)
@@ -57,8 +54,6 @@ class Command(BaseCommand):
             result = Product.sync_shopify_inventory_for_client(
                 client,
                 register_webhook=True,
-                callback_url=options.get("callback_url"),
-                access_token=access_token_option,
                 limit=limit,
             )
             summary_products += result["products_synced"]
@@ -66,7 +61,8 @@ class Command(BaseCommand):
 
         self.stdout.write(
             self.style.SUCCESS(
-                f"Synced {summary_products} products and {summary_variants} variants.")
+                f"Synced {summary_products} products and {summary_variants} variants."
+            )
         )
 
     @staticmethod
@@ -78,7 +74,4 @@ class Command(BaseCommand):
 
         if store_code:
             qs = qs.filter(shopify_store_code__iexact=store_code)
-        elif configured_stores:
-            qs = qs.filter(shopify_store_code__in=configured_stores)
-
         return list(qs)
