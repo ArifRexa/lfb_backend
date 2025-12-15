@@ -169,6 +169,7 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
         """Stream agent response with project creation."""
         message_buffer = ""
         final_state = state
+        creation_marker_found = False
 
         # Debug: Log state going into agent
         msg_count = len(state.get("messages", []))
@@ -206,20 +207,42 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
                                 content += block["text"]
 
                 if content:
-                    # Stream to client
-                    await self.send(
-                        text_data=json.dumps(
-                            {
-                                "type": "token",
-                                "content": content,
-                            }
+                    # Check if this chunk contains the creation marker
+                    if "READY_TO_CREATE_PROJECT" in content:
+                        creation_marker_found = True
+                        # Strip the marker from content before streaming
+                        content = content.replace("READY_TO_CREATE_PROJECT", "").strip()
+
+                        # Send special signal to frontend that project creation is starting
+                        await self.send(
+                            text_data=json.dumps(
+                                {
+                                    "type": "project_creation_starting",
+                                }
+                            )
                         )
-                    )
+                        print("🚀 Project creation marker detected - signal sent to frontend")
+
+                    # Only stream if there's actual content (after potential marker removal)
+                    if content:
+                        await self.send(
+                            text_data=json.dumps(
+                                {
+                                    "type": "token",
+                                    "content": content,
+                                }
+                            )
+                        )
+
+                    # Add to buffer (with marker removed)
                     message_buffer += content
 
             elif stream_mode == "values":
                 # Capture final state
                 final_state = data
+
+        # Clean up message buffer (remove marker if somehow still present)
+        message_buffer = message_buffer.replace("READY_TO_CREATE_PROJECT", "").strip()
 
         # Send message complete
         await self.send(
@@ -233,13 +256,31 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
 
         # Debug: Log response summary
         print(f"✅ Agent response length: {len(message_buffer)} chars")
-        has_create_signal = "READY_TO_CREATE_PROJECT" in message_buffer
-        print(f"   Contains READY_TO_CREATE_PROJECT: {has_create_signal}")
+        print(f"   Creation marker found: {creation_marker_found}")
 
-        # Check for project creation signal
-        if message_buffer and "READY_TO_CREATE_PROJECT" in message_buffer:
+        # Check conversation_complete flag from state as backup
+        conversation_complete = final_state.get("conversation_complete", False)
+        print(f"   Conversation complete flag: {conversation_complete}")
+
+        # Create project if marker was detected OR conversation_complete flag is set
+        if creation_marker_found or conversation_complete:
+            print(f"🚀 Triggering project creation (marker={creation_marker_found}, complete_flag={conversation_complete})")
+
+            # If marker wasn't found during streaming but flag is set, send signal now
+            if not creation_marker_found and conversation_complete:
+                await self.send(
+                    text_data=json.dumps(
+                        {
+                            "type": "project_creation_starting",
+                        }
+                    )
+                )
+                print("🚀 Project creation signal sent (via complete_flag)")
+
             await self._create_comprehensive_project(final_state)
             final_state = await self._load_state()
+        else:
+            print("⏸️  Project creation not triggered - waiting for confirmation")
 
         # Save state
         await self._save_state(final_state)

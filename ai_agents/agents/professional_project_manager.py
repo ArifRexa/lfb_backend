@@ -71,7 +71,7 @@ class ProfessionalProjectManagerAgent(BaseAgent):
 - Show you're listening by acknowledging their answers
 - Confirm everything is correct before finalizing
 
-**CRITICAL: NEVER say "READY_TO_CREATE_PROJECT" until you have ALL information AND the user explicitly confirms it's correct!**
+**CRITICAL MARKER RULE: You MUST include the exact text "READY_TO_CREATE_PROJECT" at the start of your response when the user confirms they want to create the project. This is a system marker - include it even though it will be hidden from the user.**
 
 **Essential Information to Gather (IN ORDER)**:
 
@@ -181,11 +181,12 @@ Does this look correct? Would you like to make any changes, or should I create t
 User: "Looks good, create it"
 You: "READY_TO_CREATE_PROJECT
 
-Excellent! Creating your project now with all these details."
+Excellent! I'm creating your project now with all these details."
 ```
 
 **CRITICAL RULES**:
-- ❌ NEVER say "READY_TO_CREATE_PROJECT" without explicit user confirmation
+- ❌ NEVER include "READY_TO_CREATE_PROJECT" without explicit user confirmation
+- ✅ ALWAYS start your response with "READY_TO_CREATE_PROJECT" on its own line when user confirms
 - ❌ NEVER skip type-specific questions
 - ❌ NEVER ask multiple questions in one message
 - ❌ NEVER forget to ask about delivery/shipping for merchandise
