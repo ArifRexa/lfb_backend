@@ -346,6 +346,8 @@ CELERY_ACCEPT_CONTENT = ["application/json"]
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 ASGI_APPLICATION = "app.asgi.application"
 
+CHANNEL_REDIS_HOST = env.str("CHANNEL_REDIS_HOST", "localhost")
+
 # Redis backend for pub/sub
 CHANNEL_LAYERS = {
     "default": {

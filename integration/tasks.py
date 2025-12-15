@@ -259,13 +259,16 @@ def fetch_emails_for_sender_task(sender_id: int, max_results: int = 50):
 @shared_task(name='integration.process_email_with_ai')
 def process_email_with_ai_task(email_id: int):
     """
-    Process a Gmail email with AI agent to create/update tasks.
+    Process a Gmail email with AI agents:
+    1. Task agent - creates/updates tasks
+    2. Sales order agent - creates sales orders
 
     Args:
         email_id: Database ID of the GmailEmail to process
     """
     from integration.models import GmailEmail
     from ai_agents.agents.gmail_project_task_agent import run_gmail_task_agent
+    from ai_agents.agents.gmail_sales_order_agent import run_gmail_sales_order_agent
     from project.models import Task
 
     logger.info(f"Starting Celery task: process_email_with_ai for email_id={email_id}")
@@ -287,6 +290,7 @@ def process_email_with_ai_task(email_id: int):
             }
 
         project = email.project_sender.project
+        client = project.client
 
         # Mark email as processing
         email.processing_status = GmailEmail.PROCESSING
@@ -329,7 +333,7 @@ def process_email_with_ai_task(email_id: int):
 
             formatted_tasks.append(task_data)
 
-        # Prepare email data for agent
+        # Prepare email data for agents
         email_data = {
             'user': email.sender_name or email.sender_email,
             'email': email.sender_email,
@@ -338,27 +342,57 @@ def process_email_with_ai_task(email_id: int):
             'received_at': email.received_at.isoformat() if email.received_at else None,
         }
 
-        # Run AI agent with properly formatted tasks
-        result = run_gmail_task_agent(
+        # ==================================================
+        # AGENT 1: Task Agent (existing functionality)
+        # ==================================================
+        logger.info(f"Running GmailProjectTaskAgent for email {email_id}...")
+        task_agent_result = run_gmail_task_agent(
             project_id=project.id,
             project_name=project.name,
             email=email_data,
             existing_tasks=formatted_tasks,
         )
 
+        # ==================================================
+        # AGENT 2: Sales Order Agent (NEW!)
+        # ==================================================
+        logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
+        sales_order_result = run_gmail_sales_order_agent(
+            email=email_data,
+            client_id=client.id,
+            project_id=project.id,
+            project_name=project.name,
+            email_id=email.id,
+        )
+
+        # ==================================================
+        # Combine Results
+        # ==================================================
+        combined_result = {
+            'task_agent': task_agent_result,
+            'sales_order_agent': sales_order_result,
+        }
+
         # Mark email as completed and store result
         email.processing_status = GmailEmail.COMPLETED
         email.is_processed_by_ai = True
-        email.ai_processing_result = result
+        email.ai_processing_result = combined_result
         email.save(update_fields=['processing_status', 'is_processed_by_ai', 'ai_processing_result'])
 
-        logger.info(f"AI processing completed for email {email_id}")
+        logger.info(
+            f"AI processing completed for email {email_id}: "
+            f"Tasks={task_agent_result.get('success', False)}, "
+            f"Orders={sales_order_result.get('success', False)}"
+        )
+
         return {
             'status': 'success',
             'email_id': email_id,
             'project_id': project.id,
             'project_name': project.name,
-            'result': result,
+            'task_agent_success': task_agent_result.get('success', False),
+            'sales_order_agent_success': sales_order_result.get('success', False),
+            'result': combined_result,
         }
 
     except GmailEmail.DoesNotExist:
