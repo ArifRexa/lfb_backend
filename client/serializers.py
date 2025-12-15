@@ -5,6 +5,9 @@ from app.utils.serializers import BaseModelSerializer
 from client.models import BrandKit, Order, OrderItem
 from inventory.serializers import MiniProductSerializer
 from user.serializers import UserBasicInfoSerializer
+from integration.serializers.gmail import GmailEmailDetailSerializer
+from project.serializers.project import ProjectMiniSerializer
+from project.models import Project
 
 User = get_user_model()
 
@@ -65,15 +68,76 @@ class OrderSerializer(BaseModelSerializer):
 
     items = OrderItemSerializer(many=True)
 
+    # Optional field to link or create project
+    project_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+
     class Meta:
         model = Order
         fields = "__all__"
 
+    def create(self, validated_data):
+        project_id = validated_data.pop("project_id", None)
+        items_data = validated_data.pop("items", [])
+
+        # Link project if provided
+        if project_id:
+            validated_data["project_id"] = project_id
+
+        order = Order.objects.create(**validated_data)
+
+        # Create items
+        for item_data in items_data:
+            OrderItem.objects.create(order=order, **item_data)
+
+        return order
+
+    def update(self, instance, validated_data):
+        project_id = validated_data.pop("project_id", None)
+        items_data = validated_data.pop("items", [])
+
+        # Update project if provided
+        if project_id is not None:
+            instance.project_id = project_id
+
+        # Update items if provided
+        if items_data:
+            instance.items.all().delete()
+            for item_data in items_data:
+                OrderItem.objects.create(order=instance, **item_data)
+
+        # Update order
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        return instance
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        data["staffs"] = (
-            UserBasicInfoSerializer(instance.staffs, many=True).data
-            if instance.staffs
-            else None
-        )
+
+        # Add staffs info
+        data["staffs"] = UserBasicInfoSerializer(instance.staffs, many=True).data if instance.staffs.exists() else []
+
+        # Add project info if available
+        if instance.project:
+            data["project_info"] = ProjectMiniSerializer(instance.project).data
+        else:
+            data["project_info"] = None
+
+        # Add email info if available
+        if instance.source_email:
+            email = instance.source_email
+            data["source_email_info"] = {
+                "id": email.id,
+                "sender_email": email.sender_email,
+                "sender_name": email.sender_name,
+                "subject": email.subject,
+                "body_text": email.body_text,
+                "body_html": email.body_html,
+                "received_at": email.received_at,
+                "attachments_count": email.attachments_count,
+            }
+        else:
+            data["source_email_info"] = None
+
         return data

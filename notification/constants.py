@@ -15,6 +15,7 @@ class NotificationTypeChoices(TextChoices):
 
     TASK_ASSIGNED = "task_assigned", "Task Assigned"
     LOW_STOCK_ALERT = "low_stock_alert", "Low Stock Alert"
+    AI_SALES_ORDER_CREATED = "ai_sales_order_created", "AI Sales Order Created"
     OTHER = "other", "Other"
 
     @classmethod

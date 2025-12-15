@@ -35,6 +35,13 @@ from .catalog_tools import (
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
+from .inventory_tools import (
+    SearchProductsTool,
+)
+from .order_tools import (
+    CreateSalesOrderTool,
+    AddOrderItemTool,
+)
 
 __all__ = [
     # Project tools
@@ -60,4 +67,9 @@ __all__ = [
     'GetMerchItemsTool',
     'GetDecorationMethodsTool',
     'GetDeliveryMethodsTool',
+    # Inventory tools
+    'SearchProductsTool',
+    # Order tools
+    'CreateSalesOrderTool',
+    'AddOrderItemTool',
 ]
