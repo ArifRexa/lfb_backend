@@ -81,3 +81,4 @@ class OrderItem(ModelMixin):
         output_field=models.DecimalField(max_digits=20, decimal_places=2),
         db_persist=True,
     )
+    received_quantity = models.PositiveIntegerField(default=0)
