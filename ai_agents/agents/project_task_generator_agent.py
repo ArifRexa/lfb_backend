@@ -34,6 +34,7 @@ from ai_agents.tools import (
     UpdateTaskTool,
 )
 from ai_agents.task_templates import get_template_for_project, fill_template_with_project_data
+from ai_agents.prompts import PROJECT_TASK_GENERATOR_PROMPT
 
 
 class ProjectTaskGeneratorAgent(BaseAgent):
@@ -59,7 +60,6 @@ class ProjectTaskGeneratorAgent(BaseAgent):
 
     def get_system_prompt(self) -> str:
         """Return system prompt for task generation."""
-        from ai_agents.prompts import PROJECT_TASK_GENERATOR_PROMPT
         return PROJECT_TASK_GENERATOR_PROMPT
 
     def get_tools(self) -> List[BaseTool]:

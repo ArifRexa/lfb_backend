@@ -29,6 +29,19 @@ from .document_tools import (
     AnalyzeFontTool,
     ExtractMetadataTool,
 )
+from .catalog_tools import (
+    GetWorkTypesTool,
+    GetMerchItemsTool,
+    GetDecorationMethodsTool,
+    GetDeliveryMethodsTool,
+)
+from .inventory_tools import (
+    SearchProductsTool,
+)
+from .order_tools import (
+    CreateSalesOrderTool,
+    AddOrderItemTool,
+)
 
 __all__ = [
     # Project tools
@@ -49,4 +62,14 @@ __all__ = [
     'ExtractDocumentTextTool',
     'AnalyzeFontTool',
     'ExtractMetadataTool',
+    # Catalog tools
+    'GetWorkTypesTool',
+    'GetMerchItemsTool',
+    'GetDecorationMethodsTool',
+    'GetDeliveryMethodsTool',
+    # Inventory tools
+    'SearchProductsTool',
+    # Order tools
+    'CreateSalesOrderTool',
+    'AddOrderItemTool',
 ]

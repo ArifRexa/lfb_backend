@@ -123,6 +123,22 @@ class Order(ModelMixin):
         null=True,
         blank=True,
     )
+    project = models.ForeignKey(
+        "project.Project",
+        on_delete=models.CASCADE,
+        related_name="sales_orders",
+        null=True,
+        blank=True,
+        help_text="Project this order is associated with",
+    )
+    source_email = models.ForeignKey(
+        "integration.GmailEmail",
+        on_delete=models.SET_NULL,
+        related_name="created_orders",
+        null=True,
+        blank=True,
+        help_text="Email that triggered the creation of this order (for AI-generated orders)",
+    )
     status = models.CharField(
         max_length=32,
         choices=OrderStatusChoices.choices,
@@ -136,6 +152,23 @@ class Order(ModelMixin):
 
     staffs = models.ManyToManyField(
         to=USER_MODEL, blank=True, related_name="assigned_sale_orders"
+    )
+
+    # AI processing metadata
+    is_ai_generated = models.BooleanField(
+        default=False,
+        help_text="Whether this order was created by AI agent from email",
+    )
+    ai_processing_notes = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="""AI agent's extraction metadata including:
+        - source_email_id: ID of the email this order was extracted from
+        - confidence: high/medium/low extraction confidence
+        - extraction_summary: Brief summary of what was extracted
+        - ambiguities: List of uncertainties or issues during extraction
+        - matched_products: List of product matches with email mentions
+        """,
     )
 
     def clean_status(self, value):

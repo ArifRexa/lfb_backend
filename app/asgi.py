@@ -19,13 +19,20 @@ os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings")
 
 
 import notification.routing
+import ai_agents.routing
 from notification.middleware import JWTAuthMiddleware
+
+# Combine WebSocket URL patterns from all apps
+websocket_urlpatterns = (
+    notification.routing.websocket_urlpatterns
+    + ai_agents.routing.websocket_urlpatterns
+)
 
 application = ProtocolTypeRouter(
     {
         "http": get_asgi_application(),
         "websocket": JWTAuthMiddleware(
-            AuthMiddlewareStack(URLRouter(notification.routing.websocket_urlpatterns))
+            AuthMiddlewareStack(URLRouter(websocket_urlpatterns))
         ),
     }
 )
