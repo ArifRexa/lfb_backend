@@ -384,13 +384,13 @@ class GmailViewSet(viewsets.ViewSet):
             200: ProjectGmailSenderSerializer(many=True)
         }
     )
-    @action(detail=False, methods=['get'], url_path='senders/(?P<project_id>[^/.]+)')
+    @action(detail=False, methods=['get'], url_path='connected/senders/(?P<project_id>[^/.]+)')
     def senders(self, request, project_id=None):
         """
         Get all sender emails connected to a project.
 
         Example:
-            GET /api/v1/integration/gmail/senders/123
+            GET /api/v1/integration/gmail/connected/senders/123
 
         Response:
             [
@@ -786,9 +786,9 @@ class GmailViewSet(viewsets.ViewSet):
         """
         # Build base URL
         if project_id:
-            base_url = f"{frontend_url}/pm/pipeline/project/{project_id}"
+            base_url = f"{frontend_url}/project/{project_id}"
         else:
-            base_url = f"{frontend_url}/pm/pipeline"
+            base_url = f"{frontend_url}/project"
 
         # Build query parameters
         params = {

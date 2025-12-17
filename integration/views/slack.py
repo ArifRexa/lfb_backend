@@ -815,6 +815,7 @@ class SlackViewSet(viewsets.ViewSet):
                 "channel_name": channel_info.get("name"),
                 "is_private": channel_info.get("is_private", False),
                 "is_monitoring": True,  # Enable monitoring for connected channels
+                "is_active": True,
             }
         )
 
@@ -823,7 +824,7 @@ class SlackViewSet(viewsets.ViewSet):
         # STEP 4: Create project-channel link
         project_channel, link_created = ProjectSlackChannel.objects.update_or_create(
             project=project,
-            defaults={'slack_channel': channel}
+            defaults={'slack_channel': channel, 'is_active': True}
         )
 
         action_text = "connected" if link_created else "updated"
@@ -984,9 +985,9 @@ class SlackViewSet(viewsets.ViewSet):
         """
         # Build base URL
         if project_id:
-            base_url = f"{frontend_url}/pm/pipeline/project/{project_id}"
+            base_url = f"{frontend_url}/project/{project_id}"
         else:
-            base_url = f"{frontend_url}/pm/pipeline"
+            base_url = f"{frontend_url}/project"
 
         # Build query parameters
         params = {
