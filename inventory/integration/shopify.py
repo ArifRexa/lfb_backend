@@ -18,10 +18,29 @@ WEBHOOK_CALLBACK_URL = (
 
 WEBHOOK_TOPIC_INVENTORY_UPDATE = "inventory_levels/update"
 GRAPHQL_API_VERSION = "2025-10"
+SHOPIFY_DEFAULT_QUANTITY_STATE = "available"
+SHOPIFY_INVENTORY_LEVELS_PAGE_SIZE = 50
+SHOPIFY_INVENTORY_ITEM_CHUNK_SIZE = 20
 
 
 if TYPE_CHECKING:
     from user.models import ClientUser
+
+
+class ShopifyInventoryLocation(BaseModel):
+    location: str = Field(default="Shopify Location")
+    quantity: int = Field(default=0)
+
+    @field_validator("location", mode="before")
+    def default_location(cls, value):
+        return value or "Shopify Location"
+
+    @field_validator("quantity", mode="before")
+    def coerce_quantity(cls, value):
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
 
 
 class ShopifyVariant(BaseModel):
@@ -30,6 +49,9 @@ class ShopifyVariant(BaseModel):
     sku: str | None = Field(alias="sku", default="")
     quantity: int = Field(alias="inventoryQuantity", default=0)
     price: Optional[Decimal] = Field(alias="price", default=None)
+    inventory_locations: List[ShopifyInventoryLocation] = Field(
+        default_factory=list, alias="inventoryLocations"
+    )
 
     @field_validator("price", mode="before")
     def convert_price(cls, v):
@@ -180,6 +202,111 @@ def ensure_inventory_webhook(
         return payload.get("webhook", payload), True
 
 
+def _parse_inventory_locations(inventory_item_node: dict | None) -> list[dict]:
+    """
+    Shopify nests inventory levels under inventoryItem.inventoryLevels.edges.
+    Normalize that payload for downstream parsing.
+    """
+    if not inventory_item_node:
+        return []
+
+    edges = (inventory_item_node.get("inventoryLevels") or {}).get("edges") or []
+    locations: list[dict] = []
+    for edge in edges:
+        edge_node = edge.get("node") or {}
+        location_node = edge_node.get("location") or {}
+        location_name = (
+            location_node.get("name") or location_node.get("id") or "Shopify Location"
+        )
+        quantity = 0
+        quantities = edge_node.get("quantities") or []
+        fallback_quantity = None
+        for qty_entry in quantities:
+            entry_name = (qty_entry.get("name") or "").lower()
+            try:
+                entry_quantity = int(qty_entry.get("quantity") or 0)
+            except (TypeError, ValueError):
+                entry_quantity = 0
+            if entry_name == SHOPIFY_DEFAULT_QUANTITY_STATE:
+                quantity = max(entry_quantity, 0)
+                fallback_quantity = None
+                break
+            if fallback_quantity is None:
+                fallback_quantity = max(entry_quantity, 0)
+        if fallback_quantity is not None:
+            quantity = fallback_quantity
+
+        locations.append({"location": location_name, "quantity": quantity})
+    return locations
+
+
+def _fetch_inventory_locations_for_item_ids(
+    store_code: str,
+    access_token: str,
+    inventory_item_ids: list[str],
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = 20.0,
+    chunk_size: int = SHOPIFY_INVENTORY_ITEM_CHUNK_SIZE,
+) -> dict[str, list[dict]]:
+    """
+    Fetch inventory location data for multiple inventory items in manageable chunks
+    to avoid hitting Shopify's query cost limits.
+    """
+    if not inventory_item_ids:
+        return {}
+
+    unique_ids = list(dict.fromkeys(inventory_item_ids))
+    location_map: dict[str, list[dict]] = {}
+    query = """
+        query GetInventoryLocations($ids: [ID!]!, $first: Int!, $quantityNames: [String!]!) {
+            nodes(ids: $ids) {
+                ... on InventoryItem {
+                    id
+                    inventoryLevels(first: $first) {
+                        edges {
+                            node {
+                                location { id name }
+                                quantities(names: $quantityNames) {
+                                    name
+                                    quantity
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    """
+
+    with httpx.Client(timeout=timeout) as client:
+        for start in range(0, len(unique_ids), max(1, chunk_size)):
+            chunk = unique_ids[start : start + chunk_size]
+            variables = {
+                "ids": chunk,
+                "first": SHOPIFY_INVENTORY_LEVELS_PAGE_SIZE,
+                "quantityNames": [SHOPIFY_DEFAULT_QUANTITY_STATE],
+            }
+            data = _execute_graphql(
+                client,
+                store_code,
+                access_token,
+                query,
+                variables=variables,
+                api_version=api_version,
+            )
+            for node in data.get("nodes", []):
+                if not node or node.get("__typename") == "QueryRoot":
+                    continue
+                node_id = node.get("id")
+                if not node_id:
+                    continue
+                locations = _parse_inventory_locations(node)
+                location_map[node_id] = locations
+
+    return location_map
+
+
 def fetch_product_for_inventory_item(
     store_code: str,
     access_token: str,
@@ -193,26 +320,37 @@ def fetch_product_for_inventory_item(
     """
     inventory_gid = f"gid://shopify/InventoryItem/{inventory_item_id}"
     query = """
-        query($id: ID!) {
-            inventoryItem(id: $id) {
+        query($id: ID!) {{
+            inventoryItem(id: $id) {{
                 id
                 sku
-                variant {
+                inventoryLevels(first: {levels_limit}) {{
+                    edges {{
+                        node {{
+                            location {{ id name }}
+                            quantities(names: ["available"]) {{
+                                name
+                                quantity
+                            }}
+                        }}
+                    }}
+                }}
+                variant {{
                     id
                     title
                     sku
                     price
                     inventoryQuantity
-                    product {
+                    product {{
                         id
                         title
                         totalInventory
-                        category { name }
-                    }
-                }
-            }
-        }
-    """
+                        category {{ name }}
+                    }}
+                }}
+            }}
+        }}
+    """.format(levels_limit=SHOPIFY_INVENTORY_LEVELS_PAGE_SIZE)
 
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
@@ -233,7 +371,12 @@ def fetch_product_for_inventory_item(
     if not product_node:
         raise ValueError("No product found for variant.")
 
-    variant = ShopifyVariant.model_validate(variant_node, from_attributes=True)
+    inventory_locations = _parse_inventory_locations(item)
+    variant_payload = {
+        **variant_node,
+        "inventoryLocations": inventory_locations,
+    }
+    variant = ShopifyVariant.model_validate(variant_payload, from_attributes=True)
     shopify_product = ShopifyProduct.model_validate(
         {
             "id": product_node["id"],
@@ -307,6 +450,9 @@ def fetch_products_page(
                                     sku
                                     price
                                     inventoryQuantity
+                                    inventoryItem {
+                                        id
+                                    }
                                 }
                             }
                         }
@@ -332,21 +478,47 @@ def fetch_products_page(
         )
 
     products_data = data["products"]["edges"]
-    products = [
-        ShopifyProduct.model_validate(
-            {
-                **edge["node"],
-                "variants": [
-                    variant_edge["node"]
-                    for variant_edge in edge["node"]
-                    .get("variants", {})
-                    .get("edges", [])
-                ],
-            },
-            from_attributes=True,
+    inventory_item_ids: list[str] = []
+    for edge in products_data:
+        variants_edges = edge.get("node", {}).get("variants", {}).get("edges", [])
+        for variant_edge in variants_edges:
+            inventory_item = variant_edge["node"].get("inventoryItem") or {}
+            inventory_item_id = inventory_item.get("id")
+            if inventory_item_id:
+                inventory_item_ids.append(inventory_item_id)
+
+    location_map = _fetch_inventory_locations_for_item_ids(
+        store_code,
+        access_token,
+        inventory_item_ids,
+        api_version=api_version,
+    )
+
+    products = []
+    for edge in products_data:
+        node = edge["node"]
+        variants_edges = node.get("variants", {}).get("edges", [])
+        variants_payload = []
+        for variant_edge in variants_edges:
+            variant_node = variant_edge["node"]
+            inventory_item = variant_node.get("inventoryItem") or {}
+            inventory_item_id = inventory_item.get("id")
+            inventory_locations = (
+                location_map.get(inventory_item_id, []) if inventory_item_id else []
+            )
+            variant_payload = {
+                **variant_node,
+                "inventoryLocations": inventory_locations,
+            }
+            variants_payload.append(variant_payload)
+
+        product_payload = {
+            **node,
+            "variants": variants_payload,
+        }
+        products.append(
+            ShopifyProduct.model_validate(product_payload, from_attributes=True)
         )
-        for edge in products_data
-    ]
 
     page_info = data["products"]["pageInfo"]
     next_cursor = page_info["endCursor"] if page_info["hasNextPage"] else None
@@ -511,5 +683,57 @@ def sync_product_with_variants(
             )
 
         synced_variants.append(variant_obj)
+        _sync_inventory_locations(variant_obj, variant.inventory_locations)
 
     return parent, synced_variants
+
+
+def _sync_inventory_locations(
+    product,
+    inventory_locations: List[ShopifyInventoryLocation],
+):
+    """Upsert InventoryLocation rows to mirror Shopify's location quantities."""
+    from inventory.models import InventoryLocation
+
+    desired: dict[str, int] = {}
+    for loc in inventory_locations or []:
+        location_name = (
+            loc.location or "Shopify Location"
+        ).strip() or "Shopify Location"
+        quantity = max(int(loc.quantity or 0), 0)
+        desired[location_name] = quantity
+
+    existing_locations = list(InventoryLocation.objects.filter(product=product))
+    existing_map = {loc.location: loc for loc in existing_locations}
+
+    to_update = []
+    to_create = []
+
+    for location_name, quantity in desired.items():
+        if location_name in existing_map:
+            loc_obj = existing_map[location_name]
+            if loc_obj.quantity != quantity:
+                loc_obj.quantity = quantity
+                to_update.append(loc_obj)
+        else:
+            to_create.append(
+                InventoryLocation(
+                    product=product,
+                    location=location_name,
+                    quantity=quantity,
+                )
+            )
+
+    if to_update:
+        InventoryLocation.objects.bulk_update(to_update, ["quantity"])
+    if to_create:
+        InventoryLocation.objects.bulk_create(to_create)
+
+    existing_ids_to_keep = {
+        existing_map[name].id for name in desired.keys() if name in existing_map
+    }
+    stale_locations = [
+        loc.id for loc in existing_locations if loc.id not in existing_ids_to_keep
+    ]
+    if stale_locations:
+        InventoryLocation.objects.filter(id__in=stale_locations).delete()
