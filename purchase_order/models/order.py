@@ -74,3 +74,6 @@ class OrderItem(ModelMixin):
     rate = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
     amount = models.DecimalField(max_digits=20, decimal_places=2)
     received_quantity = models.PositiveIntegerField(default=0)
+
+    def receive_item(self, delta: int):
+        pass

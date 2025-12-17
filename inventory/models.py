@@ -166,16 +166,22 @@ class Product(ModelMixin):
         movement_type: MovementTypeChoices = MovementTypeChoices.ADJUSTMENT,
         performed_at=timezone.now(),
         source: SourceChoices = SourceChoices.SYSTEM,
+        quantity_delta: int | None = None,
         note="",
         staff=None,
     ):
         old_quantity = 0 if self._old_quantity is None else self._old_quantity
-        if self.quantity != old_quantity:
+        if quantity_delta is not None:
+            quantity_after = old_quantity + quantity_delta
+        else:
+            quantity_delta = self.quantity - old_quantity
+            quantity_after = self.quantity
+        if quantity_after != old_quantity:
             return StockMovement(
                 product=self,
                 quantity_before=old_quantity,
-                quantity_after=self.quantity,
-                quantity_delta=self.quantity - old_quantity,
+                quantity_after=quantity_after,
+                quantity_delta=quantity_delta,
                 movement_type=movement_type,
                 note=note,
                 source=source,
@@ -276,7 +282,15 @@ class StockMovement(ModelMixin):
         *args,
         **kwargs,
     ):
-        return super().save(*args, **kwargs)
+        instance = super().save(*args, **kwargs)
+        if update_product:
+            with transaction.atomic():
+                product = Product._base_manager.select_for_update().get(
+                    pk=self.product_id
+                )
+                product.quantity = self.quantity_after
+                product.save(update_fields=["quantity", "updated_at"])
+        return instance
         # with transaction.atomic():
         #     product = Product._base_manager.select_for_update().get(pk=self.product_id)
         #     current_quantity = product.quantity
