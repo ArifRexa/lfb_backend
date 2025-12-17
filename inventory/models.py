@@ -1,8 +1,9 @@
 from __future__ import annotations
 import logging
-from typing import Iterable
+from typing import Collection, Iterable
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.db.transaction import atomic
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -68,6 +69,33 @@ class ProductModelManager(ModelManager):
         products = super().bulk_create(objs, *args, **kwargs)
         StockMovement.objects.bulk_create(to_create_stock_movements)
         return products
+
+
+class StockMovementManager(ModelManager):
+    @atomic
+    def bulk_create(
+        self,
+        objs: Iterable,
+        batch_size: int | None = ...,
+        ignore_conflicts: bool = ...,
+        update_conflicts: bool = ...,
+        update_fields: Collection[str] | None = ...,
+        unique_fields: Collection[str] | None = ...,
+    ) -> list:
+        to_update_products = []
+        for obj in objs:
+            obj.product.quantity = obj.quantity_after
+            to_update_products.append(obj.product)
+        created_items = super().bulk_create(
+            objs,
+            batch_size,
+            ignore_conflicts,
+            update_conflicts,
+            update_fields,
+            unique_fields,
+        )
+        Product.objects.bulk_update(to_update_products, fields=["quantity"])
+        return created_items
 
 
 class Product(ModelMixin):
@@ -267,6 +295,8 @@ class StockMovement(ModelMixin):
         blank=True,
         related_name="stock_movements",
     )
+
+    objects: StockMovementManager = StockMovementManager()
 
     class Meta:
         ordering = ["-performed_at", "-id"]
