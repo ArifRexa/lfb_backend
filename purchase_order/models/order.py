@@ -62,11 +62,7 @@ class OrderVendorService(ModelMixin):
     description = models.TextField(default="", blank=True)
     rate = models.DecimalField(max_digits=20, decimal_places=2)
     quantity = models.PositiveIntegerField(default=0)
-    amount = models.GeneratedField(
-        expression=models.F("rate") * models.F("quantity"),
-        output_field=models.DecimalField(max_digits=20, decimal_places=2),
-        db_persist=True,
-    )
+    amount = models.DecimalField(max_digits=20, decimal_places=2)
 
 
 class OrderItem(ModelMixin):
@@ -76,9 +72,5 @@ class OrderItem(ModelMixin):
     )
     quantity = models.PositiveIntegerField()
     rate = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
-    amount = models.GeneratedField(
-        expression=models.F("rate") * models.F("quantity"),
-        output_field=models.DecimalField(max_digits=20, decimal_places=2),
-        db_persist=True,
-    )
+    amount = models.DecimalField(max_digits=20, decimal_places=2)
     received_quantity = models.PositiveIntegerField(default=0)

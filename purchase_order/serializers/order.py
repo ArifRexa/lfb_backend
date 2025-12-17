@@ -15,7 +15,6 @@ from rest_framework import serializers
 
 
 class OrderItemSerializer(BaseModelSerializer):
-    amount = serializers.DecimalField(read_only=True, max_digits=20, decimal_places=2)
     representor_serializers = {"product": MiniProductSerializer}
 
     class Meta:
@@ -28,11 +27,10 @@ class OrderItemSerializer(BaseModelSerializer):
 
 
 class OrderVendorServiceSerializer(BaseModelSerializer):
-    amount = serializers.DecimalField(read_only=True, max_digits=20, decimal_places=2)
     representor_serializers = {"vendor_service": MiniVendorServiceSerializer}
 
     class Meta:
-        model = OrderVendorService 
+        model = OrderVendorService
         fields = "__all__"
         extra_kwargs = {
             "order": {"required": False},
