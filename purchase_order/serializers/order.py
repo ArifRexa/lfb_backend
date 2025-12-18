@@ -212,10 +212,6 @@ class OrderReceiveShipmentSerializer(BaseModelSerializer):
             item.product_id: item
             for item in instance.items.select_related("product").all()
         }
-        product_quantities = {
-            item.product_id: item.product.quantity for item in existing_items.values()
-        }
-
         for item in received_items:
             product: Product = item.get("product")
             delta = item.get("delta")
