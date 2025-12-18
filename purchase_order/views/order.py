@@ -1,7 +1,9 @@
+from rest_framework import decorators
 from purchase_order.filters import OrderFilterSet
 from app.utils.views import BaseModelViewSet
 from purchase_order.models import Order
 from purchase_order.serializers import OrderSerializer
+from purchase_order.serializers.order import OrderReceiveShipmentSerializer
 
 
 class OrderViewSet(BaseModelViewSet):
@@ -12,3 +14,16 @@ class OrderViewSet(BaseModelViewSet):
     )
     serializer_class = OrderSerializer
     filterset_class = OrderFilterSet
+    action_serializers = {"receive_shipment": OrderReceiveShipmentSerializer}
+
+    @decorators.action(
+        methods=["put"],
+        detail=True,
+        url_path="receive-shipment",
+    )
+    def receive_shipment(
+        self,
+        request,
+        pk,
+    ):
+        pass

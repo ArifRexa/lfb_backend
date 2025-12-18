@@ -5,6 +5,8 @@ from project.serializers.project import (
     OnlyProjectDetailsMiniSerializer,
     ProjectMiniSerializer,
 )
+from inventory.models import InventoryLocation, StockMovement
+from user.models import User
 from user.serializers import MiniUserSerializer
 from typing import Any
 from app.utils.serializers import BaseModelSerializer
@@ -156,3 +158,86 @@ class OrderSerializer(BaseModelSerializer):
         stale_ids = set(existing_items) - processed_ids
         if stale_ids:
             OrderItem.objects.filter(id__in=stale_ids).delete()
+
+
+class OrderReceiveShipmentSerializer(BaseModelSerializer):
+    class OrderItemShipmentReceiveSerializer(BaseModelSerializer):
+        """
+        a serializer with the combination of stock movement, inventory location and order item
+        """
+
+        class ShipmentReceiveInventoryLocationSerializer(BaseModelSerializer):
+            class Meta:
+                model = InventoryLocation
+                fields = ["quantity", "location"]
+
+        note = serializers.CharField()
+        inventory_locations = ShipmentReceiveInventoryLocationSerializer(many=True)
+
+        class Meta:
+            model = OrderItem
+            fields = [
+                "id",
+                "product",
+                "received_quantity",
+                "note",
+                "inventory_locations",
+            ]
+
+        def update(self, instance: Any, validated_data: Any) -> Any:
+            return super().update(instance, validated_data)
+
+    received_items = OrderItemShipmentReceiveSerializer(many=True)
+    staff = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
+
+    class Meta:
+        model = Order
+        fields = ["received_items", "staff"]
+
+    @django.db.transaction.atomic
+    def update(self, instance: Order, validated_data: dict[str, Any]) -> Order:
+        received_items = validated_data.get("received_items", [])
+        staff = validated_data.get("staff")
+
+        if not received_items:
+            return instance
+
+        existing_items = {
+            item.id: item for item in instance.items.select_related("product").all()
+        }
+        product_quantities = {
+            item.product_id: item.product.quantity for item in existing_items.values()
+        }
+
+        to_update_items: list[OrderItem] = []
+        stock_movements: list[StockMovement] = []
+
+        for item_data in received_items:
+            item_id = item_data.get("id")
+            if not item_id or item_id not in existing_items:
+                raise serializers.ValidationError({"received_items": "Invalid item."})
+
+            order_item = existing_items[item_id]
+            received_quantity = item_data.get(
+                "received_quantity", order_item.received_quantity
+            )
+            order_item.received_quantity = received_quantity
+
+            product = order_item.product
+            product._old_quantity = product_quantities.get(product.id, product.quantity)
+            stock_movement = order_item.build_stock_movement_for_item_shipment(
+                staff=staff,
+                note=item_data.get("note", ""),
+            )
+            if stock_movement:
+                product_quantities[product.id] = stock_movement.quantity_after
+                stock_movements.append(stock_movement)
+
+            to_update_items.append(order_item)
+
+        if to_update_items:
+            OrderItem.objects.bulk_update(to_update_items, ["received_quantity"])
+        if stock_movements:
+            StockMovement.objects.bulk_create(stock_movements)
+
+        return instance
