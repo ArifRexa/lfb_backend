@@ -5,7 +5,7 @@ from project.serializers.project import (
     OnlyProjectDetailsMiniSerializer,
     ProjectMiniSerializer,
 )
-from inventory.models import InventoryLocation, StockMovement
+from inventory.models import InventoryLocation, Product, StockMovement
 from user.models import User
 from user.serializers import MiniUserSerializer
 from typing import Any
@@ -171,7 +171,8 @@ class OrderReceiveShipmentSerializer(BaseModelSerializer):
                 model = InventoryLocation
                 fields = ["quantity", "location"]
 
-        note = serializers.CharField()
+        note = serializers.CharField(allow_blank=True)
+        delta = serializers.IntegerField()
         inventory_locations = ShipmentReceiveInventoryLocationSerializer(many=True)
 
         class Meta:
@@ -179,7 +180,7 @@ class OrderReceiveShipmentSerializer(BaseModelSerializer):
             fields = [
                 "id",
                 "product",
-                "received_quantity",
+                "delta",
                 "note",
                 "inventory_locations",
             ]
@@ -199,47 +200,47 @@ class OrderReceiveShipmentSerializer(BaseModelSerializer):
     @django.db.transaction.atomic
     def update(self, instance: Order, validated_data: dict[str, Any]) -> Order:
         received_items = validated_data.get("received_items", [])
+        to_update_items: list[OrderItem] = []
+        to_create_items: list[OrderItem] = []
+        stock_movements: list[StockMovement] = []
         staff = validated_data.get("staff")
 
         if not received_items:
             return instance
 
         existing_items = {
-            item.id: item for item in instance.items.select_related("product").all()
+            item.product_id: item
+            for item in instance.items.select_related("product").all()
         }
         product_quantities = {
             item.product_id: item.product.quantity for item in existing_items.values()
         }
 
-        to_update_items: list[OrderItem] = []
-        stock_movements: list[StockMovement] = []
+        for item in received_items:
+            product: Product = item.get("product")
+            delta = item.get("delta")
 
-        for item_data in received_items:
-            item_id = item_data.get("id")
-            if not item_id or item_id not in existing_items:
-                raise serializers.ValidationError({"received_items": "Invalid item."})
+            if order_item := existing_items.get(product.id):
+                to_update_items.append(order_item)
 
-            order_item = existing_items[item_id]
-            received_quantity = item_data.get(
-                "received_quantity", order_item.received_quantity
-            )
-            order_item.received_quantity = received_quantity
+            else:
+                order_item = OrderItem(
+                    order=instance,
+                    product=product,
+                    ordered_quantity=0,
+                )
+                to_create_items.append(order_item)
 
-            product = order_item.product
-            product._old_quantity = product_quantities.get(product.id, product.quantity)
-            stock_movement = order_item.build_stock_movement_for_item_shipment(
-                staff=staff,
-                note=item_data.get("note", ""),
-            )
-            if stock_movement:
-                product_quantities[product.id] = stock_movement.quantity_after
-                stock_movements.append(stock_movement)
-
-            to_update_items.append(order_item)
-
-        if to_update_items:
-            OrderItem.objects.bulk_update(to_update_items, ["received_quantity"])
-        if stock_movements:
-            StockMovement.objects.bulk_create(stock_movements)
-
+            order_item.received_quantity = order_item.received_quantity + delta
+            if item_stock_movement := product.build_stock_movement(
+                quantity_delta=delta
+            ):
+                item_stock_movement.staff = staff
+                item_stock_movement.note = item.get("note")
+                stock_movements.append(item_stock_movement)
+        StockMovement.objects.bulk_create(stock_movements)
+        OrderItem.objects.bulk_create(to_create_items)
+        OrderItem.objects.bulk_update(
+            to_update_items, fields=["received_quantity", "updated_at"]
+        )
         return instance

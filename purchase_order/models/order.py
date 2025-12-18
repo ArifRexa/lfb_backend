@@ -1,3 +1,4 @@
+from django.db.models import UniqueConstraint
 from inventory.constants import MovementTypeChoices
 from typing import Any
 from inventory.models import Product
@@ -83,6 +84,11 @@ class OrderItem(ModelMixin):
     rate = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
     amount = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
     received_quantity = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            UniqueConstraint(fields=["product", "order"], name="unique_po_product")
+        ]
 
     def build_stock_movement_for_item_shipment(self, staff=None, note=""):
         quantity_delta = self.received_quantity - self._old_received_quantity

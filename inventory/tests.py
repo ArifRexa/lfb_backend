@@ -3,7 +3,11 @@ from unittest import mock
 from django.core.exceptions import ValidationError
 from django.test import TestCase
 
-from inventory.models import Product, StockMovement
+from inventory.integration.shopify import (
+    ShopifyInventoryLocation,
+    _sync_inventory_locations,
+)
+from inventory.models import InventoryLocation, Product, StockMovement
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
 
@@ -109,3 +113,53 @@ class ProductShopifySyncTests(TestCase):
 
         with self.assertRaises(ValidationError):
             Product.sync_shopify_inventory_for_client(invalid_client)
+
+    def test_inventory_location_sync_saves_shopify_metadata(self):
+        location_payload = ShopifyInventoryLocation(
+            shopify_object_id="gid://shopify/Location/1",
+            location="Warehouse A",
+            quantity=5,
+        )
+
+        _sync_inventory_locations(
+            self.product,
+            [location_payload],
+            store_code=self.client_user.shopify_store_code,
+        )
+
+        inv_location = InventoryLocation.objects.get(
+            product=self.product,
+            location="Warehouse A",
+        )
+        integration = inv_location.shopify_integration[
+            self.client_user.shopify_store_code
+        ]
+        self.assertEqual(inv_location.quantity, 5)
+        self.assertEqual(integration["id"], "gid://shopify/Location/1")
+        self.assertIn("last_sync_at", integration)
+
+    def test_inventory_location_sync_updates_existing_records(self):
+        existing = InventoryLocation.objects.create(
+            product=self.product,
+            location="Warehouse B",
+            quantity=2,
+        )
+        location_payload = ShopifyInventoryLocation(
+            shopify_object_id="gid://shopify/Location/2",
+            location="Warehouse B",
+            quantity=9,
+        )
+
+        _sync_inventory_locations(
+            self.product,
+            [location_payload],
+            store_code=self.client_user.shopify_store_code,
+        )
+
+        existing.refresh_from_db()
+        integration = existing.shopify_integration[
+            self.client_user.shopify_store_code
+        ]
+        self.assertEqual(existing.quantity, 9)
+        self.assertEqual(integration["id"], "gid://shopify/Location/2")
+        self.assertIn("last_sync_at", integration)

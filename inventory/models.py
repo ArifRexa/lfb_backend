@@ -73,27 +73,12 @@ class ProductModelManager(ModelManager):
 
 class StockMovementManager(ModelManager):
     @atomic
-    def bulk_create(
-        self,
-        objs: Iterable,
-        batch_size: int | None = ...,
-        ignore_conflicts: bool = ...,
-        update_conflicts: bool = ...,
-        update_fields: Collection[str] | None = ...,
-        unique_fields: Collection[str] | None = ...,
-    ) -> list:
+    def bulk_create(self, objs: Iterable, *args, **kwargs) -> list:
         to_update_products = []
         for obj in objs:
             obj.product.quantity = obj.quantity_after
             to_update_products.append(obj.product)
-        created_items = super().bulk_create(
-            objs,
-            batch_size,
-            ignore_conflicts,
-            update_conflicts,
-            update_fields,
-            unique_fields,
-        )
+        created_items = super().bulk_create(objs, *args, **kwargs)
         Product.objects.bulk_update(to_update_products, fields=["quantity"])
         return created_items
 
@@ -263,6 +248,11 @@ class InventoryLocation(ModelMixin):
         max_length=255,
         default="Default Location",
         help_text="shelf number or wherever the product is physically located",
+    )
+    shopify_integration = models.JSONField(
+        blank=True,
+        null=True,
+        help_text="Schema: {<store_name>: {id, last_sync_at}}",
     )
 
 

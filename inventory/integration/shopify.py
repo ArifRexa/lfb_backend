@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 
 class ShopifyInventoryLocation(BaseModel):
+    shopify_object_id: str | None = Field(alias="shopifyObjectId", default=None)
     location: str = Field(default="Shopify Location")
     quantity: int = Field(default=0)
 
@@ -236,7 +237,13 @@ def _parse_inventory_locations(inventory_item_node: dict | None) -> list[dict]:
         if fallback_quantity is not None:
             quantity = fallback_quantity
 
-        locations.append({"location": location_name, "quantity": quantity})
+        locations.append(
+            {
+                "shopifyObjectId": location_node.get("id"),
+                "location": location_name,
+                "quantity": quantity,
+            }
+        )
     return locations
 
 
@@ -683,7 +690,11 @@ def sync_product_with_variants(
             )
 
         synced_variants.append(variant_obj)
-        _sync_inventory_locations(variant_obj, variant.inventory_locations)
+        _sync_inventory_locations(
+            variant_obj,
+            variant.inventory_locations,
+            store_code=store_code,
+        )
 
     return parent, synced_variants
 
@@ -691,29 +702,54 @@ def sync_product_with_variants(
 def _sync_inventory_locations(
     product,
     inventory_locations: List[ShopifyInventoryLocation],
+    *,
+    store_code: str,
 ):
     """Upsert InventoryLocation rows to mirror Shopify's location quantities."""
+    from django.utils import timezone
     from inventory.models import InventoryLocation
 
-    desired: dict[str, int] = {}
+    now_iso = timezone.now().isoformat()
+    desired: dict[str, dict] = {}
     for loc in inventory_locations or []:
         location_name = (
             loc.location or "Shopify Location"
         ).strip() or "Shopify Location"
         quantity = max(int(loc.quantity or 0), 0)
-        desired[location_name] = quantity
+        desired[location_name] = {
+            "quantity": quantity,
+            "shopify_object_id": loc.shopify_object_id,
+        }
 
     existing_locations = list(InventoryLocation.objects.filter(product=product))
     existing_map = {loc.location: loc for loc in existing_locations}
 
-    to_update = []
-    to_create = []
+    to_update: list[InventoryLocation] = []
+    to_create: list[InventoryLocation] = []
 
-    for location_name, quantity in desired.items():
+    for location_name, payload in desired.items():
+        quantity = payload["quantity"]
+        integration_data = None
+        if payload.get("shopify_object_id"):
+            integration_data = {
+                store_code: {
+                    "id": payload["shopify_object_id"],
+                    "last_sync_at": now_iso,
+                }
+            }
+
         if location_name in existing_map:
             loc_obj = existing_map[location_name]
+            updated = False
             if loc_obj.quantity != quantity:
                 loc_obj.quantity = quantity
+                updated = True
+            if integration_data:
+                shopify_integration = loc_obj.shopify_integration or {}
+                shopify_integration.update(integration_data)
+                loc_obj.shopify_integration = shopify_integration
+                updated = True
+            if updated:
                 to_update.append(loc_obj)
         else:
             to_create.append(
@@ -721,11 +757,18 @@ def _sync_inventory_locations(
                     product=product,
                     location=location_name,
                     quantity=quantity,
+                    shopify_integration=integration_data,
                 )
             )
 
     if to_update:
-        InventoryLocation.objects.bulk_update(to_update, ["quantity"])
+        InventoryLocation.objects.bulk_update(
+            to_update,
+            [
+                "quantity",
+                "shopify_integration",
+            ],
+        )
     if to_create:
         InventoryLocation.objects.bulk_create(to_create)
 
