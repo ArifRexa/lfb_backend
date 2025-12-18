@@ -81,7 +81,7 @@ class OrderItem(ModelMixin):
     )
     quantity = models.PositiveIntegerField()
     rate = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
-    amount = models.DecimalField(max_digits=20, decimal_places=2)
+    amount = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
     received_quantity = models.PositiveIntegerField(default=0)
 
     def build_stock_movement_for_item_shipment(self, staff=None, note=""):
