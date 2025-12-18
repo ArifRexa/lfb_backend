@@ -70,19 +70,19 @@ USER_HIERARCHY: list[dict[str, Any]] = [
     {
         "email": "will@wearelfb.com",
         "name": "Will Moss",
-        "role": UserRoleChoices.OTHER,
+        "role": UserRoleChoices.WAREHOUSE,
         "password": "Password123",
     },
     {
         "email": "caroline@wearelfb.com",
         "name": "Caroline Robinson",
-        "role": UserRoleChoices.OTHER,
+        "role": UserRoleChoices.WAREHOUSE,
         "password": "Password123",
     },
     {
         "email": "samantha@wearelfb.com",
         "name": "Samantha Roberson",
-        "role": UserRoleChoices.OTHER,
+        "role": UserRoleChoices.WAREHOUSE,
         "password": "Password123",
     },
     {
@@ -92,6 +92,7 @@ USER_HIERARCHY: list[dict[str, Any]] = [
         "password": "Password123",
     },
 ]
+
 
 class Command(BaseCommand):
     help = "Create the default user hierarchy and merch catalog used by LFB."

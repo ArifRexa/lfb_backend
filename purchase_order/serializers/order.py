@@ -188,7 +188,9 @@ class OrderReceiveShipmentSerializer(BaseModelSerializer):
             return super().update(instance, validated_data)
 
     received_items = OrderItemShipmentReceiveSerializer(many=True)
-    staff = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
+    staff = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(), allow_null=True
+    )
 
     class Meta:
         model = Order
