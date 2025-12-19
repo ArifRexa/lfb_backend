@@ -110,8 +110,19 @@ class Product(ModelMixin):
         blank=True,
         help_text="if the quantity reaches this value, generate notification and task",
     )
+    unit_cost = models.DecimalField(
+        blank=True,
+        null=True,
+        decimal_places=2,
+        max_digits=16,
+        help_text="Cost per unit of the product",
+    )
     unit_price = models.DecimalField(
-        blank=True, null=True, decimal_places=2, max_digits=16
+        blank=True,
+        null=True,
+        decimal_places=2,
+        max_digits=16,
+        help_text="Selling price per unit of the product",
     )
     category = models.CharField(max_length=512, default="", blank=True)
     shopify_integration = models.JSONField(

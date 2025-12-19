@@ -350,7 +350,7 @@ def fetch_product_for_inventory_item(
                     sku
                     price
                     inventoryQuantity
-                    inventoryItem { id }
+                    inventoryItem {{ id }}
                     product {{
                         id
                         title

@@ -74,7 +74,9 @@ class OrderSerializer(BaseModelSerializer):
     def update(self, instance: Any, validated_data: dict[str, Any]) -> Any:
         vendor_services_data = validated_data.pop("vendor_services", None)
         items_data = validated_data.pop("items", None)
-        instance = super().update(instance, validated_data)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
         self._upsert_vendor_services(instance, vendor_services_data)
         self._upsert_items(instance, items_data)
         return instance
@@ -177,13 +179,7 @@ class OrderReceiveShipmentSerializer(BaseModelSerializer):
 
         class Meta:
             model = OrderItem
-            fields = [
-                "id",
-                "product",
-                "delta",
-                "note",
-                "inventory_locations",
-            ]
+            fields = ["id", "product", "delta", "note", "inventory_locations"]
 
         def update(self, instance: Any, validated_data: Any) -> Any:
             return super().update(instance, validated_data)
@@ -237,6 +233,6 @@ class OrderReceiveShipmentSerializer(BaseModelSerializer):
         StockMovement.objects.bulk_create(stock_movements)
         OrderItem.objects.bulk_create(to_create_items)
         OrderItem.objects.bulk_update(
-            to_update_items, fields=["received_quantity", "updated_at"]
+            to_update_items, fields=["received_quantity", "updated_at", "rate"]
         )
         return instance

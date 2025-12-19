@@ -120,6 +120,8 @@ class Order(ModelMixin):
         CLIENT_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="sale_orders",
+        null=True,
+        help_text="if order has project, `client` is taken from project",
     )
     project = models.ForeignKey(
         "project.Project",
@@ -179,10 +181,18 @@ class Order(ModelMixin):
         if order has project, use the client from project
         """
         if self.project:
-            return self.project.client
-        if not value:
-            raise ValidationError("Client is required.")
-        return value
+            # Prefer the client attached to the project; fall back to provided value
+            project_client = getattr(self.project, "client", None)
+            if project_client:
+                return project_client
+            if value:
+                return value
+            raise ValidationError("Project is missing client; please provide client.")
+
+        if value:
+            return value
+
+        raise ValidationError("Client is required.")
 
 
 class OrderItem(ModelMixin):
@@ -190,4 +200,5 @@ class OrderItem(ModelMixin):
     product = models.ForeignKey(
         "inventory.Product", on_delete=models.CASCADE, related_name="so_items"
     )
+    rate = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
     quantity = models.PositiveIntegerField()
