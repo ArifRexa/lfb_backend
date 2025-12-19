@@ -13,6 +13,7 @@ from inventory.integration.shopify import (
     get_access_token,
     iter_products,
     sync_product_with_variants,
+    WEBHOOK_CALLBACK_URL,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -32,6 +33,7 @@ SHOPIFY_INTEGRATION_SCHEMA = {
             "properties": {
                 "id": {"type": ["string", "integer"]},
                 "last_sync_at": {"type": "string", "format": "date-time"},
+                "inventory_item_id": {"type": ["string", "integer", "null"]},
             },
             "additionalProperties": False,
         }
@@ -208,6 +210,8 @@ class Product(ModelMixin):
         client: ClientUser,
         *,
         register_webhook: bool = True,
+        callback_url: str | None = None,
+        access_token: str | None = None,
         limit: int = 100,
     ) -> dict:
         if not client.is_shopify_inventory or not client.shopify_store_code:
@@ -216,10 +220,14 @@ class Product(ModelMixin):
             )
 
         store_code = client.shopify_store_code.strip().lower()
-        token = get_access_token(store_code=store_code)
+        token = access_token or get_access_token(store_code=store_code)
 
         if register_webhook:
-            ensure_inventory_webhook(store_code, token)
+            ensure_inventory_webhook(
+                store_code,
+                token,
+                callback_url=callback_url or WEBHOOK_CALLBACK_URL,
+            )
 
         products_synced = 0
         variants_synced = 0

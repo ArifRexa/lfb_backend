@@ -120,8 +120,6 @@ class Order(ModelMixin):
         CLIENT_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="sale_orders",
-        null=True,
-        blank=True,
     )
     project = models.ForeignKey(
         "project.Project",

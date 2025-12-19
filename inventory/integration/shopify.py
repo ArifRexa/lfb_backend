@@ -1,6 +1,7 @@
+from operator import inv
 import os
 from decimal import Decimal
-from typing import Dict, Iterable, List, Optional, Tuple, TYPE_CHECKING
+from typing import Dict, Iterable, List, Literal, Optional, Tuple, TYPE_CHECKING
 
 import httpx
 from django.core.cache import cache
@@ -21,7 +22,7 @@ GRAPHQL_API_VERSION = "2025-10"
 SHOPIFY_DEFAULT_QUANTITY_STATE = "available"
 SHOPIFY_INVENTORY_LEVELS_PAGE_SIZE = 50
 SHOPIFY_INVENTORY_ITEM_CHUNK_SIZE = 20
-
+SHOPIFY_API_TIMEOUT = 15.0  # seconds
 
 if TYPE_CHECKING:
     from user.models import ClientUser
@@ -50,6 +51,7 @@ class ShopifyVariant(BaseModel):
     sku: str | None = Field(alias="sku", default="")
     quantity: int = Field(alias="inventoryQuantity", default=0)
     price: Optional[Decimal] = Field(alias="price", default=None)
+    inventory_item_id: str | None = Field(alias="inventoryItemId", default=None)
     inventory_locations: List[ShopifyInventoryLocation] = Field(
         default_factory=list, alias="inventoryLocations"
     )
@@ -85,7 +87,7 @@ def get_access_token(
     client_id: Optional[str] = None,
     client_secret: Optional[str] = None,
     redirect_uri: Optional[str] = None,
-    timeout: float = 15.0,
+    timeout: float = SHOPIFY_API_TIMEOUT,
 ) -> str:
     """
     Exchange a Shopify OAuth code for an access token.
@@ -159,7 +161,7 @@ def ensure_inventory_webhook(
     callback_url: str = WEBHOOK_CALLBACK_URL,
     *,
     api_version: str = GRAPHQL_API_VERSION,
-    timeout: float = 15.0,
+    timeout: float = SHOPIFY_API_TIMEOUT,
 ) -> tuple[dict, bool]:
     """
     Ensure an inventory update webhook exists for the store.
@@ -253,7 +255,7 @@ def _fetch_inventory_locations_for_item_ids(
     inventory_item_ids: list[str],
     *,
     api_version: str = GRAPHQL_API_VERSION,
-    timeout: float = 20.0,
+    timeout: float = SHOPIFY_API_TIMEOUT,
     chunk_size: int = SHOPIFY_INVENTORY_ITEM_CHUNK_SIZE,
 ) -> dict[str, list[dict]]:
     """
@@ -320,7 +322,7 @@ def fetch_product_for_inventory_item(
     inventory_item_id: str | int,
     *,
     api_version: str = GRAPHQL_API_VERSION,
-    timeout: float = 15.0,
+    timeout: float = SHOPIFY_API_TIMEOUT,
 ) -> ShopifyProduct:
     """
     Fetch the parent product (and variant) for a given inventory item id.
@@ -348,6 +350,7 @@ def fetch_product_for_inventory_item(
                     sku
                     price
                     inventoryQuantity
+                    inventoryItem { id }
                     product {{
                         id
                         title
@@ -379,9 +382,11 @@ def fetch_product_for_inventory_item(
         raise ValueError("No product found for variant.")
 
     inventory_locations = _parse_inventory_locations(item)
+    inventory_item_id = item.get("id")
     variant_payload = {
         **variant_node,
         "inventoryLocations": inventory_locations,
+        "inventoryItemId": inventory_item_id,
     }
     variant = ShopifyVariant.model_validate(variant_payload, from_attributes=True)
     shopify_product = ShopifyProduct.model_validate(
@@ -431,7 +436,7 @@ def fetch_products_page(
     cursor: Optional[str] = None,
     limit: int = 100,
     api_version: str = GRAPHQL_API_VERSION,
-    timeout: float = 20.0,
+    timeout: float = SHOPIFY_API_TIMEOUT,
 ) -> Tuple[List[ShopifyProduct], Optional[str]]:
     """
     Fetch a single page of products from Shopify.
@@ -516,6 +521,7 @@ def fetch_products_page(
             variant_payload = {
                 **variant_node,
                 "inventoryLocations": inventory_locations,
+                "inventoryItemId": inventory_item_id,
             }
             variants_payload.append(variant_payload)
 
@@ -631,6 +637,7 @@ def sync_product_with_variants(
         integration_data = {
             store_code: {
                 "id": variant.shopify_object_id,
+                "inventory_item_id": variant.inventory_item_id,
                 "last_sync_at": now_iso,
             }
         }
@@ -780,3 +787,82 @@ def _sync_inventory_locations(
     ]
     if stale_locations:
         InventoryLocation.objects.filter(id__in=stale_locations).delete()
+
+
+def adjust_inventory_level(
+    store_code: str,
+    access_token: str,
+    inventory_item_id: str | int,
+    location_id: str | int,
+    delta: int,
+    reason: Literal[
+        "correction",
+        "cycle_count_available",
+        "damaged",
+        "movement_canceled",
+        "movement_created",
+        "movement_received",
+        "movement_updated",
+        "other",
+        "promotion",
+        "quality_control",
+        "received",
+        "reservation_created",
+        "reservation_deleted",
+        "reservation_updated",
+        "restock",
+        "safety_stock",
+        "shrinkage",
+    ] = "correction",
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+):
+    """
+    Adjust the inventory level for a specific inventory item at a given location.
+    params:
+        store_code: Shopify store subdomain (e.g., "mystore").
+        access_token: Shopify API access token.
+        inventory_item_id: The ID of the inventory item to adjust i.e. `gid://shopify/InventoryItem/53704734212418`
+        location_id: The ID of the location to adjust i.e. `gid://shopify/Location/111206629698`
+        delta: The amount to adjust the inventory by (positive or negative).
+        reason: Reason for the adjustment (default: "manual_adjustment").
+    """
+    mutation = """
+    mutation inventoryAdjustQuantities($input: InventoryAdjustQuantitiesInput!) {
+    inventoryAdjustQuantities(input: $input) {
+        userErrors { field message }
+        inventoryAdjustmentGroup {
+        createdAt
+        reason
+        referenceDocumentUri
+        changes { name delta }
+        }
+    }
+    }
+    """
+
+    variables = {
+        "input": {
+            "reason": reason,
+            "name": "available",
+            "referenceDocumentUri": "logistics://some.warehouse/take/2023-01/13",
+            "changes": [
+                {
+                    "delta": delta,
+                    "inventoryItemId": inventory_item_id,
+                    "locationId": location_id,
+                }
+            ],
+        }
+    }
+    with httpx.Client(timeout=timeout) as client:
+        data = _execute_graphql(
+            client,
+            store_code,
+            access_token,
+            mutation,
+            variables=variables,
+            api_version=api_version,
+        )
+        return data
