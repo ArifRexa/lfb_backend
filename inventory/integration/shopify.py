@@ -736,14 +736,16 @@ def _sync_inventory_locations(
 
     for location_name, payload in desired.items():
         quantity = payload["quantity"]
-        integration_data = None
-        if payload.get("shopify_object_id"):
-            integration_data = {
-                store_code: {
-                    "id": payload["shopify_object_id"],
-                    "last_sync_at": now_iso,
-                }
+        integration_data = (
+            {
+                "id": payload["shopify_object_id"],
+                "store_code": store_code,
+                "last_sync_at": now_iso,
+                "location_name": location_name,
             }
+            if payload.get("shopify_object_id")
+            else None
+        )
 
         if location_name in existing_map:
             loc_obj = existing_map[location_name]
@@ -751,10 +753,8 @@ def _sync_inventory_locations(
             if loc_obj.quantity != quantity:
                 loc_obj.quantity = quantity
                 updated = True
-            if integration_data:
-                shopify_integration = loc_obj.shopify_integration or {}
-                shopify_integration.update(integration_data)
-                loc_obj.shopify_integration = shopify_integration
+            if integration_data is not None:
+                loc_obj.shopify_integration = integration_data
                 updated = True
             if updated:
                 to_update.append(loc_obj)

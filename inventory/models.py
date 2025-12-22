@@ -277,7 +277,7 @@ class InventoryLocation(ModelMixin):
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
-        help_text="Schema: [{id, store_name, last_sync_at, location_name}]",
+        help_text="Schema: {id, store_code, last_sync_at, location_name}",
     )
 
 
