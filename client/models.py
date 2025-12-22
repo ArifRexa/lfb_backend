@@ -108,14 +108,6 @@ class Order(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
-    project = models.ForeignKey(
-        "project.Project",
-        on_delete=models.CASCADE,
-        null=True,
-        blank=True,
-        related_name="sale_orders",
-    )
-
     client = models.ForeignKey(
         CLIENT_USER_MODEL,
         on_delete=models.CASCADE,
