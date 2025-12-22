@@ -45,8 +45,20 @@ class Order(ModelMixin):
     shipping_address = models.TextField(default="", blank=True)
     ship_via = models.CharField(max_length=255, blank=True, default="")
     vendor_account_number = models.CharField(max_length=255, blank=True, default="")
+    code = models.BigIntegerField(unique=True, editable=False, null=True, blank=True)
 
     message_to_vendor = models.TextField(blank=True, default="")
+
+    def generate_code(self) -> int:
+        latest_code = (
+            Order.objects.aggregate(max_code=models.Max("code")).get("max_code") or 0
+        )
+        return latest_code + 1
+
+    def clean_code(self, value):
+        if not value:
+            return self.generate_code()
+        return value
 
     @property
     def is_order_items_fully_received(self) -> bool:
@@ -99,6 +111,13 @@ class OrderItem(ModelMixin):
         null=True,
         blank=True,
         help_text="Client for whom the product is procured. If not set, defaults to the order's client (if any).",
+    )
+    client_order = models.ForeignKey(
+        "client.Order",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        help_text="Client order for which the product is procured.",
     )
 
     class Meta:

@@ -69,7 +69,9 @@ class OrderSerializer(BaseModelSerializer):
     items = OrderItemSerializer(many=True)
 
     # Optional field to link or create project
-    project_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    project_id = serializers.IntegerField(
+        write_only=True, required=False, allow_null=True
+    )
 
     class Meta:
         model = Order
@@ -116,7 +118,11 @@ class OrderSerializer(BaseModelSerializer):
         data = super().to_representation(instance)
 
         # Add staffs info
-        data["staffs"] = UserBasicInfoSerializer(instance.staffs, many=True).data if instance.staffs.exists() else []
+        data["staffs"] = (
+            UserBasicInfoSerializer(instance.staffs, many=True).data
+            if instance.staffs.exists()
+            else []
+        )
 
         # Add project info if available
         if instance.project:
@@ -192,3 +198,17 @@ class OrderSerializer(BaseModelSerializer):
             OrderItem.objects.filter(id__in=stale_ids).delete()
 
         return instance
+
+
+class OrderMiniSerializer(BaseModelSerializer):
+    project_name = serializers.CharField(source="project.name", read_only=True)
+    client_name = serializers.CharField(source="client.name", read_only=True)
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "code",
+            "project_name",
+            "client_name",
+        ]

@@ -131,6 +131,7 @@ class Order(ModelMixin):
         blank=True,
         help_text="Project this order is associated with",
     )
+
     source_email = models.ForeignKey(
         "integration.GmailEmail",
         on_delete=models.SET_NULL,
@@ -170,6 +171,18 @@ class Order(ModelMixin):
         - matched_products: List of product matches with email mentions
         """,
     )
+    code = models.BigIntegerField(unique=True, editable=False, null=True, blank=True)
+
+    def generate_code(self) -> int:
+        latest_code = (
+            Order.objects.aggregate(max_code=models.Max("code")).get("max_code") or 0
+        )
+        return latest_code + 1
+
+    def clean_code(self, value):
+        if not value:
+            return self.generate_code()
+        return value
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):

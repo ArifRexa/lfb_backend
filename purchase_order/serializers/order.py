@@ -14,10 +14,14 @@ from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers.vendor import VendorSerializer
 
 from rest_framework import serializers
+from client.serializers import OrderMiniSerializer as ClientOrderMiniSerializer
 
 
 class OrderItemSerializer(BaseModelSerializer):
-    representor_serializers = {"product": MiniProductSerializer}
+    representor_serializers = {
+        "product": MiniProductSerializer,
+        "client_order": ClientOrderMiniSerializer,
+    }
 
     class Meta:
         model = OrderItem
