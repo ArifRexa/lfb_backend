@@ -268,10 +268,16 @@ class InventoryLocation(ModelMixin):
         default="Default Location",
         help_text="shelf number or wherever the product is physically located",
     )
+    shopify_location = models.CharField(
+        max_length=255,
+        default="",
+        blank=True,
+        help_text="Shopify location name where this inventory is stored",
+    )
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
-        help_text="Schema: {<store_name>: {id, last_sync_at}}",
+        help_text="Schema: [{id, store_name, last_sync_at, location_name}]",
     )
 
 
