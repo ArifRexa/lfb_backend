@@ -1,8 +1,9 @@
 from __future__ import annotations
 import logging
-from typing import Iterable
+from typing import Collection, Iterable
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
+from django.db.transaction import atomic
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -12,6 +13,7 @@ from inventory.integration.shopify import (
     get_access_token,
     iter_products,
     sync_product_with_variants,
+    WEBHOOK_CALLBACK_URL,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -31,6 +33,7 @@ SHOPIFY_INTEGRATION_SCHEMA = {
             "properties": {
                 "id": {"type": ["string", "integer"]},
                 "last_sync_at": {"type": "string", "format": "date-time"},
+                "inventory_item_id": {"type": ["string", "integer", "null"]},
             },
             "additionalProperties": False,
         }
@@ -70,6 +73,18 @@ class ProductModelManager(ModelManager):
         return products
 
 
+class StockMovementManager(ModelManager):
+    @atomic
+    def bulk_create(self, objs: Iterable, *args, **kwargs) -> list:
+        to_update_products = []
+        for obj in objs:
+            obj.product.quantity = obj.quantity_after
+            to_update_products.append(obj.product)
+        created_items = super().bulk_create(objs, *args, **kwargs)
+        Product.objects.bulk_update(to_update_products, fields=["quantity"])
+        return created_items
+
+
 class Product(ModelMixin):
     _old_quantity = None
 
@@ -95,8 +110,19 @@ class Product(ModelMixin):
         blank=True,
         help_text="if the quantity reaches this value, generate notification and task",
     )
+    unit_cost = models.DecimalField(
+        blank=True,
+        null=True,
+        decimal_places=2,
+        max_digits=16,
+        help_text="Cost per unit of the product",
+    )
     unit_price = models.DecimalField(
-        blank=True, null=True, decimal_places=2, max_digits=16
+        blank=True,
+        null=True,
+        decimal_places=2,
+        max_digits=16,
+        help_text="Selling price per unit of the product",
     )
     category = models.CharField(max_length=512, default="", blank=True)
     shopify_integration = models.JSONField(
@@ -166,16 +192,22 @@ class Product(ModelMixin):
         movement_type: MovementTypeChoices = MovementTypeChoices.ADJUSTMENT,
         performed_at=timezone.now(),
         source: SourceChoices = SourceChoices.SYSTEM,
+        quantity_delta: int | None = None,
         note="",
         staff=None,
     ):
         old_quantity = 0 if self._old_quantity is None else self._old_quantity
-        if self.quantity != old_quantity:
+        if quantity_delta is not None:
+            quantity_after = old_quantity + quantity_delta
+        else:
+            quantity_delta = self.quantity - old_quantity
+            quantity_after = self.quantity
+        if quantity_after != old_quantity:
             return StockMovement(
                 product=self,
                 quantity_before=old_quantity,
-                quantity_after=self.quantity,
-                quantity_delta=self.quantity - old_quantity,
+                quantity_after=quantity_after,
+                quantity_delta=quantity_delta,
                 movement_type=movement_type,
                 note=note,
                 source=source,
@@ -189,6 +221,8 @@ class Product(ModelMixin):
         client: ClientUser,
         *,
         register_webhook: bool = True,
+        callback_url: str | None = None,
+        access_token: str | None = None,
         limit: int = 100,
     ) -> dict:
         if not client.is_shopify_inventory or not client.shopify_store_code:
@@ -197,10 +231,14 @@ class Product(ModelMixin):
             )
 
         store_code = client.shopify_store_code.strip().lower()
-        token = get_access_token(store_code=store_code)
+        token = access_token or get_access_token(store_code=store_code)
 
         if register_webhook:
-            ensure_inventory_webhook(store_code, token)
+            ensure_inventory_webhook(
+                store_code,
+                token,
+                callback_url=callback_url or WEBHOOK_CALLBACK_URL,
+            )
 
         products_synced = 0
         variants_synced = 0
@@ -229,6 +267,11 @@ class InventoryLocation(ModelMixin):
         max_length=255,
         default="Default Location",
         help_text="shelf number or wherever the product is physically located",
+    )
+    shopify_integration = models.JSONField(
+        blank=True,
+        null=True,
+        help_text="Schema: {<store_name>: {id, last_sync_at}}",
     )
 
 
@@ -262,6 +305,8 @@ class StockMovement(ModelMixin):
         related_name="stock_movements",
     )
 
+    objects: StockMovementManager = StockMovementManager()
+
     class Meta:
         ordering = ["-performed_at", "-id"]
 
@@ -276,7 +321,15 @@ class StockMovement(ModelMixin):
         *args,
         **kwargs,
     ):
-        return super().save(*args, **kwargs)
+        instance = super().save(*args, **kwargs)
+        if update_product:
+            with transaction.atomic():
+                product = Product._base_manager.select_for_update().get(
+                    pk=self.product_id
+                )
+                product.quantity = self.quantity_after
+                product.save(update_fields=["quantity", "updated_at"])
+        return instance
         # with transaction.atomic():
         #     product = Product._base_manager.select_for_update().get(pk=self.product_id)
         #     current_quantity = product.quantity

@@ -8,13 +8,11 @@ admin.site.register([Vendor, OrderItem])
 class OrderItemInline(admin.TabularInline):
     model = OrderItem
     extra = 1
-    readonly_fields = ("amount",)
 
 
 class OrderVendorServiceInline(admin.TabularInline):
     model = OrderVendorService
     extra = 1
-    readonly_fields = ("amount",)
 
 
 class VendorServicePricingInline(admin.TabularInline):

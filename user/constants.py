@@ -13,7 +13,8 @@ class UserRoleChoices(TextChoices):
     JR_PRODUCTION = "jr_production", "Jr. Production"
     PHOTOGRAPHER_LEAD = "lead_photographer", "Sr. Photographer"
     JR_PHOTOGRAPHER = "jr_photographer", "Jr. Photographer"
-    OTHER = "other", "Warehouse"
+    WAREHOUSE = "warehouse", "Warehouse"
+    OTHER = "other", "Other"
     CLIENT = "client", "Client"
 
 

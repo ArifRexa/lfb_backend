@@ -11,6 +11,7 @@ class UserFilterSet(BaseModelFilterSet):
     )  # TODO: REMOVE ONCE REMOVED FROM FRONTEND
     username = filters.CharFilter(lookup_expr="icontains")
     superior = filters.NumberFilter(method="filter_superior")
+    production_roles_only = filters.BooleanFilter(method="filter_production_roles_only")
 
     class Meta:
         model = User
@@ -56,3 +57,18 @@ class UserFilterSet(BaseModelFilterSet):
                 if superior.role in role_subordinates_table:
                     filters = filters | role_subordinates_table.get(superior.role)
         return queryset.filter(filters)
+
+    def filter_production_roles_only(self, queryset, name, value):
+        """
+        Limit queryset to production-related roles when enabled.
+        """
+        if value is True:
+            return queryset.filter(
+                role__in=[
+                    UserRoleChoices.PRODUCTION_LEAD,
+                    UserRoleChoices.JR_PRODUCTION,
+                    UserRoleChoices.WAREHOUSE,
+                    UserRoleChoices.OTHER,
+                ]
+            )
+        return queryset

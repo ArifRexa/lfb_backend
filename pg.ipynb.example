@@ -18,7 +18,6 @@
     "os.environ[\"DJANGO_ALLOW_ASYNC_UNSAFE\"] = \"True\"\n",
     "django.setup()\n",
     "\n",
-    "from bs4 import BeautifulSoup\n",
     "import pandas as pd\n",
     "import json\n",
     "import re\n",

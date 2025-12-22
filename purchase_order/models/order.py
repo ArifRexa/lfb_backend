@@ -1,3 +1,6 @@
+from django.db.models import UniqueConstraint
+from inventory.constants import MovementTypeChoices
+from typing import Any
 from inventory.models import Product
 from purchase_order.models.vendor import VendorService
 from django.db import models
@@ -62,23 +65,43 @@ class OrderVendorService(ModelMixin):
     description = models.TextField(default="", blank=True)
     rate = models.DecimalField(max_digits=20, decimal_places=2)
     quantity = models.PositiveIntegerField(default=0)
-    amount = models.GeneratedField(
-        expression=models.F("rate") * models.F("quantity"),
-        output_field=models.DecimalField(max_digits=20, decimal_places=2),
-        db_persist=True,
-    )
+    amount = models.DecimalField(max_digits=20, decimal_places=2)
 
 
 class OrderItem(ModelMixin):
+    _old_received_quantity = 0
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_received_quantity = self.received_quantity
+
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
         Product, on_delete=models.CASCADE, related_name="purchase_orders"
     )
     quantity = models.PositiveIntegerField()
     rate = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
-    amount = models.GeneratedField(
-        expression=models.F("rate") * models.F("quantity"),
-        output_field=models.DecimalField(max_digits=20, decimal_places=2),
-        db_persist=True,
-    )
+    amount = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
     received_quantity = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            UniqueConstraint(fields=["product", "order"], name="unique_po_product")
+        ]
+
+    def build_stock_movement_for_item_shipment(self, staff=None, note=""):
+        quantity_delta = self.received_quantity - self._old_received_quantity
+        product: Product = self.product
+        return product.build_stock_movement(
+            movement_type=MovementTypeChoices.SHIPMENT,
+            quantity_delta=quantity_delta,
+            staff=staff,
+            note=note,
+        )
+
+    def receive_item_shipment(self, staff=None, note=""):
+        if stock_movement := self.build_stock_movement_for_item_shipment(
+            staff=staff, note=note
+        ):
+            stock_movement.save()

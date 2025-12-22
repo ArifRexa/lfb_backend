@@ -36,6 +36,8 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         store_code = options["store_code"]
         limit = options["limit"]
+        access_token = options["access_token"]
+        callback_url = options["callback_url"]
 
         clients = self._resolve_clients(store_code)
         if not clients:
@@ -54,6 +56,8 @@ class Command(BaseCommand):
             result = Product.sync_shopify_inventory_for_client(
                 client,
                 register_webhook=True,
+                callback_url=callback_url,
+                access_token=access_token,
                 limit=limit,
             )
             summary_products += result["products_synced"]
