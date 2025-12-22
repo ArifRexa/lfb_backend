@@ -25,6 +25,7 @@ class OrderItemSerializer(BaseModelSerializer):
         extra_kwargs = {
             "order": {"required": False},
         }
+        validators = []
         ref_name = "purchase_order_item"
 
 
