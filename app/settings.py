@@ -74,6 +74,7 @@ APPS = [
     "integration",
     "purchase_order",
     "inventory",
+    "ai_agents",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS

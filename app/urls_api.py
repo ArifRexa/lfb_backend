@@ -20,4 +20,8 @@ urlpatterns = [
         r"v1/inventory/",
         include("inventory.urls", namespace="v1:inventory"),
     ),
+    re_path(
+        r"v1/ai-agents/",
+        include("ai_agents.urls", namespace="v1:ai_agents"),
+    ),
 ]

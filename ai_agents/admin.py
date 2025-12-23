@@ -1,0 +1,109 @@
+"""
+AI Agents Admin
+
+Admin interface for viewing and managing chat sessions.
+"""
+
+from django.contrib import admin
+from ai_agents.models import ChatSession, ChatMessage, ChatSessionEvent
+
+
+@admin.register(ChatSession)
+class ChatSessionAdmin(admin.ModelAdmin):
+    list_display = [
+        "session_id",
+        "user",
+        "agent_type",
+        "status",
+        "message_count",
+        "project_created",
+        "project",
+        "started_at",
+        "last_activity_at",
+    ]
+    list_filter = ["status", "agent_type", "project_created", "conversation_complete", "created_at"]
+    search_fields = ["session_id", "user__username", "user__email"]
+    readonly_fields = ["session_id", "started_at", "last_activity_at", "created_at", "updated_at"]
+    raw_id_fields = ["user", "project"]
+
+    fieldsets = (
+        ("Session Info", {
+            "fields": ("session_id", "user", "agent_type", "status")
+        }),
+        ("Progress", {
+            "fields": ("conversation_complete", "project_created", "project", "message_count")
+        }),
+        ("Timestamps", {
+            "fields": ("started_at", "completed_at", "last_activity_at", "created_at", "updated_at")
+        }),
+        ("Metadata", {
+            "fields": ("metadata",),
+            "classes": ("collapse",)
+        }),
+    )
+
+
+@admin.register(ChatMessage)
+class ChatMessageAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "session",
+        "role",
+        "sequence_number",
+        "message_type",
+        "content_preview",
+        "timestamp",
+    ]
+    list_filter = ["role", "message_type", "created_at"]
+    search_fields = ["session__session_id", "content"]
+    readonly_fields = ["timestamp", "created_at", "updated_at"]
+    raw_id_fields = ["session"]
+
+    def content_preview(self, obj):
+        return obj.content[:100] + "..." if len(obj.content) > 100 else obj.content
+    content_preview.short_description = "Content"
+
+    fieldsets = (
+        ("Message Info", {
+            "fields": ("session", "role", "sequence_number", "message_type")
+        }),
+        ("Content", {
+            "fields": ("content",)
+        }),
+        ("Tool Data", {
+            "fields": ("tool_calls", "tool_call_id"),
+            "classes": ("collapse",)
+        }),
+        ("Metadata", {
+            "fields": ("metadata", "timestamp", "created_at", "updated_at"),
+            "classes": ("collapse",)
+        }),
+    )
+
+
+@admin.register(ChatSessionEvent)
+class ChatSessionEventAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "session",
+        "event_type",
+        "description",
+        "timestamp",
+    ]
+    list_filter = ["event_type", "timestamp"]
+    search_fields = ["session__session_id", "description"]
+    readonly_fields = ["timestamp", "created_at", "updated_at"]
+    raw_id_fields = ["session"]
+
+    fieldsets = (
+        ("Event Info", {
+            "fields": ("session", "event_type", "description")
+        }),
+        ("Event Data", {
+            "fields": ("event_data",)
+        }),
+        ("Timestamps", {
+            "fields": ("timestamp", "created_at", "updated_at"),
+            "classes": ("collapse",)
+        }),
+    )
