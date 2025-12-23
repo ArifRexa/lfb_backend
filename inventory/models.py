@@ -94,7 +94,11 @@ class Product(ModelMixin):
             self._old_quantity = self.quantity
 
     client = models.ForeignKey(
-        ClientUser, on_delete=models.CASCADE, related_name="products"
+        ClientUser,
+        on_delete=models.CASCADE,
+        related_name="products",
+        blank=True,
+        null=True,
     )
     name = models.CharField(
         max_length=512,

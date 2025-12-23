@@ -159,21 +159,23 @@ class ProductShopifySyncTests(TestCase):
             store_code=self.client_user.shopify_store_code,
         )
 
+        default_location = InventoryLocation._meta.get_field("location").get_default()
         inv_location = InventoryLocation.objects.get(
             product=self.product,
-            location="Warehouse A",
+            location=default_location,
         )
         integration = inv_location.shopify_integration
         self.assertEqual(inv_location.quantity, 5)
         self.assertEqual(integration["id"], "gid://shopify/Location/1")
-        self.assertEqual(integration["location_name"], "Warehouse A")
+        self.assertEqual(integration["location_name"], default_location)
         self.assertEqual(integration["store_code"], self.client_user.shopify_store_code)
         self.assertIn("last_sync_at", integration)
 
     def test_inventory_location_sync_updates_existing_records(self):
+        default_location = InventoryLocation._meta.get_field("location").get_default()
         existing = InventoryLocation.objects.create(
             product=self.product,
-            location="Warehouse B",
+            location=default_location,
             quantity=2,
         )
         location_payload = ShopifyInventoryLocation(
@@ -192,6 +194,6 @@ class ProductShopifySyncTests(TestCase):
         integration = existing.shopify_integration
         self.assertEqual(existing.quantity, 9)
         self.assertEqual(integration["id"], "gid://shopify/Location/2")
-        self.assertEqual(integration["location_name"], "Warehouse B")
+        self.assertEqual(integration["location_name"], default_location)
         self.assertEqual(integration["store_code"], self.client_user.shopify_store_code)
         self.assertIn("last_sync_at", integration)

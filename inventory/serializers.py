@@ -127,6 +127,32 @@ class ProductSerializer(ProductVariantSerializer):
         model = Product
         exclude = ["shopify_integration", "parent"]
 
+    @staticmethod
+    def _build_default_location(product: Product) -> InventoryLocation:
+        return InventoryLocation(
+            product=product,
+            quantity=product.quantity,
+            location=InventoryLocation._meta.get_field("location").get_default(),
+        )
+
+    @classmethod
+    def _ensure_default_locations(cls, products: list[Product]) -> None:
+        if not products:
+            return
+        product_ids = [product.id for product in products if product.id]
+        existing_ids = set(
+            InventoryLocation.objects.filter(product_id__in=product_ids).values_list(
+                "product_id", flat=True
+            )
+        )
+        to_create = [
+            cls._build_default_location(product)
+            for product in products
+            if product.id not in existing_ids
+        ]
+        if to_create:
+            InventoryLocation.objects.bulk_create(to_create)
+
     def _upsert_variants(self, parent: Product, variants_data):
         if variants_data is None:
             return
@@ -160,42 +186,62 @@ class ProductSerializer(ProductVariantSerializer):
             Product.objects.bulk_update(
                 [variant for variant, _ in to_update], list(update_fields)
             )
+        variants_needing_default = []
         for variant, variant_locations in to_update:
             if variant_locations is not None:
                 self._upsert_locations(variant, variant_locations)
+            if not variant_locations:
+                variants_needing_default.append(variant)
 
         if to_create:
             created_variants = Product.objects.bulk_create(
                 [variant for variant, _ in to_create]
             )
+            created_needing_default = []
             for created_variant, (_, variant_locations) in zip(
                 created_variants, to_create
             ):
                 if variant_locations is not None:
                     self._upsert_locations(created_variant, variant_locations)
+                if not variant_locations:
+                    created_needing_default.append(created_variant)
+            if created_needing_default:
+                InventoryLocation.objects.bulk_create(
+                    [
+                        self._build_default_location(variant)
+                        for variant in created_needing_default
+                    ]
+                )
+        if variants_needing_default:
+            self._ensure_default_locations(variants_needing_default)
 
     def create(self, validated_data):
         variants_data = validated_data.pop("variants", [])
         locations_data = validated_data.pop("inventory_locations", [])
         product = Product.objects.create(**validated_data)
-        if locations_data:
-            InventoryLocation.objects.bulk_create(
-                [
-                    InventoryLocation(**location | {"product": product})
-                    for location in locations_data
-                ]
-            )
+        location_objs = (
+            [
+                InventoryLocation(**location | {"product": product})
+                for location in locations_data
+            ]
+            if locations_data
+            else [self._build_default_location(product)]
+        )
         for variant_data in variants_data:
             variant_locations = variant_data.pop("inventory_locations", [])
             variant_data.setdefault("client", product.client)
             variant = Product.objects.create(parent=product, **variant_data)
             if variant_locations:
-                InventoryLocation.objects.bulk_create(
+                location_objs.extend(
                     [
                         InventoryLocation(**location | {"product": variant})
                         for location in variant_locations
                     ]
                 )
+            else:
+                location_objs.append(self._build_default_location(variant))
+        if location_objs:
+            InventoryLocation.objects.bulk_create(location_objs)
         return product
 
     def update(self, instance, validated_data):
@@ -209,6 +255,7 @@ class ProductSerializer(ProductVariantSerializer):
 
         if locations_data is not None:
             self._upsert_locations(product=instance, locations_data=locations_data)
+        self._ensure_default_locations([instance])
 
         self._upsert_variants(parent=instance, variants_data=variants_data)
         return instance
