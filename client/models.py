@@ -1,3 +1,4 @@
+from django.db.models import constraints
 from rest_framework.exceptions import ValidationError
 from typing import Any
 from django.contrib.postgres.fields import ArrayField
@@ -207,3 +208,11 @@ class OrderItem(ModelMixin):
     )
     rate = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
     quantity = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            constraints.UniqueConstraint(
+                fields=["order", "product"],
+                name="unique_order_product",
+            )
+        ]

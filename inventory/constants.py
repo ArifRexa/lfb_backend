@@ -2,11 +2,9 @@ from django.db import models
 
 
 class MovementTypeChoices(models.TextChoices):
-    SHIPMENT = "shipment", "Shipment"
-    PICKUP = "pickup", "Pickup"
-    RECEIVING = "receiving", "Receiving"
-    MANUAL_ENTRY = "manual_entry", "Manual Entry"
     ADJUSTMENT = "adjustment", "Adjustment"
+    SHIPMENT_IN = "shipment_in", "Received Shipment"
+    SHIPMENT_OUT = "shipment_out", "Sent Shipment"
 
 
 class SourceChoices(models.TextChoices):
