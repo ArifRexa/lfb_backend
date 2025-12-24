@@ -263,13 +263,23 @@ class Product(ModelMixin):
 
 
 class InventoryLocation(ModelMixin):
+    _old_quantity = None
+    quantity_delta = 0
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_quantity = self.quantity
+        else:
+            self._old_quantity = 0
+
     product = models.ForeignKey(
         Product, on_delete=models.CASCADE, related_name="inventory_locations"
     )
     quantity = models.PositiveIntegerField()
     location = models.CharField(
         max_length=255,
-        default="Default Location",
+        default="Unassigned",
         help_text="shelf number or wherever the product is physically located",
     )
     shopify_location = models.CharField(
@@ -281,11 +291,16 @@ class InventoryLocation(ModelMixin):
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
-        help_text="Schema: {id, store_code, last_sync_at, location_name}",
+        help_text="Schema: [{id, store_code, last_sync_at, location_name}]",
     )
+
+    def _sync_shopify_location(self, store_code: str, token: str):
+        pass
 
 
 class StockMovement(ModelMixin):
+    _inventory_locations: Collection[InventoryLocation] = []
+
     product = models.ForeignKey(
         "Product",
         on_delete=models.CASCADE,
@@ -319,11 +334,6 @@ class StockMovement(ModelMixin):
 
     class Meta:
         ordering = ["-performed_at", "-id"]
-
-    def clean_quantity_delta(self, value: int) -> int:
-        if value == 0:
-            raise ValidationError("Quantity delta cannot be zero.")
-        return value
 
     def save(
         self,

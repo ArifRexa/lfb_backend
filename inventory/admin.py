@@ -24,3 +24,8 @@ class StockMovementAdmin(admin.ModelAdmin):
     )
     list_filter = ("movement_type", "source")
     search_fields = ("product__name", "product__sku", "note")
+
+
+@admin.register(InventoryLocation)
+class InventoryLocationAdmin(admin.ModelAdmin):
+    list_display = ("product", "location", "quantity", "shopify_integration")
