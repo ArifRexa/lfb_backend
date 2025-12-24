@@ -8,6 +8,7 @@ from django.dispatch import receiver
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
+from inventory.integration.shopify import set_inventory_quantities
 from inventory.integration.shopify import (
     ensure_inventory_webhook,
     get_access_token,
@@ -83,6 +84,14 @@ class StockMovementManager(ModelManager):
         created_items = super().bulk_create(objs, *args, **kwargs)
         Product.objects.bulk_update(to_update_products, fields=["quantity"])
         return created_items
+
+
+class InventoryLocationManager(ModelManager):
+    @atomic
+    def bulk_create(self, objs: Iterable[InventoryLocation], *args, **kwargs) -> list:
+        shopify_grouped_by_store_code = {}
+        for obj in objs:
+            print(obj.get_shopify_quantity_change_models())
 
 
 class Product(ModelMixin):
@@ -304,14 +313,49 @@ class InventoryLocation(ModelMixin):
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
-        help_text="Schema: [{id, store_code, last_sync_at, location_name, quantity}]",
+        help_text="Schema: [{id, store_code, last_sync_at, location_name, prev_quantity, quantity}]",
     )
 
-    def _sync_shopify_location(self, store_code: str, token: str):
-        pass
+    objects: InventoryLocationManager = InventoryLocationManager()
+
+    def get_shopify_quantity_change_models(
+        self, shopify_store_code: str = ""
+    ) -> list[dict] | None:
+        if not self.product.client.is_shopify_inventory:
+            return
+        store_code = shopify_store_code or self.product.client.shopify_store_code
+        inventory_item_id = self.product.shopify_integration.get(store_code, {}).get(
+            "inventory_item_id"
+        )
+        if not inventory_item_id:
+            logging.warning(
+                "No inventory_item_id for product %s (%s) in store %s",
+                self.product.pk,
+                self.product.name,
+                store_code,
+            )
+            return
+        return [
+            {
+                "inventoryItemId": inventory_item_id,
+                "quantity": item.get("quantity"),
+                "locationId": item.get("id"),
+                "compareQuantity": item.get("prev_quantity", 0),
+            }
+            for item in self.shopify_integration or []
+        ]
 
     class Meta:
         unique_together = ("product", "location")
+
+    def save(self, *args, **kwargs) -> None:
+        instance = super().save(*args, **kwargs)
+        if shopify_quantity_change_models := self.get_shopify_quantity_change_models():
+            set_inventory_quantities(
+                store_code=self.product.client.shopify_store_code,
+                quantities=shopify_quantity_change_models,
+            )
+        return instance
 
 
 class StockMovement(ModelMixin):

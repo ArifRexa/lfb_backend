@@ -1018,3 +1018,86 @@ def adjust_inventory_level(
             api_version=api_version,
         )
         return data
+
+
+def set_inventory_quantities(
+    store_code: str,
+    quantities: list[dict],
+    name: str = SHOPIFY_DEFAULT_QUANTITY_STATE,
+    reason: Literal[
+        "correction",
+        "cycle_count_available",
+        "damaged",
+        "movement_canceled",
+        "movement_created",
+        "movement_received",
+        "movement_updated",
+        "other",
+        "promotion",
+        "quality_control",
+        "received",
+        "reservation_created",
+        "reservation_deleted",
+        "reservation_updated",
+        "restock",
+        "safety_stock",
+        "shrinkage",
+    ] = "correction",
+    reference_document_uri: str | None = None,
+    *,
+    access_token: str = "",
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+):
+    """
+    Hard-set inventory quantities for multiple item/location pairs in one call.
+    `quantities` should match Shopify's InventorySetQuantityInput entries, e.g.:
+    [
+        {
+            "inventoryItemId": "...",
+            "locationId": "...",
+            "quantity": 11,
+            "compareQuantity": 1,
+        }
+    ]
+    """
+    if not quantities:
+        raise ValueError("quantities must contain at least one entry")
+
+    mutation = """
+    mutation inventorySetQuantities($input: InventorySetQuantitiesInput!) {
+      inventorySetQuantities(input: $input) {
+        userErrors { field message }
+        inventoryAdjustmentGroup {
+          createdAt
+          reason
+          referenceDocumentUri
+          changes { name delta }
+        }
+      }
+    }
+    """
+
+    input_payload: dict = {
+        "name": name,
+        "reason": reason,
+        "ignoreCompareQuantity": True,
+        "quantities": quantities,
+    }
+    if reference_document_uri:
+        input_payload["referenceDocumentUri"] = reference_document_uri
+
+    with httpx.Client(timeout=timeout) as client:
+        data = _execute_graphql(
+            client=client,
+            store_code=store_code,
+            access_token=access_token or get_access_token(store_code),
+            query=mutation,
+            variables={"input": input_payload},
+            api_version=api_version,
+        )
+    result = data.get("inventorySetQuantities") or {}
+    user_errors = result.get("userErrors") or []
+    if user_errors:
+        raise ValueError(f"Shopify user errors: {user_errors}")
+    return result
