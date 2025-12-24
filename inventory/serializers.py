@@ -33,18 +33,6 @@ class MiniProductSerializer(BaseModelSerializer):
         return data
 
 
-class StockMovementSerializer(BaseModelSerializer):
-    representor_serializers = {
-        "product": MiniProductSerializer,
-        "staff": UserBasicInfoSerializer,
-    }
-
-    class Meta:
-        model = StockMovement
-        fields = "__all__"
-        read_only_fields = ["quantity_before", "quantity_after"]
-
-
 class ProductVariantSerializer(BaseModelSerializer):
     location_qty_mismatch = serializers.IntegerField(read_only=True)
     inventory_locations = InventoryLocationSerializer(many=True)
@@ -259,3 +247,27 @@ class ProductSerializer(ProductVariantSerializer):
 
         self._upsert_variants(parent=instance, variants_data=variants_data)
         return instance
+
+
+class StockMovementSerializer(BaseModelSerializer):
+    class MovementInventoryLocationSerializer(BaseModelSerializer):
+        quantity_delta = serializers.IntegerField()
+
+        class Meta:
+            model = InventoryLocation
+            fields = ["id", "location", "quantity_delta", "shopify_integration"]
+
+    inventory_locations = MovementInventoryLocationSerializer(many=True)
+
+    representor_serializers = {
+        "product": MiniProductSerializer,
+        "staff": UserBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = StockMovement
+        fields = "__all__"
+        read_only_fields = ["quantity_before", "quantity_after"]
+
+    def create(self, validated_data):
+        print(validated_data)

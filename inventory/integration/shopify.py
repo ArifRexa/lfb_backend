@@ -799,93 +799,69 @@ def _sync_inventory_locations(
     *,
     store_code: str,
 ):
-    """Upsert InventoryLocation rows to mirror Shopify's location quantities."""
+    """Upsert a single InventoryLocation with aggregated Shopify location data."""
     from django.utils import timezone
     from inventory.models import InventoryLocation
 
     now_iso = timezone.now().isoformat()
-    default_location = InventoryLocation._meta.get_field("location").get_default()
-    desired: dict[str, dict] = {}
+    default_location = (
+        InventoryLocation._meta.get_field("location").get_default()
+        or "Default Location"
+    )
+
+    entries: list[dict] = []
+    total_quantity = 0
+
     for loc in inventory_locations or []:
-        location_name = (
-            loc.location or "Shopify Location"
-        ).strip() or "Shopify Location"
+        location_name = (loc.location or default_location).strip() or default_location
         quantity = max(int(loc.quantity or 0), 0)
-        key = loc.shopify_object_id or location_name
-        desired[key] = {
-            "quantity": quantity,
-            "shopify_object_id": loc.shopify_object_id,
-            "location_name": location_name,
-        }
+        total_quantity += quantity
+        entries.append(
+            {
+                "id": loc.shopify_object_id,
+                "store_code": store_code,
+                "last_sync_at": now_iso,
+                "location_name": location_name,
+                "quantity": quantity,
+            }
+        )
 
     existing_locations = list(
         InventoryLocation.objects.filter(
-            product=product, shopify_integration__store_code=store_code
+            product=product, shopify_integration__isnull=False
         )
     )
-    existing_map = {}
-    for loc in existing_locations:
-        integration = loc.shopify_integration or {}
-        key = integration.get("id") or integration.get("location_name")
-        if key:
-            existing_map[key] = loc
+    existing_shopify = existing_locations[0] if existing_locations else None
 
-    to_update: list[InventoryLocation] = []
-    to_create: list[InventoryLocation] = []
+    if not entries and not existing_shopify:
+        return
 
-    for key, payload in desired.items():
-        quantity = payload["quantity"]
-        integration_data = (
-            {
-                "id": payload["shopify_object_id"],
-                "store_code": store_code,
-                "last_sync_at": now_iso,
-                "location_name": payload["location_name"],
-            }
-            if payload.get("shopify_object_id")
-            else None
+    if existing_shopify:
+        updated_fields: list[str] = []
+        if existing_shopify.quantity != total_quantity:
+            existing_shopify.quantity = total_quantity
+            updated_fields.append("quantity")
+        if existing_shopify.location != default_location:
+            existing_shopify.location = default_location
+            updated_fields.append("location")
+        if existing_shopify.shopify_integration != entries:
+            existing_shopify.shopify_integration = entries
+            updated_fields.append("shopify_integration")
+
+        if updated_fields:
+            if hasattr(existing_shopify, "updated_at"):
+                updated_fields.append("updated_at")
+            existing_shopify.save(update_fields=updated_fields)
+    else:
+        existing_shopify = InventoryLocation.objects.create(
+            product=product,
+            location=default_location,
+            quantity=total_quantity,
+            shopify_integration=entries,
         )
 
-        if key in existing_map:
-            loc_obj = existing_map[key]
-            updated = False
-            if loc_obj.quantity != quantity:
-                loc_obj.quantity = quantity
-                updated = True
-            if loc_obj.location != default_location:
-                loc_obj.location = default_location
-                updated = True
-            if integration_data is not None:
-                loc_obj.shopify_integration = integration_data
-                updated = True
-            if updated:
-                to_update.append(loc_obj)
-        else:
-            to_create.append(
-                InventoryLocation(
-                    product=product,
-                    location=default_location,
-                    quantity=quantity,
-                    shopify_integration=integration_data,
-                )
-            )
-
-    if to_update:
-        InventoryLocation.objects.bulk_update(
-            to_update,
-            [
-                "quantity",
-                "shopify_integration",
-            ],
-        )
-    if to_create:
-        InventoryLocation.objects.bulk_create(to_create)
-
-    existing_ids_to_keep = {
-        existing_map[key].id for key in desired.keys() if key in existing_map
-    }
     stale_locations = [
-        loc.id for loc in existing_locations if loc.id not in existing_ids_to_keep
+        loc.id for loc in existing_locations if loc.id != existing_shopify.id
     ]
     if stale_locations:
         InventoryLocation.objects.filter(id__in=stale_locations).delete()

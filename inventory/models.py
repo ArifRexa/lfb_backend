@@ -4,6 +4,8 @@ from typing import Collection, Iterable
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.transaction import atomic
+from django.db.models.signals import post_migrate
+from django.dispatch import receiver
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -262,6 +264,19 @@ class Product(ModelMixin):
         }
 
 
+class Location(ModelMixin):
+    name = models.CharField(
+        max_length=255,
+        unique=True,
+        help_text="Name of the physical location (e.g., Warehouse A, Shelf B2)",
+    )
+
+    @classmethod
+    def get_default_location(cls) -> Location:
+        location, _ = cls.objects.get_or_create(name="Unassigned")
+        return location
+
+
 class InventoryLocation(ModelMixin):
     _old_quantity = None
     quantity_delta = 0
@@ -277,10 +292,8 @@ class InventoryLocation(ModelMixin):
         Product, on_delete=models.CASCADE, related_name="inventory_locations"
     )
     quantity = models.PositiveIntegerField()
-    location = models.CharField(
-        max_length=255,
-        default="Unassigned",
-        help_text="shelf number or wherever the product is physically located",
+    location = models.ForeignKey(
+        Location, on_delete=models.CASCADE, related_name="inventory_locations"
     )
     shopify_location = models.CharField(
         max_length=255,
@@ -291,7 +304,7 @@ class InventoryLocation(ModelMixin):
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
-        help_text="Schema: [{id, store_code, last_sync_at, location_name}]",
+        help_text="Schema: [{id, store_code, last_sync_at, location_name, quantity}]",
     )
 
     def _sync_shopify_location(self, store_code: str, token: str):
@@ -366,3 +379,11 @@ class StockMovement(ModelMixin):
         #         product.quantity = new_quantity
         #         product.save(update_fields=["quantity", "updated_at"])
         #     return instance
+
+
+@receiver(post_migrate)
+def ensure_default_location(sender, app_config, **kwargs):
+    if app_config.label != "inventory":
+        return
+    using = kwargs.get("using")
+    Location.objects.using(using).get_or_create(name="Unassigned")
