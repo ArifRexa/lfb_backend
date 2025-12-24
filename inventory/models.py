@@ -313,7 +313,7 @@ class InventoryLocation(ModelMixin):
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
-        help_text="Schema: [{id, store_code, last_sync_at, location_name, prev_quantity, quantity}]",
+        help_text="Schema: [{id, store_code, last_sync_at, location_name, quantity}]",
     )
 
     objects: InventoryLocationManager = InventoryLocationManager()
@@ -340,7 +340,7 @@ class InventoryLocation(ModelMixin):
                 "inventoryItemId": inventory_item_id,
                 "quantity": item.get("quantity"),
                 "locationId": item.get("id"),
-                "compareQuantity": item.get("prev_quantity", 0),
+                # "compareQuantity": item.get("prev_quantity", 0),
             }
             for item in self.shopify_integration or []
         ]

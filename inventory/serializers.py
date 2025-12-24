@@ -33,6 +33,42 @@ class MiniProductSerializer(BaseModelSerializer):
         return data
 
 
+class StockMovementSerializer(BaseModelSerializer):
+    class MovementInventoryLocationSerializer(BaseModelSerializer):
+        quantity_delta = serializers.IntegerField()
+
+        class Meta:
+            model = InventoryLocation
+            fields = ["id", "location", "quantity_delta", "shopify_integration"]
+
+    location_changes = MovementInventoryLocationSerializer(many=True)
+
+    representor_serializers = {
+        "product": MiniProductSerializer,
+        "staff": UserBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = StockMovement
+        fields = "__all__"
+        extra_kwargs = {
+            "product": {"required": False},
+        }
+        read_only_fields = ["quantity_before", "quantity_after"]
+
+    def get_stock_movement_instance(self, validated_data):
+        location_changes_data = validated_data.pop("location_changes", [])
+        stock_movement = StockMovement(**validated_data)
+        stock_movement.location_changes = [
+            InventoryLocation(**location_data)
+            for location_data in location_changes_data
+        ]
+        return stock_movement
+
+    def create(self, validated_data):
+        return self.get_stock_movement_instance(validated_data).save()
+
+
 class ProductVariantSerializer(BaseModelSerializer):
     location_qty_mismatch = serializers.IntegerField(read_only=True)
     inventory_locations = InventoryLocationSerializer(many=True)
@@ -110,6 +146,8 @@ class ProductVariantSerializer(BaseModelSerializer):
 
 class ProductSerializer(ProductVariantSerializer):
     variants = ProductVariantSerializer(many=True)
+
+    # stock_movement = StockMovementSerializer(write_only=True)
 
     class Meta:
         model = Product
@@ -247,34 +285,3 @@ class ProductSerializer(ProductVariantSerializer):
 
         self._upsert_variants(parent=instance, variants_data=variants_data)
         return instance
-
-
-class StockMovementSerializer(BaseModelSerializer):
-    class MovementInventoryLocationSerializer(BaseModelSerializer):
-        quantity_delta = serializers.IntegerField()
-
-        class Meta:
-            model = InventoryLocation
-            fields = ["id", "location", "quantity_delta", "shopify_integration"]
-
-    location_changes = MovementInventoryLocationSerializer(many=True)
-
-    representor_serializers = {
-        "product": MiniProductSerializer,
-        "staff": UserBasicInfoSerializer,
-    }
-
-    class Meta:
-        model = StockMovement
-        fields = "__all__"
-        read_only_fields = ["quantity_before", "quantity_after"]
-
-    def create(self, validated_data):
-        location_changes_data = validated_data.pop("location_changes", [])
-        stock_movement = StockMovement(**validated_data)
-        stock_movement.location_changes = [
-            InventoryLocation(**location_data)
-            for location_data in location_changes_data
-        ]
-        stock_movement.save()
-        return stock_movement
