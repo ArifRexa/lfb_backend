@@ -126,10 +126,18 @@ class BaseAgent(ABC):
 
             # Get tools
             tools = self.get_tools()
+            print(f"🔧 [{self.agent_name}] Loading {len(tools)} tools: {[t.name for t in tools]}")
 
             # Explicitly bind tools to the model
             # This ensures the LLM knows to use tool calling format
-            model_with_tools = self.llm.bind_tools(tools)
+            # Force tool usage on first turn for product_order_generator
+            if self.agent_name == "product_order_generator" and tools:
+                # Force OpenAI to call at least one tool on first response
+                model_with_tools = self.llm.bind_tools(tools, tool_choice="required")
+                print(f"🤖 [{self.agent_name}] Tools bound to model with tool_choice='required': {self.model_name}")
+            else:
+                model_with_tools = self.llm.bind_tools(tools)
+                print(f"🤖 [{self.agent_name}] Tools bound to model: {self.model_name}")
 
             # Create agent using LangChain 1.0 API
             # The new create_agent replaces create_openai_tools_agent + AgentExecutor
@@ -139,11 +147,14 @@ class BaseAgent(ABC):
                 system_prompt=self.get_system_prompt(),
                 debug=True,
             )
+            print(f"✅ [{self.agent_name}] Agent graph created successfully")
 
             # Execute agent - invoke returns a dictionary with 'messages' key
+            print(f"🚀 [{self.agent_name}] Invoking agent...")
             result = agent.invoke({
                 "messages": [{"role": "user", "content": user_prompt}]
             })
+            print(f"✅ [{self.agent_name}] Agent completed")
 
             # Extract the final message content
             messages = result.get("messages", [])

@@ -49,6 +49,8 @@ class ProductOrderGeneratorAgent(BaseAgent):
 
         return f"""You are a **Product & Order Generation Specialist** analyzing project requests to create sales orders.
 
+**CRITICAL INSTRUCTION**: You MUST use the provided tools to complete your task. DO NOT just describe what you would do - ACTUALLY CALL THE TOOLS using function calling.
+
 **Today's Date**: {today}
 
 **YOUR MISSION:**
@@ -220,11 +222,17 @@ add_order_item(
 **TOOL CALLING SEQUENCE**
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+**CRITICAL: You MUST use function calling to invoke tools. DO NOT write text like "search_product(...)" - ACTUALLY CALL THE FUNCTION!**
+
 **CRITICAL: These tools MUST be called SEQUENTIALLY, NOT in parallel!**
 
-**Step 1:** `search_product` for each product (can do multiple searches in parallel)
+**Step 1:** CALL `search_product` for each product (can do multiple searches in parallel)
+   - Use function calling - the system will execute the actual tool
+   - DO NOT just write "search_product(client_id=13, query='mug')" as text
+   - ACTUALLY invoke the function
 
-**Step 2:** `create_product` for missing products (parent first, then variants - can do multiple creates)
+**Step 2:** CALL `create_product` for missing products (parent first, then variants - can do multiple creates)
+   - Use function calling - DO NOT describe what you would do
 
 **Step 3:** `create_sales_order` - Call this ALONE and WAIT for the response!
    - You MUST get the order_id from the response

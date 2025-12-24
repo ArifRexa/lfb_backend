@@ -283,7 +283,9 @@ def generate_product_order_from_project_task(self, project_id: int):
         from project.models import Project
         from ai_agents.agents.product_order_generator import ProductOrderGeneratorAgent
 
-        time.sleep(5)
+        # Wait longer for database transaction to commit
+        time.sleep(10)
+        logger.info(f"⏰ Waited 10 seconds for database transaction to complete")
 
 
         # Fetch project
@@ -373,7 +375,16 @@ def generate_product_order_from_project_task(self, project_id: int):
 
         # Run agent
         logger.info(f"Running ProductOrderGeneratorAgent for project {project.code}")
+        logger.info(f"📝 Input parameters:")
+        logger.info(f"   - project_id: {project_id}")
+        logger.info(f"   - client_id: {client_id}")
+        logger.info(f"   - chat_messages count: {len(chat_messages)}")
+        logger.info(f"   - extraction_data: {extraction_data}")
+
         agent = ProductOrderGeneratorAgent()
+        logger.info(f"🤖 Agent initialized: model={agent.model_name}, temp={agent.temperature}")
+        logger.info(f"🔧 Tools available: {[tool.name for tool in agent.get_tools()]}")
+
         result = agent.run(
             project_id=project_id,
             client_id=client_id,
@@ -381,6 +392,9 @@ def generate_product_order_from_project_task(self, project_id: int):
             extraction_data=extraction_data,
             chat_messages=chat_messages,
         )
+
+        logger.info(f"📊 Agent result: success={result.get('success')}")
+        logger.info(f"📊 Tool calls made: {result.get('metrics', {}).get('total_tool_calls', 0)}")
 
         if result.get('success'):
             logger.info(f"✅ Product order generation completed for project {project.code}")
