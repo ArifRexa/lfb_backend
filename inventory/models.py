@@ -92,6 +92,8 @@ class InventoryLocationManager(ModelManager):
         shopify_grouped_by_store_code = {}
         for obj in objs:
             print(obj.get_shopify_quantity_change_models())
+        # TODO: implement shopify sync after bulk create
+        super().bulk_create(objs, *args, **kwargs)
 
 
 class Product(ModelMixin):
@@ -321,7 +323,10 @@ class InventoryLocation(ModelMixin):
     def get_shopify_quantity_change_models(
         self, shopify_store_code: str = ""
     ) -> list[dict] | None:
-        if not self.product.client.is_shopify_inventory:
+        if not self.product.client or (
+            self.product.client and not self.product.client.is_shopify_inventory
+        ):
+            # no shopify integration for this product's client
             return
         store_code = shopify_store_code or self.product.client.shopify_store_code
         inventory_item_id = self.product.shopify_integration.get(store_code, {}).get(
@@ -426,6 +431,15 @@ class StockMovement(ModelMixin):
                 product_id=self.product_id,
             )
         }
+        if not inventory_locations and not location_changes:
+            location_changes = [
+                InventoryLocation(
+                    product_id=self.product_id,
+                    location=Location.get_default_location(),
+                    quantity_delta=self.quantity_delta,
+                )
+            ]
+
         for item in location_changes:
             if not item.location_id:
                 # setting the default location if location is not set
