@@ -316,6 +316,83 @@ def _fetch_inventory_locations_for_item_ids(
     return location_map
 
 
+def list_shopify_locations(
+    store_code: str,
+    access_token: str = "",
+    *,
+    limit: int = 50,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+) -> list[ShopifyInventoryLocation]:
+    """
+    Fetch all Shopify locations (id + name) for a store.
+
+    Args:
+        store_code: Shopify store subdomain (e.g., "mystore").
+        access_token: Admin API access token.
+        limit: Page size for GraphQL pagination (Shopify max 250).
+        api_version: Shopify Admin API version.
+        timeout: HTTP client timeout in seconds.
+
+    Returns:
+        List of ShopifyInventoryLocation objects (quantity defaults to 0).
+    """
+    locations: list[ShopifyInventoryLocation] = []
+    cursor: str | None = None
+    page_size = max(1, min(limit, 50))
+
+    query = """
+        query GetLocations($first: Int!, $after: String) {
+            locations(first: $first, after: $after) {
+                edges {
+                    node { id name }
+                }
+                pageInfo {
+                    hasNextPage
+                    endCursor
+                }
+            }
+        }
+    """
+
+    with httpx.Client(timeout=timeout) as client:
+        while True:
+            data = _execute_graphql(
+                client,
+                store_code,
+                access_token or get_access_token(store_code),
+                query,
+                variables={"first": page_size, "after": cursor},
+                api_version=api_version,
+            )
+            payload = data.get("locations") or {}
+            edges = payload.get("edges") or []
+            for edge in edges:
+                node = edge.get("node") or {}
+                location_id = node.get("id")
+                if not location_id:
+                    continue
+                locations.append(
+                    ShopifyInventoryLocation.model_validate(
+                        {
+                            "shopifyObjectId": location_id,
+                            "location": node.get("name") or location_id,
+                            "quantity": 0,
+                        },
+                        from_attributes=True,
+                    )
+                )
+
+            page_info = payload.get("pageInfo") or {}
+            if not page_info.get("hasNextPage"):
+                break
+            cursor = page_info.get("endCursor")
+            if not cursor:
+                break
+
+    return locations
+
+
 def fetch_product_for_inventory_item(
     store_code: str,
     access_token: str,
