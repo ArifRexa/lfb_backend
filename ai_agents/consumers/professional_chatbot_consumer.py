@@ -1026,6 +1026,10 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
             state["project_code"] = project.code
             await self._save_state(state)
 
+            # 🛍️ Trigger product order generation (async Celery task)
+            print(f"🛍️ Triggering product order generation for project {project.code}")
+            await self._trigger_product_order_generation(project.id)
+
         except Exception as e:
             print(f"❌ Error saving project: {e}")
             traceback.print_exc()
@@ -1170,3 +1174,23 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
                 }
             )
         )
+
+    async def _trigger_product_order_generation(self, project_id: int):
+        """
+        Trigger Celery task to generate products and sales orders from project.
+
+        This is called automatically after project creation to convert
+        project requests into sales orders.
+        """
+        try:
+            from ai_agents.tasks import generate_product_order_from_project_task
+
+            # Trigger async Celery task (non-blocking)
+            await sync_to_async(generate_product_order_from_project_task.delay)(project_id)
+
+            print(f"✅ Product order generation task queued for project {project_id}")
+
+        except Exception as e:
+            # Don't fail the entire project creation if order generation fails
+            print(f"⚠️ Failed to queue product order generation: {e}")
+            traceback.print_exc()

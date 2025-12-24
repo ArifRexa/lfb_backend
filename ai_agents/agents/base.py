@@ -127,10 +127,14 @@ class BaseAgent(ABC):
             # Get tools
             tools = self.get_tools()
 
+            # Explicitly bind tools to the model
+            # This ensures the LLM knows to use tool calling format
+            model_with_tools = self.llm.bind_tools(tools)
+
             # Create agent using LangChain 1.0 API
             # The new create_agent replaces create_openai_tools_agent + AgentExecutor
             agent = create_agent(
-                model=self.llm,
+                model=model_with_tools,
                 tools=tools,
                 system_prompt=self.get_system_prompt(),
                 debug=True,

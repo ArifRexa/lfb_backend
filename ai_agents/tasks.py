@@ -4,6 +4,8 @@ Celery tasks for AI agent execution.
 These tasks handle scheduled and on-demand execution of AI agents.
 """
 import logging
+import time
+
 from celery import shared_task
 from django.utils import timezone
 from django.db.models import Q
@@ -235,6 +237,179 @@ def run_slack_project_task_agent_task(self):
             logger.error("Max retries exceeded for Slack Project Task Agent")
             return {
                 "status": "failed",
+                "error": str(e),
+                "max_retries_exceeded": True
+            }
+
+
+@shared_task(
+    name='ai_agents.generate_product_order_from_project',
+    bind=True,
+    max_retries=2,
+    default_retry_delay=60  # 1 minute
+)
+def generate_product_order_from_project_task(self, project_id: int):
+    """
+    Celery task to automatically generate products and sales orders from a project.
+
+    This task:
+    1. Fetches the project data and related merchandise items
+    2. Retrieves AI chatbot conversation history (if project was created via chat)
+    3. Analyzes for sellable products using the AI agent
+    4. Creates products in inventory (with variants)
+    5. Creates a sales order (PENDING status)
+    6. Links order items to the order
+
+    The agent receives:
+    - Project details (name, code, description, brief, work_type)
+    - Merchandise items (if extracted during project creation)
+    - Full chat conversation (user and assistant messages only, excluding tool calls)
+
+    This gives the agent complete context to accurately create product orders.
+
+    Args:
+        project_id: ID of the project to process
+
+    Returns:
+        dict: Task result with order details
+
+    Usage:
+        from ai_agents.tasks import generate_product_order_from_project_task
+        generate_product_order_from_project_task.delay(project_id=123)
+    """
+    try:
+        logger.info(f"🛍️ Starting product order generation for project {project_id}")
+
+        from project.models import Project
+        from ai_agents.agents.product_order_generator import ProductOrderGeneratorAgent
+
+        time.sleep(5)
+
+
+        # Fetch project
+        try:
+            project = Project.objects.select_related(
+                'work_type',
+                'client'
+            ).prefetch_related(
+                'merch_items__merch_item',
+                'merch_items__decoration_method'
+            ).get(
+                id=project_id,
+                is_active=True
+            )
+            project.refresh_from_db()
+        except Project.DoesNotExist:
+            logger.error(f"Project {project_id} not found or inactive")
+            return {
+                "status": "error",
+                "message": f"Project {project_id} not found",
+            }
+
+        # Build project data
+        project_data = {
+            'id': project.id,
+            'name': project.name,
+            'code': project.code,
+            'description': project.description,
+            'brief': project.brief,
+            'work_type': {
+                'id': project.work_type.id if project.work_type else None,
+                'name': project.work_type.name if project.work_type else 'Unknown',
+            }
+        }
+
+        # Get client ID
+        client_id = project.client_id
+
+        # Build extraction data from merchandise items if available
+        extraction_data = {}
+        merch_items = project.merch_items.all()
+        if merch_items.exists():
+            extraction_data['merchandise_items'] = []
+            for item in merch_items:
+                extraction_data['merchandise_items'].append({
+                    'item_name': item.merch_item.name if item.merch_item else 'Unknown',
+                    'quantity': None,  # Quantity not stored in ProjectMerchItem
+                    'sizes': item.sizes,
+                    'brand_preference': item.brand,
+                    'decoration_method': item.decoration_method.name if item.decoration_method else None,
+                })
+
+        # Fetch chat messages from AI chatbot sessions (if any)
+        chat_messages = []
+        try:
+            from ai_agents.models import ChatSession, ChatMessage
+
+            # Find sessions linked to this project
+            sessions = ChatSession.objects.filter(
+                project=project,
+                is_active=True
+            ).prefetch_related('messages')
+
+            if sessions.exists():
+                logger.info(f"Found {sessions.count()} chat session(s) for project {project.code}")
+
+                # Get all messages from these sessions (only user and assistant, exclude tool/system)
+                messages_qs = ChatMessage.objects.filter(
+                    session__in=sessions,
+                    role__in=['user', 'assistant']
+                ).order_by('session__started_at', 'sequence_number')
+
+                for msg in messages_qs:
+                    chat_messages.append({
+                        'role': msg.role,
+                        'content': msg.content,
+                        'timestamp': msg.timestamp.isoformat() if msg.timestamp else None,
+                    })
+
+                logger.info(f"Retrieved {len(chat_messages)} chat messages (user/assistant only)")
+            else:
+                logger.info(f"No chat sessions found for project {project.code}")
+
+        except Exception as e:
+            logger.warning(f"Could not fetch chat messages for project {project.code}: {str(e)}")
+            # Continue without chat messages - not critical for order generation
+
+        # Run agent
+        logger.info(f"Running ProductOrderGeneratorAgent for project {project.code}")
+        agent = ProductOrderGeneratorAgent()
+        result = agent.run(
+            project_id=project_id,
+            client_id=client_id,
+            project_data=project_data,
+            extraction_data=extraction_data,
+            chat_messages=chat_messages,
+        )
+
+        if result.get('success'):
+            logger.info(f"✅ Product order generation completed for project {project.code}")
+            return {
+                "status": "success",
+                "project_id": project_id,
+                "project_code": project.code,
+                "result": result,
+            }
+        else:
+            logger.warning(f"⚠️ Agent completed but may not have created order: {result.get('output', '')}")
+            return {
+                "status": "partial",
+                "project_id": project_id,
+                "project_code": project.code,
+                "result": result,
+            }
+
+    except Exception as e:
+        logger.error(f"❌ Product order generation failed for project {project_id}: {str(e)}", exc_info=True)
+
+        # Retry on failure
+        try:
+            self.retry(exc=e)
+        except self.MaxRetriesExceededError:
+            logger.error(f"Max retries exceeded for project order generation (project {project_id})")
+            return {
+                "status": "failed",
+                "project_id": project_id,
                 "error": str(e),
                 "max_retries_exceeded": True
             }
