@@ -801,13 +801,10 @@ def _sync_inventory_locations(
 ):
     """Upsert a single InventoryLocation with aggregated Shopify location data."""
     from django.utils import timezone
-    from inventory.models import InventoryLocation
+    from inventory.models import InventoryLocation, Location
 
     now_iso = timezone.now().isoformat()
-    default_location = (
-        InventoryLocation._meta.get_field("location").get_default()
-        or "Default Location"
-    )
+    default_location = Location.get_default_location()
 
     entries: list[dict] = []
     total_quantity = 0

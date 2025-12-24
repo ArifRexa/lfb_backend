@@ -10,7 +10,7 @@ from inventory.integration.shopify import (
     _sync_inventory_locations,
     sync_product_with_variants,
 )
-from inventory.models import InventoryLocation, Product, StockMovement
+from inventory.models import InventoryLocation, Product, StockMovement, Location
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
 
@@ -159,7 +159,7 @@ class ProductShopifySyncTests(TestCase):
             store_code=self.client_user.shopify_store_code,
         )
 
-        default_location = InventoryLocation._meta.get_field("location").get_default()
+        default_location = Location.get_default_location()
         inv_location = InventoryLocation.objects.get(
             product=self.product,
             shopify_integration__isnull=False,
@@ -177,7 +177,7 @@ class ProductShopifySyncTests(TestCase):
         self.assertIn("last_sync_at", integration)
 
     def test_inventory_location_sync_updates_existing_records(self):
-        default_location = InventoryLocation._meta.get_field("location").get_default()
+        default_location = Location.get_default_location()
         existing = InventoryLocation.objects.create(
             product=self.product,
             location=default_location,

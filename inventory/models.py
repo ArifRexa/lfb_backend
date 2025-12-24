@@ -282,6 +282,8 @@ class InventoryLocation(ModelMixin):
     quantity_delta = 0
 
     def __init__(self, *args, **kwargs):
+        if "quantity_delta" in kwargs:
+            self.quantity_delta = kwargs.pop("quantity_delta")
         super().__init__(*args, **kwargs)
         if self.pk:
             self._old_quantity = self.quantity
@@ -310,9 +312,17 @@ class InventoryLocation(ModelMixin):
     def _sync_shopify_location(self, store_code: str, token: str):
         pass
 
+    class Meta:
+        unique_together = ("product", "location")
+
 
 class StockMovement(ModelMixin):
-    _inventory_locations: Collection[InventoryLocation] = []
+    location_changes: Collection[InventoryLocation] = []
+
+    def __init__(self, *args, **kwargs) -> None:
+        if "location_changes" in kwargs:
+            self.location_changes = kwargs.pop("location_changes")
+        super().__init__(*args, **kwargs)
 
     product = models.ForeignKey(
         "Product",
@@ -326,7 +336,7 @@ class StockMovement(ModelMixin):
     quantity_delta = models.IntegerField(
         help_text="Positive values add stock, negative values remove stock",
     )
-    quantity_before = models.IntegerField(editable=False)
+    quantity_before = models.IntegerField(editable=False, default=0)
     quantity_after = models.IntegerField(editable=False)
     performed_at = models.DateTimeField(default=timezone.now)
     source = models.CharField(
@@ -345,6 +355,51 @@ class StockMovement(ModelMixin):
 
     objects: StockMovementManager = StockMovementManager()
 
+    def _get_location_adjustment_entities(self):
+        """
+        Docstring for _handle_location_adjustment
+
+        :param self: Description
+        :return: tuple: (to_create_inventory_locations, to_update_inventory_locations)
+        1. Iterate through location_changes and prepare InventoryLocation instances
+        2. If location_id is not set, assign default location
+        3. Update quantities based on quantity_delta
+        4. Separate instances into to_create and to_update lists
+        5. Return the two lists
+        """
+
+        location_changes = self.location_changes
+        inventory_locations = {
+            il.location_id: il
+            for il in InventoryLocation.objects.filter(
+                product_id=self.product_id,
+            )
+        }
+        for item in location_changes:
+            if not item.location_id:
+                # setting the default location if location is not set
+                item.location = Location.get_default_location()
+            if not item.location_id in inventory_locations:
+                inventory_locations.update(
+                    {
+                        item.location_id: InventoryLocation(
+                            product_id=self.product_id,
+                            location_id=item.location_id,
+                            quantity=0,
+                        )
+                    }
+                )
+            _item = inventory_locations[item.location_id]
+            _item.quantity += item.quantity_delta
+
+        to_create_inventory_locations = [
+            il for il in inventory_locations.values() if il.pk is None
+        ]
+        to_update_inventory_locations = [
+            il for il in inventory_locations.values() if il.pk is not None
+        ]
+        return to_create_inventory_locations, to_update_inventory_locations
+
     class Meta:
         ordering = ["-performed_at", "-id"]
 
@@ -355,6 +410,14 @@ class StockMovement(ModelMixin):
         **kwargs,
     ):
         instance = super().save(*args, **kwargs)
+        to_create_inventory_locations, to_update_inventory_locations = (
+            self._get_location_adjustment_entities()
+        )
+        InventoryLocation.objects.bulk_create(to_create_inventory_locations)
+        InventoryLocation.objects.bulk_update(
+            to_update_inventory_locations,
+            fields=["quantity"],
+        )
         if update_product:
             with transaction.atomic():
                 product = Product._base_manager.select_for_update().get(
@@ -363,22 +426,6 @@ class StockMovement(ModelMixin):
                 product.quantity = self.quantity_after
                 product.save(update_fields=["quantity", "updated_at"])
         return instance
-        # with transaction.atomic():
-        #     product = Product._base_manager.select_for_update().get(pk=self.product_id)
-        #     current_quantity = product.quantity
-        #     new_quantity = current_quantity + self.quantity_delta
-
-        #     if new_quantity < 0:
-        #         raise ValidationError("Stock cannot be negative.")
-
-        #     self.quantity_before = current_quantity
-        #     self.quantity_after = new_quantity
-
-        #     instance = super().save(*args, **kwargs)
-        #     if update_product:
-        #         product.quantity = new_quantity
-        #         product.save(update_fields=["quantity", "updated_at"])
-        #     return instance
 
 
 @receiver(post_migrate)
