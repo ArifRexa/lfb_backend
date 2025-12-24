@@ -1,14 +1,12 @@
 from __future__ import annotations
 import logging
 from typing import Collection, Iterable
-from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.transaction import atomic
 from django.db.models.signals import post_migrate
 from django.dispatch import receiver
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
-
+from rest_framework.exceptions import ValidationError
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from inventory.integration.shopify import (
     ensure_inventory_webhook,
@@ -355,6 +353,15 @@ class StockMovement(ModelMixin):
 
     objects: StockMovementManager = StockMovementManager()
 
+    def clean(self):
+        quantity_before = self.quantity_before or self.product.quantity
+        quantity_after = self.quantity_after
+        if not self.quantity_after and self.quantity_delta is not None:
+            quantity_after = quantity_before + self.quantity_delta
+        self.quantity_before = quantity_before
+        self.quantity_after = quantity_after
+        return super().clean()
+
     def _get_location_adjustment_entities(self):
         """
         Docstring for _handle_location_adjustment
@@ -370,8 +377,8 @@ class StockMovement(ModelMixin):
 
         location_changes = self.location_changes
         inventory_locations = {
-            il.location_id: il
-            for il in InventoryLocation.objects.filter(
+            inventory_location.location_id: inventory_location
+            for inventory_location in InventoryLocation.objects.filter(
                 product_id=self.product_id,
             )
         }
@@ -391,18 +398,28 @@ class StockMovement(ModelMixin):
                 )
             _item = inventory_locations[item.location_id]
             _item.quantity += item.quantity_delta
-
+            if _item.quantity < 0:
+                raise ValidationError(
+                    f"Insufficient inventory at location {item.location.name} "
+                    f"for product {self.product.name}."
+                )
         to_create_inventory_locations = [
-            il for il in inventory_locations.values() if il.pk is None
+            inventory_location
+            for inventory_location in inventory_locations.values()
+            if inventory_location.pk is None
         ]
         to_update_inventory_locations = [
-            il for il in inventory_locations.values() if il.pk is not None
+            inventory_location
+            for inventory_location in inventory_locations.values()
+            if inventory_location.pk is not None
+            and inventory_location.quantity != inventory_location._old_quantity
         ]
         return to_create_inventory_locations, to_update_inventory_locations
 
     class Meta:
         ordering = ["-performed_at", "-id"]
 
+    @transaction.atomic
     def save(
         self,
         update_product=True,  # if true, this will update product quantity
@@ -413,18 +430,17 @@ class StockMovement(ModelMixin):
         to_create_inventory_locations, to_update_inventory_locations = (
             self._get_location_adjustment_entities()
         )
-        InventoryLocation.objects.bulk_create(to_create_inventory_locations)
-        InventoryLocation.objects.bulk_update(
-            to_update_inventory_locations,
-            fields=["quantity"],
-        )
+        if to_create_inventory_locations:
+            InventoryLocation.objects.bulk_create(to_create_inventory_locations)
+        if to_update_inventory_locations:
+            InventoryLocation.objects.bulk_update(
+                to_update_inventory_locations,
+                fields=["quantity"],
+            )
         if update_product:
-            with transaction.atomic():
-                product = Product._base_manager.select_for_update().get(
-                    pk=self.product_id
-                )
-                product.quantity = self.quantity_after
-                product.save(update_fields=["quantity", "updated_at"])
+            product = Product._base_manager.select_for_update().get(pk=self.product_id)
+            product.quantity = self.quantity_after
+            product.save(update_fields=["quantity", "updated_at"])
         return instance
 
 
