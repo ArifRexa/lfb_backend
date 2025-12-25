@@ -119,7 +119,7 @@ class Product(ModelMixin):
     )
     image = models.ImageField(upload_to="inventory/products", null=True, blank=True)
     sku = models.CharField(max_length=512, default="", blank=True)
-    quantity = models.PositiveIntegerField(default=0)
+    quantity = models.PositiveIntegerField(default=0, editable=False)
     alert_on_quantity = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -306,12 +306,12 @@ class InventoryLocation(ModelMixin):
     location = models.ForeignKey(
         Location, on_delete=models.CASCADE, related_name="inventory_locations"
     )
-    shopify_location = models.CharField(
-        max_length=255,
-        default="",
-        blank=True,
-        help_text="Shopify location name where this inventory is stored",
-    )
+    # shopify_location = models.CharField(
+    #     max_length=255,
+    #     default="",
+    #     blank=True,
+    #     help_text="Shopify location name where this inventory is stored",
+    # )
     shopify_integration = models.JSONField(
         blank=True,
         null=True,

@@ -1,4 +1,5 @@
 from rest_framework import serializers
+from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from app.utils.serializers import BaseModelSerializer
 from inventory.models import InventoryLocation, Location, Product, StockMovement
 from user.serializers import UserBasicInfoSerializer
@@ -157,15 +158,148 @@ class ProductVariantSerializer(BaseModelSerializer):
         return instance
 
 
+@extend_schema_serializer(
+    examples=[
+        OpenApiExample(
+            "Create product with variants",
+            value={
+                "name": "T-Shirt",
+                "sku": "TSHIRT-BASE",
+                "category": "Apparel",
+                "variants": [
+                    {
+                        "name": "T-Shirt / Small",
+                        "sku": "TSHIRT-S",
+                        "unit_price": "25.00",
+                        "unit_cost": "10.00",
+                        "stock_movement": {
+                            "movement_type": "adjustment",
+                            "quantity_delta": 10,
+                            "note": "Initial stock for small size",
+                            "location_changes": [
+                                {
+                                    "location": 1,
+                                    "quantity_delta": 6,
+                                    "shopify_integration": [
+                                        {
+                                            "id": "SHOPIFY LOCATION ID",
+                                            "quantity": 6,
+                                        }
+                                    ],
+                                },
+                                {
+                                    "location": 2,
+                                    "quantity_delta": 4,
+                                    "shopify_integration": [
+                                        {
+                                            "id": "SHOPIFY LOCATION ID",
+                                            "quantity": 4,
+                                        }
+                                    ],
+                                },
+                            ],
+                        },
+                    },
+                    {
+                        "name": "T-Shirt / Medium",
+                        "sku": "TSHIRT-M",
+                        "unit_price": "25.00",
+                        "unit_cost": "10.00",
+                        "stock_movement": {
+                            "movement_type": "adjustment",
+                            "quantity_delta": 8,
+                            "note": "Initial stock for medium size",
+                            "location_changes": [
+                                {
+                                    "location": 1,
+                                    "quantity_delta": 6,
+                                    "shopify_integration": [
+                                        {
+                                            "id": "SHOPIFY LOCATION ID",
+                                            "quantity": 6,
+                                        }
+                                    ],
+                                },
+                                {
+                                    "location": 2,
+                                    "quantity_delta": 4,
+                                    "shopify_integration": [
+                                        {
+                                            "id": "SHOPIFY LOCATION ID",
+                                            "quantity": 4,
+                                        }
+                                    ],
+                                },
+                            ],
+                        },
+                    },
+                ],
+            },
+            request_only=True,
+        ),
+        OpenApiExample(
+            "Create product without variants",
+            value={
+                "name": "Sticker Pack",
+                "sku": "STICKER-001",
+                "unit_price": "5.00",
+                "unit_cost": "1.00",
+                "stock_movement": {
+                    "movement_type": "adjustment",
+                    "quantity_delta": 8,
+                    "note": "Initial stock for medium size",
+                    "location_changes": [
+                        {
+                            "location": 1,
+                            "quantity_delta": 6,
+                            "shopify_integration": [
+                                {
+                                    "id": "SHOPIFY LOCATION ID",
+                                    "quantity": 6,
+                                }
+                            ],
+                        },
+                        {
+                            "location": 2,
+                            "quantity_delta": 2,
+                            "shopify_integration": [
+                                {
+                                    "id": "SHOPIFY LOCATION ID",
+                                    "quantity": 2,
+                                }
+                            ],
+                        },
+                    ],
+                },
+            },
+            request_only=True,
+        ),
+    ]
+)
 class ProductSerializer(ProductVariantSerializer):
-    # variants = ProductVariantSerializer(many=True)
-
-    stock_movement = StockMovementSerializer(write_only=True)
+    variants = ProductVariantSerializer(many=True, required=False)
+    stock_movement = StockMovementSerializer(write_only=True, required=False)
 
     class Meta:
         model = Product
         exclude = ["shopify_integration", "parent"]
         read_only_fields = ["quantity", "location_qty_mismatch"]
+
+    def validate_stock_movement(self, value):
+        if not value and not self.initial_data.get("variants"):
+            raise serializers.ValidationError(
+                "This field is required when no variants are provided."
+            )
+        return value
+
+    def validate(self, attrs):
+        # if not attrs.get("variants") and not attrs.get("stock_movement"):
+        #     raise serializers.ValidationError(
+        #         {
+        #             "stock_movement": "This field is required when no variants are provided."
+        #         }
+        #     )
+        return super().validate(attrs)
 
     # @staticmethod
     # def _build_default_location(product: Product) -> InventoryLocation:
@@ -305,7 +439,22 @@ class ProductSerializer(ProductVariantSerializer):
         stock_movement_data = validated_data.pop("stock_movement", None)
         product = Product(**validated_data)
         if variants_data:
-            pass
+            product.save()
+            stock_movement_serializer = StockMovementSerializer()
+            for variant_data in variants_data:
+                variant_stock_movement_data = variant_data.pop("stock_movement", None)
+                variant_data.setdefault("client", product.client)
+                variant = Product(**variant_data | {"parent": product})
+                stock_movement_instance = (
+                    stock_movement_serializer.get_stock_movement_instance(
+                        validated_data=variant_stock_movement_data
+                        | {"product": variant}
+                    )
+                )
+                variant.quantity = stock_movement_instance.quantity_after
+                variant.save()
+                stock_movement_instance.product = variant  # assign saved product
+                stock_movement_instance.save()
         else:
             stock_movement_instance = (
                 StockMovementSerializer().get_stock_movement_instance(
@@ -314,6 +463,8 @@ class ProductSerializer(ProductVariantSerializer):
             )
             product.quantity = stock_movement_instance.quantity_after
             product.save()
-            stock_movement_instance.product = product  # assign saved product
+            stock_movement_instance.product = (
+                product  # assign saved product, if not provided, it will raise error
+            )
             stock_movement_instance.save()
         return product
