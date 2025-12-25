@@ -161,7 +161,7 @@ class ProductVariantSerializer(BaseModelSerializer):
 @extend_schema_serializer(
     examples=[
         OpenApiExample(
-            "Create product with variants",
+            "Variants",
             value={
                 "name": "T-Shirt",
                 "sku": "TSHIRT-BASE",
@@ -222,11 +222,11 @@ class ProductVariantSerializer(BaseModelSerializer):
                                 },
                                 {
                                     "location": 2,
-                                    "quantity_delta": 4,
+                                    "quantity_delta": 2,
                                     "shopify_integration": [
                                         {
                                             "id": "SHOPIFY LOCATION ID",
-                                            "quantity": 4,
+                                            "quantity": 2,
                                         }
                                     ],
                                 },
@@ -247,7 +247,7 @@ class ProductVariantSerializer(BaseModelSerializer):
                 "stock_movement": {
                     "movement_type": "adjustment",
                     "quantity_delta": 8,
-                    "note": "Initial stock for medium size",
+                    "note": "Initial stock",
                     "location_changes": [
                         {
                             "location": 1,
