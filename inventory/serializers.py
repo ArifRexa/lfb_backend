@@ -468,3 +468,9 @@ class ProductSerializer(ProductVariantSerializer):
             )
             stock_movement_instance.save()
         return product
+
+
+class LocationSerializer(BaseModelSerializer):
+    class Meta:
+        model = Location
+        fields = "__all__"

@@ -1,5 +1,7 @@
 from django.contrib import admin
-from inventory.models import InventoryLocation, Product, StockMovement
+from inventory.models import InventoryLocation, Location, Product, StockMovement
+
+admin.site.register(Location)
 
 
 class InventoryLocationInline(admin.TabularInline):

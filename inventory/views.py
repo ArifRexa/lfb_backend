@@ -13,9 +13,10 @@ from inventory.filtlers import (
 from inventory.integration.shopify import get_access_token
 
 from app.utils.views import BaseModelViewSet
-from inventory.models import InventoryLocation, Product, StockMovement
+from inventory.models import InventoryLocation, Location, Product, StockMovement
 from inventory.serializers import (
     InventoryLocationSerializer,
+    LocationSerializer,
     ProductSerializer,
     StockMovementSerializer,
 )
@@ -44,7 +45,9 @@ class ProductViewSet(BaseModelViewSet):
     serializer_class = ProductSerializer
     filterset_class = ProductFilterSet
     search_fields = ["name", "sku"]
-    action_serializers = {"cr_stock_movements": StockMovementSerializer}
+    action_serializers = {
+        "cr_stock_movements": StockMovementSerializer,
+    }
 
     def list(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))
@@ -67,6 +70,9 @@ class InventoryLocationViewSet(BaseModelViewSet):
     serializer_class = InventoryLocationSerializer
     queryset = InventoryLocation.objects.all()
     filterset_class = InventoryLocationFilterSet
+    action_serializers = {
+        "lfb_locations": LocationSerializer,
+    }
 
     @extend_schema(
         parameters=[
@@ -78,20 +84,22 @@ class InventoryLocationViewSet(BaseModelViewSet):
             )
         ]
     )
-    @decorators.action(methods=["get"], detail=False, url_path="location-names")
-    def get_location_names(self, request, *args, **kwargs):
-        "location names from the existing locations"
-        q = Q()
-        if search_value := request.query_params.get("search"):
-            q = Q(location__icontains=search_value)
-        qs = (
-            InventoryLocation.objects.filter(q)
-            .annotate(value=F("location"))
-            .values("value")
-            .distinct()
-        )
-        page = self.paginate_queryset(qs)
-        return self.get_paginated_response(page)
+    @decorators.action(
+        methods=["get", "post", "patch", "delete"],
+        detail=False,
+        url_path="lfb-locations",
+    )
+    def lfb_locations(self, request, *args, **kwargs):
+        if request.method == "POST":
+            return self.create(request, *args, **kwargs)
+        elif request.method == "PATCH":
+            return self.partial_update(request, *args, **kwargs)
+        elif request.method == "DELETE":
+            return self.destroy(request, *args, **kwargs)
+        queryset = Location.objects.all()
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class StockMovementViewSet(BaseModelViewSet):

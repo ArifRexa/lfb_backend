@@ -279,11 +279,30 @@ class Location(ModelMixin):
         unique=True,
         help_text="Name of the physical location (e.g., Warehouse A, Shelf B2)",
     )
+    ordering = models.PositiveIntegerField(
+        default=0,
+        help_text="Ordering index for displaying locations in a specific order",
+        blank=True,
+    )
 
     @classmethod
     def get_default_location(cls) -> Location:
         location, _ = cls.objects.get_or_create(name="Unassigned")
         return location
+
+    def save(self, *args, **kwargs) -> None:
+        last_ordering = (
+            Location.objects.aggregate(max_ordering=models.Max("ordering"))[
+                "max_ordering"
+            ]
+            or 0
+        )
+        if self.ordering == 0:
+            self.ordering = last_ordering + 1
+        return super().save(*args, **kwargs)
+
+    class Meta:
+        ordering = ["ordering", "name"]
 
 
 class InventoryLocation(ModelMixin):
