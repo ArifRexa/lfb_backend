@@ -1,12 +1,12 @@
 import django.db.transaction
+from numpy.ma import product
 from inventory.constants import MovementTypeChoices
 from inventory.serializers import MiniProductSerializer, StockMovementSerializer
 from purchase_order.serializers.vendor import MiniVendorServiceSerializer
 from project.serializers.project import (
     OnlyProjectDetailsMiniSerializer,
-    ProjectMiniSerializer,
 )
-from inventory.models import InventoryLocation, Product, StockMovement
+from inventory.models import StockMovement
 from user.models import User
 from user.serializers import MiniUserSerializer
 from typing import Any
@@ -254,14 +254,26 @@ class OrderSerializer(BaseModelSerializer):
 #         return instance
 
 
-class OrderReceiveShipmentSerializer(BaseModelSerializer):
+class OrderReceiveShipmentSerializer(serializers.Serializer):
     stock_movements = StockMovementSerializer(many=True)
-
-    class Meta:
-        model = Order
-        ref_name = "purchase_order_receive_shipment"
-        fields = "__all__"
+    staff = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
+    purchase_order = serializers.PrimaryKeyRelatedField(queryset=Order.objects.all())
 
     def create(self, validated_data: Any) -> Any:
+        to_create_stock_movements: list[StockMovement] = []
+
         stock_movements_data = validated_data.pop("stock_movements", [])
-        order = Order(**validated_data)
+        for movement_data in stock_movements_data:
+            movement_data.update(
+                {
+                    "staff": movement_data.get("staff", validated_data.get("staff")),
+                }
+            )
+            stock_movement_instance = (
+                StockMovementSerializer().get_stock_movement_instance(
+                    validated_data=movement_data
+                )
+            )
+            to_create_stock_movements.append(stock_movement_instance)
+        StockMovement.objects.bulk_create(to_create_stock_movements)
+        return validated_data

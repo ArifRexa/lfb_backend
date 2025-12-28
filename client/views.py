@@ -39,3 +39,4 @@ class OrderItemViewSet(BaseModelViewSet):
         "order", "product", "order__client"
     ).all()
     filterset_class = OrderItemFilterSet
+    http_method_names = ["get", "head", "options"]  # Limit to read-only operations

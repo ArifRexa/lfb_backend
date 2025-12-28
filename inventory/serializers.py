@@ -5,7 +5,15 @@ from inventory.models import InventoryLocation, Location, Product, StockMovement
 from user.serializers import UserBasicInfoSerializer
 
 
+class LocationSerializer(BaseModelSerializer):
+    class Meta:
+        model = Location
+        fields = "__all__"
+
+
 class InventoryLocationSerializer(BaseModelSerializer):
+    representor_serializers = {"location": LocationSerializer}
+
     class Meta:
         model = InventoryLocation
         fields = "__all__"
@@ -13,9 +21,11 @@ class InventoryLocationSerializer(BaseModelSerializer):
 
 
 class MiniProductSerializer(BaseModelSerializer):
+    inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
+
     class Meta:
         model = Product
-        fields = ["id", "name", "unit_price", "unit_cost", "sku"]
+        fields = ["id", "name", "unit_price", "unit_cost", "sku", "inventory_locations"]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -468,9 +478,3 @@ class ProductSerializer(ProductVariantSerializer):
             )
             stock_movement_instance.save()
         return product
-
-
-class LocationSerializer(BaseModelSerializer):
-    class Meta:
-        model = Location
-        fields = "__all__"
