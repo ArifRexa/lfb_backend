@@ -1,5 +1,6 @@
-from django.db.models.aggregates import Count
 import logging
+from django.core.cache import cache
+from django.db.models.aggregates import Count
 from django.db.models import F, Q
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
@@ -10,7 +11,7 @@ from inventory.filtlers import (
     ProductFilterSet,
     StockMovementFilterSet,
 )
-from inventory.integration.shopify import get_access_token
+from inventory.integration.shopify import get_access_token, list_shopify_locations
 
 from app.utils.views import BaseModelViewSet
 from inventory.models import InventoryLocation, Location, Product, StockMovement
@@ -100,6 +101,47 @@ class InventoryLocationViewSet(BaseModelViewSet):
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="store_code",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Shopify store subdomain; falls back to the authenticated user's store_code if omitted.",
+            )
+        ],
+        responses={200: OpenApiTypes.OBJECT},
+        description="List Shopify locations for a store (cached).",
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="shopify-locations",
+    )
+    def get_shopify_locations(self, request, *args, **kwargs):
+        store_code = (
+            request.query_params.get("store_code")
+            or getattr(getattr(request, "user", None), "shopify_store_code", "")
+        ).strip()
+        if not store_code:
+            return Response(
+                {"detail": "store_code is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        cache_key = f"shopify_locations:{store_code.lower()}"
+        cached_locations = cache.get(cache_key)
+        if cached_locations is not None:
+            return Response(cached_locations)
+
+        locations = [
+            location.model_dump(by_alias=True)
+            for location in list_shopify_locations(store_code=store_code)
+        ]
+        cache.set(cache_key, locations, timeout=300)
+        return Response(locations)
 
 
 class StockMovementViewSet(BaseModelViewSet):

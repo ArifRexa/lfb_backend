@@ -362,7 +362,8 @@ class InventoryLocation(ModelMixin):
             # no shopify integration for this product's client
             return
         store_code = shopify_store_code or self.product.client.shopify_store_code
-        inventory_item_id = self.product.shopify_integration.get(store_code, {}).get(
+        product_shopify_integration = self.product.shopify_integration or {}
+        inventory_item_id = product_shopify_integration.get(store_code, {}).get(
             "inventory_item_id"
         )
         if not inventory_item_id:

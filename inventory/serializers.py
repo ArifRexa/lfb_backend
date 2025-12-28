@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from app.utils.serializers import BaseModelSerializer
+from inventory.integration.shopify import ensure_shopify_product_created
 from inventory.models import InventoryLocation, Location, Product, StockMovement
 from user.serializers import UserBasicInfoSerializer
 
@@ -336,4 +337,5 @@ class ProductSerializer(ProductVariantSerializer):
                 product  # assign saved product, if not provided, it will raise error
             )
             stock_movement_instance.save()
+        ensure_shopify_product_created(product)
         return product
