@@ -163,15 +163,15 @@ class Product(ModelMixin):
     def save(self, *args, **kwargs):
         instance = super().save(*args, **kwargs)
         # fire low stock alerts only when the quantity actually dropped and is now at/below the alert threshold
-        if (
-            self._old_quantity is not None
-            and self.alert_on_quantity is not None
-            and self.quantity < self._old_quantity
-            and self.quantity <= self.alert_on_quantity
-        ):
-            self._handle_low_stock_alert()
-        if stock_movement := self.build_stock_movement():
-            stock_movement.save(update_product=False)
+        # if (
+        #     self._old_quantity is not None
+        #     and self.alert_on_quantity is not None
+        #     and self.quantity < self._old_quantity
+        #     and self.quantity <= self.alert_on_quantity
+        # ):
+        #     self._handle_low_stock_alert()
+        # if stock_movement := self.build_stock_movement():
+        #     stock_movement.save(update_product=False)
         return instance
 
     def _handle_low_stock_alert(self):
@@ -296,18 +296,21 @@ class Location(ModelMixin):
 
     @classmethod
     def get_default_location(cls) -> Location:
-        location, _ = cls.objects.get_or_create(name="Unassigned")
+        location, _ = cls.objects.get_or_create(
+            name="Unassigned", defaults={"ordering": 1}
+        )
         return location
 
     def save(self, *args, **kwargs) -> None:
-        last_ordering = (
-            Location.objects.aggregate(max_ordering=models.Max("ordering"))[
-                "max_ordering"
-            ]
-            or 0
-        )
-        if self.ordering == 0:
-            self.ordering = last_ordering + 1
+        if not self.pk:
+            last_ordering = (
+                Location.objects.aggregate(max_ordering=models.Max("ordering"))[
+                    "max_ordering"
+                ]
+                or 0
+            )
+            if self.ordering == 0:
+                self.ordering = last_ordering + 1
         return super().save(*args, **kwargs)
 
     class Meta:

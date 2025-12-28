@@ -5,7 +5,24 @@ from inventory.models import InventoryLocation, Product, StockMovement
 
 
 class ProductFilterSet(BaseModelFilterSet):
+    client = filters.NumberFilter(method="filter_client")
     is_low_stock = filters.BooleanFilter(method="filter_is_low_stock")
+    is_global = filters.BooleanFilter(method="filter_is_global")
+
+    def filter_client(self, queryset, name, value):
+        if value is None:
+            return queryset
+        is_global_param = self.form.cleaned_data.get("is_global")
+        if is_global_param:
+            return queryset.filter(Q(client=value) | Q(client__isnull=True))
+        return queryset.filter(client=value)
+
+    def filter_is_global(self, queryset, name, value):
+        if value:
+            return queryset.filter(client__isnull=True)
+        elif value is False:
+            return queryset.filter(client__isnull=False)
+        return queryset
 
     def filter_is_low_stock(self, queryset, name, value):
         if value is True:
@@ -20,7 +37,7 @@ class ProductFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = Product
-        fields = ["client", "is_low_stock"]
+        fields = ["client", "is_low_stock", "is_global"]
 
 
 class InventoryLocationFilterSet(BaseModelFilterSet):
