@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging
 from typing import Collection, Iterable
+import warnings
 from django.db import models, transaction
 from django.db.transaction import atomic
 from django.db.models.signals import post_migrate
@@ -220,6 +221,7 @@ class Product(ModelMixin):
         note="",
         staff=None,
     ):
+        warnings.warn("use StockMovement with InventoryLocation")
         old_quantity = 0 if self._old_quantity is None else self._old_quantity
         if quantity_delta is not None:
             quantity_after = old_quantity + quantity_delta

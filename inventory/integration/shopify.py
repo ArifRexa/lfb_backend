@@ -876,9 +876,10 @@ def _sync_inventory_locations(
     *,
     store_code: str,
 ):
-    """Upsert a single InventoryLocation with aggregated Shopify location data."""
+    """Upsert Shopify inventory using StockMovement so product.quantity follows locations."""
     from django.utils import timezone
-    from inventory.models import InventoryLocation, Location
+    from inventory.constants import MovementTypeChoices, SourceChoices
+    from inventory.models import InventoryLocation, Location, StockMovement
 
     now_iso = timezone.now().isoformat()
     default_location = Location.get_default_location()
@@ -900,45 +901,61 @@ def _sync_inventory_locations(
             }
         )
 
+    if not entries:
+        total_quantity = product.quantity
+
     existing_locations = list(
-        InventoryLocation.objects.filter(
-            product=product, shopify_integration__isnull=False
-        )
+        InventoryLocation.objects.filter(product=product).select_related("location")
     )
-    existing_shopify = existing_locations[0] if existing_locations else None
+    current_total = sum(loc.quantity for loc in existing_locations)
+    delta = total_quantity - current_total
 
-    if not entries and not existing_shopify:
-        return
+    if delta:
+        movement = StockMovement(
+            product=product,
+            movement_type=MovementTypeChoices.ADJUSTMENT,
+            source=SourceChoices.SHOPIFY,
+            note="Shopify inventory sync",
+            quantity_before=current_total,
+            quantity_delta=delta,
+            quantity_after=total_quantity,
+            location_changes=[
+                InventoryLocation(
+                    product=product,
+                    location=default_location,
+                    quantity_delta=delta,
+                )
+            ],
+        )
+        movement.save()
 
-    if existing_shopify:
-        updated_fields: list[str] = []
-        if existing_shopify.quantity != total_quantity:
-            existing_shopify.quantity = total_quantity
-            updated_fields.append("quantity")
-        if existing_shopify.location != default_location:
-            existing_shopify.location = default_location
-            updated_fields.append("location")
-        if existing_shopify.shopify_integration != entries:
-            existing_shopify.shopify_integration = entries
-            updated_fields.append("shopify_integration")
-
-        if updated_fields:
-            if hasattr(existing_shopify, "updated_at"):
-                updated_fields.append("updated_at")
-            existing_shopify.save(update_fields=updated_fields)
-    else:
-        existing_shopify = InventoryLocation.objects.create(
+    shopify_location = (
+        InventoryLocation.objects.filter(
+            product=product, location=default_location
+        ).first()
+    )
+    if not shopify_location:
+        shopify_location = InventoryLocation.objects.create(
             product=product,
             location=default_location,
             quantity=total_quantity,
             shopify_integration=entries,
         )
 
-    stale_locations = [
-        loc.id for loc in existing_locations if loc.id != existing_shopify.id
-    ]
-    if stale_locations:
-        InventoryLocation.objects.filter(id__in=stale_locations).delete()
+    update_fields: list[str] = []
+    if shopify_location.shopify_integration != entries:
+        shopify_location.shopify_integration = entries
+        update_fields.append("shopify_integration")
+    if update_fields:
+        if hasattr(shopify_location, "updated_at"):
+            update_fields.append("updated_at")
+        shopify_location.save(update_fields=update_fields)
+
+    stale_locations = InventoryLocation.objects.filter(
+        product=product, shopify_integration__isnull=False
+    ).exclude(id=shopify_location.id)
+    if stale_locations.exists():
+        stale_locations.delete()
 
 
 def adjust_inventory_level(
