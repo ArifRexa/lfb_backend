@@ -76,12 +76,21 @@ class ProductModelManager(ModelManager):
 
 class StockMovementManager(ModelManager):
     @atomic
-    def bulk_create(self, objs: Iterable, *args, **kwargs) -> list:
+    def bulk_create(self, objs: Iterable[StockMovement], *args, **kwargs) -> list:
+        to_create_inventory_changes = []
+        to_update_inventory_changes = []
         to_update_products = []
         for obj in objs:
             obj.product.quantity = obj.quantity_after
             to_update_products.append(obj.product)
+            to_create_inventory_changes, to_update_inventory_changes = (
+                obj.get_location_adjustment_entities()
+            )
         created_items = super().bulk_create(objs, *args, **kwargs)
+        InventoryLocation.objects.bulk_create(to_create_inventory_changes)
+        InventoryLocation.objects.bulk_update(
+            to_update_inventory_changes, fields=["quantity"]
+        )
         Product.objects.bulk_update(to_update_products, fields=["quantity"])
         return created_items
 
@@ -430,7 +439,7 @@ class StockMovement(ModelMixin):
         self.quantity_after = quantity_after
         return super().clean()
 
-    def _get_location_adjustment_entities(self):
+    def get_location_adjustment_entities(self):
         """
         Docstring for _handle_location_adjustment
 
@@ -505,7 +514,7 @@ class StockMovement(ModelMixin):
     ):
         instance = super().save(*args, **kwargs)
         to_create_inventory_locations, to_update_inventory_locations = (
-            self._get_location_adjustment_entities()
+            self.get_location_adjustment_entities()
         )
         if to_create_inventory_locations:
             InventoryLocation.objects.bulk_create(to_create_inventory_locations)

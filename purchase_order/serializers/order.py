@@ -267,6 +267,7 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
             movement_data.update(
                 {
                     "staff": movement_data.get("staff", validated_data.get("staff")),
+                    "movement_type": MovementTypeChoices.SHIPMENT_IN,
                 }
             )
             stock_movement_instance = (
