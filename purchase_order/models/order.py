@@ -45,8 +45,27 @@ class Order(ModelMixin):
     shipping_address = models.TextField(default="", blank=True)
     ship_via = models.CharField(max_length=255, blank=True, default="")
     vendor_account_number = models.CharField(max_length=255, blank=True, default="")
+    code = models.BigIntegerField(unique=True, editable=False, null=True, blank=True)
 
     message_to_vendor = models.TextField(blank=True, default="")
+
+    def generate_code(self) -> int:
+        latest_code = (
+            Order.objects.aggregate(max_code=models.Max("code")).get("max_code") or 0
+        )
+        return latest_code + 1
+
+    def clean_code(self, value):
+        if not value:
+            return self.generate_code()
+        return value
+
+    @property
+    def is_order_items_fully_received(self) -> bool:
+        for item in self.items.all():
+            if item.received_quantity < item.quantity:
+                return False
+        return True
 
 
 class OrderVendorService(ModelMixin):
@@ -80,14 +99,32 @@ class OrderItem(ModelMixin):
     product = models.ForeignKey(
         Product, on_delete=models.CASCADE, related_name="purchase_orders"
     )
-    quantity = models.PositiveIntegerField()
+
     rate = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
     amount = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
+    quantity = models.PositiveIntegerField(help_text="Ordered quantity")
     received_quantity = models.PositiveIntegerField(default=0)
+
+    client = models.ForeignKey(
+        "user.ClientUser",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        help_text="Client for whom the product is procured. If not set, defaults to the order's client (if any).",
+    )
+    client_order = models.ForeignKey(
+        "client.Order",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        help_text="Client order for which the product is procured.",
+    )
 
     class Meta:
         constraints = [
-            UniqueConstraint(fields=["product", "order"], name="unique_po_product")
+            UniqueConstraint(
+                fields=["client", "product", "order"], name="unique_po_client_product"
+            )
         ]
 
     def build_stock_movement_for_item_shipment(self, staff=None, note=""):
@@ -105,3 +142,8 @@ class OrderItem(ModelMixin):
             staff=staff, note=note
         ):
             stock_movement.save()
+
+    def clean_client(self, value):
+        if not value and self.order and self.order.client:
+            return self.order.client
+        return value

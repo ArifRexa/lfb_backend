@@ -316,6 +316,83 @@ def _fetch_inventory_locations_for_item_ids(
     return location_map
 
 
+def list_shopify_locations(
+    store_code: str,
+    access_token: str = "",
+    *,
+    limit: int = 50,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+) -> list[ShopifyInventoryLocation]:
+    """
+    Fetch all Shopify locations (id + name) for a store.
+
+    Args:
+        store_code: Shopify store subdomain (e.g., "mystore").
+        access_token: Admin API access token.
+        limit: Page size for GraphQL pagination (Shopify max 250).
+        api_version: Shopify Admin API version.
+        timeout: HTTP client timeout in seconds.
+
+    Returns:
+        List of ShopifyInventoryLocation objects (quantity defaults to 0).
+    """
+    locations: list[ShopifyInventoryLocation] = []
+    cursor: str | None = None
+    page_size = max(1, min(limit, 50))
+
+    query = """
+        query GetLocations($first: Int!, $after: String) {
+            locations(first: $first, after: $after) {
+                edges {
+                    node { id name }
+                }
+                pageInfo {
+                    hasNextPage
+                    endCursor
+                }
+            }
+        }
+    """
+
+    with httpx.Client(timeout=timeout) as client:
+        while True:
+            data = _execute_graphql(
+                client,
+                store_code,
+                access_token or get_access_token(store_code),
+                query,
+                variables={"first": page_size, "after": cursor},
+                api_version=api_version,
+            )
+            payload = data.get("locations") or {}
+            edges = payload.get("edges") or []
+            for edge in edges:
+                node = edge.get("node") or {}
+                location_id = node.get("id")
+                if not location_id:
+                    continue
+                locations.append(
+                    ShopifyInventoryLocation.model_validate(
+                        {
+                            "shopifyObjectId": location_id,
+                            "location": node.get("name") or location_id,
+                            "quantity": 0,
+                        },
+                        from_attributes=True,
+                    )
+                )
+
+            page_info = payload.get("pageInfo") or {}
+            if not page_info.get("hasNextPage"):
+                break
+            cursor = page_info.get("endCursor")
+            if not cursor:
+                break
+
+    return locations
+
+
 def fetch_product_for_inventory_item(
     store_code: str,
     access_token: str,
@@ -563,6 +640,93 @@ def iter_products(
             break
 
 
+def create_shopify_product(
+    *,
+    product,
+    variants: list,
+    store_code: str,
+    access_token: str,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+) -> dict:
+    """
+    Create a product (and variants) in Shopify and return their identifiers.
+    """
+    mutation = """
+    mutation CreateProduct($input: ProductInput!) {
+      productCreate(input: $input) {
+        product {
+          id
+          variants(first: 250) {
+            nodes {
+              id
+              sku
+              title
+              price
+              inventoryItem { id }
+            }
+          }
+        }
+        userErrors { field message }
+      }
+    }
+    """
+
+    variant_inputs = []
+    targets = variants or [product]
+    for variant in targets:
+        variant_input = {
+            "title": getattr(variant, "name", "") or getattr(product, "name", ""),
+            "sku": getattr(variant, "sku", "") or "",
+        }
+        price = getattr(variant, "unit_price", None)
+        if price is not None:
+            variant_input["price"] = str(price)
+        variant_inputs.append(variant_input)
+
+    product_input: dict = {
+        "title": getattr(product, "name", ""),
+        "variants": variant_inputs,
+    }
+    category = getattr(product, "category", None)
+    if category:
+        product_input["productType"] = category
+
+    with httpx.Client(timeout=timeout) as client:
+        data = _execute_graphql(
+            client,
+            store_code,
+            access_token,
+            mutation,
+            variables={"input": product_input},
+            api_version=api_version,
+        )
+
+    payload = data.get("productCreate") or {}
+    user_errors = payload.get("userErrors") or []
+    if user_errors:
+        messages = "; ".join(
+            ": ".join([",".join(err.get("field") or []), err.get("message", "")]).strip(
+                ": "
+            )
+            for err in user_errors
+        )
+        raise ValueError(f"Shopify productCreate returned errors: {messages}")
+
+    product_node = payload.get("product") or {}
+    variants_nodes = (product_node.get("variants") or {}).get("nodes") or []
+    normalized_variants = [
+        {
+            "id": node.get("id"),
+            "sku": node.get("sku") or "",
+            "inventory_item_id": (node.get("inventoryItem") or {}).get("id"),
+        }
+        for node in variants_nodes
+    ]
+
+    return {"product_id": product_node.get("id"), "variants": normalized_variants}
+
+
 def sync_product_to_inventory(
     shopify_product: ShopifyProduct,
     store_code: str,
@@ -712,78 +876,66 @@ def _sync_inventory_locations(
     *,
     store_code: str,
 ):
-    """Upsert InventoryLocation rows to mirror Shopify's location quantities."""
+    """Upsert a single InventoryLocation with aggregated Shopify location data."""
     from django.utils import timezone
-    from inventory.models import InventoryLocation
+    from inventory.models import InventoryLocation, Location
 
     now_iso = timezone.now().isoformat()
-    desired: dict[str, dict] = {}
+    default_location = Location.get_default_location()
+
+    entries: list[dict] = []
+    total_quantity = 0
+
     for loc in inventory_locations or []:
-        location_name = (
-            loc.location or "Shopify Location"
-        ).strip() or "Shopify Location"
+        location_name = (loc.location or default_location).strip() or default_location
         quantity = max(int(loc.quantity or 0), 0)
-        desired[location_name] = {
-            "quantity": quantity,
-            "shopify_object_id": loc.shopify_object_id,
-        }
-
-    existing_locations = list(InventoryLocation.objects.filter(product=product))
-    existing_map = {loc.location: loc for loc in existing_locations}
-
-    to_update: list[InventoryLocation] = []
-    to_create: list[InventoryLocation] = []
-
-    for location_name, payload in desired.items():
-        quantity = payload["quantity"]
-        integration_data = None
-        if payload.get("shopify_object_id"):
-            integration_data = {
-                store_code: {
-                    "id": payload["shopify_object_id"],
-                    "last_sync_at": now_iso,
-                }
+        total_quantity += quantity
+        entries.append(
+            {
+                "id": loc.shopify_object_id,
+                "store_code": store_code,
+                "last_sync_at": now_iso,
+                "location_name": location_name,
+                "quantity": quantity,
             }
-
-        if location_name in existing_map:
-            loc_obj = existing_map[location_name]
-            updated = False
-            if loc_obj.quantity != quantity:
-                loc_obj.quantity = quantity
-                updated = True
-            if integration_data:
-                shopify_integration = loc_obj.shopify_integration or {}
-                shopify_integration.update(integration_data)
-                loc_obj.shopify_integration = shopify_integration
-                updated = True
-            if updated:
-                to_update.append(loc_obj)
-        else:
-            to_create.append(
-                InventoryLocation(
-                    product=product,
-                    location=location_name,
-                    quantity=quantity,
-                    shopify_integration=integration_data,
-                )
-            )
-
-    if to_update:
-        InventoryLocation.objects.bulk_update(
-            to_update,
-            [
-                "quantity",
-                "shopify_integration",
-            ],
         )
-    if to_create:
-        InventoryLocation.objects.bulk_create(to_create)
 
-    existing_ids_to_keep = {
-        existing_map[name].id for name in desired.keys() if name in existing_map
-    }
+    existing_locations = list(
+        InventoryLocation.objects.filter(
+            product=product, shopify_integration__isnull=False
+        )
+    )
+    existing_shopify = existing_locations[0] if existing_locations else None
+
+    if not entries and not existing_shopify:
+        return
+
+    if existing_shopify:
+        updated_fields: list[str] = []
+        if existing_shopify.quantity != total_quantity:
+            existing_shopify.quantity = total_quantity
+            updated_fields.append("quantity")
+        if existing_shopify.location != default_location:
+            existing_shopify.location = default_location
+            updated_fields.append("location")
+        if existing_shopify.shopify_integration != entries:
+            existing_shopify.shopify_integration = entries
+            updated_fields.append("shopify_integration")
+
+        if updated_fields:
+            if hasattr(existing_shopify, "updated_at"):
+                updated_fields.append("updated_at")
+            existing_shopify.save(update_fields=updated_fields)
+    else:
+        existing_shopify = InventoryLocation.objects.create(
+            product=product,
+            location=default_location,
+            quantity=total_quantity,
+            shopify_integration=entries,
+        )
+
     stale_locations = [
-        loc.id for loc in existing_locations if loc.id not in existing_ids_to_keep
+        loc.id for loc in existing_locations if loc.id != existing_shopify.id
     ]
     if stale_locations:
         InventoryLocation.objects.filter(id__in=stale_locations).delete()
@@ -866,3 +1018,86 @@ def adjust_inventory_level(
             api_version=api_version,
         )
         return data
+
+
+def set_inventory_quantities(
+    store_code: str,
+    quantities: list[dict],
+    name: str = SHOPIFY_DEFAULT_QUANTITY_STATE,
+    reason: Literal[
+        "correction",
+        "cycle_count_available",
+        "damaged",
+        "movement_canceled",
+        "movement_created",
+        "movement_received",
+        "movement_updated",
+        "other",
+        "promotion",
+        "quality_control",
+        "received",
+        "reservation_created",
+        "reservation_deleted",
+        "reservation_updated",
+        "restock",
+        "safety_stock",
+        "shrinkage",
+    ] = "correction",
+    reference_document_uri: str | None = None,
+    *,
+    access_token: str = "",
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+):
+    """
+    Hard-set inventory quantities for multiple item/location pairs in one call.
+    `quantities` should match Shopify's InventorySetQuantityInput entries, e.g.:
+    [
+        {
+            "inventoryItemId": "...",
+            "locationId": "...",
+            "quantity": 11,
+            "compareQuantity": 1,
+        }
+    ]
+    """
+    if not quantities:
+        raise ValueError("quantities must contain at least one entry")
+
+    mutation = """
+    mutation inventorySetQuantities($input: InventorySetQuantitiesInput!) {
+      inventorySetQuantities(input: $input) {
+        userErrors { field message }
+        inventoryAdjustmentGroup {
+          createdAt
+          reason
+          referenceDocumentUri
+          changes { name delta }
+        }
+      }
+    }
+    """
+
+    input_payload: dict = {
+        "name": name,
+        "reason": reason,
+        "ignoreCompareQuantity": True,
+        "quantities": quantities,
+    }
+    if reference_document_uri:
+        input_payload["referenceDocumentUri"] = reference_document_uri
+
+    with httpx.Client(timeout=timeout) as client:
+        data = _execute_graphql(
+            client=client,
+            store_code=store_code,
+            access_token=access_token or get_access_token(store_code),
+            query=mutation,
+            variables={"input": input_payload},
+            api_version=api_version,
+        )
+    result = data.get("inventorySetQuantities") or {}
+    user_errors = result.get("userErrors") or []
+    if user_errors:
+        raise ValueError(f"Shopify user errors: {user_errors}")
+    return result

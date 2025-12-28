@@ -61,6 +61,7 @@ class OrderItemSerializer(BaseModelSerializer):
         model = OrderItem
         fields = "__all__"
         extra_kwargs = {"order": {"required": False}}
+        validators = []
 
 
 class OrderSerializer(BaseModelSerializer):
@@ -69,54 +70,21 @@ class OrderSerializer(BaseModelSerializer):
     items = OrderItemSerializer(many=True)
 
     # Optional field to link or create project
-    project_id = serializers.IntegerField(write_only=True, required=False, allow_null=True)
+    project = serializers.IntegerField(write_only=True, required=False, allow_null=True)
 
     class Meta:
         model = Order
         fields = "__all__"
 
-    def create(self, validated_data):
-        project_id = validated_data.pop("project_id", None)
-        items_data = validated_data.pop("items", [])
-
-        # Link project if provided
-        if project_id:
-            validated_data["project_id"] = project_id
-
-        order = Order.objects.create(**validated_data)
-
-        # Create items
-        for item_data in items_data:
-            OrderItem.objects.create(order=order, **item_data)
-
-        return order
-
-    def update(self, instance, validated_data):
-        project_id = validated_data.pop("project_id", None)
-        items_data = validated_data.pop("items", [])
-
-        # Update project if provided
-        if project_id is not None:
-            instance.project_id = project_id
-
-        # Update items if provided
-        if items_data:
-            instance.items.all().delete()
-            for item_data in items_data:
-                OrderItem.objects.create(order=instance, **item_data)
-
-        # Update order
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
-
-        return instance
-
     def to_representation(self, instance):
         data = super().to_representation(instance)
 
         # Add staffs info
-        data["staffs"] = UserBasicInfoSerializer(instance.staffs, many=True).data if instance.staffs.exists() else []
+        data["staffs"] = (
+            UserBasicInfoSerializer(instance.staffs, many=True).data
+            if instance.staffs.exists()
+            else []
+        )
 
         # Add project info if available
         if instance.project:
@@ -192,3 +160,17 @@ class OrderSerializer(BaseModelSerializer):
             OrderItem.objects.filter(id__in=stale_ids).delete()
 
         return instance
+
+
+class OrderMiniSerializer(BaseModelSerializer):
+    project_name = serializers.CharField(source="project.name", read_only=True)
+    client_name = serializers.CharField(source="client.name", read_only=True)
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "code",
+            "project_name",
+            "client_name",
+        ]

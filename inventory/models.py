@@ -1,13 +1,14 @@
 from __future__ import annotations
 import logging
 from typing import Collection, Iterable
-from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.db.transaction import atomic
+from django.db.models.signals import post_migrate
+from django.dispatch import receiver
 from django.utils import timezone
-from django.utils.dateparse import parse_datetime
-
+from rest_framework.exceptions import ValidationError
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
+from inventory.integration.shopify import set_inventory_quantities
 from inventory.integration.shopify import (
     ensure_inventory_webhook,
     get_access_token,
@@ -85,6 +86,16 @@ class StockMovementManager(ModelManager):
         return created_items
 
 
+class InventoryLocationManager(ModelManager):
+    @atomic
+    def bulk_create(self, objs: Iterable[InventoryLocation], *args, **kwargs) -> list:
+        shopify_grouped_by_store_code = {}
+        for obj in objs:
+            print(obj.get_shopify_quantity_change_models())
+        # TODO: implement shopify sync after bulk create
+        super().bulk_create(objs, *args, **kwargs)
+
+
 class Product(ModelMixin):
     _old_quantity = None
 
@@ -94,7 +105,11 @@ class Product(ModelMixin):
             self._old_quantity = self.quantity
 
     client = models.ForeignKey(
-        ClientUser, on_delete=models.CASCADE, related_name="products"
+        ClientUser,
+        on_delete=models.CASCADE,
+        related_name="products",
+        blank=True,
+        null=True,
     )
     name = models.CharField(
         max_length=512,
@@ -104,7 +119,7 @@ class Product(ModelMixin):
     )
     image = models.ImageField(upload_to="inventory/products", null=True, blank=True)
     sku = models.CharField(max_length=512, default="", blank=True)
-    quantity = models.PositiveIntegerField(default=0)
+    quantity = models.PositiveIntegerField(default=0, editable=False)
     alert_on_quantity = models.PositiveIntegerField(
         null=True,
         blank=True,
@@ -258,24 +273,104 @@ class Product(ModelMixin):
         }
 
 
+class Location(ModelMixin):
+    name = models.CharField(
+        max_length=255,
+        unique=True,
+        help_text="Name of the physical location (e.g., Warehouse A, Shelf B2)",
+    )
+
+    @classmethod
+    def get_default_location(cls) -> Location:
+        location, _ = cls.objects.get_or_create(name="Unassigned")
+        return location
+
+
 class InventoryLocation(ModelMixin):
+    _old_quantity = None
+    quantity_delta = 0
+
+    def __init__(self, *args, **kwargs):
+        if "quantity_delta" in kwargs:
+            self.quantity_delta = kwargs.pop("quantity_delta")
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_quantity = self.quantity
+        else:
+            self._old_quantity = 0
+
     product = models.ForeignKey(
         Product, on_delete=models.CASCADE, related_name="inventory_locations"
     )
     quantity = models.PositiveIntegerField()
-    location = models.CharField(
-        max_length=255,
-        default="Default Location",
-        help_text="shelf number or wherever the product is physically located",
+    location = models.ForeignKey(
+        Location, on_delete=models.CASCADE, related_name="inventory_locations"
     )
+    # shopify_location = models.CharField(
+    #     max_length=255,
+    #     default="",
+    #     blank=True,
+    #     help_text="Shopify location name where this inventory is stored",
+    # )
     shopify_integration = models.JSONField(
         blank=True,
         null=True,
-        help_text="Schema: {<store_name>: {id, last_sync_at}}",
+        help_text="Schema: [{id, store_code, last_sync_at, location_name, quantity}]",
     )
+
+    objects: InventoryLocationManager = InventoryLocationManager()
+
+    def get_shopify_quantity_change_models(
+        self, shopify_store_code: str = ""
+    ) -> list[dict] | None:
+        if not self.product.client or (
+            self.product.client and not self.product.client.is_shopify_inventory
+        ):
+            # no shopify integration for this product's client
+            return
+        store_code = shopify_store_code or self.product.client.shopify_store_code
+        inventory_item_id = self.product.shopify_integration.get(store_code, {}).get(
+            "inventory_item_id"
+        )
+        if not inventory_item_id:
+            logging.warning(
+                "No inventory_item_id for product %s (%s) in store %s",
+                self.product.pk,
+                self.product.name,
+                store_code,
+            )
+            return
+        return [
+            {
+                "inventoryItemId": inventory_item_id,
+                "quantity": item.get("quantity"),
+                "locationId": item.get("id"),
+                # "compareQuantity": item.get("prev_quantity", 0),
+            }
+            for item in self.shopify_integration or []
+        ]
+
+    class Meta:
+        unique_together = ("product", "location")
+
+    def save(self, *args, **kwargs) -> None:
+        instance = super().save(*args, **kwargs)
+        if shopify_quantity_change_models := self.get_shopify_quantity_change_models():
+            set_inventory_quantities(
+                store_code=self.product.client.shopify_store_code,
+                quantities=shopify_quantity_change_models,
+            )
+        return instance
 
 
 class StockMovement(ModelMixin):
+    location_changes: Collection[InventoryLocation] = []
+
+    def __init__(self, *args, **kwargs) -> None:
+        if "location_changes" in kwargs:
+            self.location_changes = kwargs.pop("location_changes")
+        super().__init__(*args, **kwargs)
+
     product = models.ForeignKey(
         "Product",
         on_delete=models.CASCADE,
@@ -288,7 +383,7 @@ class StockMovement(ModelMixin):
     quantity_delta = models.IntegerField(
         help_text="Positive values add stock, negative values remove stock",
     )
-    quantity_before = models.IntegerField(editable=False)
+    quantity_before = models.IntegerField(editable=False, default=0)
     quantity_after = models.IntegerField(editable=False)
     performed_at = models.DateTimeField(default=timezone.now)
     source = models.CharField(
@@ -307,14 +402,82 @@ class StockMovement(ModelMixin):
 
     objects: StockMovementManager = StockMovementManager()
 
+    def clean(self):
+        quantity_before = self.quantity_before or self.product.quantity
+        quantity_after = self.quantity_after
+        if not self.quantity_after and self.quantity_delta is not None:
+            quantity_after = quantity_before + self.quantity_delta
+        self.quantity_before = quantity_before
+        self.quantity_after = quantity_after
+        return super().clean()
+
+    def _get_location_adjustment_entities(self):
+        """
+        Docstring for _handle_location_adjustment
+
+        :param self: Description
+        :return: tuple: (to_create_inventory_locations, to_update_inventory_locations)
+        1. Iterate through location_changes and prepare InventoryLocation instances
+        2. If location_id is not set, assign default location
+        3. Update quantities based on quantity_delta
+        4. Separate instances into to_create and to_update lists
+        5. Return the two lists
+        """
+
+        location_changes = self.location_changes
+        inventory_locations = {
+            inventory_location.location_id: inventory_location
+            for inventory_location in InventoryLocation.objects.filter(
+                product_id=self.product_id,
+            )
+        }
+        if not inventory_locations and not location_changes:
+            location_changes = [
+                InventoryLocation(
+                    product_id=self.product_id,
+                    location=Location.get_default_location(),
+                    quantity_delta=self.quantity_delta,
+                )
+            ]
+
+        for item in location_changes:
+            if not item.location_id:
+                # setting the default location if location is not set
+                item.location = Location.get_default_location()
+            if not item.location_id in inventory_locations:
+                inventory_locations.update(
+                    {
+                        item.location_id: InventoryLocation(
+                            product_id=self.product_id,
+                            location_id=item.location_id,
+                            quantity=0,
+                        )
+                    }
+                )
+            _item = inventory_locations[item.location_id]
+            _item.quantity += item.quantity_delta
+            if _item.quantity < 0:
+                raise ValidationError(
+                    f"Insufficient inventory at location {item.location.name} "
+                    f"for product {self.product.name}."
+                )
+        to_create_inventory_locations = [
+            inventory_location
+            for inventory_location in inventory_locations.values()
+            if inventory_location.pk is None
+        ]
+        to_update_inventory_locations = [
+            inventory_location
+            for inventory_location in inventory_locations.values()
+            if inventory_location.pk is not None
+            and inventory_location.quantity != inventory_location._old_quantity
+        ]
+        return to_create_inventory_locations, to_update_inventory_locations
+
     class Meta:
         ordering = ["-performed_at", "-id"]
 
-    def clean_quantity_delta(self, value: int) -> int:
-        if value == 0:
-            raise ValidationError("Quantity delta cannot be zero.")
-        return value
-
+    @transaction.atomic
     def save(
         self,
         update_product=True,  # if true, this will update product quantity
@@ -322,27 +485,26 @@ class StockMovement(ModelMixin):
         **kwargs,
     ):
         instance = super().save(*args, **kwargs)
+        to_create_inventory_locations, to_update_inventory_locations = (
+            self._get_location_adjustment_entities()
+        )
+        if to_create_inventory_locations:
+            InventoryLocation.objects.bulk_create(to_create_inventory_locations)
+        if to_update_inventory_locations:
+            InventoryLocation.objects.bulk_update(
+                to_update_inventory_locations,
+                fields=["quantity"],
+            )
         if update_product:
-            with transaction.atomic():
-                product = Product._base_manager.select_for_update().get(
-                    pk=self.product_id
-                )
-                product.quantity = self.quantity_after
-                product.save(update_fields=["quantity", "updated_at"])
+            product = Product._base_manager.select_for_update().get(pk=self.product_id)
+            product.quantity = self.quantity_after
+            product.save(update_fields=["quantity", "updated_at"])
         return instance
-        # with transaction.atomic():
-        #     product = Product._base_manager.select_for_update().get(pk=self.product_id)
-        #     current_quantity = product.quantity
-        #     new_quantity = current_quantity + self.quantity_delta
 
-        #     if new_quantity < 0:
-        #         raise ValidationError("Stock cannot be negative.")
 
-        #     self.quantity_before = current_quantity
-        #     self.quantity_after = new_quantity
-
-        #     instance = super().save(*args, **kwargs)
-        #     if update_product:
-        #         product.quantity = new_quantity
-        #         product.save(update_fields=["quantity", "updated_at"])
-        #     return instance
+@receiver(post_migrate)
+def ensure_default_location(sender, app_config, **kwargs):
+    if app_config.label != "inventory":
+        return
+    using = kwargs.get("using")
+    Location.objects.using(using).get_or_create(name="Unassigned")

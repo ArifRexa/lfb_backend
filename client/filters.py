@@ -14,6 +14,13 @@ class BrandKitFilterSet(BaseModelFilterSet):
 
 
 class OrderFilterSet(BaseModelFilterSet):
+    is_confirmed = filters.BooleanFilter(method="filter_is_confirmed")
+
+    def filter_is_confirmed(self, queryset, name, value):
+        if value:
+            return queryset.filter(confirmed_at__isnull=False)
+        return queryset.filter(confirmed_at__isnull=True)
+
     class Meta:
         model = Order
         fields = ["client"]

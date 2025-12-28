@@ -1,4 +1,5 @@
 import django.db.transaction
+from inventory.constants import MovementTypeChoices
 from inventory.serializers import MiniProductSerializer
 from purchase_order.serializers.vendor import MiniVendorServiceSerializer
 from project.serializers.project import (
@@ -14,10 +15,14 @@ from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers.vendor import VendorSerializer
 
 from rest_framework import serializers
+from client.serializers import OrderMiniSerializer as ClientOrderMiniSerializer
 
 
 class OrderItemSerializer(BaseModelSerializer):
-    representor_serializers = {"product": MiniProductSerializer}
+    representor_serializers = {
+        "product": MiniProductSerializer,
+        "client_order": ClientOrderMiniSerializer,
+    }
 
     class Meta:
         model = OrderItem
@@ -25,6 +30,7 @@ class OrderItemSerializer(BaseModelSerializer):
         extra_kwargs = {
             "order": {"required": False},
         }
+        validators = []
         ref_name = "purchase_order_item"
 
 
@@ -225,7 +231,8 @@ class OrderReceiveShipmentSerializer(BaseModelSerializer):
 
             order_item.received_quantity = order_item.received_quantity + delta
             if item_stock_movement := product.build_stock_movement(
-                quantity_delta=delta
+                quantity_delta=delta,
+                movement_type=MovementTypeChoices.SHIPMENT_IN,
             ):
                 item_stock_movement.staff = staff
                 item_stock_movement.note = item.get("note")

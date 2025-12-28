@@ -10,7 +10,7 @@ from inventory.integration.shopify import (
     _sync_inventory_locations,
     sync_product_with_variants,
 )
-from inventory.models import InventoryLocation, Product, StockMovement
+from inventory.models import InventoryLocation, Product, StockMovement, Location
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
 
@@ -159,21 +159,28 @@ class ProductShopifySyncTests(TestCase):
             store_code=self.client_user.shopify_store_code,
         )
 
+        default_location = Location.get_default_location()
         inv_location = InventoryLocation.objects.get(
             product=self.product,
-            location="Warehouse A",
+            shopify_integration__isnull=False,
         )
-        integration = inv_location.shopify_integration[
-            self.client_user.shopify_store_code
-        ]
+        integration = inv_location.shopify_integration
+        self.assertIsInstance(integration, list)
+        self.assertEqual(len(integration), 1)
+        integration = integration[0]
+        self.assertEqual(inv_location.location, default_location)
         self.assertEqual(inv_location.quantity, 5)
         self.assertEqual(integration["id"], "gid://shopify/Location/1")
+        self.assertEqual(integration["location_name"], "Warehouse A")
+        self.assertEqual(integration["store_code"], self.client_user.shopify_store_code)
+        self.assertEqual(integration["quantity"], 5)
         self.assertIn("last_sync_at", integration)
 
     def test_inventory_location_sync_updates_existing_records(self):
+        default_location = Location.get_default_location()
         existing = InventoryLocation.objects.create(
             product=self.product,
-            location="Warehouse B",
+            location=default_location,
             quantity=2,
         )
         location_payload = ShopifyInventoryLocation(
@@ -189,9 +196,14 @@ class ProductShopifySyncTests(TestCase):
         )
 
         existing.refresh_from_db()
-        integration = existing.shopify_integration[
-            self.client_user.shopify_store_code
-        ]
+        integration = existing.shopify_integration
+        self.assertIsInstance(integration, list)
+        self.assertEqual(len(integration), 1)
+        integration = integration[0]
+        self.assertEqual(existing.location, default_location)
         self.assertEqual(existing.quantity, 9)
         self.assertEqual(integration["id"], "gid://shopify/Location/2")
+        self.assertEqual(integration["location_name"], "Warehouse B")
+        self.assertEqual(integration["store_code"], self.client_user.shopify_store_code)
+        self.assertEqual(integration["quantity"], 9)
         self.assertIn("last_sync_at", integration)
