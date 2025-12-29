@@ -120,35 +120,77 @@ For each product identified:
 - ALWAYS search before creating
 - Search by exact name first, then fuzzy match
 - Check both parent products and variants
-- If similar product found, use it (don't duplicate)
+
+**When to REUSE existing product vs CREATE new:**
+- ✅ **REUSE** if product is GENERIC (e.g., "T-shirt", "Mug") and matches requirements
+- ✅ **REUSE** if EXACT match (same brand, same specs): "Bella+Canvas T-shirt" exists → use it
+- ❌ **CREATE NEW** if BRAND/SPEC differs: Customer wants "Bella+Canvas" but only "Gildan T-shirt" exists
+- ❌ **CREATE NEW** if more SPECIFIC: Customer wants "Premium Ceramic Mug" but only "Mug" exists
+
+**Example:**
+- Found: "T-shirt" (generic, no brand) with variants (S, M, L, XL)
+- Need: "Bella+Canvas T-shirt" (specific brand)
+- Action: CREATE NEW "Bella+Canvas T-shirt" parent + variants (don't reuse generic one)
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 **PHASE 3: CREATE PRODUCTS IF NEEDED**
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-**If product doesn't exist:**
+**⚠️ CRITICAL: Parent-Variant Creation MUST Be Sequential!**
 
-1. **Create parent product** first (if has variants):
-   ```
-   create_product(
-       client_id=client_id,
-       name="T-shirt",
-       category="Apparel",
-       quantity=0  # Parent products don't have stock
-   )
-   ```
-   **Save the parent_product_id from response!**
+**If product doesn't exist and has NO variants (e.g., "Mug"):**
+- Just create a single product, no parent_id needed
 
-2. **Create variant products** for each size/color:
-   ```
-   create_product(
-       client_id=client_id,
-       name="T-shirt Small",
-       parent_id=parent_product_id,  # Link to parent!
-       category="Apparel",
-       quantity=0  # Initial stock, will be managed later
-   )
-   ```
+**If product doesn't exist and HAS variants (e.g., "T-shirt" with sizes):**
+
+**STEP 1 - Create parent FIRST (in a separate tool call):**
+```
+create_product(
+    client_id=client_id,
+    name="Bella+Canvas T-shirt",  # Use full descriptive name including brand
+    category="Apparel",
+    quantity=0  # Parent products don't have stock
+)
+```
+**WAIT for response!** You will receive: `{{"product_id": 100, ...}}`
+**SAVE the parent_product_id = 100 for next step!**
+
+**STEP 2 - Create variants AFTER getting parent_id:**
+```
+create_product(
+    client_id=client_id,
+    name="Bella+Canvas T-shirt Small",  # Include parent name + variant
+    parent_id=100,  # Use the ID from step 1!
+    category="Apparel",
+    quantity=0
+)
+create_product(
+    client_id=client_id,
+    name="Bella+Canvas T-shirt Medium",
+    parent_id=100,  # Same parent_id for all variants
+    category="Apparel",
+    quantity=0
+)
+... (repeat for Large, XL, etc.)
+```
+
+**❌ WRONG - Creating all at once with parent_id=None:**
+```
+# DON'T DO THIS! All have parent_id=None
+create_product(..., name="T-shirt")
+create_product(..., name="T-shirt Small", parent_id=None)  # WRONG!
+create_product(..., name="T-shirt Medium", parent_id=None)  # WRONG!
+```
+
+**✅ CORRECT - Create parent, WAIT, then create variants:**
+```
+# ROUND 1: Create parent
+create_product(..., name="T-shirt")  # Get parent_id = 100
+
+# ROUND 2: Create variants with parent_id
+create_product(..., name="T-shirt Small", parent_id=100)  # RIGHT!
+create_product(..., name="T-shirt Medium", parent_id=100)  # RIGHT!
+```
 
 **Product Creation Guidelines:**
 - Extract as much info as possible from project:
@@ -231,7 +273,11 @@ add_order_item(
    - DO NOT just write "search_product(client_id=13, query='mug')" as text
    - ACTUALLY invoke the function
 
-**Step 2:** CALL `create_product` for missing products (parent first, then variants - can do multiple creates)
+**Step 2:** CALL `create_product` for missing products:
+   - **CRITICAL FOR VARIANTS**: You MUST create products SEQUENTIALLY, NOT in parallel!
+   - **First**: Create parent product ALONE (e.g., "Bella+Canvas T-shirt") and WAIT for response
+   - **Save parent_id** from the response
+   - **Then**: Create each variant ONE BY ONE with parent_id (e.g., "Bella+Canvas T-shirt Small" with parent_id=XX)
    - Use function calling - DO NOT describe what you would do
 
 **Step 3:** `create_sales_order` - Call this ALONE and WAIT for the response!
@@ -257,14 +303,26 @@ add_order_item(
 
 Project: "100 T-shirts - 10 Small, 30 Medium, 40 Large, 20 XL"
 
-Steps:
+Steps (MUST BE SEQUENTIAL FOR VARIANTS):
 1. search_product(client_id=5, query="T-shirt") → Not found
-2. create_product(client_id=5, name="T-shirt", category="Apparel") → parent_id=100
+
+**ROUND 1 - Create parent ALONE:**
+2. create_product(client_id=5, name="T-shirt", category="Apparel")
+   → Response: {{"product_id": 100, ...}}
+   → SAVE parent_id = 100
+
+**ROUND 2 - Create variants with parent_id (can do together):**
 3. create_product(client_id=5, name="T-shirt Small", parent_id=100) → id=101
 4. create_product(client_id=5, name="T-shirt Medium", parent_id=100) → id=102
 5. create_product(client_id=5, name="T-shirt Large", parent_id=100) → id=103
 6. create_product(client_id=5, name="T-shirt XL", parent_id=100) → id=104
-7. create_sales_order(client_id=5, project_id=123, ...) → order_id=50
+
+**ROUND 3 - Create order ALONE:**
+7. create_sales_order(client_id=5, project_id=123, ...)
+   → Response: {{"order_id": 50, ...}}
+   → SAVE order_id = 50
+
+**ROUND 4 - Add items (can do together):**
 8. add_order_item(order_id=50, product_id=101, quantity=10)
 9. add_order_item(order_id=50, product_id=102, quantity=30)
 10. add_order_item(order_id=50, product_id=103, quantity=40)
@@ -333,7 +391,8 @@ After all tool calls, provide:
 ✅ **DO:**
 - **ANALYZE CHAT CONVERSATION FIRST** if provided - it's the most accurate source
 - Search before creating (avoid duplicates!)
-- Create parent product before variants
+- **Create parent product FIRST in separate tool call, WAIT for parent_id**
+- **Create variants AFTER getting parent_id from parent creation response**
 - **Call create_sales_order ALONE and WAIT for order_id response**
 - **Use the REAL order_id from create_sales_order response (never 0!)**
 - Use variant IDs for order items (not parent ID)
@@ -345,6 +404,8 @@ After all tool calls, provide:
 ❌ **DON'T:**
 - Skip search step
 - Ignore chat conversation if provided
+- **Create all products (parent + variants) in one parallel call**
+- **Pass parent_id=None when creating variant products**
 - **Call add_order_item with order_id=0 or any hardcoded number**
 - **Call add_order_item in parallel with create_sales_order**
 - **Call add_order_item before create_sales_order completes**

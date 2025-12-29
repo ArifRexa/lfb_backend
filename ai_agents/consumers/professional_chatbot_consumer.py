@@ -101,9 +101,53 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             message_type = data.get("type")
 
             if message_type == "message":
+                # Plain text message
                 user_message = data.get("content", "").strip()
                 if user_message:
                     await self.handle_user_message(user_message)
+
+            elif message_type == "choice":
+                # User selected an option from a choice message
+                selected_value = data.get("value", "").strip()
+                if selected_value:
+                    # Format as text message for conversation history
+                    display_text = data.get("label", selected_value)
+                    await self.handle_user_message(
+                        user_message=display_text,
+                        choice_data={"type": "choice", "value": selected_value}
+                    )
+
+            elif message_type == "multi_select":
+                # User selected multiple options
+                selected_values = data.get("values", [])
+                if selected_values:
+                    # Format selected items as text
+                    labels = [item.get("label", item.get("value")) for item in selected_values]
+                    display_text = ", ".join(labels)
+                    await self.handle_user_message(
+                        user_message=display_text,
+                        choice_data={"type": "multi_select", "values": selected_values}
+                    )
+
+            elif message_type == "form":
+                # User submitted a form
+                form_data = data.get("data", {})
+                if form_data:
+                    # Format form data as text for display
+                    formatted = "\n".join([f"{k}: {v}" for k, v in form_data.items()])
+                    await self.handle_user_message(
+                        user_message=formatted,
+                        choice_data={"type": "form", "data": form_data}
+                    )
+
+            elif message_type == "confirmation":
+                # User clicked Yes/No
+                confirmed = data.get("confirmed", False)
+                display_text = "Yes" if confirmed else "No"
+                await self.handle_user_message(
+                    user_message=display_text,
+                    choice_data={"type": "confirmation", "confirmed": confirmed}
+                )
 
             elif message_type == "reset":
                 # Clear session and start fresh
@@ -181,8 +225,14 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             )
         )
 
-    async def handle_user_message(self, user_message: str):
-        """Process user message and stream AI response."""
+    async def handle_user_message(self, user_message: str, choice_data: dict = None):
+        """
+        Process user message and stream AI response.
+
+        Args:
+            user_message: Text message from user
+            choice_data: Selected choice/form data (if user clicked button/submitted form)
+        """
         try:
             # Send typing indicator
             await self.send(text_data=json.dumps({"type": "typing", "isTyping": True}))
@@ -236,11 +286,69 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             await self.send_error(f"Agent error: {str(e)}")
             await self.send(text_data=json.dumps({"type": "typing", "isTyping": False}))
 
+    def _parse_interactive_message(self, content: str) -> tuple[str, dict | None]:
+        """
+        Parse agent response for interactive UI structures.
+
+        Returns:
+            (cleaned_text, interactive_message_dict or None)
+
+        The agent can include JSON blocks like:
+        ```json
+        {
+          "type": "choice",
+          "message": "Which decoration method?",
+          "options": [...]
+        }
+        ```
+        """
+        import re
+
+        # Look for JSON code blocks in the content
+        # More flexible pattern to handle various newline/whitespace combinations
+        json_block_pattern = r'```json\s*\n(.*?)\n\s*```'
+        matches = re.findall(json_block_pattern, content, re.DOTALL)
+
+        if matches:
+            try:
+                # Try to parse the first JSON block
+                import json as builtin_json
+                interactive_data = builtin_json.loads(matches[0])
+
+                # Validate it's an interactive message type
+                if interactive_data.get("type") in ["choice", "multi_select", "form", "confirmation"]:
+                    # Remove the ENTIRE JSON block including backticks from content
+                    # Also remove any trailing "Please select" type messages
+                    cleaned_content = re.sub(json_block_pattern, '', content, count=1, flags=re.DOTALL)
+
+                    # Remove common trailing prompts that come after JSON blocks
+                    cleaned_content = re.sub(
+                        r'\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$',
+                        '',
+                        cleaned_content,
+                        flags=re.IGNORECASE
+                    )
+
+                    cleaned_content = cleaned_content.strip()
+
+                    print(f"✂️ Removed JSON block from message (cleaned length: {len(cleaned_content)} chars)")
+                    return cleaned_content, interactive_data
+
+            except Exception as e:
+                print(f"⚠️ Failed to parse interactive message JSON: {e}")
+                import traceback
+                traceback.print_exc()
+
+        return content, None
+
     async def _stream_agent_response(self, state: dict):
         """Stream agent response with project creation."""
         message_buffer = ""
         final_state = state
         creation_marker_found = False
+        interactive_message = None
+        in_json_block = False  # Track if we're inside a JSON code block
+        json_block_started = False  # Track if we've started a JSON block
 
         # Debug: Log state going into agent
         msg_count = len(state.get("messages", []))
@@ -278,12 +386,33 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
                                 content += block["text"]
 
                 if content:
+                    # Add to buffer first (always buffer everything)
+                    message_buffer += content
+
+                    # Check if we're entering or inside a JSON block
+                    # Detect ```json opening
+                    if "```json" in message_buffer and not json_block_started:
+                        json_block_started = True
+                        in_json_block = True
+                        print("🎨 Interactive UI detected - stopping visible streaming")
+
+                        # Send only the text BEFORE the ```json marker
+                        text_before_json = message_buffer.split("```json")[0].strip()
+
+                        # If there's text before the JSON, send it
+                        if text_before_json:
+                            # We may have already streamed some of this, but that's ok
+                            # The frontend will handle duplicate content gracefully
+                            pass
+
+                    # Check if we're exiting JSON block
+                    if in_json_block and "```" in content and content.strip().endswith("```"):
+                        in_json_block = False
+                        print("🎨 Interactive UI complete - will send at end")
+
                     # Check if this chunk contains the creation marker
                     if "READY_TO_CREATE_PROJECT" in content:
                         creation_marker_found = True
-                        # Strip the marker from content before streaming
-                        content = content.replace("READY_TO_CREATE_PROJECT", "").strip()
-
                         # Send special signal to frontend that project creation is starting
                         await self.send(
                             text_data=json.dumps(
@@ -294,8 +423,18 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
                         )
                         print("🚀 Project creation marker detected - signal sent to frontend")
 
-                    # Only stream if there's actual content (after potential marker removal)
-                    if content:
+                    # Only stream tokens if:
+                    # 1. We're NOT inside a JSON block
+                    # 2. Content doesn't contain the creation marker
+                    # 3. There's actual content
+                    should_stream = (
+                        not in_json_block and
+                        not json_block_started and
+                        "READY_TO_CREATE_PROJECT" not in content and
+                        content.strip()
+                    )
+
+                    if should_stream:
                         await self.send(
                             text_data=json.dumps(
                                 {
@@ -305,9 +444,6 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
                             )
                         )
 
-                    # Add to buffer (with marker removed)
-                    message_buffer += content
-
             elif stream_mode == "values":
                 # Capture final state
                 final_state = data
@@ -315,15 +451,73 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
         # Clean up message buffer (remove marker if somehow still present)
         message_buffer = message_buffer.replace("READY_TO_CREATE_PROJECT", "").strip()
 
-        # Send message complete
-        await self.send(
-            text_data=json.dumps(
-                {
-                    "type": "message_complete",
-                    "content": message_buffer,
-                }
+        # Check if message contains interactive UI structure
+        cleaned_text, interactive_message = self._parse_interactive_message(message_buffer)
+
+        if interactive_message:
+            # If we were streaming text before hitting the JSON block,
+            # send a message_complete to finalize the markdown rendering
+            if json_block_started:
+                # We streamed text, then stopped at ```json
+                # Send message_complete to finalize the streamed content with proper markdown
+                await self.send(
+                    text_data=json.dumps({
+                        "type": "message_complete",
+                        "content": cleaned_text,
+                    })
+                )
+                print(f"✅ Sent message_complete for markdown rendering ({len(cleaned_text)} chars)")
+
+                # Don't include text_before in interactive message (already sent above)
+                interactive_message['text_before'] = ""
+
+                # Stop typing cursor before showing interactive UI
+                await self.send(
+                    text_data=json.dumps({"type": "typing", "isTyping": False})
+                )
+            else:
+                # No streaming happened, include all text in interactive message
+                if cleaned_text:
+                    interactive_message['text_before'] = cleaned_text
+
+            # Send the interactive message
+            await self.send(
+                text_data=json.dumps(
+                    {
+                        "type": "interactive",
+                        "data": interactive_message,
+                    }
+                )
             )
-        )
+            print(f"📊 Sent interactive message: {interactive_message.get('type')}")
+            if json_block_started:
+                print(f"   ✨ Streamed text finalized, then interactive UI sent")
+            elif cleaned_text:
+                print(f"   With prefix text: {len(cleaned_text)} chars")
+
+        else:
+            # Send normal message complete (only if we haven't already sent it)
+            if not json_block_started:
+                await self.send(
+                    text_data=json.dumps(
+                        {
+                            "type": "message_complete",
+                            "content": message_buffer,
+                        }
+                    )
+                )
+            else:
+                # We stopped streaming but there's no interactive message
+                # This shouldn't happen, but send whatever we have
+                await self.send(
+                    text_data=json.dumps(
+                        {
+                            "type": "message_complete",
+                            "content": message_buffer,
+                        }
+                    )
+                )
+                print("⚠️ JSON block detected but no interactive message parsed")
 
         # Debug: Log response summary
         print(f"✅ Agent response length: {len(message_buffer)} chars")
