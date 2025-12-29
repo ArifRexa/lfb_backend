@@ -301,10 +301,9 @@ def _fetch_inventory_locations_for_item_ids(
                 "quantityNames": [SHOPIFY_DEFAULT_QUANTITY_STATE],
             }
             data = _execute_graphql(
-                client,
-                store_code,
-                access_token,
-                query,
+                client=client,
+                store_code=store_code,
+                query=query,
                 variables=variables,
                 api_version=api_version,
             )
@@ -345,27 +344,33 @@ def list_shopify_locations(
     cursor: str | None = None
     page_size = max(1, min(limit, 50))
 
-    query = """
-        query GetLocations($first: Int!, $after: String) {
-            locations(first: $first, after: $after) {
-                edges {
-                    node { id name }
-                }
-                pageInfo {
-                    hasNextPage
-                    endCursor
-                }
+    GET_LOCATIONS_QUERY = """
+    query GetLocations($first: Int = 20, $after: String) {
+    locations(first: $first, after: $after) {
+        edges {
+        node {
+            id
+            name
+            address {
+            formatted
             }
         }
+        cursor
+        }
+        pageInfo {
+        hasNextPage
+        endCursor
+        }
+    }
+    }
     """
 
     with httpx.Client(timeout=timeout) as client:
         while True:
             data = _execute_graphql(
-                client,
-                store_code,
-                access_token or get_access_token(store_code),
-                query,
+                client=client,
+                store_code=store_code,
+                query=GET_LOCATIONS_QUERY,
                 variables={"first": page_size, "after": cursor},
                 api_version=api_version,
             )
@@ -445,10 +450,9 @@ def fetch_product_for_inventory_item(
 
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
-            client,
-            store_code,
-            access_token,
-            query,
+            client=client,
+            store_code=store_code,
+            query=query,
             variables={"id": inventory_gid},
             api_version=api_version,
         )
@@ -487,12 +491,13 @@ def fetch_product_for_inventory_item(
 def _execute_graphql(
     client: httpx.Client,
     store_code: str,
-    access_token: str,
     query: str,
+    access_token: str = "",
     variables: Optional[Dict] = None,
     api_version: str = GRAPHQL_API_VERSION,
 ) -> Dict:
     """Execute a Shopify GraphQL request and return the JSON payload."""
+    access_token = access_token or get_access_token(store_code)
     response = client.post(
         get_admin_graphql_url(store_code, api_version),
         headers={"X-Shopify-Access-Token": access_token},
@@ -562,11 +567,10 @@ def fetch_products_page(
 
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
-            client,
-            store_code,
-            access_token,
-            query,
-            variables,
+            client=client,
+            store_code=store_code,
+            query=query,
+            variables=variables,
             api_version=api_version,
         )
 
@@ -661,7 +665,7 @@ def create_shopify_product(
       productCreate(input: $input) {
         product {
           id
-          variants(first: 1) {
+          variants(first: 100) {
             nodes { id sku price inventoryItem { id } }
           }
         }
@@ -699,13 +703,13 @@ def create_shopify_product(
     category = getattr(product, "category", None)
     if category:
         product_input["productType"] = category
+    targets = variants or [product]
 
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
-            client,
-            store_code,
-            access_token,
-            create_product_mutation,
+            client=client,
+            store_code=store_code,
+            query=create_product_mutation,
             variables={"input": product_input},
             api_version=api_version,
         )
@@ -723,16 +727,41 @@ def create_shopify_product(
 
         product_node = payload.get("product") or {}
         product_id = product_node.get("id")
-        default_variant_nodes = (product_node.get("variants") or {}).get("nodes") or []
-        targets = variants or [product]
+        variant_nodes = (product_node.get("variants") or {}).get("nodes") or []
         normalized_variants: list[dict] = []
 
-        # Include the default variant returned from productCreate (best-effort mapping)
-        if default_variant_nodes:
-            normalized_variants.append(_normalize_variant(default_variant_nodes[0]))
+        if variants:
+            default_variant_id = variant_nodes[0].get("id") if variant_nodes else None
+            if default_variant_id:
+                delete_variant_mutation = """
+                mutation DeleteVariant($id: ID!) {
+                  productVariantDelete(id: $id) {
+                    deletedProductVariantId
+                    userErrors { field message }
+                  }
+                }
+                """
+                delete_data = _execute_graphql(
+                    client=client,
+                    store_code=store_code,
+                    access_token=access_token,
+                    query=delete_variant_mutation,
+                    variables={"id": default_variant_id},
+                    api_version=api_version,
+                )
+                delete_payload = delete_data.get("productVariantDelete") or {}
+                delete_errors = delete_payload.get("userErrors") or []
+                if delete_errors:
+                    messages = "; ".join(
+                        ": ".join(
+                            [",".join(err.get("field") or []), err.get("message", "")]
+                        ).strip(": ")
+                        for err in delete_errors
+                    )
+                    raise ValueError(
+                        f"Shopify productVariantDelete returned errors: {messages}"
+                    )
 
-        remaining_targets = targets[len(normalized_variants) :]
-        if remaining_targets:
             bulk_create_mutation = """
             mutation CreateVariants($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
               productVariantsBulkCreate(productId: $productId, variants: $variants) {
@@ -741,12 +770,12 @@ def create_shopify_product(
               }
             }
             """
-            variant_inputs = [_variant_input_for(target) for target in remaining_targets]
+            variant_inputs = [_variant_input_for(target) for target in targets]
             create_data = _execute_graphql(
-                client,
-                store_code,
-                access_token,
-                bulk_create_mutation,
+                client=client,
+                store_code=store_code,
+                access_token=access_token,
+                query=bulk_create_mutation,
                 variables={"productId": product_id, "variants": variant_inputs},
                 api_version=api_version,
             )
@@ -764,6 +793,8 @@ def create_shopify_product(
                 )
             for variant_node in create_payload.get("productVariants") or []:
                 normalized_variants.append(_normalize_variant(variant_node))
+        else:
+            normalized_variants = [_normalize_variant(node) for node in variant_nodes]
 
         if len(normalized_variants) < len(targets):
             raise ValueError(
@@ -1178,10 +1209,9 @@ def adjust_inventory_level(
     }
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
-            client,
-            store_code,
-            access_token,
-            mutation,
+            client=client,
+            store_code=store_code,
+            query=mutation,
             variables=variables,
             api_version=api_version,
         )
@@ -1316,7 +1346,6 @@ def set_inventory_quantities(
         data = _execute_graphql(
             client=client,
             store_code=store_code,
-            access_token=access_token or get_access_token(store_code),
             query=mutation,
             variables={"input": input_payload},
             api_version=api_version,
