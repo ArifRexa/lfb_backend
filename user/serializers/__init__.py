@@ -139,4 +139,12 @@ class ClientUserListSerializer(BaseModelSerializer):
 
     class Meta:
         model = User
-        fields = ["id", "name", "image", "email", "company_name"]
+        fields = [
+            "id",
+            "name",
+            "image",
+            "email",
+            "company_name",
+            "is_shopify_inventory",
+            "shopify_store_code",
+        ]
