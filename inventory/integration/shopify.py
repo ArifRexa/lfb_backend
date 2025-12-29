@@ -773,12 +773,19 @@ def create_shopify_product(
                 continue
             try:
                 rest_endpoint = f"https://{store_code}.myshopify.com/admin/api/{api_version}/inventory_items/{inventory_item_id.split('/')[-1]}.json"
-                rest_payload = {"inventory_item": {"id": inventory_item_id, "tracked": True}}
+                rest_payload = {
+                    "inventory_item": {"id": inventory_item_id, "tracked": True}
+                }
                 rest_headers = {
                     "X-Shopify-Access-Token": access_token,
                     "Content-Type": "application/json",
                 }
-                rest_resp = httpx.put(rest_endpoint, json=rest_payload, headers=rest_headers, timeout=timeout)
+                rest_resp = httpx.put(
+                    rest_endpoint,
+                    json=rest_payload,
+                    headers=rest_headers,
+                    timeout=timeout,
+                )
                 rest_resp.raise_for_status()
             except Exception as exc:
                 logger.warning(
@@ -1176,6 +1183,62 @@ def adjust_inventory_level(
         return data
 
 
+def _activate_inventory_item_at_location(
+    client: httpx.Client,
+    store_code: str,
+    access_token: str,
+    inventory_item_id: str,
+    location_id: str,
+    available: int | None = 0,
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+) -> dict | None:
+    """
+    Connect an inventory item to a Shopify location so quantities can be set.
+    """
+    mutation = """
+    mutation inventoryActivate($inventoryItemId: ID!, $locationId: ID!, $available: Int) {
+      inventoryActivate(
+        inventoryItemId: $inventoryItemId,
+        locationId: $locationId,
+        available: $available
+      ) {
+        inventoryLevel {
+          id
+          quantities(names: ["available"]) { name quantity }
+          item { id }
+          location { id }
+        }
+        userErrors { field message }
+      }
+    }
+    """
+    data = _execute_graphql(
+        client=client,
+        store_code=store_code,
+        access_token=access_token,
+        query=mutation,
+        variables={
+            "inventoryItemId": inventory_item_id,
+            "locationId": location_id,
+            "available": available,
+        },
+        api_version=api_version,
+    )
+
+    payload = data.get("inventoryActivate") or {}
+    user_errors = payload.get("userErrors") or []
+    if user_errors:
+        messages = "; ".join(
+            ": ".join([",".join(err.get("field") or []), err.get("message", "")]).strip(
+                ": "
+            )
+            for err in user_errors
+        )
+        raise ValueError(f"Shopify inventoryActivate returned errors: {messages}")
+    return payload.get("inventoryLevel")
+
+
 def set_inventory_quantities(
     store_code: str,
     quantities: list[dict],
@@ -1204,6 +1267,7 @@ def set_inventory_quantities(
     access_token: str = "",
     api_version: str = GRAPHQL_API_VERSION,
     timeout: float = SHOPIFY_API_TIMEOUT,
+    activate_missing_locations: bool = True,
 ):
     """
     Hard-set inventory quantities for multiple item/location pairs in one call.
@@ -1255,5 +1319,58 @@ def set_inventory_quantities(
     result = data.get("inventorySetQuantities") or {}
     user_errors = result.get("userErrors") or []
     if user_errors:
+        missing_pairs = []
+        if activate_missing_locations:
+            seen_pairs = set()
+            for err in user_errors:
+                message = (err.get("message") or "").lower()
+                if "not stocked at the location" not in message:
+                    continue
+                try:
+                    idx = int((err.get("field") or [])[2])
+                except Exception:
+                    idx = None
+                if idx is None or idx >= len(quantities):
+                    continue
+                quantity = quantities[idx] or {}
+                pair = (
+                    quantity.get("inventoryItemId"),
+                    quantity.get("locationId"),
+                )
+                if all(pair) and pair not in seen_pairs:
+                    seen_pairs.add(pair)
+                    missing_pairs.append(pair)
+
+        if missing_pairs:
+            token = access_token or get_access_token(store_code)
+            with httpx.Client(timeout=timeout) as client:
+                for inventory_item_id, location_id in missing_pairs:
+                    try:
+                        _activate_inventory_item_at_location(
+                            client=client,
+                            store_code=store_code,
+                            access_token=token,
+                            inventory_item_id=inventory_item_id,
+                            location_id=location_id,
+                            api_version=api_version,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to activate inventory item %s at location %s: %s",
+                            inventory_item_id,
+                            location_id,
+                            exc,
+                        )
+            return set_inventory_quantities(
+                store_code=store_code,
+                quantities=quantities,
+                name=name,
+                reason=reason,
+                reference_document_uri=reference_document_uri,
+                access_token=token,
+                api_version=api_version,
+                timeout=timeout,
+                activate_missing_locations=False,
+            )
         raise ValueError(f"Shopify user errors: {user_errors}")
     return result

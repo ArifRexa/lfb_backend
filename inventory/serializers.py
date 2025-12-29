@@ -1,9 +1,17 @@
+import logging
+
 from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from app.utils.serializers import BaseModelSerializer
-from inventory.integration.shopify import ensure_shopify_product_created
+from inventory.integration.shopify import (
+    ensure_shopify_product_created,
+    set_inventory_quantities,
+)
 from inventory.models import InventoryLocation, Location, Product, StockMovement
 from user.serializers import UserBasicInfoSerializer
+
+
+logger = logging.getLogger(__name__)
 
 
 class LocationSerializer(BaseModelSerializer):
@@ -90,6 +98,9 @@ class StockMovementSerializer(BaseModelSerializer):
     def create(self, validated_data):
         return self.get_stock_movement_instance(validated_data).save()
 
+    def update(self, instance, validated_data):
+        raise NotImplementedError("update is disabled for stock movement")
+
 
 class ProductVariantSerializer(BaseModelSerializer):
     location_qty_mismatch = serializers.IntegerField(read_only=True)
@@ -103,71 +114,6 @@ class ProductVariantSerializer(BaseModelSerializer):
         model = Product
         exclude = ["shopify_integration", "parent", "client"]
         read_only_fields = ["quantity", "location_qty_mismatch"]
-
-    @staticmethod
-    def _upsert_locations(product: Product, locations_data):
-        if locations_data is None:
-            return
-
-        if locations_data == []:
-            InventoryLocation.objects.filter(product=product).delete()
-            return
-
-        to_update = []
-        to_create = []
-
-        existing_ids = [
-            location.get("id")
-            for location in locations_data
-            if location.get("id") is not None
-        ]
-        existing_locations = (
-            InventoryLocation.objects.filter(product=product, id__in=existing_ids)
-            if existing_ids
-            else InventoryLocation.objects.none()
-        )
-        existing_map = {loc.id: loc for loc in existing_locations}
-
-        for location in locations_data:
-            loc_id = location.get("id")
-            location = {k: v for k, v in location.items() if k != "id"}
-
-            if loc_id and loc_id in existing_map:
-                loc_obj = existing_map[loc_id]
-                for attr, value in location.items():
-                    setattr(loc_obj, attr, value)
-                to_update.append(loc_obj)
-            else:
-                to_create.append(InventoryLocation(**location | {"product": product}))
-
-        if to_update:
-            InventoryLocation.objects.bulk_update(to_update, ["quantity", "location"])
-        if to_create:
-            InventoryLocation.objects.bulk_create(to_create)
-
-    def create(self, validated_data):
-        locations_data = validated_data.pop("inventory_locations", [])
-        product = Product.objects.create(**validated_data)
-        if locations_data:
-            InventoryLocation.objects.bulk_create(
-                [
-                    InventoryLocation(**location | {"product": product})
-                    for location in locations_data
-                ]
-            )
-        return product
-
-    def update(self, instance, validated_data):
-        locations_data = validated_data.pop("inventory_locations", None)
-        validated_data.pop("variants", None)  # ignore nested variants on updates here
-
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
-
-        if locations_data is not None:
-            self._upsert_locations(instance, locations_data)
-        return instance
 
 
 @extend_schema_serializer(
@@ -337,5 +283,8 @@ class ProductSerializer(ProductVariantSerializer):
                 product  # assign saved product, if not provided, it will raise error
             )
             stock_movement_instance.save()
-        ensure_shopify_product_created(product)
+        try:
+            ensure_shopify_product_created(product)
+        except Exception as e:
+            logger.error(str(e))
         return product

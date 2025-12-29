@@ -485,6 +485,7 @@ class StockMovement(ModelMixin):
                             product_id=self.product_id,
                             location_id=item.location_id,
                             quantity=0,
+                            shopify_integration=item.shopify_integration,
                         )
                     }
                 )
