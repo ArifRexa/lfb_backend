@@ -1,5 +1,6 @@
 from operator import inv
 import os
+import logging
 from decimal import Decimal
 from typing import Dict, Iterable, List, Literal, Optional, Tuple, TYPE_CHECKING
 
@@ -26,6 +27,9 @@ SHOPIFY_API_TIMEOUT = 15.0  # seconds
 
 if TYPE_CHECKING:
     from user.models import ClientUser
+
+
+logger = logging.getLogger(__name__)
 
 
 class ShopifyInventoryLocation(BaseModel):
@@ -496,7 +500,7 @@ def _execute_graphql(
     )
     response.raise_for_status()
     payload = response.json()
-
+    print(payload)
     if payload.get("errors"):
         raise httpx.HTTPStatusError(
             message=str(payload["errors"]),
@@ -650,21 +654,15 @@ def create_shopify_product(
     timeout: float = SHOPIFY_API_TIMEOUT,
 ) -> dict:
     """
-    Create a product (and variants) in Shopify and return their identifiers.
+    Create a product in Shopify, then upsert variants, returning identifiers.
     """
-    mutation = """
+    create_product_mutation = """
     mutation CreateProduct($input: ProductInput!) {
       productCreate(input: $input) {
         product {
           id
-          variants(first: 250) {
-            nodes {
-              id
-              sku
-              title
-              price
-              inventoryItem { id }
-            }
+          variants(first: 1) {
+            nodes { id sku price inventoryItem { id } }
           }
         }
         userErrors { field message }
@@ -672,21 +670,31 @@ def create_shopify_product(
     }
     """
 
-    variant_inputs = []
-    targets = variants or [product]
-    for variant in targets:
-        variant_input = {
-            "title": getattr(variant, "name", "") or getattr(product, "name", ""),
-            "sku": getattr(variant, "sku", "") or "",
+    def _normalize_variant(node: dict) -> dict:
+        return {
+            "id": node.get("id"),
+            "sku": node.get("sku") or "",
+            "inventory_item_id": (node.get("inventoryItem") or {}).get("id"),
         }
-        price = getattr(variant, "unit_price", None)
+
+    def _variant_input_for(target) -> dict:
+        option_value = (
+            getattr(target, "name", "")
+            or getattr(product, "name", "")
+            or "Default Title"
+        )
+        variant_input = {
+            "sku": getattr(target, "sku", "") or "",
+            "option1": option_value,
+            "inventoryManagement": "SHOPIFY",
+        }
+        price = getattr(target, "unit_price", None)
         if price is not None:
             variant_input["price"] = str(price)
-        variant_inputs.append(variant_input)
+        return variant_input
 
     product_input: dict = {
         "title": getattr(product, "name", ""),
-        "variants": variant_inputs,
     }
     category = getattr(product, "category", None)
     if category:
@@ -697,34 +705,167 @@ def create_shopify_product(
             client,
             store_code,
             access_token,
-            mutation,
+            create_product_mutation,
             variables={"input": product_input},
             api_version=api_version,
         )
 
-    payload = data.get("productCreate") or {}
-    user_errors = payload.get("userErrors") or []
-    if user_errors:
-        messages = "; ".join(
-            ": ".join([",".join(err.get("field") or []), err.get("message", "")]).strip(
-                ": "
+        payload = data.get("productCreate") or {}
+        user_errors = payload.get("userErrors") or []
+        if user_errors:
+            messages = "; ".join(
+                ": ".join(
+                    [",".join(err.get("field") or []), err.get("message", "")]
+                ).strip(": ")
+                for err in user_errors
             )
-            for err in user_errors
-        )
-        raise ValueError(f"Shopify productCreate returned errors: {messages}")
+            raise ValueError(f"Shopify productCreate returned errors: {messages}")
 
-    product_node = payload.get("product") or {}
-    variants_nodes = (product_node.get("variants") or {}).get("nodes") or []
-    normalized_variants = [
-        {
-            "id": node.get("id"),
-            "sku": node.get("sku") or "",
-            "inventory_item_id": (node.get("inventoryItem") or {}).get("id"),
+        product_node = payload.get("product") or {}
+        product_id = product_node.get("id")
+        default_variant_nodes = (product_node.get("variants") or {}).get("nodes") or []
+        targets = variants or [product]
+        normalized_variants: list[dict] = []
+
+        # Include the default variant returned from productCreate (best-effort mapping)
+        if default_variant_nodes:
+            normalized_variants.append(_normalize_variant(default_variant_nodes[0]))
+
+        create_variant_mutation = """
+        mutation CreateVariant($input: ProductVariantInput!) {
+          productVariantCreate(input: $input) {
+            productVariant { id sku price inventoryItem { id } }
+            userErrors { field message }
+          }
         }
-        for node in variants_nodes
-    ]
+        """
 
-    return {"product_id": product_node.get("id"), "variants": normalized_variants}
+        # Create additional variants beyond the first/default
+        for target in targets[len(normalized_variants) :]:
+            variant_input = _variant_input_for(target) | {"productId": product_id}
+            create_data = _execute_graphql(
+                client,
+                store_code,
+                access_token,
+                create_variant_mutation,
+                variables={"input": variant_input},
+                api_version=api_version,
+            )
+            create_payload = create_data.get("productVariantCreate") or {}
+            create_errors = create_payload.get("userErrors") or []
+            if create_errors:
+                messages = "; ".join(
+                    ": ".join(
+                        [",".join(err.get("field") or []), err.get("message", "")]
+                    ).strip(": ")
+                    for err in create_errors
+                )
+                raise ValueError(
+                    f"Shopify productVariantCreate returned errors: {messages}"
+                )
+            variant_node = create_payload.get("productVariant") or {}
+            normalized_variants.append(_normalize_variant(variant_node))
+
+        # Ensure inventory items are tracked (REST fallback to avoid schema issues)
+        for variant in normalized_variants:
+            inventory_item_id = variant.get("inventory_item_id")
+            if not inventory_item_id:
+                continue
+            try:
+                rest_endpoint = f"https://{store_code}.myshopify.com/admin/api/{api_version}/inventory_items/{inventory_item_id.split('/')[-1]}.json"
+                rest_payload = {"inventory_item": {"id": inventory_item_id, "tracked": True}}
+                rest_headers = {
+                    "X-Shopify-Access-Token": access_token,
+                    "Content-Type": "application/json",
+                }
+                rest_resp = httpx.put(rest_endpoint, json=rest_payload, headers=rest_headers, timeout=timeout)
+                rest_resp.raise_for_status()
+            except Exception as exc:
+                logger.warning(
+                    "Failed to mark inventory item %s as tracked for product %s: %s",
+                    inventory_item_id,
+                    product.pk or product.name,
+                    exc,
+                )
+
+    return {"product_id": product_id, "variants": normalized_variants}
+
+
+def ensure_shopify_product_created(product):
+    """
+    Push a newly created Product (and its variants) to Shopify and store identifiers locally.
+    """
+    from django.utils import timezone
+    from inventory.models import InventoryLocation
+
+    client = product.client
+    if not client or not getattr(client, "is_shopify_inventory", False):
+        return None
+
+    store_code = (client.shopify_store_code or "").strip().lower()
+    if not store_code:
+        return None
+
+    existing_integration = product.shopify_integration or {}
+    if store_code in existing_integration and existing_integration[store_code].get(
+        "id"
+    ):
+        return None
+
+    access_token = get_access_token(store_code=store_code)
+    variants = list(product.variants.all())
+    creation = create_shopify_product(
+        product=product,
+        variants=variants,
+        store_code=store_code,
+        access_token=access_token,
+    )
+
+    product_id = creation.get("product_id")
+    variant_nodes = creation.get("variants") or []
+    targets = variants or [product]
+
+    if not product_id or len(variant_nodes) < len(targets):
+        raise ValueError(
+            f"Shopify did not return expected identifiers for product {product.pk or product.name}"
+        )
+
+    now_iso = timezone.now().isoformat()
+    product_integration = {
+        **existing_integration,
+        store_code: {"id": product_id, "last_sync_at": now_iso},
+    }
+    product.shopify_integration = product_integration
+    product_update_fields = ["shopify_integration"]
+    if hasattr(product, "updated_at"):
+        product_update_fields.append("updated_at")
+    product.save(update_fields=product_update_fields)
+
+    for target, variant_data in zip(targets, variant_nodes):
+        integration = target.shopify_integration or {}
+        integration[store_code] = {
+            "id": variant_data.get("id"),
+            "inventory_item_id": variant_data.get("inventory_item_id"),
+            "last_sync_at": now_iso,
+        }
+        target.shopify_integration = integration
+        update_fields = ["shopify_integration"]
+        if hasattr(target, "updated_at"):
+            update_fields.append("updated_at")
+        target.save(update_fields=update_fields)
+
+        for inv_loc in InventoryLocation.objects.filter(
+            product=target, shopify_integration__isnull=False
+        ):
+            inv_loc.save(update_fields=["shopify_integration"])
+
+    if len(variant_nodes) > len(targets):
+        logger.warning(
+            "Received extra Shopify variants for product %s; extras ignored",
+            product.pk or product.name,
+        )
+
+    return creation
 
 
 def sync_product_to_inventory(
@@ -876,9 +1017,10 @@ def _sync_inventory_locations(
     *,
     store_code: str,
 ):
-    """Upsert a single InventoryLocation with aggregated Shopify location data."""
+    """Upsert Shopify inventory using StockMovement so product.quantity follows locations."""
     from django.utils import timezone
-    from inventory.models import InventoryLocation, Location
+    from inventory.constants import MovementTypeChoices, SourceChoices
+    from inventory.models import InventoryLocation, Location, StockMovement
 
     now_iso = timezone.now().isoformat()
     default_location = Location.get_default_location()
@@ -900,45 +1042,59 @@ def _sync_inventory_locations(
             }
         )
 
+    if not entries:
+        total_quantity = product.quantity
+
     existing_locations = list(
-        InventoryLocation.objects.filter(
-            product=product, shopify_integration__isnull=False
-        )
+        InventoryLocation.objects.filter(product=product).select_related("location")
     )
-    existing_shopify = existing_locations[0] if existing_locations else None
+    current_total = sum(loc.quantity for loc in existing_locations)
+    delta = total_quantity - current_total
 
-    if not entries and not existing_shopify:
-        return
+    if delta:
+        movement = StockMovement(
+            product=product,
+            movement_type=MovementTypeChoices.ADJUSTMENT,
+            source=SourceChoices.SHOPIFY,
+            note="Shopify inventory sync",
+            quantity_before=current_total,
+            quantity_delta=delta,
+            quantity_after=total_quantity,
+            location_changes=[
+                InventoryLocation(
+                    product=product,
+                    location=default_location,
+                    quantity_delta=delta,
+                )
+            ],
+        )
+        movement.save()
 
-    if existing_shopify:
-        updated_fields: list[str] = []
-        if existing_shopify.quantity != total_quantity:
-            existing_shopify.quantity = total_quantity
-            updated_fields.append("quantity")
-        if existing_shopify.location != default_location:
-            existing_shopify.location = default_location
-            updated_fields.append("location")
-        if existing_shopify.shopify_integration != entries:
-            existing_shopify.shopify_integration = entries
-            updated_fields.append("shopify_integration")
-
-        if updated_fields:
-            if hasattr(existing_shopify, "updated_at"):
-                updated_fields.append("updated_at")
-            existing_shopify.save(update_fields=updated_fields)
-    else:
-        existing_shopify = InventoryLocation.objects.create(
+    shopify_location = InventoryLocation.objects.filter(
+        product=product, location=default_location
+    ).first()
+    if not shopify_location:
+        shopify_location = InventoryLocation.objects.create(
             product=product,
             location=default_location,
             quantity=total_quantity,
             shopify_integration=entries,
         )
 
-    stale_locations = [
-        loc.id for loc in existing_locations if loc.id != existing_shopify.id
-    ]
-    if stale_locations:
-        InventoryLocation.objects.filter(id__in=stale_locations).delete()
+    update_fields: list[str] = []
+    if shopify_location.shopify_integration != entries:
+        shopify_location.shopify_integration = entries
+        update_fields.append("shopify_integration")
+    if update_fields:
+        if hasattr(shopify_location, "updated_at"):
+            update_fields.append("updated_at")
+        shopify_location.save(update_fields=update_fields)
+
+    stale_locations = InventoryLocation.objects.filter(
+        product=product, shopify_integration__isnull=False
+    ).exclude(id=shopify_location.id)
+    if stale_locations.exists():
+        stale_locations.delete()
 
 
 def adjust_inventory_level(

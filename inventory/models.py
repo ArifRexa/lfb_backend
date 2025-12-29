@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging
 from typing import Collection, Iterable
+import warnings
 from django.db import models, transaction
 from django.db.transaction import atomic
 from django.db.models.signals import post_migrate
@@ -76,12 +77,21 @@ class ProductModelManager(ModelManager):
 
 class StockMovementManager(ModelManager):
     @atomic
-    def bulk_create(self, objs: Iterable, *args, **kwargs) -> list:
+    def bulk_create(self, objs: Iterable[StockMovement], *args, **kwargs) -> list:
+        to_create_inventory_changes = []
+        to_update_inventory_changes = []
         to_update_products = []
         for obj in objs:
             obj.product.quantity = obj.quantity_after
             to_update_products.append(obj.product)
+            to_create_inventory_changes, to_update_inventory_changes = (
+                obj.get_location_adjustment_entities()
+            )
         created_items = super().bulk_create(objs, *args, **kwargs)
+        InventoryLocation.objects.bulk_create(to_create_inventory_changes)
+        InventoryLocation.objects.bulk_update(
+            to_update_inventory_changes, fields=["quantity"]
+        )
         Product.objects.bulk_update(to_update_products, fields=["quantity"])
         return created_items
 
@@ -154,15 +164,15 @@ class Product(ModelMixin):
     def save(self, *args, **kwargs):
         instance = super().save(*args, **kwargs)
         # fire low stock alerts only when the quantity actually dropped and is now at/below the alert threshold
-        if (
-            self._old_quantity is not None
-            and self.alert_on_quantity is not None
-            and self.quantity < self._old_quantity
-            and self.quantity <= self.alert_on_quantity
-        ):
-            self._handle_low_stock_alert()
-        if stock_movement := self.build_stock_movement():
-            stock_movement.save(update_product=False)
+        # if (
+        #     self._old_quantity is not None
+        #     and self.alert_on_quantity is not None
+        #     and self.quantity < self._old_quantity
+        #     and self.quantity <= self.alert_on_quantity
+        # ):
+        #     self._handle_low_stock_alert()
+        # if stock_movement := self.build_stock_movement():
+        #     stock_movement.save(update_product=False)
         return instance
 
     def _handle_low_stock_alert(self):
@@ -211,6 +221,7 @@ class Product(ModelMixin):
         note="",
         staff=None,
     ):
+        warnings.warn("use StockMovement with InventoryLocation")
         old_quantity = 0 if self._old_quantity is None else self._old_quantity
         if quantity_delta is not None:
             quantity_after = old_quantity + quantity_delta
@@ -279,11 +290,33 @@ class Location(ModelMixin):
         unique=True,
         help_text="Name of the physical location (e.g., Warehouse A, Shelf B2)",
     )
+    ordering = models.PositiveIntegerField(
+        default=0,
+        help_text="Ordering index for displaying locations in a specific order",
+        blank=True,
+    )
 
     @classmethod
     def get_default_location(cls) -> Location:
-        location, _ = cls.objects.get_or_create(name="Unassigned")
+        location, _ = cls.objects.get_or_create(
+            name="Unassigned", defaults={"ordering": 1}
+        )
         return location
+
+    def save(self, *args, **kwargs) -> None:
+        if not self.pk:
+            last_ordering = (
+                Location.objects.aggregate(max_ordering=models.Max("ordering"))[
+                    "max_ordering"
+                ]
+                or 0
+            )
+            if self.ordering == 0:
+                self.ordering = last_ordering + 1
+        return super().save(*args, **kwargs)
+
+    class Meta:
+        ordering = ["ordering", "name"]
 
 
 class InventoryLocation(ModelMixin):
@@ -329,7 +362,8 @@ class InventoryLocation(ModelMixin):
             # no shopify integration for this product's client
             return
         store_code = shopify_store_code or self.product.client.shopify_store_code
-        inventory_item_id = self.product.shopify_integration.get(store_code, {}).get(
+        product_shopify_integration = self.product.shopify_integration or {}
+        inventory_item_id = product_shopify_integration.get(store_code, {}).get(
             "inventory_item_id"
         )
         if not inventory_item_id:
@@ -411,7 +445,7 @@ class StockMovement(ModelMixin):
         self.quantity_after = quantity_after
         return super().clean()
 
-    def _get_location_adjustment_entities(self):
+    def get_location_adjustment_entities(self):
         """
         Docstring for _handle_location_adjustment
 
@@ -486,7 +520,7 @@ class StockMovement(ModelMixin):
     ):
         instance = super().save(*args, **kwargs)
         to_create_inventory_locations, to_update_inventory_locations = (
-            self._get_location_adjustment_entities()
+            self.get_location_adjustment_entities()
         )
         if to_create_inventory_locations:
             InventoryLocation.objects.bulk_create(to_create_inventory_locations)

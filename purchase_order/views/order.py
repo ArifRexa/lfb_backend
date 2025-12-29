@@ -17,15 +17,9 @@ class OrderViewSet(BaseModelViewSet):
     filterset_class = OrderFilterSet
     action_serializers = {"receive_shipment": OrderReceiveShipmentSerializer}
 
-    @decorators.action(methods=["post"], detail=True, url_path="receive-shipment")
-    def receive_shipment(
-        self,
-        request,
-        pk,
-    ):
-        order = self.get_object()
-        serializer = self.get_serializer(instance=order, data=request.data)
+    @decorators.action(methods=["post"], detail=False, url_path="receive-shipment")
+    def receive_shipment(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        order_serializer = OrderSerializer(order, context=self.get_serializer_context())
-        return response.Response(order_serializer.data)
+        return response.Response({"message": "Shipment Received!"})

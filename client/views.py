@@ -3,13 +3,14 @@ from rest_framework import decorators, mixins, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from app.utils.views import BaseListView, BaseModelViewSet
-from client.filters import BrandKitFilterSet, OrderFilterSet
-from client.models import BrandKit, Order
+from client.filters import BrandKitFilterSet, OrderFilterSet, OrderItemFilterSet
+from client.models import BrandKit, Order, OrderItem
 from client.serializers import (
     BrandKitPublicSerializer,
     BrandKitSerializer,
     OrderSerializer,
 )
+from purchase_order.serializers.order import OrderItemSerializer
 
 
 User = get_user_model()
@@ -30,3 +31,12 @@ class OrderViewSet(BaseModelViewSet):
         .all()
     )
     filterset_class = OrderFilterSet
+
+
+class OrderItemViewSet(BaseModelViewSet):
+    serializer_class = OrderItemSerializer
+    queryset = OrderItem.objects.select_related(
+        "order", "product", "order__client"
+    ).all()
+    filterset_class = OrderItemFilterSet
+    http_method_names = ["get", "head", "options"]  # Limit to read-only operations

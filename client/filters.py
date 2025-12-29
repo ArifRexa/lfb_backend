@@ -1,8 +1,10 @@
 from django.contrib.auth import get_user_model
+from django.db.models import F, Q
 from django_filters import rest_framework as filters
 
 from app.utils.filters import BaseModelFilterSet
-from client.models import BrandKit, Order
+from client.models import BrandKit, Order, OrderItem
+from user.models import ClientUser
 
 User = get_user_model()
 
@@ -23,4 +25,23 @@ class OrderFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = Order
-        fields = ["client"]
+        fields = ["client", "is_confirmed"]
+
+
+class OrderItemFilterSet(BaseModelFilterSet):
+    client = filters.NumberFilter(method="filter_by_client")
+    is_order_completed = filters.BooleanFilter(method="filter_is_order_completed")
+
+    def filter_is_order_completed(self, queryset, name, value):
+        if value:
+            return queryset.filter(order__delivered_at__isnull=False)
+        elif value is False:
+            return queryset.filter(order__delivered_at__isnull=True)
+
+    def filter_by_client(self, queryset, name, value):
+        if value:
+            return queryset.filter(Q(order__client=value))
+
+    class Meta:
+        model = OrderItem
+        fields = ["is_order_completed"]
