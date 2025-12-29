@@ -27,6 +27,6 @@ class OrderViewSet(BaseModelViewSet):
     @decorators.action(methods=["get"], detail=False, url_path="generate-code")
     def generate_code(self, request, *args, **kwargs):
         """
-        returns a tracking number
+        generate a PO tracking number
         """
         return response.Response({"code": Order.generate_code()})

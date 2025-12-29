@@ -8,10 +8,29 @@ from inventory.integration.shopify import (
     set_inventory_quantities,
 )
 from inventory.models import InventoryLocation, Location, Product, StockMovement
+from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
 
 
 logger = logging.getLogger(__name__)
+
+
+class InventoryClientSerializer(BaseModelSerializer):
+    company_name = serializers.CharField(
+        read_only=True, source="client_profile.company_name"
+    )
+
+    class Meta:
+        model = ClientUser
+        fields = [
+            "id",
+            "name",
+            "image",
+            "email",
+            "company_name",
+            "is_shopify_inventory",
+            "shopify_store_code",
+        ]
 
 
 class LocationSerializer(BaseModelSerializer):
@@ -108,7 +127,7 @@ class ProductVariantSerializer(BaseModelSerializer):
 
     stock_movement = StockMovementSerializer(write_only=True)
 
-    representor_serializers = {"client": UserBasicInfoSerializer}
+    representor_serializers = {"client": InventoryClientSerializer}
 
     class Meta:
         model = Product

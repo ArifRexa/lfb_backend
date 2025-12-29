@@ -685,7 +685,7 @@ def create_shopify_product(
         )
         variant_input = {
             "sku": getattr(target, "sku", "") or "",
-            "option1": option_value,
+            "options": [option_value],
             "inventoryManagement": "SHOPIFY",
         }
         price = getattr(target, "unit_price", None)
@@ -731,27 +731,26 @@ def create_shopify_product(
         if default_variant_nodes:
             normalized_variants.append(_normalize_variant(default_variant_nodes[0]))
 
-        create_variant_mutation = """
-        mutation CreateVariant($input: ProductVariantInput!) {
-          productVariantCreate(input: $input) {
-            productVariant { id sku price inventoryItem { id } }
-            userErrors { field message }
-          }
-        }
-        """
-
-        # Create additional variants beyond the first/default
-        for target in targets[len(normalized_variants) :]:
-            variant_input = _variant_input_for(target) | {"productId": product_id}
+        remaining_targets = targets[len(normalized_variants) :]
+        if remaining_targets:
+            bulk_create_mutation = """
+            mutation CreateVariants($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+              productVariantsBulkCreate(productId: $productId, variants: $variants) {
+                productVariants { id sku price inventoryItem { id } }
+                userErrors { field message }
+              }
+            }
+            """
+            variant_inputs = [_variant_input_for(target) for target in remaining_targets]
             create_data = _execute_graphql(
                 client,
                 store_code,
                 access_token,
-                create_variant_mutation,
-                variables={"input": variant_input},
+                bulk_create_mutation,
+                variables={"productId": product_id, "variants": variant_inputs},
                 api_version=api_version,
             )
-            create_payload = create_data.get("productVariantCreate") or {}
+            create_payload = create_data.get("productVariantsBulkCreate") or {}
             create_errors = create_payload.get("userErrors") or []
             if create_errors:
                 messages = "; ".join(
@@ -761,10 +760,16 @@ def create_shopify_product(
                     for err in create_errors
                 )
                 raise ValueError(
-                    f"Shopify productVariantCreate returned errors: {messages}"
+                    f"Shopify productVariantsBulkCreate returned errors: {messages}"
                 )
-            variant_node = create_payload.get("productVariant") or {}
-            normalized_variants.append(_normalize_variant(variant_node))
+            for variant_node in create_payload.get("productVariants") or []:
+                normalized_variants.append(_normalize_variant(variant_node))
+
+        if len(normalized_variants) < len(targets):
+            raise ValueError(
+                f"Shopify did not return expected variant identifiers "
+                f"({len(normalized_variants)}/{len(targets)}) for product {product.pk or product.name}"
+            )
 
         # Ensure inventory items are tracked (REST fallback to avoid schema issues)
         for variant in normalized_variants:
