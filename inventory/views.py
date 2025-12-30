@@ -5,6 +5,7 @@ from django.db.models import F, Q
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
+from rest_framework.exceptions import APIException
 from rest_framework.request import Request
 from inventory.filtlers import (
     InventoryLocationFilterSet,
@@ -74,6 +75,15 @@ class InventoryLocationViewSet(BaseModelViewSet):
     action_serializers = {
         "lfb_locations": LocationSerializer,
     }
+
+    def create(self, request: Request, *args, **kwarg) -> Response:
+        raise APIException("Update is disabled. Use POST:StockMovement please")
+
+    def partial_update(self, request: Request, *args, **kwargs) -> Response:
+        raise APIException("Update is disabled. Use POST:StockMovement please")
+
+    def update(self, request: Request, *args, **kwargs) -> Response:
+        raise APIException("Update is disabled. Use POST:StockMovement please")
 
     @extend_schema(
         parameters=[

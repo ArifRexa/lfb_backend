@@ -2,6 +2,7 @@ import logging
 
 from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
+from rest_framework.exceptions import APIException
 from app.utils.serializers import BaseModelSerializer
 from inventory.integration.shopify import (
     InventoryLocationData,
@@ -35,6 +36,13 @@ class InventoryClientSerializer(BaseModelSerializer):
         ]
 
 
+class ShopifyIntegrationLocationSerializer(serializers.Serializer):
+    id = serializers.CharField(
+        help_text='shopify inventory location id, e.g. "gid://shopify/Location/111206629698"'
+    )
+    quantity = serializers.IntegerField(help_text="new quantity on that location")
+
+
 class LocationSerializer(BaseModelSerializer):
     class Meta:
         model = Location
@@ -42,6 +50,9 @@ class LocationSerializer(BaseModelSerializer):
 
 
 class InventoryLocationSerializer(BaseModelSerializer):
+    shopify_integration = ShopifyIntegrationLocationSerializer(
+        allow_null=True, required=False, many=True
+    )
     representor_serializers = {"location": LocationSerializer}
 
     class Meta:
@@ -77,6 +88,9 @@ class MiniProductSerializer(BaseModelSerializer):
 class StockMovementSerializer(BaseModelSerializer):
     class MovementInventoryLocationSerializer(BaseModelSerializer):
         quantity_delta = serializers.IntegerField()
+        shopify_integration = ShopifyIntegrationLocationSerializer(
+            allow_null=True, required=False, many=True
+        )
 
         class Meta:
             model = InventoryLocation
@@ -117,10 +131,12 @@ class StockMovementSerializer(BaseModelSerializer):
         return stock_movement
 
     def create(self, validated_data):
-        return self.get_stock_movement_instance(validated_data).save()
+        instance = self.get_stock_movement_instance(validated_data)
+        instance.save()
+        return instance
 
     def update(self, instance, validated_data):
-        raise NotImplementedError("update is disabled for stock movement")
+        raise APIException("update is disabled for stock movement")
 
 
 class ProductVariantSerializer(BaseModelSerializer):

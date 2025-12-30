@@ -103,8 +103,11 @@ class InventoryLocationManager(ModelManager):
         shopify_grouped_by_store_code = {}
         for obj in objs:
             print(obj.get_shopify_quantity_change_models())
-        # TODO: implement shopify sync after bulk create
         super().bulk_create(objs, *args, **kwargs)
+
+    def bulk_delete(self, objs: Iterable[InventoryLocation]):
+        for obj in objs:
+            obj.delete()
 
 
 class Product(ModelMixin):
@@ -466,56 +469,54 @@ class StockMovement(ModelMixin):
         5. Return the two lists
         """
 
+        to_create_inventory_locations = []
+        to_update_inventory_locations = []
+        to_delete_inventory_locations = []
+
         location_changes = self.location_changes
-        inventory_locations = {
+        existing_locations = {
             inventory_location.location_id: inventory_location
             for inventory_location in InventoryLocation.objects.filter(
                 product_id=self.product_id,
             )
         }
-        if not inventory_locations and not location_changes:
-            location_changes = [
-                InventoryLocation(
-                    product_id=self.product_id,
-                    location=Location.get_default_location(),
-                    quantity_delta=self.quantity_delta,
-                )
-            ]
+        if not location_changes:
+            default_location = InventoryLocation(
+                product_id=self.product_id,
+                location=Location.get_default_location(),
+                quantity_delta=self.quantity_delta,
+            )
+            location_changes = [default_location]
+            existing_locations[default_location.id] = default_location
 
-        for item in location_changes:
-            if not item.location_id:
-                # setting the default location if location is not set
-                item.location = Location.get_default_location()
-            if not item.location_id in inventory_locations:
-                inventory_locations.update(
-                    {
-                        item.location_id: InventoryLocation(
-                            product_id=self.product_id,
-                            location_id=item.location_id,
-                            quantity=0,
-                            shopify_integration=item.shopify_integration,
-                        )
-                    }
+        for new_location_change in location_changes:
+            if new_location_change.location_id in existing_locations:
+                _inventory_location = existing_locations[
+                    new_location_change.location_id
+                ]
+                _inventory_location.quantity += new_location_change.quantity_delta
+                _inventory_location.shopify_integration = (
+                    new_location_change.shopify_integration
                 )
-            _item = inventory_locations[item.location_id]
-            _item.quantity += item.quantity_delta
-            if _item.quantity < 0:
-                raise ValidationError(
-                    f"Insufficient inventory at location {item.location.name} "
-                    f"for product {self.product.name}."
-                )
-        to_create_inventory_locations = [
-            inventory_location
-            for inventory_location in inventory_locations.values()
-            if inventory_location.pk is None
-        ]
-        to_update_inventory_locations = [
-            inventory_location
-            for inventory_location in inventory_locations.values()
-            if inventory_location.pk is not None
-            and inventory_location.quantity != inventory_location._old_quantity
-        ]
-        return to_create_inventory_locations, to_update_inventory_locations
+                if _inventory_location.quantity < 0:
+                    raise ValidationError(
+                        f"Insufficient inventory at location {item.location.name} "
+                        f"for product {self.product.name}."
+                    )
+                if _inventory_location.pk:
+                    to_update_inventory_locations.append(
+                        existing_locations.pop(new_location_change.location_id)
+                    )
+                elif not _inventory_location.pk:
+                    to_create_inventory_locations.append(
+                        existing_locations.pop(new_location_change.location_id)
+                    )
+        to_delete_inventory_locations = existing_locations.values()
+        return (
+            to_create_inventory_locations,
+            to_update_inventory_locations,
+            to_delete_inventory_locations,
+        )
 
     class Meta:
         ordering = ["-performed_at", "-id"]
@@ -528,20 +529,28 @@ class StockMovement(ModelMixin):
         **kwargs,
     ):
         instance = super().save(*args, **kwargs)
-        to_create_inventory_locations, to_update_inventory_locations = (
-            self.get_location_adjustment_entities()
-        )
+        (
+            to_create_inventory_locations,
+            to_update_inventory_locations,
+            to_delete_inventory_locations,
+        ) = self.get_location_adjustment_entities()
         if to_create_inventory_locations:
             InventoryLocation.objects.bulk_create(to_create_inventory_locations)
         if to_update_inventory_locations:
             InventoryLocation.objects.bulk_update(
                 to_update_inventory_locations,
-                fields=["quantity"],
+                fields=["quantity", "shopify_integration"],
+            )
+        if to_delete_inventory_locations:
+            InventoryLocation.objects.bulk_delete(
+                to_delete_inventory_locations,
             )
         if update_product:
             product = Product._base_manager.select_for_update().get(pk=self.product_id)
             product.quantity = self.quantity_after
-            product.save(update_fields=["quantity", "updated_at"])
+            product.save(
+                update_fields=["quantity", "updated_at", "shopify_integration"]
+            )
         return instance
 
 
