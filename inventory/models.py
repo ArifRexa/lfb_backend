@@ -82,6 +82,7 @@ class StockMovementManager(ModelManager):
         to_update_inventory_changes = []
         to_update_products = []
         for obj in objs:
+            obj.clean()
             obj.product.quantity = obj.quantity_after
             to_update_products.append(obj.product)
             to_create_inventory_changes, to_update_inventory_changes = (
@@ -152,7 +153,7 @@ class Product(ModelMixin):
     category = models.CharField(max_length=512, default="", blank=True)
     shopify_integration = models.JSONField(
         blank=True,
-        null=True,
+        default=dict,
         help_text="Schema: {<store_name>: {id, last_sync_at}}",
     )
 
@@ -373,7 +374,14 @@ class InventoryLocation(ModelMixin):
                 self.product.name,
                 store_code,
             )
-            return
+            return [
+                {
+                    "quantity": item.get("quantity"),
+                    "locationId": item.get("id"),
+                    # "compareQuantity": item.get("prev_quantity", 0),
+                }
+                for item in self.shopify_integration or []
+            ]
         return [
             {
                 "inventoryItemId": inventory_item_id,

@@ -4,10 +4,12 @@ from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from app.utils.serializers import BaseModelSerializer
 from inventory.integration.shopify import (
-    ensure_shopify_product_created,
-    set_inventory_quantities,
+    InventoryLocationData,
+    ProductSetData,
+    ProductVariantsData,
 )
 from inventory.models import InventoryLocation, Location, Product, StockMovement
+from inventory.tasks import sync_with_shopify
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
 
@@ -272,6 +274,8 @@ class ProductSerializer(ProductVariantSerializer):
     def create(self, validated_data):
         variants_data = validated_data.pop("variants", [])
         stock_movement_data = validated_data.pop("stock_movement", None)
+        created_variants = []
+
         product = Product(**validated_data)
         if variants_data:
             product.save()
@@ -289,6 +293,7 @@ class ProductSerializer(ProductVariantSerializer):
                 variant.quantity = stock_movement_instance.quantity_after
                 variant.save()
                 stock_movement_instance.product = variant  # assign saved product
+                created_variants.append(variant)
                 stock_movement_instance.save()
         else:
             stock_movement_instance = (
@@ -302,8 +307,36 @@ class ProductSerializer(ProductVariantSerializer):
                 product  # assign saved product, if not provided, it will raise error
             )
             stock_movement_instance.save()
+
         try:
-            ensure_shopify_product_created(product)
+            if product.client and product.client.is_shopify_inventory:
+                shopify_product_data = ProductSetData(
+                    id=product.id,
+                    name=product.name,
+                    variants=[
+                        ProductVariantsData(
+                            id=item.id,
+                            name=item.name,
+                            unit_price=item.unit_price,
+                            sku=item.sku,
+                            inventory_quantities=[
+                                InventoryLocationData(
+                                    location_id=shopify_location.get("id"),
+                                    quantity=shopify_location.get("quantity"),
+                                )
+                                for entry in item.inventory_locations.all()
+                                for shopify_location in (
+                                    entry.shopify_integration or []
+                                )
+                            ],
+                        )
+                        for item in created_variants
+                    ],
+                )
+                sync_with_shopify.s(
+                    store_code=product.client.shopify_store_code,
+                    product_data=shopify_product_data,
+                ).apply_async()
         except Exception as e:
             logger.error(str(e))
         return product

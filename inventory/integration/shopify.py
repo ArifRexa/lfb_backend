@@ -58,6 +58,13 @@ QUERY_SET_OPERATION = """
 query ProductSetOperationInventory($id: ID!) {
   productOperation(id: $id) {
     ... on ProductSetOperation {
+      id
+      status
+      userErrors {
+        code
+        field
+        message
+      }
       product {
         id
         lfb_product_id: metafield(namespace: "LFB_SCOUT", key: "product_id") {
@@ -916,83 +923,6 @@ def create_shopify_product(
     return {"product_id": product_id, "variants": normalized_variants}
 
 
-def ensure_shopify_product_created(product):
-    """
-    Push a newly created Product (and its variants) to Shopify and store identifiers locally.
-    """
-    from django.utils import timezone
-    from inventory.models import InventoryLocation
-
-    client = product.client
-    if not client or not getattr(client, "is_shopify_inventory", False):
-        return None
-
-    store_code = (client.shopify_store_code or "").strip().lower()
-    if not store_code:
-        return None
-
-    existing_integration = product.shopify_integration or {}
-    if store_code in existing_integration and existing_integration[store_code].get(
-        "id"
-    ):
-        return None
-
-    access_token = get_access_token(store_code=store_code)
-    variants = list(product.variants.all())
-    creation = create_shopify_product(
-        product=product,
-        variants=variants,
-        store_code=store_code,
-        access_token=access_token,
-    )
-
-    product_id = creation.get("product_id")
-    variant_nodes = creation.get("variants") or []
-    targets = variants or [product]
-
-    if not product_id or len(variant_nodes) < len(targets):
-        raise ValueError(
-            f"Shopify did not return expected identifiers for product {product.pk or product.name}"
-        )
-
-    now_iso = timezone.now().isoformat()
-    product_integration = {
-        **existing_integration,
-        store_code: {"id": product_id, "last_sync_at": now_iso},
-    }
-    product.shopify_integration = product_integration
-    product_update_fields = ["shopify_integration"]
-    if hasattr(product, "updated_at"):
-        product_update_fields.append("updated_at")
-    product.save(update_fields=product_update_fields)
-
-    for target, variant_data in zip(targets, variant_nodes):
-        integration = target.shopify_integration or {}
-        integration[store_code] = {
-            "id": variant_data.get("id"),
-            "inventory_item_id": variant_data.get("inventory_item_id"),
-            "last_sync_at": now_iso,
-        }
-        target.shopify_integration = integration
-        update_fields = ["shopify_integration"]
-        if hasattr(target, "updated_at"):
-            update_fields.append("updated_at")
-        target.save(update_fields=update_fields)
-
-        for inv_loc in InventoryLocation.objects.filter(
-            product=target, shopify_integration__isnull=False
-        ):
-            inv_loc.save(update_fields=["shopify_integration"])
-
-    if len(variant_nodes) > len(targets):
-        logger.warning(
-            "Received extra Shopify variants for product %s; extras ignored",
-            product.pk or product.name,
-        )
-
-    return creation
-
-
 def sync_product_to_inventory(
     shopify_product: ShopifyProduct,
     store_code: str,
@@ -1553,7 +1483,7 @@ def set_product_on_shopify(store_code: str, product: ProductSetData):
     return res
 
 
-def query_set_operation(store_code, operation_id):
+def query_product_set_operation(store_code, operation_id):
     return _execute_graphql(
         client=httpx.Client(),
         store_code=store_code,
