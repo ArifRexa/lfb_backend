@@ -226,6 +226,7 @@ CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
 CELERY_RESULT_SERIALIZER = "json"
 CELERY_TASK_SERIALIZER = "json"
+CELERY_ACCEPT_CONTENT = ["json", "pickle"]
 CELERY_BEAT_SCHEDULE = {
     # AI Agent: Slack Project Task Agent - runs every 30 minutes
     "run-slack-project-task-agent": {
@@ -343,7 +344,6 @@ MEDIA_URL = "/media/"
 MEDIA_ROOT = "/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-CELERY_ACCEPT_CONTENT = ["application/json"]
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 ASGI_APPLICATION = "app.asgi.application"
 
