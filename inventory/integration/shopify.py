@@ -111,7 +111,7 @@ class InventoryLocationData(BaseModel):
 class ProductVariantsData(BaseModel):
     id: int
     name: str
-    unit_price: Decimal | str | int | float
+    unit_price: Decimal | str | int | float = 0
     sku: str = ""
     inventory_quantities: List[InventoryLocationData]
 

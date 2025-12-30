@@ -3,6 +3,7 @@ import logging
 from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from rest_framework.exceptions import APIException
+from app.celery import is_celery_running
 from app.utils.serializers import BaseModelSerializer
 from inventory.integration.shopify import (
     InventoryLocationData,
@@ -349,10 +350,16 @@ class ProductSerializer(ProductVariantSerializer):
                         for item in created_variants
                     ],
                 )
-                sync_with_shopify.s(
-                    store_code=product.client.shopify_store_code,
-                    product_data=shopify_product_data,
-                ).apply_async()
+                if is_celery_running():
+                    sync_with_shopify.s(
+                        store_code=product.client.shopify_store_code,
+                        product_data=shopify_product_data,
+                    ).apply_async()
+                else:
+                    sync_with_shopify(
+                        store_code=product.client.shopify_store_code,
+                        product_data=shopify_product_data,
+                    )
         except Exception as e:
             logger.error(str(e))
         return product
