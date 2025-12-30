@@ -117,7 +117,7 @@ services:
     image: lfb:latest
     container_name: lfb_celery_worker
     restart: unless-stopped
-    command: celery -A app worker --loglevel=INFO
+    command: celery -A app worker --pool solo --loglevel=INFO
     volumes:
       - .:/app
       - ./mediafiles:/app/mediafiles

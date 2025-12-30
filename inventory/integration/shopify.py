@@ -33,62 +33,51 @@ logger = logging.getLogger(__name__)
 
 
 PRODUCT_SET_MUTATION = """
-mutation createProductAsynchronous($productSet: ProductSetInput!, $synchronous: Boolean!) {
-  productSet(synchronous: $synchronous, input: $productSet) {
+mutation createProductAsynchronous(
+  $productSet: ProductSetInput!
+  $synchronous: Boolean!
+) {
+  productSet(
+    synchronous: $synchronous
+    input: $productSet
+  ) {
     product {
       id
-    }
-    productSetOperation {
-      id
-      status
-      userErrors {
-        code
-        field
-        message
-      }
-    }
-    userErrors {
-      code
-      field
-      message
-    }
-  }
-}"""
-QUERY_SET_OPERATION = """
-query ProductSetOperationInventory($id: ID!) {
-  productOperation(id: $id) {
-    ... on ProductSetOperation {
-      id
-      status
-      userErrors {
-        code
-        field
-        message
-      }
-      product {
+      lfb_scout: metafield(
+        namespace: "LFB_SCOUT"
+        key: "product_id"
+      ) {
         id
-        lfb_product_id: metafield(namespace: "LFB_SCOUT", key: "product_id") {
-          value
-        }
-        variants(first: 100) {
-          edges {
-            node {
+        namespace
+        key
+        value
+      }
+      variants(first: 100) {
+        edges {
+          node {
+            id
+            lfb_scout: metafield(
+              namespace: "LFB_SCOUT"
+              key: "variant_id"
+            ) {
               id
-              lfb_variant_id: metafield(namespace: "LFB_SCOUT", key: "variant_id") {
-                value
-              }
-              inventoryItem {
-                id
-                inventoryLevels(first: 10) {
-                  edges {
-                    node {
-                      location {
-                        id
-                        name
-                      }
-                      quantities(names: ["available"]) {
-                        quantity
-                      }
+              namespace
+              key
+              value
+            }
+            inventoryItem {
+              id
+              inventoryLevels(first: 10) {
+                edges {
+                  node {
+                    id
+                    location {
+                      id
+                      name
+                    }
+                    quantities(names: ["available"]) {
+                      name
+                      quantity
                     }
                   }
                 }
@@ -98,8 +87,20 @@ query ProductSetOperationInventory($id: ID!) {
         }
       }
     }
+
+    productSetOperation {
+      id
+      status
+    }
+
+    userErrors {
+      code
+      field
+      message
+    }
   }
-}"""
+}
+"""
 
 
 class InventoryLocationData(BaseModel):
@@ -118,7 +119,7 @@ class ProductVariantsData(BaseModel):
 class ProductSetData(BaseModel):
     id: int
     name: str
-    variants: List[ProductVariantsData] = []
+    variants: List[ProductVariantsData] = Field(default_factory=list)
 
 
 class ShopifyInventoryLocation(BaseModel):
@@ -1424,7 +1425,7 @@ def set_inventory_quantities(
 
 def set_product_on_shopify(store_code: str, product: ProductSetData):
     variables = {
-        "synchronous": False,
+        "synchronous": True,
         "productSet": {
             "title": product.name,
             "metafields": [
@@ -1483,33 +1484,23 @@ def set_product_on_shopify(store_code: str, product: ProductSetData):
     return res
 
 
-def query_product_set_operation(store_code, operation_id):
-    return _execute_graphql(
-        client=httpx.Client(),
-        store_code=store_code,
-        query=QUERY_SET_OPERATION,
-        variables={"id": operation_id},
-    )
-
-
-def simplify_product_query(data: dict) -> dict:
-    product = data.get("productOperation", {}).get("product", {})
+def simplify_product_set_data(data: dict) -> dict:
+    product = data.get("productSet", {}).get("product", {})
 
     result = {
         "product_id": product.get("id"),
-        "lfb_product_id": (product.get("lfb_product_id") or {}).get("value"),
+        "lfb_product_id": (product.get("lfb_scout") or {}).get("value"),
         "variants": [],
     }
 
     for v_edge in product.get("variants", {}).get("edges", []):
         variant = v_edge.get("node", {})
-
         inventory_item = variant.get("inventoryItem", {})
         item_id = inventory_item.get("id")
 
         variant_entry = {
             "variant_id": variant.get("id"),
-            "lfb_variant_id": (variant.get("lfb_variant_id") or {}).get("value"),
+            "lfb_variant_id": (variant.get("lfb_scout") or {}).get("value"),
             "item_id": item_id,
             "locations": [],
         }
@@ -1517,7 +1508,6 @@ def simplify_product_query(data: dict) -> dict:
         for l_edge in inventory_item.get("inventoryLevels", {}).get("edges", []):
             level = l_edge.get("node", {})
             location = level.get("location", {})
-
             for qty in level.get("quantities", []):
                 variant_entry["locations"].append(
                     {
