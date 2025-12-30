@@ -109,7 +109,16 @@ class UserViewSet(BaseModelViewSet):
             User.objects.prefetch_related("client_profile")
             .filter(superior=None, role=UserRoleChoices.CLIENT)
             .annotate(company_name=F("client_profile__company_name"))
-            .values("id", "name", "image", "email", "role", "company_name")
+            .values(
+                "id",
+                "name",
+                "image",
+                "email",
+                "role",
+                "company_name",
+                "is_shopify_inventory",
+                "shopify_store_code",
+            )
         )
         page = self.paginate_queryset(qs)
         return self.get_paginated_response(self.get_serializer(page, many=True).data)

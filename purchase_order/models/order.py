@@ -45,11 +45,20 @@ class Order(ModelMixin):
     shipping_address = models.TextField(default="", blank=True)
     ship_via = models.CharField(max_length=255, blank=True, default="")
     vendor_account_number = models.CharField(max_length=255, blank=True, default="")
-    code = models.BigIntegerField(unique=True, editable=False, null=True, blank=True)
+    code = models.BigIntegerField(
+        unique=True, editable=True, null=True, blank=True, help_text="Tracking Number"
+    )
+
+    invoice = models.FileField(
+        upload_to="purchase_order/invoices",
+        null=True,
+        blank=True,
+    )
 
     message_to_vendor = models.TextField(blank=True, default="")
 
-    def generate_code(self) -> int:
+    @classmethod
+    def generate_code(cls) -> int:
         latest_code = (
             Order.objects.aggregate(max_code=models.Max("code")).get("max_code") or 0
         )

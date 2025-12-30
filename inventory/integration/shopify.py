@@ -32,6 +32,88 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
+PRODUCT_SET_MUTATION = """
+mutation createProductAsynchronous($productSet: ProductSetInput!, $synchronous: Boolean!) {
+  productSet(synchronous: $synchronous, input: $productSet) {
+    product {
+      id
+    }
+    productSetOperation {
+      id
+      status
+      userErrors {
+        code
+        field
+        message
+      }
+    }
+    userErrors {
+      code
+      field
+      message
+    }
+  }
+}"""
+QUERY_SET_OPERATION = """
+query ProductSetOperationInventory($id: ID!) {
+  productOperation(id: $id) {
+    ... on ProductSetOperation {
+      product {
+        id
+        lfb_product_id: metafield(namespace: "LFB_SCOUT", key: "product_id") {
+          value
+        }
+        variants(first: 100) {
+          edges {
+            node {
+              id
+              lfb_variant_id: metafield(namespace: "LFB_SCOUT", key: "variant_id") {
+                value
+              }
+              inventoryItem {
+                id
+                inventoryLevels(first: 10) {
+                  edges {
+                    node {
+                      location {
+                        id
+                        name
+                      }
+                      quantities(names: ["available"]) {
+                        quantity
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}"""
+
+
+class InventoryLocationData(BaseModel):
+    location_id: str
+    quantity: int
+
+
+class ProductVariantsData(BaseModel):
+    id: int
+    name: str
+    unit_price: Decimal | str | int | float
+    sku: str = ""
+    inventory_quantities: List[InventoryLocationData]
+
+
+class ProductSetData(BaseModel):
+    id: int
+    name: str
+    variants: List[ProductVariantsData] = []
+
+
 class ShopifyInventoryLocation(BaseModel):
     shopify_object_id: str | None = Field(alias="shopifyObjectId", default=None)
     location: str = Field(default="Shopify Location")
@@ -301,10 +383,9 @@ def _fetch_inventory_locations_for_item_ids(
                 "quantityNames": [SHOPIFY_DEFAULT_QUANTITY_STATE],
             }
             data = _execute_graphql(
-                client,
-                store_code,
-                access_token,
-                query,
+                client=client,
+                store_code=store_code,
+                query=query,
                 variables=variables,
                 api_version=api_version,
             )
@@ -345,27 +426,33 @@ def list_shopify_locations(
     cursor: str | None = None
     page_size = max(1, min(limit, 50))
 
-    query = """
-        query GetLocations($first: Int!, $after: String) {
-            locations(first: $first, after: $after) {
-                edges {
-                    node { id name }
-                }
-                pageInfo {
-                    hasNextPage
-                    endCursor
-                }
+    GET_LOCATIONS_QUERY = """
+    query GetLocations($first: Int = 20, $after: String) {
+    locations(first: $first, after: $after) {
+        edges {
+        node {
+            id
+            name
+            address {
+            formatted
             }
         }
+        cursor
+        }
+        pageInfo {
+        hasNextPage
+        endCursor
+        }
+    }
+    }
     """
 
     with httpx.Client(timeout=timeout) as client:
         while True:
             data = _execute_graphql(
-                client,
-                store_code,
-                access_token or get_access_token(store_code),
-                query,
+                client=client,
+                store_code=store_code,
+                query=GET_LOCATIONS_QUERY,
                 variables={"first": page_size, "after": cursor},
                 api_version=api_version,
             )
@@ -445,10 +532,9 @@ def fetch_product_for_inventory_item(
 
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
-            client,
-            store_code,
-            access_token,
-            query,
+            client=client,
+            store_code=store_code,
+            query=query,
             variables={"id": inventory_gid},
             api_version=api_version,
         )
@@ -487,12 +573,13 @@ def fetch_product_for_inventory_item(
 def _execute_graphql(
     client: httpx.Client,
     store_code: str,
-    access_token: str,
     query: str,
+    access_token: str = "",
     variables: Optional[Dict] = None,
     api_version: str = GRAPHQL_API_VERSION,
 ) -> Dict:
     """Execute a Shopify GraphQL request and return the JSON payload."""
+    access_token = access_token or get_access_token(store_code)
     response = client.post(
         get_admin_graphql_url(store_code, api_version),
         headers={"X-Shopify-Access-Token": access_token},
@@ -562,11 +649,10 @@ def fetch_products_page(
 
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
-            client,
-            store_code,
-            access_token,
-            query,
-            variables,
+            client=client,
+            store_code=store_code,
+            query=query,
+            variables=variables,
             api_version=api_version,
         )
 
@@ -661,7 +747,7 @@ def create_shopify_product(
       productCreate(input: $input) {
         product {
           id
-          variants(first: 1) {
+          variants(first: 100) {
             nodes { id sku price inventoryItem { id } }
           }
         }
@@ -685,7 +771,7 @@ def create_shopify_product(
         )
         variant_input = {
             "sku": getattr(target, "sku", "") or "",
-            "option1": option_value,
+            "options": [option_value],
             "inventoryManagement": "SHOPIFY",
         }
         price = getattr(target, "unit_price", None)
@@ -699,13 +785,13 @@ def create_shopify_product(
     category = getattr(product, "category", None)
     if category:
         product_input["productType"] = category
+    targets = variants or [product]
 
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
-            client,
-            store_code,
-            access_token,
-            create_product_mutation,
+            client=client,
+            store_code=store_code,
+            query=create_product_mutation,
             variables={"input": product_input},
             api_version=api_version,
         )
@@ -723,35 +809,59 @@ def create_shopify_product(
 
         product_node = payload.get("product") or {}
         product_id = product_node.get("id")
-        default_variant_nodes = (product_node.get("variants") or {}).get("nodes") or []
-        targets = variants or [product]
+        variant_nodes = (product_node.get("variants") or {}).get("nodes") or []
         normalized_variants: list[dict] = []
 
-        # Include the default variant returned from productCreate (best-effort mapping)
-        if default_variant_nodes:
-            normalized_variants.append(_normalize_variant(default_variant_nodes[0]))
+        if variants:
+            default_variant_id = variant_nodes[0].get("id") if variant_nodes else None
+            if default_variant_id:
+                delete_variant_mutation = """
+                mutation DeleteVariant($id: ID!) {
+                  productVariantDelete(id: $id) {
+                    deletedProductVariantId
+                    userErrors { field message }
+                  }
+                }
+                """
+                delete_data = _execute_graphql(
+                    client=client,
+                    store_code=store_code,
+                    access_token=access_token,
+                    query=delete_variant_mutation,
+                    variables={"id": default_variant_id},
+                    api_version=api_version,
+                )
+                delete_payload = delete_data.get("productVariantDelete") or {}
+                delete_errors = delete_payload.get("userErrors") or []
+                if delete_errors:
+                    messages = "; ".join(
+                        ": ".join(
+                            [",".join(err.get("field") or []), err.get("message", "")]
+                        ).strip(": ")
+                        for err in delete_errors
+                    )
+                    raise ValueError(
+                        f"Shopify productVariantDelete returned errors: {messages}"
+                    )
 
-        create_variant_mutation = """
-        mutation CreateVariant($input: ProductVariantInput!) {
-          productVariantCreate(input: $input) {
-            productVariant { id sku price inventoryItem { id } }
-            userErrors { field message }
-          }
-        }
-        """
-
-        # Create additional variants beyond the first/default
-        for target in targets[len(normalized_variants) :]:
-            variant_input = _variant_input_for(target) | {"productId": product_id}
+            bulk_create_mutation = """
+            mutation CreateVariants($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
+              productVariantsBulkCreate(productId: $productId, variants: $variants) {
+                productVariants { id sku price inventoryItem { id } }
+                userErrors { field message }
+              }
+            }
+            """
+            variant_inputs = [_variant_input_for(target) for target in targets]
             create_data = _execute_graphql(
-                client,
-                store_code,
-                access_token,
-                create_variant_mutation,
-                variables={"input": variant_input},
+                client=client,
+                store_code=store_code,
+                access_token=access_token,
+                query=bulk_create_mutation,
+                variables={"productId": product_id, "variants": variant_inputs},
                 api_version=api_version,
             )
-            create_payload = create_data.get("productVariantCreate") or {}
+            create_payload = create_data.get("productVariantsBulkCreate") or {}
             create_errors = create_payload.get("userErrors") or []
             if create_errors:
                 messages = "; ".join(
@@ -761,10 +871,18 @@ def create_shopify_product(
                     for err in create_errors
                 )
                 raise ValueError(
-                    f"Shopify productVariantCreate returned errors: {messages}"
+                    f"Shopify productVariantsBulkCreate returned errors: {messages}"
                 )
-            variant_node = create_payload.get("productVariant") or {}
-            normalized_variants.append(_normalize_variant(variant_node))
+            for variant_node in create_payload.get("productVariants") or []:
+                normalized_variants.append(_normalize_variant(variant_node))
+        else:
+            normalized_variants = [_normalize_variant(node) for node in variant_nodes]
+
+        if len(normalized_variants) < len(targets):
+            raise ValueError(
+                f"Shopify did not return expected variant identifiers "
+                f"({len(normalized_variants)}/{len(targets)}) for product {product.pk or product.name}"
+            )
 
         # Ensure inventory items are tracked (REST fallback to avoid schema issues)
         for variant in normalized_variants:
@@ -773,12 +891,19 @@ def create_shopify_product(
                 continue
             try:
                 rest_endpoint = f"https://{store_code}.myshopify.com/admin/api/{api_version}/inventory_items/{inventory_item_id.split('/')[-1]}.json"
-                rest_payload = {"inventory_item": {"id": inventory_item_id, "tracked": True}}
+                rest_payload = {
+                    "inventory_item": {"id": inventory_item_id, "tracked": True}
+                }
                 rest_headers = {
                     "X-Shopify-Access-Token": access_token,
                     "Content-Type": "application/json",
                 }
-                rest_resp = httpx.put(rest_endpoint, json=rest_payload, headers=rest_headers, timeout=timeout)
+                rest_resp = httpx.put(
+                    rest_endpoint,
+                    json=rest_payload,
+                    headers=rest_headers,
+                    timeout=timeout,
+                )
                 rest_resp.raise_for_status()
             except Exception as exc:
                 logger.warning(
@@ -1166,14 +1291,69 @@ def adjust_inventory_level(
     }
     with httpx.Client(timeout=timeout) as client:
         data = _execute_graphql(
-            client,
-            store_code,
-            access_token,
-            mutation,
+            client=client,
+            store_code=store_code,
+            query=mutation,
             variables=variables,
             api_version=api_version,
         )
         return data
+
+
+def _activate_inventory_item_at_location(
+    client: httpx.Client,
+    store_code: str,
+    access_token: str,
+    inventory_item_id: str,
+    location_id: str,
+    available: int | None = 0,
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+) -> dict | None:
+    """
+    Connect an inventory item to a Shopify location so quantities can be set.
+    """
+    mutation = """
+    mutation inventoryActivate($inventoryItemId: ID!, $locationId: ID!, $available: Int) {
+      inventoryActivate(
+        inventoryItemId: $inventoryItemId,
+        locationId: $locationId,
+        available: $available
+      ) {
+        inventoryLevel {
+          id
+          quantities(names: ["available"]) { name quantity }
+          item { id }
+          location { id }
+        }
+        userErrors { field message }
+      }
+    }
+    """
+    data = _execute_graphql(
+        client=client,
+        store_code=store_code,
+        access_token=access_token,
+        query=mutation,
+        variables={
+            "inventoryItemId": inventory_item_id,
+            "locationId": location_id,
+            "available": available,
+        },
+        api_version=api_version,
+    )
+
+    payload = data.get("inventoryActivate") or {}
+    user_errors = payload.get("userErrors") or []
+    if user_errors:
+        messages = "; ".join(
+            ": ".join([",".join(err.get("field") or []), err.get("message", "")]).strip(
+                ": "
+            )
+            for err in user_errors
+        )
+        raise ValueError(f"Shopify inventoryActivate returned errors: {messages}")
+    return payload.get("inventoryLevel")
 
 
 def set_inventory_quantities(
@@ -1204,6 +1384,7 @@ def set_inventory_quantities(
     access_token: str = "",
     api_version: str = GRAPHQL_API_VERSION,
     timeout: float = SHOPIFY_API_TIMEOUT,
+    activate_missing_locations: bool = True,
 ):
     """
     Hard-set inventory quantities for multiple item/location pairs in one call.
@@ -1247,7 +1428,6 @@ def set_inventory_quantities(
         data = _execute_graphql(
             client=client,
             store_code=store_code,
-            access_token=access_token or get_access_token(store_code),
             query=mutation,
             variables={"input": input_payload},
             api_version=api_version,
@@ -1255,5 +1435,168 @@ def set_inventory_quantities(
     result = data.get("inventorySetQuantities") or {}
     user_errors = result.get("userErrors") or []
     if user_errors:
+        missing_pairs = []
+        if activate_missing_locations:
+            seen_pairs = set()
+            for err in user_errors:
+                message = (err.get("message") or "").lower()
+                if "not stocked at the location" not in message:
+                    continue
+                try:
+                    idx = int((err.get("field") or [])[2])
+                except Exception:
+                    idx = None
+                if idx is None or idx >= len(quantities):
+                    continue
+                quantity = quantities[idx] or {}
+                pair = (
+                    quantity.get("inventoryItemId"),
+                    quantity.get("locationId"),
+                )
+                if all(pair) and pair not in seen_pairs:
+                    seen_pairs.add(pair)
+                    missing_pairs.append(pair)
+
+        if missing_pairs:
+            token = access_token or get_access_token(store_code)
+            with httpx.Client(timeout=timeout) as client:
+                for inventory_item_id, location_id in missing_pairs:
+                    try:
+                        _activate_inventory_item_at_location(
+                            client=client,
+                            store_code=store_code,
+                            access_token=token,
+                            inventory_item_id=inventory_item_id,
+                            location_id=location_id,
+                            api_version=api_version,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "Failed to activate inventory item %s at location %s: %s",
+                            inventory_item_id,
+                            location_id,
+                            exc,
+                        )
+            return set_inventory_quantities(
+                store_code=store_code,
+                quantities=quantities,
+                name=name,
+                reason=reason,
+                reference_document_uri=reference_document_uri,
+                access_token=token,
+                api_version=api_version,
+                timeout=timeout,
+                activate_missing_locations=False,
+            )
         raise ValueError(f"Shopify user errors: {user_errors}")
+    return result
+
+
+def set_product_on_shopify(store_code: str, product: ProductSetData):
+    variables = {
+        "synchronous": False,
+        "productSet": {
+            "title": product.name,
+            "metafields": [
+                {
+                    "namespace": "LFB_SCOUT",
+                    "key": "product_id",
+                    "type": "single_line_text_field",
+                    "value": str(product.id),
+                }
+            ],
+            "productOptions": [
+                {
+                    "name": "Options",
+                    "position": 1,
+                    "values": [{"name": item.name} for item in product.variants],
+                }
+            ],
+            "variants": [
+                {
+                    "optionValues": [
+                        {
+                            "optionName": "Options",
+                            "name": item.name,
+                        }
+                    ],
+                    "metafields": [
+                        {
+                            "namespace": "LFB_SCOUT",
+                            "key": "variant_id",
+                            "type": "single_line_text_field",
+                            "value": str(item.id),
+                        }
+                    ],
+                    "price": str(item.unit_price),
+                    "inventoryItem": {"sku": item.sku or "", "tracked": True},
+                    "inventoryQuantities": [
+                        {
+                            "locationId": inv_quantity.location_id,
+                            "name": "available",
+                            "quantity": inv_quantity.quantity,
+                        }
+                        for inv_quantity in item.inventory_quantities
+                    ],
+                }
+                for item in product.variants
+            ],
+        },
+    }
+
+    res = _execute_graphql(
+        client=httpx.Client(),
+        store_code=store_code,
+        query=PRODUCT_SET_MUTATION,
+        variables=variables,
+    )
+    return res
+
+
+def query_set_operation(store_code, operation_id):
+    return _execute_graphql(
+        client=httpx.Client(),
+        store_code=store_code,
+        query=QUERY_SET_OPERATION,
+        variables={"id": operation_id},
+    )
+
+
+def simplify_product_query(data: dict) -> dict:
+    product = data.get("productOperation", {}).get("product", {})
+
+    result = {
+        "product_id": product.get("id"),
+        "lfb_product_id": (product.get("lfb_product_id") or {}).get("value"),
+        "variants": [],
+    }
+
+    for v_edge in product.get("variants", {}).get("edges", []):
+        variant = v_edge.get("node", {})
+
+        inventory_item = variant.get("inventoryItem", {})
+        item_id = inventory_item.get("id")
+
+        variant_entry = {
+            "variant_id": variant.get("id"),
+            "lfb_variant_id": (variant.get("lfb_variant_id") or {}).get("value"),
+            "item_id": item_id,
+            "locations": [],
+        }
+
+        for l_edge in inventory_item.get("inventoryLevels", {}).get("edges", []):
+            level = l_edge.get("node", {})
+            location = level.get("location", {})
+
+            for qty in level.get("quantities", []):
+                variant_entry["locations"].append(
+                    {
+                        "location_id": location.get("id"),
+                        "location_name": location.get("name"),
+                        "quantity": qty.get("quantity"),
+                    }
+                )
+
+        result["variants"].append(variant_entry)
+
     return result

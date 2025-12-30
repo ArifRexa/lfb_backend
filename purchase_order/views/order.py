@@ -23,3 +23,10 @@ class OrderViewSet(BaseModelViewSet):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return response.Response({"message": "Shipment Received!"})
+
+    @decorators.action(methods=["get"], detail=False, url_path="generate-code")
+    def generate_code(self, request, *args, **kwargs):
+        """
+        generate a PO tracking number
+        """
+        return response.Response({"code": Order.generate_code()})
