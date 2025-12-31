@@ -49,12 +49,6 @@ class Order(ModelMixin):
         unique=True, editable=True, null=True, blank=True, help_text="Tracking Number"
     )
 
-    invoice = models.FileField(
-        upload_to="purchase_order/invoices",
-        null=True,
-        blank=True,
-    )
-
     message_to_vendor = models.TextField(blank=True, default="")
 
     @classmethod

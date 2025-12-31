@@ -310,7 +310,9 @@ class ProductSerializer(ProductVariantSerializer):
                 variant.quantity = stock_movement_instance.quantity_after
                 variant.save()
                 stock_movement_instance.product = variant  # assign saved product
-                stock_movement_instance.save()
+                stock_movement_instance.save(
+                    update_shopify_locations=False
+                )  # shopify inventory locations will be set directly from here
                 variant._inventory_locations = stock_movement_instance.location_changes
                 created_variants.append(variant)
         else:
@@ -325,7 +327,9 @@ class ProductSerializer(ProductVariantSerializer):
                 product  # assign saved product, if not provided, it will raise error
             )
 
-            stock_movement_instance.save()
+            stock_movement_instance.save(
+                update_shopify_locations=False
+            )  # shopify inventory locations will be set directly from here
 
         try:
             if product.client and product.client.is_shopify_inventory:

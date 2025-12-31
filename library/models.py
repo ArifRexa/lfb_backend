@@ -10,6 +10,30 @@ from django.contrib.contenttypes.models import ContentType
 from django.contrib.contenttypes.fields import GenericForeignKey
 
 
+def asset_upload_path(instance: "Asset", filename: str) -> str:
+    """
+    Store assets under a client/project specific folder when attached to a Project.
+    Falls back to the generic assets folder for other content types.
+    """
+    obj = getattr(instance, "content_object", None)
+    is_project = False
+
+    if obj and getattr(getattr(obj, "_meta", None), "model_name", "") == "project":
+        is_project = True
+    elif (
+        getattr(instance, "content_type", None)
+        and instance.content_type.model == "project"
+    ):
+        is_project = True
+
+    if is_project:
+        client_name = getattr(getattr(obj, "client", None), "name", "") or "client"
+        project_name = getattr(obj, "name", "") or "project"
+        return f"assets/{client_name}/{project_name}/{filename}"
+
+    return f"assets/{filename}"
+
+
 class DesignAssetManager(ModelManager):
     def get_queryset(self):
         return super().get_queryset().filter(asset_type=AssetTypeChoices.DESIGN)
@@ -30,7 +54,7 @@ class Asset(ModelMixin):
     #     blank=True,
     #     related_name="assets",
     # )
-    file = models.FileField(upload_to="assets/")
+    file = models.FileField(upload_to=asset_upload_path)
     tags = ArrayField(
         models.CharField(max_length=255, blank=True), blank=True, null=True
     )

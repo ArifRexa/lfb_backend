@@ -936,27 +936,27 @@ def sync_product_to_inventory(
 
     now_iso = timezone.now().isoformat()
     integration_key = {
-        store_code: {
-            "id": shopify_product.shopify_object_id,
-            "last_sync_at": now_iso,
-        }
+        "id": shopify_product.shopify_object_id,
+        "last_sync_at": now_iso,
     }
 
     product = Product.objects.filter(
         client=client,
-        shopify_integration__contains={
-            store_code: {"id": shopify_product.shopify_object_id}
-        },
+        shopify_integration__contains={"id": shopify_product.shopify_object_id},
     ).first()
+    if not product:
+        product = Product.objects.filter(
+            client=client,
+            shopify_integration__contains={
+                store_code: {"id": shopify_product.shopify_object_id}
+            },
+        ).first()
 
     if product:
-        shopify_integration = product.shopify_integration or {}
-        shopify_integration.update(integration_key)
-
         product.name = shopify_product.name
         product.quantity = shopify_product.quantity
         product.category = shopify_product.category or ""
-        product.shopify_integration = shopify_integration
+        product.shopify_integration = integration_key
         product.save(
             update_fields=[
                 "name",
@@ -996,19 +996,22 @@ def sync_product_with_variants(
 
     for variant in shopify_product.variants:
         integration_data = {
-            store_code: {
-                "id": variant.shopify_object_id,
-                "inventory_item_id": variant.inventory_item_id,
-                "last_sync_at": now_iso,
-            }
+            "id": variant.shopify_object_id,
+            "inventory_item_id": variant.inventory_item_id,
+            "last_sync_at": now_iso,
         }
 
         variant_obj = Product.objects.filter(
             client=client,
-            shopify_integration__contains={
-                store_code: {"id": variant.shopify_object_id}
-            },
+            shopify_integration__contains={"id": variant.shopify_object_id},
         ).first()
+        if not variant_obj:
+            variant_obj = Product.objects.filter(
+                client=client,
+                shopify_integration__contains={
+                    store_code: {"id": variant.shopify_object_id}
+                },
+            ).first()
 
         if not variant_obj and variant.sku:
             variant_obj = Product.objects.filter(
@@ -1018,15 +1021,12 @@ def sync_product_with_variants(
             ).first()
 
         if variant_obj:
-            shopify_integration = variant_obj.shopify_integration or {}
-            shopify_integration.update(integration_data)
-
             variant_obj.name = variant.name
             variant_obj.parent = parent
             variant_obj.sku = variant.sku or variant_obj.sku
             variant_obj.quantity = variant.quantity
             variant_obj.category = parent.category
-            variant_obj.shopify_integration = shopify_integration
+            variant_obj.shopify_integration = integration_data
 
             update_fields = [
                 "name",
@@ -1438,7 +1438,7 @@ def set_product_on_shopify(store_code: str, product: ProductSetData):
             ],
             "productOptions": [
                 {
-                    "name": "Options",
+                    "name": "Title",
                     "position": 1,
                     "values": [{"name": item.name} for item in product.variants],
                 }

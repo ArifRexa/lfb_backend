@@ -142,7 +142,7 @@ class ProductShopifySyncTests(TestCase):
             client=self.client_user,
         )
 
-        integration = variants[0].shopify_integration["sync-store"]
+        integration = variants[0].shopify_integration
         self.assertEqual(integration["inventory_item_id"], "gid://shopify/InventoryItem/123")
         self.assertIn("last_sync_at", integration)
 

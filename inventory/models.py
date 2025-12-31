@@ -8,6 +8,7 @@ from django.db.models.signals import post_migrate
 from django.dispatch import receiver
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from app.celery import is_celery_running
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from inventory.integration.shopify import set_inventory_quantities
 from inventory.integration.shopify import (
@@ -23,22 +24,17 @@ from project.models import Task
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
 from inventory.constants import MovementTypeChoices, SourceChoices
+from collections import defaultdict
 
 logger = logging.getLogger(__name__)
 
 SHOPIFY_INTEGRATION_SCHEMA = {
     "type": "object",
-    "patternProperties": {
-        ".+": {
-            "type": "object",
-            "required": ["id", "last_sync_at"],
-            "properties": {
-                "id": {"type": ["string", "integer"]},
-                "last_sync_at": {"type": "string", "format": "date-time"},
-                "inventory_item_id": {"type": ["string", "integer", "null"]},
-            },
-            "additionalProperties": False,
-        }
+    "required": ["id", "last_sync_at"],
+    "properties": {
+        "id": {"type": ["string", "integer"]},
+        "last_sync_at": {"type": "string", "format": "date-time"},
+        "inventory_item_id": {"type": ["string", "integer", "null"]},
     },
     "additionalProperties": False,
 }
@@ -101,14 +97,65 @@ class StockMovementManager(ModelManager):
 
 
 class InventoryLocationManager(ModelManager):
-    @atomic
-    def bulk_create(self, objs: Iterable[InventoryLocation], *args, **kwargs) -> list:
-        shopify_grouped_by_store_code = {}
-        for obj in objs:
-            print(obj.get_shopify_quantity_change_models())
-        super().bulk_create(objs, *args, **kwargs)
+    def _group_inventory_quantities(self, items):
+        grouped = defaultdict(int)
+        for entry in items or []:
+            key = (entry.get("inventoryItemId"), entry.get("locationId"))
+            grouped[key] += int(entry.get("quantity") or 0)
+        return [
+            {"inventoryItemId": inv_id, "locationId": loc_id, "quantity": qty}
+            for (inv_id, loc_id), qty in grouped.items()
+        ]
 
-    def bulk_delete(self, objs: Iterable[InventoryLocation]):
+    def set_shopify_inventory_changes(self, store_code, items):
+        entries = self._group_inventory_quantities(items=items)
+        set_inventory_quantities(store_code, entries)
+
+    @atomic
+    def bulk_create(
+        self,
+        objs: Iterable[InventoryLocation],
+        shopify_store_code: str = "",
+        update_shopify=True,
+        *args,
+        **kwargs,
+    ) -> list:
+        """
+        Bulk create inventory location entries and optionally update Shopify.
+        :param objs: List of InventoryLocation objects to create
+        :param shopify_store_code: Shopify Store code to update
+        :param update_shopify: Flag to determine if Shopify
+        """
+
+        shopify_inventory_items = []
+        for obj in objs:
+            if shopify_inventory_level := obj.get_shopify_quantity_change_models():
+                shopify_inventory_items.extend(shopify_inventory_level)
+
+        created_items = super().bulk_create(objs, *args, **kwargs)
+        if update_shopify:
+            self.set_shopify_inventory_changes(
+                store_code=shopify_store_code, items=shopify_inventory_items
+            )
+        return created_items
+
+    def bulk_update(
+        self,
+        objs: Iterable,
+        fields: Iterable[str],
+        shopify_store_code: str = "",
+        update_shopify=True,
+        *args,
+        **kwargs,
+    ) -> int:
+        return super().bulk_update(objs, fields, *args, **kwargs)
+
+    def bulk_delete(
+        self,
+        objs: Iterable[InventoryLocation],
+        shopify_store_code: str = "",
+        update_shopify=True,
+    ):
         for obj in objs:
             obj.delete()
 
@@ -160,7 +207,7 @@ class Product(ModelMixin):
     shopify_integration = models.JSONField(
         blank=True,
         default=dict,
-        help_text="Schema: {<store_name>: {id, last_sync_at}}",
+        help_text="Schema: {id, last_sync_at, inventory_item_id}",
     )
 
     objects: ProductModelManager = ProductModelManager()
@@ -369,17 +416,22 @@ class InventoryLocation(ModelMixin):
             # no shopify integration for this product's client
             return
         store_code = shopify_store_code or self.product.client.shopify_store_code
-        product_shopify_integration = self.product.shopify_integration or {}
-        inventory_item_id = product_shopify_integration.get(store_code, {}).get(
-            "inventory_item_id"
+        product_shopify_integration = (
+            self.product.shopify_integration if self.product.shopify_integration else {}
         )
-        if not inventory_item_id:
-            logging.warning(
-                "No inventory_item_id for product %s (%s) in store %s",
-                self.product.pk,
-                self.product.name,
-                store_code,
+        inventory_item_id = (
+            product_shopify_integration.get("inventory_item_id")
+            if isinstance(product_shopify_integration, dict)
+            else None
+        )
+        if not inventory_item_id and store_code:
+            inventory_item_id = (
+                product_shopify_integration.get(store_code, {}).get("inventory_item_id")
+                if isinstance(product_shopify_integration, dict)
+                else None
             )
+        if not inventory_item_id:
+            # meaning, product is being created (probably)
             return [
                 {
                     "quantity": item.get("quantity"),
@@ -543,6 +595,7 @@ class StockMovement(ModelMixin):
     def save(
         self,
         update_product=True,  # if true, this will update product quantity
+        update_shopify_locations=True,
         *args,
         **kwargs,
     ):
@@ -552,16 +605,27 @@ class StockMovement(ModelMixin):
             to_update_inventory_locations,
             to_delete_inventory_locations,
         ) = self.get_location_adjustment_entities()
+
+        shopify_store_code = getattr(self.product.client, "shopify_store_code", "")
+
         if to_create_inventory_locations:
-            InventoryLocation.objects.bulk_create(to_create_inventory_locations)
+            InventoryLocation.objects.bulk_create(
+                objs=to_create_inventory_locations,
+                shopify_store_code=shopify_store_code,
+                update_shopify=update_shopify_locations,
+            )
         if to_update_inventory_locations:
             InventoryLocation.objects.bulk_update(
-                to_update_inventory_locations,
+                objs=to_update_inventory_locations,
                 fields=["quantity", "shopify_integration"],
+                shopify_store_code=shopify_store_code,
+                update_shopify=update_shopify_locations,
             )
         if to_delete_inventory_locations:
             InventoryLocation.objects.bulk_delete(
-                to_delete_inventory_locations,
+                objs=to_delete_inventory_locations,
+                shopify_store_code=shopify_store_code,
+                update_shopify=update_shopify_locations,
             )
         if update_product:
             product = Product._base_manager.select_for_update().get(pk=self.product_id)

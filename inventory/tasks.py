@@ -69,20 +69,10 @@ def _complete_shopify_integration_on_product_set(store_code, data):
     now = timezone.now().isoformat()
     if lfb_product_id := simplified_data.get("lfb_product_id"):
         product = Product.objects.get(id=lfb_product_id)
-        integration_data = (
-            product.shopify_integration
-            if isinstance(product.shopify_integration, dict)
-            else {}
-        )
-        integration_data.update(
-            {
-                store_code: {
-                    "id": simplified_data.get("product_id"),
-                    "last_synced_at": now,
-                }
-            }
-        )
-        product.shopify_integration = integration_data
+        product.shopify_integration = {
+            "id": simplified_data.get("product_id"),
+            "last_sync_at": now,
+        }
         product.save(update_fields=["shopify_integration"])
 
         for variant_data in simplified_data.get("variants", []):
@@ -100,19 +90,9 @@ def _complete_shopify_integration_on_product_set(store_code, data):
                 )
                 continue
 
-            variant_integration = (
-                variant.shopify_integration
-                if isinstance(variant.shopify_integration, dict)
-                else {}
-            )
-            variant_integration.update(
-                {
-                    store_code: {
-                        "id": variant_data.get("variant_id"),
-                        "inventory_item_id": variant_data.get("item_id"),
-                        "last_synced_at": now,
-                    }
-                }
-            )
-            variant.shopify_integration = variant_integration
+            variant.shopify_integration = {
+                "id": variant_data.get("variant_id"),
+                "inventory_item_id": variant_data.get("item_id"),
+                "last_sync_at": now,
+            }
             variant.save(update_fields=["shopify_integration"])
