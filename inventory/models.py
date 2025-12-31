@@ -454,13 +454,21 @@ class InventoryLocation(ModelMixin):
         unique_together = ("product", "location")
 
     def save(self, *args, **kwargs) -> None:
-        instance = super().save(*args, **kwargs)
-        if shopify_quantity_change_models := self.get_shopify_quantity_change_models():
-            set_inventory_quantities(
-                store_code=self.product.client.shopify_store_code,
-                quantities=shopify_quantity_change_models,
-            )
-        return instance
+        # instance = super().save(*args, **kwargs)
+        # if shopify_quantity_change_models := self.get_shopify_quantity_change_models():
+        #     set_inventory_quantities(
+        #         store_code=self.product.client.shopify_store_code,
+        #         quantities=shopify_quantity_change_models,
+        #     )
+        is_shopify_inventory = getattr(
+            self.product.client, "is_shopify_inventory", False
+        )
+        store_code = getattr(self.product.client, "shopify_store_code", "")
+        return InventoryLocation.objects.bulk_create(
+            [self],
+            shopify_store_code=store_code,
+            update_shopify=is_shopify_inventory and bool(store_code),
+        )[0]
 
 
 class StockMovement(ModelMixin):
