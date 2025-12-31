@@ -487,7 +487,6 @@ class StockMovement(ModelMixin):
                 quantity_delta=self.quantity_delta,
             )
             location_changes = [default_location]
-            existing_locations[default_location.id] = default_location
 
         for new_location_change in location_changes:
             if new_location_change.location_id in existing_locations:
@@ -511,6 +510,22 @@ class StockMovement(ModelMixin):
                     to_create_inventory_locations.append(
                         existing_locations.pop(new_location_change.location_id)
                     )
+            else:
+                quantity_delta = new_location_change.quantity_delta or 0
+                if quantity_delta < 0:
+                    raise ValidationError(
+                        f"Insufficient inventory at location "
+                        f"{new_location_change.location.name} "
+                        f"for product {self.product.name}."
+                    )
+                to_create_inventory_locations.append(
+                    InventoryLocation(
+                        product_id=self.product_id,
+                        location_id=new_location_change.location_id,
+                        quantity=quantity_delta,
+                        shopify_integration=new_location_change.shopify_integration,
+                    )
+                )
         to_delete_inventory_locations = existing_locations.values()
         return (
             to_create_inventory_locations,

@@ -324,6 +324,7 @@ class ProductSerializer(ProductVariantSerializer):
             stock_movement_instance.product = (
                 product  # assign saved product, if not provided, it will raise error
             )
+
             stock_movement_instance.save()
 
         try:
