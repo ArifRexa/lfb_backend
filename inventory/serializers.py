@@ -310,8 +310,9 @@ class ProductSerializer(ProductVariantSerializer):
                 variant.quantity = stock_movement_instance.quantity_after
                 variant.save()
                 stock_movement_instance.product = variant  # assign saved product
-                created_variants.append(variant)
                 stock_movement_instance.save()
+                variant._inventory_locations = stock_movement_instance.location_changes
+                created_variants.append(variant)
         else:
             stock_movement_instance = (
                 StockMovementSerializer().get_stock_movement_instance(
@@ -341,7 +342,7 @@ class ProductSerializer(ProductVariantSerializer):
                                     location_id=shopify_location.get("id"),
                                     quantity=shopify_location.get("quantity"),
                                 )
-                                for entry in item.inventory_locations.all()
+                                for entry in item._inventory_locations
                                 for shopify_location in (
                                     entry.shopify_integration or []
                                 )

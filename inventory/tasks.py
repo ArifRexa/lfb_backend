@@ -109,6 +109,7 @@ def _complete_shopify_integration_on_product_set(store_code, data):
                 {
                     store_code: {
                         "id": variant_data.get("variant_id"),
+                        "inventory_item_id": variant_data.get("item_id"),
                         "last_synced_at": now,
                     }
                 }

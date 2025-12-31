@@ -69,9 +69,6 @@ class OrderSerializer(BaseModelSerializer):
 
     items = OrderItemSerializer(many=True)
 
-    # Optional field to link or create project
-    project = serializers.IntegerField(write_only=True, required=False, allow_null=True)
-
     class Meta:
         model = Order
         fields = "__all__"
