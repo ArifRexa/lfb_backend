@@ -1,0 +1,739 @@
+"""
+Service for matching invoice data to Purchase Orders.
+Returns form-compatible response for frontend ReceiveShipmentForm.
+"""
+
+import re
+from difflib import SequenceMatcher
+from typing import Optional, Tuple, List
+
+from django.db import transaction
+
+from purchase_order.models import Order, OrderItem
+from ai_agents.schemas.invoice_extraction import ExtractedInvoiceData, InvoiceLineItem
+from ai_agents.services.invoice_extractor import InvoiceExtractionService
+from purchase_order.schemas.invoice_matching import (
+    InvoiceMatchingResponse,
+    MatchedItemForForm,
+    MatchedVendorService,
+    LocationInfo,
+    ClientOrderInfo,
+    MatchingSummary,
+    ConfirmReceiptResponse,
+    UpdatedOrderItem,
+)
+
+
+class InvoiceMatchingService:
+    """
+    Service for matching extracted invoice data to Purchase Orders.
+    Returns response compatible with frontend ReceiveShipmentForm.
+    """
+
+    # Configurable thresholds
+    MATCH_THRESHOLD_HIGH = 0.85
+    MATCH_THRESHOLD_MEDIUM = 0.70
+    MATCH_THRESHOLD_LOW = 0.50
+
+    # Size aliases for normalization (e.g., "2XL" = "XXL")
+    SIZE_ALIASES = {
+        "2xl": "xxl", "2x": "xxl", "xx": "xxl",
+        "3xl": "xxxl", "3x": "xxxl", "xxx": "xxxl",
+        "4xl": "xxxxl", "4x": "xxxxl", "xxxx": "xxxxl",
+        "5xl": "xxxxxl", "5x": "xxxxxl",
+    }
+
+    def _normalize_value(self, value: str) -> str:
+        """Normalize a value for comparison (lowercase, trim whitespace)."""
+        if not value:
+            return ""
+        return re.sub(r'\s+', ' ', value.strip().lower())
+
+    def _normalize_size(self, size: str) -> str:
+        """Normalize size aliases (e.g., '2XL' -> 'xxl')."""
+        normalized = size.lower().strip()
+        return self.SIZE_ALIASES.get(normalized, normalized)
+
+    def _get_confidence(self, score: float) -> str:
+        """Get confidence level from match score."""
+        if score >= self.MATCH_THRESHOLD_HIGH:
+            return "high"
+        elif score >= self.MATCH_THRESHOLD_MEDIUM:
+            return "medium"
+        return "low"
+
+    def _is_exact_variant_match(self, invoice_value: str, variant_name: str) -> bool:
+        """
+        Check if invoice variant (size/color) matches variant name exactly.
+
+        Prevents false matches like "L" matching "XL" or "XXL".
+        Handles size aliases: "2XL" matches "XXL".
+        """
+        if not invoice_value or not variant_name:
+            return False
+
+        invoice_val = self._normalize_value(invoice_value)
+        variant_val = self._normalize_value(variant_name)
+
+        # Direct match
+        if invoice_val == variant_val:
+            return True
+
+        # Size alias match (2XL = XXL, etc.)
+        if self._normalize_size(invoice_val) == self._normalize_size(variant_val):
+            return True
+
+        # Word boundary match (but reject if part of larger size like "L" in "XL")
+        pattern = r'\b' + re.escape(invoice_val) + r'\b'
+        if re.search(pattern, variant_val):
+            # Reject if surrounded by size indicators (x, 0-9)
+            size_pattern = r'[x0-9]' + re.escape(invoice_val) + r'\b|\b' + re.escape(invoice_val) + r'[x0-9]'
+            if re.search(size_pattern, variant_val, re.IGNORECASE):
+                return False
+            return True
+
+        return False
+
+    def _variant_matches_invoice(self, product, invoice_item: InvoiceLineItem) -> bool:
+        """
+        Check if a product variant matches the invoice item's size/color.
+        Returns True if no variant filtering needed, or if variant matches.
+        """
+        has_size = bool(invoice_item.size and invoice_item.size.strip())
+        has_color = bool(invoice_item.color and invoice_item.color.strip())
+
+        # No variant filtering needed if invoice has no size/color
+        if not has_size and not has_color:
+            return True
+
+        # Non-variant products always match
+        if not product.parent:
+            return True
+
+        variant_name = product.name
+        size_matches = has_size and self._is_exact_variant_match(invoice_item.size, variant_name)
+        color_matches = has_color and self._is_exact_variant_match(invoice_item.color, variant_name)
+
+        # If both present, prioritize size (apparel variants are usually sizes)
+        if has_size and has_color:
+            return size_matches
+        elif has_size:
+            return size_matches
+        else:
+            return color_matches
+
+    def __init__(self):
+        self.invoice_extractor = InvoiceExtractionService()
+
+    def extract_and_match(
+        self,
+        file_object,
+        filename: str,
+    ) -> InvoiceMatchingResponse:
+        """
+        Extract invoice data from PDF and match to a Purchase Order.
+        Returns form-compatible response.
+        """
+        # Step 1: Extract invoice data using existing service
+        try:
+            extracted_data = self.invoice_extractor.extract_from_file_object(file_object, filename)
+        except Exception as e:
+            return InvoiceMatchingResponse(
+                success=False,
+                error=f"Invoice extraction failed: {str(e)}",
+                invoice_number="UNKNOWN",
+            )
+
+        # Step 2: Find Purchase Order
+        order, po_error = self._find_purchase_order(extracted_data)
+        if po_error:
+            return InvoiceMatchingResponse(
+                success=False,
+                error=po_error,
+                invoice_number=extracted_data.metadata.invoice_number,
+            )
+
+        # Step 3: Match line items and build form-compatible items
+        matched_items, matched_vendor_services, warnings = self._match_and_build_form_items(extracted_data, order)
+
+        # Step 4: Check vendor match
+        vendor_warning = self._check_vendor_match(extracted_data, order)
+        if vendor_warning:
+            warnings.insert(0, vendor_warning)
+
+        # Step 5: Build summary (count product items only, vendor services are separate)
+        matched_count = sum(1 for item in matched_items if item.match_confidence in ["high", "medium"])
+        total_product_items = len(matched_items)
+        summary = MatchingSummary(
+            total_items=total_product_items,
+            matched_items=matched_count,
+            unmatched_items=total_product_items - matched_count,
+            match_rate=f"{(matched_count / total_product_items * 100):.0f}%" if total_product_items else "0%",
+        )
+
+        return InvoiceMatchingResponse(
+            success=True,
+            purchase_order_id=order.id,
+            purchase_order_code=str(order.code) if order.code else None,
+            vendor_name=order.vendor.name if order.vendor else None,
+            invoice_number=extracted_data.metadata.invoice_number,
+            invoice_date=(
+                str(extracted_data.metadata.invoice_date)
+                if extracted_data.metadata.invoice_date
+                else None
+            ),
+            items=matched_items,
+            vendor_services=matched_vendor_services,
+            warnings=warnings,
+            summary=summary,
+        )
+
+    def _extract_po_code(self, value: Optional[str]) -> Optional[int]:
+        """
+        Extract numeric PO code from various formats.
+
+        Handles formats like:
+        - "12345" (plain number)
+        - "PO#12345", "PO# 12345", "PO #12345"
+        - "PO: 12345", "PO:12345", "PO 12345"
+        - "Purchase Order: 12345", "Purchase Order #12345"
+        - "Order #12345", "Order: 12345"
+        - "Tracking #12345"
+        - "Ref: 12345", "Reference: 12345"
+        """
+        if not value:
+            return None
+
+        value = value.strip()
+
+        # Pattern to extract number from various PO formats
+        # This matches optional prefixes like "PO", "Purchase Order", "Order", "Tracking", "Ref"
+        # followed by optional separators like "#", ":", " " and then the number
+        patterns = [
+            r"^\d+$",  # Plain number
+            r"(?:PO|P\.O\.|Purchase\s*Order|Order|Tracking|Ref(?:erence)?)\s*[#:\s]*(\d+)",  # With prefix
+            r"#\s*(\d+)",  # Just # followed by number
+            r":\s*(\d+)",  # Just : followed by number
+        ]
+
+        for pattern in patterns:
+            match = re.search(pattern, value, re.IGNORECASE)
+            if match:
+                # If there's a group, use it; otherwise use the full match
+                num_str = match.group(1) if match.lastindex else match.group(0)
+                try:
+                    return int(num_str)
+                except (ValueError, TypeError):
+                    continue
+
+        return None
+
+    def _find_purchase_order(
+        self, extracted_data: ExtractedInvoiceData
+    ) -> Tuple[Optional[Order], Optional[str]]:
+        """
+        Find the Purchase Order by po_number, order_number, or tracking_number.
+
+        Tries multiple fields and formats to find the PO code:
+        - po_number (primary - customer's PO reference)
+        - order_number (fallback - vendor's order number)
+        - tracking_number (fallback)
+        - work_order_number (fallback)
+        """
+        metadata = extracted_data.metadata
+        searched_values = []
+
+        # List of fields to try, in order of priority
+        # po_number is first as it's the customer's actual PO reference
+        fields_to_try = [
+            ("po_number", getattr(metadata, 'po_number', None)),
+            ("order_number", metadata.order_number),
+            ("tracking_number", metadata.tracking_number),
+            ("work_order_number", metadata.work_order_number),
+        ]
+
+        for field_name, field_value in fields_to_try:
+            if not field_value:
+                continue
+
+            searched_values.append(f"{field_name}='{field_value}'")
+
+            # Extract numeric code from the field
+            order_code = self._extract_po_code(field_value)
+
+            if order_code:
+                order = (
+                    Order.objects.select_related("vendor")
+                    .prefetch_related(
+                        "items__product__parent",
+                        "items__product__inventory_locations__location",
+                        "items__client",
+                        "items__client_order"
+                    )
+                    .filter(code=order_code)
+                    .first()
+                )
+                if order:
+                    return order, None
+
+        return None, (
+            f"Purchase Order not found. "
+            f"Searched for: {', '.join(searched_values) if searched_values else 'no PO/tracking numbers found in invoice'}"
+        )
+
+    def _check_vendor_match(self, extracted_data: ExtractedInvoiceData, order: Order) -> Optional[str]:
+        """Check if invoice vendor matches PO vendor, return warning if not."""
+        if not order.vendor:
+            return None
+
+        invoice_vendor = self._normalize_value(extracted_data.vendor.name)
+        po_vendor = self._normalize_value(order.vendor.name)
+        match_score = SequenceMatcher(None, invoice_vendor, po_vendor).ratio()
+
+        if match_score < self.MATCH_THRESHOLD_HIGH:
+            return (
+                f"Vendor mismatch: Invoice shows '{extracted_data.vendor.name}' "
+                f"but PO is from '{order.vendor.name}'"
+            )
+        return None
+
+    def _match_and_build_form_items(
+        self, extracted_data: ExtractedInvoiceData, order: Order
+    ) -> Tuple[List[MatchedItemForForm], List[MatchedVendorService], List[str]]:
+        """
+        Match invoice line items to OrderItems and OrderVendorServices.
+
+        Handles client-aware matching:
+        - Same product can be ordered for multiple clients
+        - Invoice quantity is split across clients based on remaining quantities
+        - First client's remaining is filled first, then the next client
+        - If no product match, tries to match vendor services
+        """
+        form_items = []
+        matched_vendor_services = []
+        warnings = []
+
+        order_items = list(
+            order.items.select_related("product__parent", "client", "client_order")
+            .prefetch_related("product__inventory_locations__location")
+            .all()
+        )
+
+        # Get vendor services from the order
+        order_vendor_services = list(
+            order.vendor_services.select_related("vendor_service").all()
+        )
+
+        for idx, invoice_item in enumerate(extracted_data.line_items):
+            # Find ALL matching order items (products)
+            matching_items = self._find_all_matching_items(invoice_item, order_items)
+
+            if matching_items:
+                # Split invoice quantity across matching items (different clients)
+                items_for_invoice_line = self._split_quantity_across_clients(
+                    invoice_item, matching_items, idx, warnings
+                )
+                form_items.extend(items_for_invoice_line)
+            else:
+                # No product match - try to match vendor service
+                vendor_service_match = self._match_vendor_service(invoice_item, order_vendor_services)
+
+                if vendor_service_match:
+                    matched_vendor_services.append(vendor_service_match)
+                else:
+                    # No match found for either product or vendor service
+                    warnings.append(
+                        f"Line {idx + 1}: No matching product or service found for '{invoice_item.description}'"
+                    )
+
+        return form_items, matched_vendor_services, warnings
+
+    def _match_vendor_service(
+        self, invoice_item: InvoiceLineItem, order_vendor_services: list
+    ) -> Optional[MatchedVendorService]:
+        """
+        Try to match an invoice line item to a vendor service.
+        """
+        if not order_vendor_services:
+            return None
+
+        search_terms = invoice_item.description.lower()
+        best_match = None
+        best_score = 0.0
+
+        for ovs in order_vendor_services:
+            vendor_service = ovs.vendor_service
+            if not vendor_service:
+                continue
+
+            # Try matching against service name and description
+            service_name = (vendor_service.name or "").lower()
+            service_desc = (vendor_service.description or "").lower()
+
+            # Calculate match score
+            name_score = SequenceMatcher(None, search_terms, service_name).ratio()
+            desc_score = SequenceMatcher(None, search_terms, service_desc).ratio() if service_desc else 0
+
+            # Also check for token matching
+            search_tokens = set(t.strip() for t in search_terms.split() if len(t.strip()) > 2)
+            token_score = 0
+            if search_tokens:
+                token_matches = sum(1 for t in search_tokens if t in service_name or t in service_desc)
+                token_score = token_matches / len(search_tokens)
+
+            score = max(name_score, desc_score, token_score)
+
+            if score > best_score and score >= self.MATCH_THRESHOLD_LOW:
+                best_score = score
+                best_match = ovs
+
+        if best_match:
+            vendor_service = best_match.vendor_service
+            return MatchedVendorService(
+                vendor_service_id=vendor_service.id if vendor_service else None,
+                order_vendor_service_id=best_match.id,
+                name=vendor_service.name if vendor_service else "",
+                description=vendor_service.description if vendor_service else "",
+                rate=str(best_match.rate) if best_match.rate else None,
+                quantity=best_match.quantity or 0,
+                amount=str(best_match.amount) if best_match.amount else None,
+                invoice_description=invoice_item.description,
+                invoice_quantity=invoice_item.quantity,
+                invoice_unit_price=str(invoice_item.unit_price),
+                match_confidence=self._get_confidence(best_score),
+                match_score=round(best_score, 2),
+            )
+
+        return None
+
+    def _find_all_matching_items(
+        self, invoice_item: InvoiceLineItem, order_items: List[OrderItem]
+    ) -> List[Tuple[OrderItem, float]]:
+        """
+        Find ALL order items that match the invoice line item.
+
+        Returns list of (order_item, match_score) tuples for items above threshold.
+        Handles client-aware matching where same product can be ordered for multiple clients.
+        """
+        matching_items = []
+        search_terms = self._build_search_terms(invoice_item)
+
+        for order_item in order_items:
+            product = order_item.product
+            if not product:
+                continue
+
+            # Check variant match (size/color)
+            if not self._variant_matches_invoice(product, invoice_item):
+                continue
+
+            score = self._calculate_match_score(search_terms, product, invoice_item)
+            if score >= self.MATCH_THRESHOLD_LOW:
+                matching_items.append((order_item, score))
+
+        # Sort by match score descending
+        matching_items.sort(key=lambda x: x[1], reverse=True)
+        return matching_items
+
+    def _split_quantity_across_clients(
+        self,
+        invoice_item: InvoiceLineItem,
+        matching_items: List[Tuple[OrderItem, float]],
+        line_idx: int,
+        warnings: List[str],
+    ) -> List[MatchedItemForForm]:
+        """
+        Split invoice quantity across multiple order items (different clients).
+
+        Strategy:
+        - Fill each client's remaining quantity in order
+        - If invoice qty exceeds total remaining, warn but proceed
+        """
+        form_items = []
+        remaining_invoice_qty = invoice_item.quantity
+        total_remaining_to_receive = sum(
+            max(0, oi.quantity - oi.received_quantity) for oi, _ in matching_items
+        )
+
+        # Warn if invoice quantity exceeds total remaining across all clients
+        if invoice_item.quantity > total_remaining_to_receive and total_remaining_to_receive > 0:
+            warnings.append(
+                f"Line {line_idx + 1}: Invoice qty ({invoice_item.quantity}) exceeds "
+                f"total remaining to receive ({total_remaining_to_receive}) across all clients"
+            )
+
+        for order_item, match_score in matching_items:
+            if remaining_invoice_qty <= 0:
+                break
+
+            product = order_item.product
+            client_remaining = max(0, order_item.quantity - order_item.received_quantity)
+
+            if client_remaining <= 0:
+                # This client's order is already fully received
+                continue
+
+            # Allocate quantity for this client
+            qty_for_this_client = min(remaining_invoice_qty, client_remaining)
+            remaining_invoice_qty -= qty_for_this_client
+            confidence = self._get_confidence(match_score)
+
+            # Determine product and variant IDs
+            if product.parent:
+                product_id = product.parent.id
+                product_label = product.parent.name
+                variant_id = product.id
+                variant_label = product.name
+            else:
+                product_id = product.id
+                product_label = product.name
+                variant_id = None
+                variant_label = ""
+
+            # Build locations from product inventory_locations
+            locations = self._build_locations(product)
+
+            # Get client name for display in warnings
+            client_name = ""
+            if order_item.client:
+                client_name = getattr(order_item.client, "name", "") or getattr(order_item.client, "username", "")
+
+            # Build client order info if available
+            client_order_info = None
+            if order_item.client_order:
+                client_order_info = ClientOrderInfo(
+                    id=order_item.client_order.id,
+                    code=getattr(order_item.client_order, "code", None),
+                    project_name=getattr(order_item.client_order, "project_name", None),
+                    client_name=getattr(order_item.client_order, "client_name", None),
+                )
+
+            form_items.append(
+                MatchedItemForForm(
+                    product=product_id,
+                    product_label=product_label,
+                    variant=variant_id,
+                    variant_label=variant_label,
+                    quantity=order_item.quantity,
+                    receive_quantity=order_item.received_quantity,
+                    adjust_by=qty_for_this_client,
+                    locations=locations,
+                    client=order_item.client_id,
+                    client_order=client_order_info,
+                    match_confidence=confidence,
+                    match_score=round(match_score, 2),
+                    invoice_description=invoice_item.description,
+                    invoice_color=invoice_item.color,
+                    invoice_size=invoice_item.size,
+                    invoice_quantity=invoice_item.quantity,
+                    invoice_unit_price=str(invoice_item.unit_price),
+                    order_item_id=order_item.id,
+                )
+            )
+
+            if confidence == "low":
+                warnings.append(
+                    f"Line {line_idx + 1}: Low confidence match ({match_score:.0%}) "
+                    f"for '{invoice_item.description}'"
+                    + (f" (Client: {client_name})" if client_name else "")
+                )
+
+        return form_items
+
+    def _build_locations(self, product) -> List[LocationInfo]:
+        """Build locations list from product inventory_locations."""
+        locations = []
+        inventory_locations = list(product.inventory_locations.select_related("location").all())
+
+        if inventory_locations:
+            for inv_loc in inventory_locations:
+                locations.append(
+                    LocationInfo(
+                        location=str(inv_loc.location.id),
+                        location_name=inv_loc.location.name,
+                        quantity=inv_loc.quantity,
+                        quantity_delta=0,
+                        original_quantity=inv_loc.quantity,
+                    )
+                )
+        else:
+            locations.append(
+                LocationInfo(
+                    location="",
+                    location_name="",
+                    quantity=0,
+                    quantity_delta=0,
+                    original_quantity=0,
+                )
+            )
+
+        return locations
+
+    def _find_best_match(
+        self, invoice_item: InvoiceLineItem, order_items: List[OrderItem]
+    ) -> Optional[Tuple[OrderItem, float]]:
+        """Find the best matching OrderItem for an invoice line item."""
+        best_score = 0.0
+        best_order_item = None
+        search_terms = self._build_search_terms(invoice_item)
+
+        for order_item in order_items:
+            product = order_item.product
+            if not product:
+                continue
+
+            # Check variant match (size/color)
+            if not self._variant_matches_invoice(product, invoice_item):
+                continue
+
+            score = self._calculate_match_score(search_terms, product, invoice_item)
+            if score > best_score:
+                best_score = score
+                best_order_item = order_item
+
+        if best_score >= self.MATCH_THRESHOLD_LOW and best_order_item:
+            return best_order_item, best_score
+
+        return None
+
+    def _build_search_terms(self, invoice_item: InvoiceLineItem) -> str:
+        """Build a search string from invoice line item."""
+        terms = [invoice_item.description]
+        if invoice_item.item_number:
+            terms.append(invoice_item.item_number)
+        if invoice_item.color:
+            terms.append(invoice_item.color)
+        if invoice_item.size:
+            terms.append(invoice_item.size)
+        return " ".join(terms).lower()
+
+    def _calculate_match_score(self, search_terms: str, product, invoice_item: InvoiceLineItem) -> float:
+        """Calculate match score using multiple strategies."""
+        scores = []
+
+        # Strategy 1: Direct name similarity
+        name_similarity = SequenceMatcher(None, search_terms, product.name.lower()).ratio()
+        scores.append(name_similarity)
+
+        # Strategy 2: SKU exact match
+        if invoice_item.item_number and product.sku:
+            if invoice_item.item_number.lower() == product.sku.lower():
+                scores.append(1.0)
+            else:
+                sku_similarity = SequenceMatcher(
+                    None, invoice_item.item_number.lower(), product.sku.lower()
+                ).ratio()
+                scores.append(sku_similarity)
+
+        # Strategy 3: Token-based matching
+        search_tokens = set(t.strip() for t in search_terms.split() if len(t.strip()) > 2)
+        product_name_lower = product.name.lower()
+
+        if search_tokens:
+            token_matches = sum(1 for t in search_tokens if t in product_name_lower)
+            token_score = token_matches / len(search_tokens)
+            scores.append(token_score)
+
+        # Strategy 4: Parent product name
+        if product.parent:
+            parent_similarity = SequenceMatcher(
+                None, search_terms, product.parent.name.lower()
+            ).ratio()
+            scores.append(parent_similarity)
+
+        # Strategy 5: Color/Size EXACT matching (not substring!)
+        # Use exact variant matching to prevent "L" from matching "XL"
+        if invoice_item.color or invoice_item.size:
+            variant_matches = 0
+            variant_count = 0
+
+            if invoice_item.color:
+                variant_count += 1
+                if self._is_exact_variant_match(invoice_item.color, product.name):
+                    variant_matches += 1
+
+            if invoice_item.size:
+                variant_count += 1
+                if self._is_exact_variant_match(invoice_item.size, product.name):
+                    variant_matches += 1
+
+            if variant_count > 0:
+                variant_score = variant_matches / variant_count
+                scores.append(variant_score)
+
+        return max(scores) if scores else 0.0
+
+    @transaction.atomic
+    def confirm_receipt(
+        self,
+        purchase_order_id: int,
+        invoice_number: str,
+        items_to_receive: List[dict],
+        staff_id: Optional[int] = None,
+        notes: Optional[str] = None,
+    ) -> ConfirmReceiptResponse:
+        """Confirm receipt of items and update received_quantities."""
+        try:
+            order = Order.objects.prefetch_related("items__product").get(id=purchase_order_id)
+        except Order.DoesNotExist:
+            return ConfirmReceiptResponse(
+                success=False,
+                message=f"Purchase Order {purchase_order_id} not found",
+            )
+
+        from user.models import User
+
+        staff = None
+        if staff_id:
+            try:
+                staff = User.objects.get(id=staff_id)
+            except User.DoesNotExist:
+                pass
+
+        updated_items = []
+        stock_movements_count = 0
+
+        for item_data in items_to_receive:
+            order_item_id = item_data.get("order_item_id")
+            quantity = item_data.get("quantity", 0)
+
+            if quantity <= 0:
+                continue
+
+            try:
+                order_item = order.items.get(id=order_item_id)
+            except OrderItem.DoesNotExist:
+                continue
+
+            old_received = order_item.received_quantity
+            order_item.received_quantity = old_received + quantity
+            order_item.save()
+
+            note = f"Invoice #{invoice_number} receipt"
+            if notes:
+                note = f"{note}: {notes}"
+
+            order_item.receive_item_shipment(staff=staff, note=note)
+            stock_movements_count += 1
+
+            updated_items.append(
+                UpdatedOrderItem(
+                    order_item_id=order_item.id,
+                    product_name=order_item.product.name,
+                    quantity_received=quantity,
+                    new_received_total=order_item.received_quantity,
+                    ordered_qty=order_item.quantity,
+                    fully_received=order_item.received_quantity >= order_item.quantity,
+                )
+            )
+
+        order.refresh_from_db()
+        fully_received = order.is_order_items_fully_received
+
+        return ConfirmReceiptResponse(
+            success=True,
+            message=f"Successfully received {len(updated_items)} item(s) from invoice {invoice_number}",
+            updated_order_items=updated_items,
+            stock_movements_created=stock_movements_count,
+            purchase_order_fully_received=fully_received,
+        )

@@ -22,6 +22,7 @@ class OrderItemSerializer(BaseModelSerializer):
     representor_serializers = {
         "product": MiniProductSerializer,
         "client_order": ClientOrderMiniSerializer,
+        "client": MiniUserSerializer,
     }
 
     class Meta:
@@ -32,15 +33,6 @@ class OrderItemSerializer(BaseModelSerializer):
         }
         validators = []
         ref_name = "purchase_order_item"
-
-    def to_representation(self, instance: Any):
-        data = super().to_representation(instance)
-        data["client"] = (
-            MiniUserSerializer(instance.order.client).data
-            if instance.order.client
-            else None
-        )
-        return data
 
 
 class OrderVendorServiceSerializer(BaseModelSerializer):

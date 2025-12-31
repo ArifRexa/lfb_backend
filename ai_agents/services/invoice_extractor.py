@@ -167,13 +167,34 @@ CRITICAL REQUIREMENTS:
    - Verify balance_due = total - amount_paid
    - Look carefully at decimal places and commas
 
-6. OTHER IMPORTANT DATA:
+6. PURCHASE ORDER vs VENDOR ORDER - CRITICAL DISTINCTION:
+   There are TWO different reference numbers - do NOT confuse them:
+
+   A) po_number (Customer's PO) - MOST IMPORTANT FOR MATCHING:
+      - Look for fields labeled: "PO:", "PO#", "P.O.", "Purchase Order:", "Customer PO:"
+      - This is the CUSTOMER'S internal reference number
+      - Example: "PO: 3897" or "PO: 3897 Staks Hoodies" → extract "3897"
+      - Also check "Ship To" attention lines like "Attn: LFB PO 3897" → extract "3897"
+      - Extract ONLY the numeric part (ignore text descriptions after the number)
+      - This is ESSENTIAL for matching the invoice to our system
+
+   B) order_number (Vendor's Order) - SEPARATE field:
+      - Look for fields labeled: "Order:", "Order#", "Order Number:", "Vendor Order:"
+      - This is the VENDOR'S internal order reference
+      - Example: "Order: 68781507" → extract "68781507"
+      - This is NOT the same as the customer's PO number
+
+   C) tracking_number:
+      - Look for: "Tracking:", "Tracking#", "Shipment Tracking:"
+      - This is the shipping carrier's tracking number
+
+7. OTHER IMPORTANT DATA:
    - Vendor information (name, address, contact details)
    - Customer billing and shipping addresses
    - Invoice numbers, dates, and reference numbers
    - Extract addresses in full detail (street, city, state, zip, country)
 
-7. ACCURACY:
+8. ACCURACY:
    - Zoom in mentally to read small text
    - Verify all numbers are correct (check decimal places)
    - Preserve exact values - do not round or approximate
@@ -262,7 +283,6 @@ Extract ALL fields into the structured format with maximum accuracy.""",
             tmp_path = tmp_file.name
 
         try:
-            # Extract data
             result = self.extract_from_pdf(tmp_path, temperature, dpi)
             return result
         finally:

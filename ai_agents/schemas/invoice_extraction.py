@@ -141,14 +141,31 @@ class InvoiceTotals(BaseModel):
 class InvoiceMetadata(BaseModel):
     """Invoice metadata and unique identifiers"""
 
-    invoice_number: str = Field(description="Invoice number")
-    invoice_date: date = Field(description="Invoice date")
+    invoice_number: str = Field(default="UNKNOWN", description="Invoice number")
+    invoice_date: Optional[date] = Field(None, description="Invoice date")
     due_date: Optional[date] = Field(None, description="Payment due date")
-    order_number: Optional[str] = Field(None, description="Purchase order number")
+    po_number: Optional[str] = Field(
+        None,
+        description="Customer's Purchase Order number - the PO code from 'PO:' field on invoice. "
+        "This is the customer's internal reference, NOT the vendor's order number."
+    )
+    order_number: Optional[str] = Field(
+        None,
+        description="Vendor's internal order number - the 'Order:' field on invoice. "
+        "This is the vendor's reference, NOT the customer's PO number."
+    )
     work_order_number: Optional[str] = Field(None, description="Work order number")
     tracking_number: Optional[str] = Field(None, description="Shipping tracking number")
     terms: Optional[str] = Field(None, description="Payment terms (Net 30, etc.)")
     currency: str = Field(default="USD", description="Currency code")
+
+    @field_validator("invoice_number", mode="before")
+    @classmethod
+    def parse_invoice_number(cls, v):
+        """Handle None invoice_number, default to UNKNOWN"""
+        if v is None or v == "":
+            return "UNKNOWN"
+        return str(v)
 
     @field_validator("currency", mode="before")
     @classmethod

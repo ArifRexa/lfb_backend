@@ -10,7 +10,15 @@ from rest_framework import response
 class OrderViewSet(BaseModelViewSet):
     queryset = (
         Order.objects.select_related("client", "vendor", "project")
-        .prefetch_related("items", "vendor_services", "vendor_services__vendor_service")
+        .prefetch_related(
+            "items",
+            "items__product__parent",
+            "items__product__inventory_locations__location",
+            "items__client",
+            "items__client_order",
+            "vendor_services",
+            "vendor_services__vendor_service",
+        )
         .all()
     )
     serializer_class = OrderSerializer
