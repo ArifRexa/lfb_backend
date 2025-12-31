@@ -76,25 +76,28 @@ class ProductModelManager(ModelManager):
 
 
 class StockMovementManager(ModelManager):
-    @atomic
-    def bulk_create(self, objs: Iterable[StockMovement], *args, **kwargs) -> list:
-        to_create_inventory_changes = []
-        to_update_inventory_changes = []
-        to_update_products = []
-        for obj in objs:
-            obj.clean()
-            obj.product.quantity = obj.quantity_after
-            to_update_products.append(obj.product)
-            to_create_inventory_changes, to_update_inventory_changes = (
-                obj.get_location_adjustment_entities()
-            )
-        created_items = super().bulk_create(objs, *args, **kwargs)
-        InventoryLocation.objects.bulk_create(to_create_inventory_changes)
-        InventoryLocation.objects.bulk_update(
-            to_update_inventory_changes, fields=["quantity"]
-        )
-        Product.objects.bulk_update(to_update_products, fields=["quantity"])
-        return created_items
+    pass
+    # @atomic
+    # def bulk_create(self, objs: Iterable[StockMovement], *args, **kwargs) -> list:
+    #     to_create_inventory_changes = []
+    #     to_update_inventory_changes = []
+    #     to_update_products = []
+    #     for obj in objs:
+    #         obj.clean()
+    #         obj.product.quantity = obj.quantity_after
+    #         to_update_products.append(obj.product)
+    #         (
+    #             to_create_inventory_changes,
+    #             to_update_inventory_change,
+    #             to_delete_inventory_locations,
+    #         ) = obj.get_location_adjustment_entities()
+    #     created_items = super().bulk_create(objs, *args, **kwargs)
+    #     InventoryLocation.objects.bulk_create(to_create_inventory_changes)
+    #     InventoryLocation.objects.bulk_update(
+    #         to_update_inventory_changes, fields=["quantity"]
+    #     )
+    #     Product.objects.bulk_update(to_update_products, fields=["quantity"])
+    #     return created_items
 
 
 class InventoryLocationManager(ModelManager):
