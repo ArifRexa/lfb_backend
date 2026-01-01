@@ -1,5 +1,5 @@
 from rest_framework import serializers
-from app.utils.serializers import BaseModelSerializer
+from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
 from library.serializers import AssetSerializer
 from project.constants import TaskStatusChoices
 from project.models import (
@@ -8,10 +8,20 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
+from project.models.task import TaskTaggedObject
 from project.serializers.project import ProjectMiniSerializer
 
 from user.serializers import UserBasicInfoSerializer
 from user.constants import UserRoleChoices
+
+
+class TaskTaggedObjectSerializer(BaseModelSerializer):
+    content_type = ContentTypeByNameSerializer()
+
+    class Meta:
+        model = TaskTaggedObject
+        fields = "__all__"
+        extra_kwargs = {"task": {"required": False}}
 
 
 class TaskRevisionSerializer(BaseModelSerializer):
@@ -48,11 +58,13 @@ class TaskSerializer(BaseModelSerializer):
         "project": ProjectMiniSerializer,
         "revisions": TaskRevisionSerializer,
     }
-
     count_subtasks = serializers.IntegerField(read_only=True)
     count_completed_subtasks = serializers.IntegerField(read_only=True)
     count_action_required = serializers.IntegerField(read_only=True)
     count_revisions = serializers.IntegerField(read_only=True)
+    tagged_objects = TaskTaggedObjectSerializer(
+        many=True, required=False, allow_empty=True, allow_null=True
+    )
 
     class Meta:
         model = Task
@@ -123,14 +135,47 @@ class TaskSerializer(BaseModelSerializer):
             }
 
         # Always remove flat AI suggestion fields from response
-        data.pop("ai_suggestion_status", None)
-        data.pop("ai_suggested_name", None)
-        data.pop("ai_suggested_description", None)
-        data.pop("ai_suggested_priority", None)
-        data.pop("ai_suggestion_created_at", None)
-        data.pop("ai_suggestion_reason", None)
-
+        for ai_field in [
+            "ai_suggestion_status",
+            "ai_suggested_name",
+            "ai_suggested_description",
+            "ai_suggested_priority",
+            "ai_suggestion_created_at",
+            "ai_suggestion_reason",
+        ]:
+            data.pop(ai_field, None)
+        if tagged_objects := instance.tagged_objects.all():
+            data["tagged_objects"] = TaskTaggedObjectSerializer(
+                tagged_objects, many=True
+            ).data
+        else:
+            data["tagged_objects"] = []
         return data
+
+    def create(self, validated_data: dict):
+        tagged_objects = validated_data.pop("tagged_objects", [])
+        task = super().create(validated_data)
+        to_create_tagged_objects = [
+            TaskTaggedObject(**data | {"task": task}) for data in tagged_objects
+        ]
+        TaskTaggedObject.objects.bulk_create(to_create_tagged_objects)
+        return task
+
+    def update(self, instance, validated_data: dict):
+        tagged_objects = validated_data.pop("tagged_objects", None)
+        instance = super().update(instance, validated_data)
+
+        if tagged_objects is None:
+            return instance
+
+        instance.tagged_objects.all().delete()
+        if tagged_objects:
+            to_create_tagged_objects = [
+                TaskTaggedObject(**data | {"task": instance})
+                for data in tagged_objects
+            ]
+            TaskTaggedObject.objects.bulk_create(to_create_tagged_objects)
+        return instance
 
 
 class TaskAssignmentSerializer(BaseModelSerializer):

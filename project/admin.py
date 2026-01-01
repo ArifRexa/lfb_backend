@@ -20,6 +20,7 @@ from project.models import (
 )
 from project.models import SubTask
 from project.models.catalog import DeliveryMethod, MerchItemBrandSuggestion
+from project.models.task import TaskTaggedObject
 
 admin.site.register(
     [
@@ -33,6 +34,11 @@ admin.site.register(
         DeliveryMethod,
     ]
 )
+
+
+class TaskTaggedObjectInline(admin.TabularInline):
+    model = TaskTaggedObject
+    extra = 0
 
 
 class TaskInline(admin.TabularInline):
@@ -230,7 +236,7 @@ class TaskAdmin(admin.ModelAdmin):
     list_per_page = 50  # Paginate to 50 tasks per page
 
     # Limit inlines to prevent timeout
-    inlines = [TaskAssetInline]
+    inlines = [TaskAssetInline, TaskTaggedObjectInline]
 
     fieldsets = (
         ("Basic Information", {"fields": ("name", "description", "project", "parent")}),

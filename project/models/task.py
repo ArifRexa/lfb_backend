@@ -1,9 +1,11 @@
 from typing import Any
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from app.utils.mixins.models import ModelManager
+from app.utils.mixins.models import ModelManager, NameModelMixin
 from library.models import Asset
 from project.models.project import Project
 from user.models import ModelMixin
@@ -392,3 +394,17 @@ class TaskStatusTracking(ModelMixin):
     )
     old_due_at = models.DateTimeField(null=True, blank=True)
     new_due_at = models.DateTimeField(null=True, blank=True)
+
+
+class TaskTaggedObject(NameModelMixin):
+    """
+    some tasks might have orders, invoices, products associated with them. this model saves those
+    """
+
+    task = models.ForeignKey(
+        Task, on_delete=models.CASCADE, related_name="tagged_objects"
+    )
+    details = models.TextField(default="", blank=True)
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.PositiveIntegerField(null=True, blank=True)
+    content_object = GenericForeignKey("content_type", "object_id")
