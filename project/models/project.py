@@ -11,14 +11,12 @@ from django.utils import timezone
 from app.utils.mixins.models import ModelManager, ModelMixin
 from library.models import Asset
 
-from project.models import DecorationMethod, MerchItem, WorkType
-from project.models.catalog import DeliveryMethod
+from project.models import DecorationMethod, MerchItem, WorkType, DeliveryMethod
+from project.constants import ProjectStatusChoices, TaskStatusChoices
 from user.constants import UserRoleChoices
-
 from project.constants import (
     ProjectComplexityChoices,
     ProjectProposalStatusChoices,
-    ProjectStatusChoices,
 )
 import re
 
@@ -206,6 +204,20 @@ class Project(ModelMixin):
             .aggregate(total_revision_count=models.Count("tasks__revisions"))
             .get("total_revision_count", 0)
         )
+
+    def on_set_status_archived(self):
+        from project.models import Task
+
+        now = timezone.now()
+        Task.objects.filter(project_id=self.pk).update(
+            status=TaskStatusChoices.ARCHIVED, archived_at=now
+        )
+
+    def save(self, *args, **kwargs) -> None:
+        instance = super().save(*args, **kwargs)
+        if self.has_status_changed and hasattr(self, f"on_set_status_{self.status}"):
+            getattr(self, f"on_set_status_{self.status}")()
+        return instance
 
 
 class ProjectMerchItem(models.Model):

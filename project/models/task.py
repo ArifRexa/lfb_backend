@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 
 from app.utils.mixins.models import ModelManager, NameModelMixin
 from library.models import Asset
-from project.models.project import Project
+from project.models import Project
 from user.models import ModelMixin
 from project.constants import (
     TaskAssetEntryTypeChoices,
