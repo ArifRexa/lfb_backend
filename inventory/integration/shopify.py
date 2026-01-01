@@ -125,18 +125,10 @@ class ProductSetData(BaseModel):
 class ShopifyInventoryLocation(BaseModel):
     shopify_object_id: str | None = Field(alias="shopifyObjectId", default=None)
     location: str = Field(default="Shopify Location")
-    quantity: int = Field(default=0)
 
     @field_validator("location", mode="before")
     def default_location(cls, value):
         return value or "Shopify Location"
-
-    @field_validator("quantity", mode="before")
-    def coerce_quantity(cls, value):
-        try:
-            return int(value or 0)
-        except (TypeError, ValueError):
-            return 0
 
 
 class ShopifyVariant(BaseModel):
@@ -436,11 +428,12 @@ def list_shopify_locations(
 
     GET_LOCATIONS_QUERY = """
     query GetLocations($first: Int = 20, $after: String) {
-    locations(first: $first, after: $after) {
+    locations(first: $first, after: $after, includeInactive: true) {
         edges {
         node {
             id
             name
+            isActive
             address {
             formatted
             }
@@ -454,13 +447,44 @@ def list_shopify_locations(
     }
     }
     """
-
+    GET_ALL_LOCATIONS_QUERY = """
+    query GetAllLocations(
+    $first: Int = 50
+    $after: String
+    $includeInactive: Boolean = true
+    $includeLegacy: Boolean = true
+    ) {
+    locations(
+        first: $first
+        after: $after
+        includeInactive: $includeInactive
+        includeLegacy: $includeLegacy
+    ) {
+        edges {
+        cursor
+        node {
+            id
+            name
+            activatable
+            isActive
+            address {
+            formatted
+            }
+        }
+        }
+        pageInfo {
+        hasNextPage
+        endCursor
+        }
+    }
+    }
+    """
     with httpx.Client(timeout=timeout) as client:
         while True:
             data = _execute_graphql(
                 client=client,
                 store_code=store_code,
-                query=GET_LOCATIONS_QUERY,
+                query=GET_ALL_LOCATIONS_QUERY,
                 variables={"first": page_size, "after": cursor},
                 api_version=api_version,
             )
@@ -476,7 +500,6 @@ def list_shopify_locations(
                         {
                             "shopifyObjectId": location_id,
                             "location": node.get("name") or location_id,
-                            "quantity": 0,
                         },
                         from_attributes=True,
                     )
