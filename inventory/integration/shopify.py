@@ -1437,7 +1437,7 @@ def set_product_on_shopify(store_code: str, product: ProductSetData):
                 {
                     "optionValues": [
                         {
-                            "optionName": "Options",
+                            "optionName": "Title",
                             "name": item.name,
                         }
                     ],

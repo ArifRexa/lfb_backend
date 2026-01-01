@@ -293,12 +293,23 @@ class ProductSerializer(ProductVariantSerializer):
         stock_movement_data = validated_data.pop("stock_movement", None)
         created_variants = []
 
+        if not variants_data:
+            variants_data = [
+                {
+                    "name": "Default Title",
+                    "stock_movement": stock_movement_data,
+                    "sku": validated_data.get("sku"),
+                    "unit_price": validated_data.get("unit_price"),
+                    "unit_cost": validated_data.get("unit_cost"),
+                }
+            ]
+
         product = Product(**validated_data)
         if variants_data:
             product.save()
             stock_movement_serializer = StockMovementSerializer()
             for variant_data in variants_data:
-                variant_stock_movement_data = variant_data.pop("stock_movement", None)
+                variant_stock_movement_data = variant_data.pop("stock_movement", {})
                 variant_data.setdefault("client", product.client)
                 variant = Product(**variant_data | {"parent": product})
                 stock_movement_instance = (
@@ -315,21 +326,21 @@ class ProductSerializer(ProductVariantSerializer):
                 )  # shopify inventory locations will be set directly from here
                 variant._inventory_locations = stock_movement_instance.location_changes
                 created_variants.append(variant)
-        else:
-            stock_movement_instance = (
-                StockMovementSerializer().get_stock_movement_instance(
-                    validated_data=stock_movement_data | {"product": product}
-                )
-            )
-            product.quantity = stock_movement_instance.quantity_after
-            product.save()
-            stock_movement_instance.product = (
-                product  # assign saved product, if not provided, it will raise error
-            )
+        # else:
+        #     stock_movement_instance = (
+        #         StockMovementSerializer().get_stock_movement_instance(
+        #             validated_data=stock_movement_data | {"product": product}
+        #         )
+        #     )
+        #     product.quantity = stock_movement_instance.quantity_after
+        #     product.save()
+        #     stock_movement_instance.product = (
+        #         product  # assign saved product, if not provided, it will raise error
+        #     )
 
-            stock_movement_instance.save(
-                update_shopify_locations=False
-            )  # shopify inventory locations will be set directly from here
+        #     stock_movement_instance.save(
+        #         update_shopify_locations=False
+        #     )  # shopify inventory locations will be set directly from here
 
         try:
             if product.client and product.client.is_shopify_inventory:
