@@ -6,22 +6,31 @@ from .invoice_matching import (
     LocationInfo,
     ClientOrderInfo,
     MatchedItemForForm,
+    MatchedVendorService,
     MatchingSummary,
-    InvoiceMatchingResponse,
     ConfirmReceiptItem,
     ConfirmReceiptRequest,
     UpdatedOrderItem,
     ConfirmReceiptResponse,
+    InvoiceItemMatch,
+    InvoiceServiceMatch,
+    InvoiceMetadata,
 )
 
 __all__ = [
+    # Old schemas (still used internally by service methods)
     "LocationInfo",
     "ClientOrderInfo",
     "MatchedItemForForm",
+    "MatchedVendorService",
     "MatchingSummary",
-    "InvoiceMatchingResponse",
+    # Receipt confirmation schemas
     "ConfirmReceiptItem",
     "ConfirmReceiptRequest",
     "UpdatedOrderItem",
     "ConfirmReceiptResponse",
+    # New invoice matching schemas (used in API responses)
+    "InvoiceItemMatch",
+    "InvoiceServiceMatch",
+    "InvoiceMetadata",
 ]

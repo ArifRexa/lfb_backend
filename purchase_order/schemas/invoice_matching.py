@@ -94,39 +94,6 @@ class MatchingSummary(BaseModel):
     match_rate: str = Field(default="0%")
 
 
-class InvoiceMatchingResponse(BaseModel):
-    """
-    Response for extract-and-match-invoice endpoint.
-    Designed to directly populate the ReceiveShipmentForm.
-    """
-
-    success: bool = Field(description="Whether matching was successful")
-    error: Optional[str] = Field(None, description="Error message if not successful")
-
-    # Purchase Order identification
-    purchase_order_id: Optional[int] = Field(None, description="Matched PO ID")
-    purchase_order_code: Optional[str] = Field(None, description="PO tracking code")
-    vendor_name: Optional[str] = Field(None, description="Vendor name from PO")
-
-    # Invoice info
-    invoice_number: str = Field(default="", description="Invoice number")
-    invoice_date: Optional[str] = Field(None, description="Invoice date")
-
-    # Matched items ready for the form
-    items: List[MatchedItemForForm] = Field(
-        default_factory=list, description="Matched items for the form"
-    )
-
-    # Matched vendor services
-    vendor_services: List[MatchedVendorService] = Field(
-        default_factory=list, description="Matched vendor services from invoice"
-    )
-
-    # Warnings and summary
-    warnings: List[str] = Field(default_factory=list, description="Warning messages")
-    summary: MatchingSummary = Field(default_factory=MatchingSummary)
-
-
 class ConfirmReceiptItem(BaseModel):
     """Single item to receive."""
 
@@ -165,3 +132,50 @@ class ConfirmReceiptResponse(BaseModel):
     updated_order_items: List[UpdatedOrderItem] = Field(default_factory=list)
     stock_movements_created: int = Field(default=0)
     purchase_order_fully_received: bool = Field(default=False)
+
+
+# ==========================================
+# New nested structure for invoice matching
+# ==========================================
+
+
+class InvoiceItemMatch(BaseModel):
+    """
+    Invoice matching information for an order item.
+    Nested within the order item response.
+    """
+
+    match_confidence: str = Field(
+        default="none", description="Match confidence: high, medium, low, none"
+    )
+    match_score: float = Field(default=0.0, description="Match score 0.0-1.0")
+    invoice_description: str = Field(default="", description="Description from invoice")
+    invoice_color: Optional[str] = Field(None, description="Color from invoice")
+    invoice_size: Optional[str] = Field(None, description="Size from invoice")
+    invoice_quantity: int = Field(default=0, description="Quantity on invoice")
+    invoice_unit_price: Optional[str] = Field(None, description="Unit price on invoice")
+    suggested_receive_quantity: int = Field(
+        default=0, description="Suggested quantity to receive based on invoice"
+    )
+
+
+class InvoiceServiceMatch(BaseModel):
+    """
+    Invoice matching information for a vendor service.
+    Nested within the vendor service response.
+    """
+
+    match_confidence: str = Field(default="none", description="Match confidence")
+    match_score: float = Field(default=0.0, description="Match score 0.0-1.0")
+    invoice_description: str = Field(default="", description="Description from invoice")
+    invoice_quantity: int = Field(default=0, description="Quantity from invoice")
+    invoice_unit_price: Optional[str] = Field(None, description="Unit price from invoice")
+
+
+class InvoiceMetadata(BaseModel):
+    """Metadata about the invoice extraction and matching."""
+
+    invoice_number: str = Field(default="UNKNOWN", description="Invoice number")
+    invoice_date: Optional[str] = Field(None, description="Invoice date")
+    warnings: List[str] = Field(default_factory=list, description="Warning messages")
+    summary: MatchingSummary = Field(default_factory=MatchingSummary)

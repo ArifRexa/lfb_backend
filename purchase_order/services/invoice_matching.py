@@ -13,7 +13,6 @@ from purchase_order.models import Order, OrderItem
 from ai_agents.schemas.invoice_extraction import ExtractedInvoiceData, InvoiceLineItem
 from ai_agents.services.invoice_extractor import InvoiceExtractionService
 from purchase_order.schemas.invoice_matching import (
-    InvoiceMatchingResponse,
     MatchedItemForForm,
     MatchedVendorService,
     LocationInfo,
@@ -21,6 +20,9 @@ from purchase_order.schemas.invoice_matching import (
     MatchingSummary,
     ConfirmReceiptResponse,
     UpdatedOrderItem,
+    InvoiceItemMatch,
+    InvoiceServiceMatch,
+    InvoiceMetadata,
 )
 
 
@@ -125,35 +127,35 @@ class InvoiceMatchingService:
     def __init__(self):
         self.invoice_extractor = InvoiceExtractionService()
 
-    def extract_and_match(
+    def extract_and_match_nested(
         self,
         file_object,
         filename: str,
-    ) -> InvoiceMatchingResponse:
+    ) -> dict:
         """
-        Extract invoice data from PDF and match to a Purchase Order.
-        Returns form-compatible response.
+        Extract invoice data and return nested structure matching OrderSerializer format.
+        Returns a dict with order data + invoice_match fields nested in items/services.
         """
-        # Step 1: Extract invoice data using existing service
+        from purchase_order.serializers import OrderSerializer
+
+        # Step 1: Extract invoice data
         try:
             extracted_data = self.invoice_extractor.extract_from_file_object(file_object, filename)
         except Exception as e:
-            return InvoiceMatchingResponse(
-                success=False,
-                error=f"Invoice extraction failed: {str(e)}",
-                invoice_number="UNKNOWN",
-            )
+            return {
+                "success": False,
+                "error": f"Invoice extraction failed: {str(e)}",
+            }
 
         # Step 2: Find Purchase Order
         order, po_error = self._find_purchase_order(extracted_data)
         if po_error:
-            return InvoiceMatchingResponse(
-                success=False,
-                error=po_error,
-                invoice_number=extracted_data.metadata.invoice_number,
-            )
+            return {
+                "success": False,
+                "error": po_error,
+            }
 
-        # Step 3: Match line items and build form-compatible items
+        # Step 3: Match line items
         matched_items, matched_vendor_services, warnings = self._match_and_build_form_items(extracted_data, order)
 
         # Step 4: Check vendor match
@@ -161,7 +163,7 @@ class InvoiceMatchingService:
         if vendor_warning:
             warnings.insert(0, vendor_warning)
 
-        # Step 5: Build summary (count product items only, vendor services are separate)
+        # Step 5: Build summary
         matched_count = sum(1 for item in matched_items if item.match_confidence in ["high", "medium"])
         total_product_items = len(matched_items)
         summary = MatchingSummary(
@@ -171,22 +173,70 @@ class InvoiceMatchingService:
             match_rate=f"{(matched_count / total_product_items * 100):.0f}%" if total_product_items else "0%",
         )
 
-        return InvoiceMatchingResponse(
-            success=True,
-            purchase_order_id=order.id,
-            purchase_order_code=str(order.code) if order.code else None,
-            vendor_name=order.vendor.name if order.vendor else None,
+        # Step 6: Serialize the order using OrderSerializer
+        order_data = OrderSerializer(order).data
+
+        # Step 7: Create lookup maps for invoice match data
+        # Map: order_item_id -> InvoiceItemMatch
+        item_match_map = {}
+        for matched_item in matched_items:
+            if matched_item.order_item_id:
+                item_match_map[matched_item.order_item_id] = InvoiceItemMatch(
+                    match_confidence=matched_item.match_confidence,
+                    match_score=matched_item.match_score,
+                    invoice_description=matched_item.invoice_description,
+                    invoice_color=matched_item.invoice_color,
+                    invoice_size=matched_item.invoice_size,
+                    invoice_quantity=matched_item.invoice_quantity,
+                    invoice_unit_price=matched_item.invoice_unit_price,
+                    suggested_receive_quantity=matched_item.adjust_by,
+                )
+
+        # Map: order_vendor_service_id -> InvoiceServiceMatch
+        service_match_map = {}
+        for matched_service in matched_vendor_services:
+            if matched_service.order_vendor_service_id:
+                service_match_map[matched_service.order_vendor_service_id] = InvoiceServiceMatch(
+                    match_confidence=matched_service.match_confidence,
+                    match_score=matched_service.match_score,
+                    invoice_description=matched_service.invoice_description,
+                    invoice_quantity=matched_service.invoice_quantity,
+                    invoice_unit_price=matched_service.invoice_unit_price,
+                )
+
+        # Step 8: Merge invoice match data into order items
+        for item in order_data.get("items", []):
+            item_id = item.get("id")
+            if item_id in item_match_map:
+                item["invoice_match"] = item_match_map[item_id].model_dump(mode="json")
+            else:
+                # No match found for this item
+                item["invoice_match"] = None
+
+        # Step 9: Merge invoice match data into vendor services
+        for service in order_data.get("vendor_services", []):
+            service_id = service.get("id")
+            if service_id in service_match_map:
+                service["invoice_match"] = service_match_map[service_id].model_dump(mode="json")
+            else:
+                # No match found for this service
+                service["invoice_match"] = None
+
+        # Step 10: Add invoice metadata
+        invoice_metadata = InvoiceMetadata(
             invoice_number=extracted_data.metadata.invoice_number,
             invoice_date=(
                 str(extracted_data.metadata.invoice_date)
                 if extracted_data.metadata.invoice_date
                 else None
             ),
-            items=matched_items,
-            vendor_services=matched_vendor_services,
             warnings=warnings,
             summary=summary,
         )
+        order_data["invoice_metadata"] = invoice_metadata.model_dump(mode="json")
+        order_data["success"] = True
+
+        return order_data
 
     def _extract_po_code(self, value: Optional[str]) -> Optional[int]:
         """

@@ -1,10 +1,13 @@
-from rest_framework import decorators
+from rest_framework import decorators, status
 from purchase_order.filters import OrderFilterSet
 from app.utils.views import BaseModelViewSet
 from purchase_order.models import Order
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import OrderReceiveShipmentSerializer
 from rest_framework import response
+from rest_framework.parsers import MultiPartParser, FormParser
+from drf_spectacular.utils import extend_schema, OpenApiResponse
+from purchase_order.services.invoice_matching import InvoiceMatchingService
 
 
 class OrderViewSet(BaseModelViewSet):
@@ -38,3 +41,90 @@ class OrderViewSet(BaseModelViewSet):
         generate a PO tracking number
         """
         return response.Response({"code": Order.generate_code()})
+
+    @extend_schema(
+        operation_id="extract_and_match_invoice",
+        summary="Extract invoice data and match to Purchase Order",
+        description="""
+        Upload a vendor invoice PDF to:
+        1. Extract structured data using AI (GPT-4o-mini vision)
+        2. Find the matching Purchase Order by order number/tracking number
+        3. Match invoice line items to PO items using fuzzy matching
+        4. Return form-compatible response to populate ReceiveShipmentForm
+
+        **Response includes:**
+        - purchase_order_id: The matched PO ID
+        - vendor_name: Vendor name from PO
+        - items: Array of matched items ready for the form with:
+          - product/product_label: Product info
+          - variant/variant_label: Variant info if applicable
+          - quantity: Ordered quantity
+          - receive_quantity: Already received
+          - adjust_by: Suggested quantity to receive
+          - locations: Inventory locations
+          - match_confidence: high/medium/low/none
+        - warnings: Any issues detected
+        - summary: Match statistics
+        """,
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "Invoice PDF file to process",
+                    }
+                },
+                "required": ["file"],
+            }
+        },
+        responses={
+            200: OpenApiResponse(description="Successfully matched invoice to PO"),
+            400: OpenApiResponse(description="Bad request - invalid file or PO not found"),
+            500: OpenApiResponse(description="Internal server error"),
+        },
+        tags=["Purchase Order - Invoice Matching"],
+    )
+    @decorators.action(
+        methods=["post"],
+        detail=False,
+        url_path="extract-and-match-invoice",
+        parser_classes=[MultiPartParser, FormParser],
+    )
+    def extract_and_match_invoice(self, request, *args, **kwargs):
+        """
+        Extract invoice data from PDF and match to a Purchase Order.
+        Returns form-compatible response.
+        """
+        # Validate file is present
+        if "file" not in request.FILES:
+            return response.Response(
+                {"success": False, "error": "No file provided. Please upload a PDF file."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        uploaded_file = request.FILES["file"]
+
+        # Validate file type
+        if not uploaded_file.name.lower().endswith(".pdf"):
+            return response.Response(
+                {"success": False, "error": "Invalid file type. Only PDF files are supported."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            service = InvoiceMatchingService()
+            result = service.extract_and_match_nested(uploaded_file, uploaded_file.name)
+
+            is_success = result.get("success", False)
+            return response.Response(
+                result,
+                status=status.HTTP_200_OK if is_success else status.HTTP_400_BAD_REQUEST,
+            )
+
+        except Exception as e:
+            return response.Response(
+                {"success": False, "error": f"Matching failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
