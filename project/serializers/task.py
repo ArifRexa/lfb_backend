@@ -20,8 +20,7 @@ class TaskTaggedObjectSerializer(BaseModelSerializer):
 
     class Meta:
         model = TaskTaggedObject
-        fields = "__all__"
-        extra_kwargs = {"task": {"required": False}}
+        exclude = ["task"]
 
 
 class TaskRevisionSerializer(BaseModelSerializer):
@@ -171,8 +170,7 @@ class TaskSerializer(BaseModelSerializer):
         instance.tagged_objects.all().delete()
         if tagged_objects:
             to_create_tagged_objects = [
-                TaskTaggedObject(**data | {"task": instance})
-                for data in tagged_objects
+                TaskTaggedObject(**data | {"task": instance}) for data in tagged_objects
             ]
             TaskTaggedObject.objects.bulk_create(to_create_tagged_objects)
         return instance

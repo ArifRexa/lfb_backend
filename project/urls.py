@@ -9,6 +9,7 @@ from project.views import (
     ProjectProposalViewSet,
     ProjectViewSet,
     TaskViewSet,
+    TaskArchiveViewSet,
     WorkTypeViewSet,
 )
 
@@ -23,7 +24,7 @@ router = DefaultRouter()
 
 router.register("projects", ProjectViewSet, basename="project")
 router.register("tasks", TaskViewSet, basename="task")
-
+router.register("archived-tasks", TaskArchiveViewSet, basename="task-archive")
 
 router.register(
     "merchandise-orders", MerchandiseOrderViewSet, basename="merchandise-order"

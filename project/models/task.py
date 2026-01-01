@@ -27,6 +27,16 @@ class TaskRevisionManager(ModelManager):
         return super().get_queryset().filter(parent_version__isnull=False)
 
 
+class TaskModelManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().exclude(status=TaskStatusChoices.ARCHIVED)
+
+
+class TaskArchiveManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().filter(status=TaskStatusChoices.ARCHIVED)
+
+
 class Task(ModelMixin):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""
 
@@ -162,6 +172,8 @@ class Task(ModelMixin):
     ai_suggestion_reason = models.TextField(
         blank=True, default="", help_text="AI's reasoning for the suggested changes"
     )
+
+    objects: TaskModelManager = TaskModelManager()
 
     class Meta:
         indexes = [
@@ -343,6 +355,8 @@ class TaskRevision(Task):
 
 class TaskArchive(Task):
     """tasks that are archived"""
+
+    objects: TaskArchiveManager = TaskArchiveManager()
 
     class Meta:
         proxy = True

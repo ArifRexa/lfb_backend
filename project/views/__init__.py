@@ -5,7 +5,7 @@ from .catalog import (
     WorkTypeViewSet,
 )
 from .project import MerchandiseOrderViewSet, ProjectProposalViewSet, ProjectViewSet
-from .task import TaskViewSet
+from .task import TaskViewSet, TaskArchiveViewSet
 
 __all__ = [
     # Catalog viewsets
@@ -19,4 +19,5 @@ __all__ = [
     "ProjectViewSet",
     # Task viewsets
     "TaskViewSet",
+    "TaskArchiveViewSet",
 ]
