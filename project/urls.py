@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 
 from project.views import (
+    ArchivedProjectViewSet,
     DecorationMethodViewSet,
     MerchItemBrandSuggestionViewSet,
     MerchItemViewSet,
@@ -9,7 +10,7 @@ from project.views import (
     ProjectProposalViewSet,
     ProjectViewSet,
     TaskViewSet,
-    TaskArchiveViewSet,
+    ArchivedTaskViewSet,
     WorkTypeViewSet,
 )
 
@@ -24,8 +25,8 @@ router = DefaultRouter()
 
 router.register("projects", ProjectViewSet, basename="project")
 router.register("tasks", TaskViewSet, basename="task")
-router.register("archived-tasks", TaskArchiveViewSet, basename="task-archive")
-
+router.register("archived-tasks", ArchivedTaskViewSet, basename="task-archive")
+router.register("archived-projects", ArchivedProjectViewSet, basename="project-archive")
 router.register(
     "merchandise-orders", MerchandiseOrderViewSet, basename="merchandise-order"
 )

@@ -419,7 +419,7 @@ class TaskViewSet(BaseModelViewSet):
         return response.Response(result, status=status.HTTP_200_OK)
 
 
-class TaskArchiveViewSet(TaskViewSet):
+class ArchivedTaskViewSet(TaskViewSet):
     queryset = queryset = (
         TaskArchive.objects.select_related(
             "parent",

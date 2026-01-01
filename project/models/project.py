@@ -28,7 +28,21 @@ USER_MODEL = "user.User"
 
 class ProjectModelManager(ModelManager):
     def get_queryset(self):
-        return super().get_queryset().filter(parent__isnull=True)
+        return (
+            super()
+            .get_queryset()
+            .filter(parent__isnull=True)
+            .exclude(status=ProjectStatusChoices.ARCHIVED)
+        )
+
+
+class ArchivedProjectModelManager(ModelManager):
+    def get_queryset(self):
+        return (
+            super()
+            .get_queryset()
+            .filter(parent__isnull=True, status=ProjectStatusChoices.ARCHIVED)
+        )
 
 
 class MerchandiseOrderManager(ProjectModelManager):
@@ -302,3 +316,10 @@ class ProjectProposal(ModelMixin):
         if self.pk and self._old_status != self.status:
             if self.status == ProjectProposalStatusChoices.APPROVED:
                 self.on_approved()
+
+
+class ArchivedProject(Project):
+    objects: ArchivedProjectModelManager = ArchivedProjectModelManager()
+
+    class Meta:
+        proxy = True

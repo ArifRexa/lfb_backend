@@ -25,6 +25,7 @@ from project.models import (
     Task,
 )
 
+from project.models.project import ArchivedProject
 from project.serializers import (
     MerchandiseOrderSerializer,
     ProjectAssetSerializer,
@@ -168,7 +169,13 @@ class ProjectViewSet(BaseModelViewSet):
             result = generate_tasks_for_project(project.id)
         except Exception as e:
             traceback.print_exc()
-            return JsonResponse({"success": False, "error": str(e), "message": f"Failed to generate tasks for project {project.id}"})
+            return JsonResponse(
+                {
+                    "success": False,
+                    "error": str(e),
+                    "message": f"Failed to generate tasks for project {project.id}",
+                }
+            )
 
         if not result.get("success"):
             return response.Response(
@@ -180,7 +187,9 @@ class ProjectViewSet(BaseModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
-        tasks = Task.objects.filter(project=project).select_related("project", "assignee")
+        tasks = Task.objects.filter(project=project).select_related(
+            "project", "assignee"
+        )
 
         # Serialize and paginate
         page = self.paginate_queryset(tasks)
@@ -409,6 +418,17 @@ class ProjectProposalViewSet(BaseModelViewSet):
     audience_lookups = {
         UserRoleChoices.CLIENT: "project__client",
     }
+
+
+class ArchivedProjectViewSet(ProjectViewSet):
+    queryset = (
+        ArchivedProject.objects.select_related(
+            "client",
+        )
+        .prefetch_related("proposal", "tasks")
+        .all()
+    )
+    http_method_names = ["get"]
 
 
 class MerchandiseOrderViewSet(ProjectViewSet):
