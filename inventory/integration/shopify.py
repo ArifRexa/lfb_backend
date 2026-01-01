@@ -1107,50 +1107,40 @@ def _sync_inventory_locations(
     current_total = sum(loc.quantity for loc in existing_locations)
     delta = total_quantity - current_total
 
-    if delta:
-        movement = StockMovement(
-            product=product,
-            movement_type=MovementTypeChoices.ADJUSTMENT,
-            source=SourceChoices.SHOPIFY,
-            note="Shopify inventory sync",
-            quantity_before=current_total,
-            quantity_delta=delta,
-            quantity_after=total_quantity,
-            location_changes=[
-                InventoryLocation(
-                    product=product,
-                    location=default_location,
-                    quantity_delta=delta,
-                )
-            ],
-        )
-        movement.save()
-
-    shopify_location = InventoryLocation.objects.filter(
-        product=product, location=default_location
-    ).first()
-    if not shopify_location:
-        shopify_location = InventoryLocation.objects.create(
+    # Preserve non-Shopify locations with zero delta so StockMovement does not delete them.
+    location_changes: list[InventoryLocation] = [
+        InventoryLocation(
             product=product,
             location=default_location,
-            quantity=total_quantity,
+            quantity_delta=delta,
             shopify_integration=entries,
         )
+    ]
+    for existing in existing_locations:
+        if existing.location_id == default_location.id:
+            continue
+        if existing.shopify_integration:
+            # keep parity with previous behavior: drop stale Shopify-linked locations
+            continue
+        location_changes.append(
+            InventoryLocation(
+                product=product,
+                location=existing.location,
+                quantity_delta=0,
+                shopify_integration=existing.shopify_integration,
+            )
+        )
 
-    update_fields: list[str] = []
-    if shopify_location.shopify_integration != entries:
-        shopify_location.shopify_integration = entries
-        update_fields.append("shopify_integration")
-    if update_fields:
-        if hasattr(shopify_location, "updated_at"):
-            update_fields.append("updated_at")
-        shopify_location.save(update_fields=update_fields)
-
-    stale_locations = InventoryLocation.objects.filter(
-        product=product, shopify_integration__isnull=False
-    ).exclude(id=shopify_location.id)
-    if stale_locations.exists():
-        stale_locations.delete()
+    StockMovement(
+        product=product,
+        movement_type=MovementTypeChoices.ADJUSTMENT,
+        source=SourceChoices.SHOPIFY,
+        note="Shopify inventory sync",
+        quantity_before=current_total,
+        quantity_delta=delta,
+        quantity_after=total_quantity,
+        location_changes=location_changes,
+    ).save(update_shopify_locations=False)
 
 
 def adjust_inventory_level(
