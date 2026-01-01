@@ -152,6 +152,8 @@ class Project(ModelMixin):
         default=0, help_text="Number of revisions allowed for this project"
     )
 
+    objects: ProjectModelManager = ProjectModelManager()
+
     def generate_code(self):
         client_initial = (
             "".join(i[0].upper() for i in self.client.name.split(" "))[:2]

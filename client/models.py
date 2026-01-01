@@ -1,4 +1,6 @@
 from django.db.models import constraints
+from django.db.models.signals import post_save
+from django.dispatch import receiver
 from rest_framework.exceptions import ValidationError
 from typing import Any
 from django.contrib.postgres.fields import ArrayField
@@ -8,7 +10,10 @@ from django.utils import timezone
 from app.utils.mixins.models import ModelMixin
 from client.constants import OrderStatusChoices
 from learning.models import NameModelMixin
-from user.models import UserRoleChoices
+from project.constants import TaskStatusChoices
+from project.models import Task
+from project.models.task import TaskTaggedObject
+from user.models import User, UserRoleChoices
 
 CLIENT_USER_MODEL = "user.ClientUser"
 USER_MODEL = "user.User"
@@ -200,6 +205,24 @@ class Order(ModelMixin):
 
         raise ValidationError("Client is required.")
 
+    def on_set_status_delivered(self):
+        # create accounting task to generate invoice once order is completed
+        assign_to_user = User.objects.filter(
+            role=UserRoleChoices.PROJECT_MANAGER, is_active=True
+        ).first()
+        task = Task.objects.create(
+            project=self.project,
+            name="Generate Invoice",
+            description=f"Generate invoice for completed Order: {self.pk}.",
+            status=TaskStatusChoices.PENDING,
+            assignee=assign_to_user,
+        )
+        TaskTaggedObject.objects.create(
+            name=f"Order: {self.code}",
+            task=task,
+            content_object=self,
+        )
+
 
 class OrderItem(ModelMixin):
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
@@ -216,3 +239,35 @@ class OrderItem(ModelMixin):
                 name="unique_order_product",
             )
         ]
+
+
+@receiver(post_save, sender=Order)
+def add_task_on_order_update(
+    sender: Any,
+    instance: Order,
+    created: bool,
+    *args: Any,
+    **kwargs: Any,
+):
+    if created:
+        assign_to_user = User.objects.filter(
+            role=UserRoleChoices.PROJECT_MANAGER, is_active=True
+        ).first()
+        task = Task.objects.create(
+            project=instance.project,
+            name="New Merchandise Order Received",
+            description=f"New Merchandise Order Received for Project {instance.project.name}",
+            status=TaskStatusChoices.PENDING,
+            assignee=assign_to_user,
+        )
+        TaskTaggedObject.objects.create(
+            name=f"Order: {instance.code}",
+            task=task,
+            content_object=instance,
+        )
+
+    else:
+        if instance._old_status != instance.status and hasattr(
+            instance, f"on_set_status_{instance.status}"
+        ):
+            getattr(instance, f"on_set_status_{instance.status}")()
