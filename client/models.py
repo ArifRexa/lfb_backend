@@ -253,10 +253,15 @@ def add_task_on_order_update(
         assign_to_user = User.objects.filter(
             role=UserRoleChoices.PROJECT_MANAGER, is_active=True
         ).first()
+        description = (
+            (f"New Merchandise Order Received from client: {instance.client.name}")
+            if instance.client
+            else "New Merchandise Order Received"
+        )
         task = Task.objects.create(
             project=instance.project,
             name="New Merchandise Order Received",
-            description=f"New Merchandise Order Received for Project {instance.project.name}",
+            description=description,
             status=TaskStatusChoices.PENDING,
             assignee=assign_to_user,
         )
