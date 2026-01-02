@@ -254,6 +254,75 @@ class Product(ModelMixin):
 
         self._create_low_stock_task_and_notification(managers)
 
+    @property
+    def quantity(self) -> int:
+        if (cached := self.__dict__.get("quantity")) is not None:
+            return int(cached or 0)
+        if (cached := getattr(self, "_quantity_cache", None)) is not None:
+            return int(cached or 0)
+        if (locations := getattr(self, "_inventory_locations", None)) is not None:
+            total = sum(int(location.quantity or 0) for location in locations)
+            self._quantity_cache = total
+            return total
+
+        prefetched = getattr(self, "_prefetched_objects_cache", {})
+        if self.parent_id is None:
+            if (variants := prefetched.get("variants")) is not None:
+                total = 0
+                for variant in variants:
+                    if (variant_cached := variant.__dict__.get("quantity")) is not None:
+                        total += int(variant_cached or 0)
+                        continue
+                    variant_prefetched = getattr(
+                        variant, "_prefetched_objects_cache", {}
+                    )
+                    if (
+                        variant_locations := variant_prefetched.get(
+                            "inventory_locations"
+                        )
+                    ) is not None:
+                        total += sum(
+                            int(location.quantity or 0)
+                            for location in variant_locations
+                        )
+                        continue
+                    total = None
+                    break
+                if total is not None:
+                    self._quantity_cache = total
+                    return total
+        else:
+            if (locations := prefetched.get("inventory_locations")) is not None:
+                total = sum(int(location.quantity or 0) for location in locations)
+                self._quantity_cache = total
+                return total
+
+        if not self.pk:
+            return 0
+        if self.parent_id is None:
+            total = (
+                InventoryLocation.objects.filter(product__parent_id=self.id)
+                .aggregate(total=Sum("quantity"))
+                .get("total")
+                or 0
+            )
+        else:
+            total = (
+                self.inventory_locations.aggregate(total=Sum("quantity")).get("total")
+                or 0
+            )
+        self._quantity_cache = int(total or 0)
+        return self._quantity_cache
+
+    @quantity.setter
+    def quantity(self, value: int | None) -> None:
+        if value is None:
+            self._quantity_cache = 0
+            self.__dict__["quantity"] = 0
+            return
+        self._quantity_cache = int(value)
+        self.__dict__["quantity"] = self._quantity_cache
+
     def _create_low_stock_task_and_notification(self, managers):
         description = (
             f"Inventory for {self.name} dropped below the alert threshold "
@@ -570,7 +639,7 @@ class StockMovement(ModelMixin):
                 )
                 if _inventory_location.quantity < 0:
                     raise ValidationError(
-                        f"Insufficient inventory at location {item.location.name} "
+                        f"Insufficient inventory at location {new_location_change.location.name} "
                         f"for product {self.product.name}."
                     )
                 if _inventory_location.pk:
@@ -645,10 +714,7 @@ class StockMovement(ModelMixin):
             )
         if update_product:
             product = Product._base_manager.select_for_update().get(pk=self.product_id)
-            product.quantity = self.quantity_after
-            product.save(
-                update_fields=["quantity", "updated_at", "shopify_integration"]
-            )
+            product.save(update_fields=["updated_at", "shopify_integration"])
         return instance
 
 

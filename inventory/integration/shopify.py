@@ -978,19 +978,17 @@ def sync_product_to_inventory(
 
     if product:
         product.name = shopify_product.name
-        product.quantity = shopify_product.quantity
         product.category = shopify_product.category or ""
         product.shopify_integration = integration_key
         product.save(
             update_fields=[
                 "name",
-                "quantity",
                 "category",
                 "shopify_integration",
                 "updated_at",
             ]
             if hasattr(product, "updated_at")
-            else ["name", "quantity", "category", "shopify_integration"]
+            else ["name", "category", "shopify_integration"]
         )
     else:
         product = Product.objects.create(
@@ -1056,7 +1054,6 @@ def sync_product_with_variants(
                 "name",
                 "parent",
                 "sku",
-                "quantity",
                 "category",
                 "shopify_integration",
             ]

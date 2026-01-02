@@ -16,6 +16,7 @@ class OrderViewSet(BaseModelViewSet):
     serializer_class = OrderSerializer
     filterset_class = OrderFilterSet
     action_serializers = {"receive_shipment": OrderReceiveShipmentSerializer}
+    search_fields = ["code", "vendor__name"]
 
     @decorators.action(methods=["post"], detail=False, url_path="receive-shipment")
     def receive_shipment(self, request, *args, **kwargs):
