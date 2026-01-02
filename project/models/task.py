@@ -1,11 +1,13 @@
 from typing import Any
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
-from app.utils.mixins.models import ModelManager
+from app.utils.mixins.models import ModelManager, NameModelMixin
 from library.models import Asset
-from project.models.project import Project
+from project.models import Project
 from user.models import ModelMixin
 from project.constants import (
     TaskAssetEntryTypeChoices,
@@ -23,6 +25,16 @@ class SubTaskManager(ModelManager):
 class TaskRevisionManager(ModelManager):
     def get_queryset(self):
         return super().get_queryset().filter(parent_version__isnull=False)
+
+
+class TaskModelManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().exclude(status=TaskStatusChoices.ARCHIVED)
+
+
+class TaskArchiveManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().filter(status=TaskStatusChoices.ARCHIVED)
 
 
 class Task(ModelMixin):
@@ -160,6 +172,8 @@ class Task(ModelMixin):
     ai_suggestion_reason = models.TextField(
         blank=True, default="", help_text="AI's reasoning for the suggested changes"
     )
+
+    objects: TaskModelManager = TaskModelManager()
 
     class Meta:
         indexes = [
@@ -342,6 +356,8 @@ class TaskRevision(Task):
 class TaskArchive(Task):
     """tasks that are archived"""
 
+    objects: TaskArchiveManager = TaskArchiveManager()
+
     class Meta:
         proxy = True
 
@@ -392,3 +408,17 @@ class TaskStatusTracking(ModelMixin):
     )
     old_due_at = models.DateTimeField(null=True, blank=True)
     new_due_at = models.DateTimeField(null=True, blank=True)
+
+
+class TaskTaggedObject(NameModelMixin):
+    """
+    some tasks might have orders, invoices, products associated with them. this model saves those
+    """
+
+    task = models.ForeignKey(
+        Task, on_delete=models.CASCADE, related_name="tagged_objects"
+    )
+    details = models.TextField(default="", blank=True)
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.PositiveIntegerField(null=True, blank=True)
+    content_object = GenericForeignKey("content_type", "object_id")

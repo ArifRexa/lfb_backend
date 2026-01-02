@@ -19,6 +19,7 @@ from project.models import (
     TaskRevision,
 )
 
+from project.models.task import TaskArchive
 from project.serializers import (
     AcceptAISuggestionSerializer,
     TaskAssetSerializer,
@@ -62,13 +63,24 @@ role_audience_lookups = {
 
 
 class TaskViewSet(BaseModelViewSet):
-    queryset = Task.objects.all().annotate(
-        count_subtasks=Count("subtasks"),
-        count_completed_subtasks=Count(
-            "subtasks",
-            filter=Q(subtasks__status=TaskStatusChoices.COMPLETED),
-        ),
-        count_revisions=Count("revisions"),
+    queryset = (
+        Task.objects.select_related(
+            "parent",
+            "depends_on",
+            "assignee",
+            "assigned_by",
+            "parent_version",
+        )
+        .prefetch_related("tagged_objects")
+        .all()
+        .annotate(
+            count_subtasks=Count("subtasks"),
+            count_completed_subtasks=Count(
+                "subtasks",
+                filter=Q(subtasks__status=TaskStatusChoices.COMPLETED),
+            ),
+            count_revisions=Count("revisions"),
+        )
     )
     serializer_class = TaskSerializer
     filterset_class = TaskFilterSet
@@ -405,3 +417,26 @@ class TaskViewSet(BaseModelViewSet):
 
         # Return successful result
         return response.Response(result, status=status.HTTP_200_OK)
+
+
+class ArchivedTaskViewSet(TaskViewSet):
+    queryset = queryset = (
+        TaskArchive.objects.select_related(
+            "parent",
+            "depends_on",
+            "assignee",
+            "assigned_by",
+            "parent_version",
+        )
+        .prefetch_related("tagged_objects")
+        .all()
+        .annotate(
+            count_subtasks=Count("subtasks"),
+            count_completed_subtasks=Count(
+                "subtasks",
+                filter=Q(subtasks__status=TaskStatusChoices.COMPLETED),
+            ),
+            count_revisions=Count("revisions"),
+        )
+    )
+    http_method_names = ["get"]

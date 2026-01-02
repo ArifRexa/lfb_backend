@@ -165,12 +165,14 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
                 ProjectStatusChoices.ON_HOLD,
                 ProjectStatusChoices.APPROVED_BY_OWNER,
                 ProjectStatusChoices.CANCELLED,
+                ProjectStatusChoices.ARCHIVED,
             ],
             UserRoleChoices.PROJECT_MANAGER: [
                 ProjectStatusChoices.IN_PROGRESS,
                 ProjectStatusChoices.ON_HOLD,
                 ProjectStatusChoices.REVIEW,
                 ProjectStatusChoices.COMPLETED,
+                ProjectStatusChoices.ARCHIVED,
             ],
         }
         status_prerequisites = {

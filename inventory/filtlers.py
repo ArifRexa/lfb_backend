@@ -18,6 +18,10 @@ class ProductFilterSet(BaseModelFilterSet):
         return queryset.filter(client=value)
 
     def filter_is_global(self, queryset, name, value):
+        client_value = self.form.cleaned_data.get("client")
+        # If a client filter is present, defer to filter_client to handle "global + client" union
+        if client_value is not None and value:
+            return queryset
         if value:
             return queryset.filter(client__isnull=True)
         elif value is False:

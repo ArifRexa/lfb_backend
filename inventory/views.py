@@ -5,6 +5,7 @@ from django.db.models import F, Q
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
+from rest_framework.exceptions import APIException
 from rest_framework.request import Request
 from inventory.filtlers import (
     InventoryLocationFilterSet,
@@ -75,6 +76,26 @@ class InventoryLocationViewSet(BaseModelViewSet):
         "lfb_locations": LocationSerializer,
     }
 
+    def create(self, request: Request, *args, **kwargs) -> Response:
+        if self.action == "create":
+            raise APIException("Use POST:StockMovement please")
+        return super().create(request=request, *args, **kwargs)
+
+    def partial_update(self, request: Request, *args, **kwargs) -> Response:
+        if self.action == "partial_update":
+            raise APIException("Use POST:StockMovement please")
+        return super().partial_update(request=request, *args, **kwargs)
+
+    def update(self, request: Request, *args, **kwargs) -> Response:
+        if self.action == "update":
+            raise APIException("Use POST:StockMovement please")
+        return super().update(request=request, *args, **kwargs)
+
+    def destroy(self, request: Request, *args, **kwargs) -> Response:
+        if self.action == "destroy":
+            raise APIException("Use POST:StockMovement please")
+        return super().destroy(request, *args, **kwargs)
+
     @extend_schema(
         parameters=[
             OpenApiParameter(
@@ -92,11 +113,11 @@ class InventoryLocationViewSet(BaseModelViewSet):
     )
     def lfb_locations(self, request, *args, **kwargs):
         if request.method == "POST":
-            return self.create(request, *args, **kwargs)
+            return super().create(request, *args, **kwargs)
         elif request.method == "PATCH":
-            return self.partial_update(request, *args, **kwargs)
+            return super().partial_update(request, *args, **kwargs)
         elif request.method == "DELETE":
-            return self.destroy(request, *args, **kwargs)
+            return super().destroy(request, *args, **kwargs)
         queryset = Location.objects.all()
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)

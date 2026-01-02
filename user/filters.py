@@ -12,6 +12,7 @@ class UserFilterSet(BaseModelFilterSet):
     username = filters.CharFilter(lookup_expr="icontains")
     superior = filters.NumberFilter(method="filter_superior")
     production_roles_only = filters.BooleanFilter(method="filter_production_roles_only")
+    is_staff_only = filters.BooleanFilter(method="filter_is_staff_only")
 
     class Meta:
         model = User
@@ -71,4 +72,9 @@ class UserFilterSet(BaseModelFilterSet):
                     UserRoleChoices.OTHER,
                 ]
             )
+        return queryset
+
+    def filter_is_staff_only(self, queryset, name, value):
+        if value is True:
+            return queryset.exclude(role=UserRoleChoices.CLIENT)
         return queryset

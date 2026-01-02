@@ -11,14 +11,12 @@ from django.utils import timezone
 from app.utils.mixins.models import ModelManager, ModelMixin
 from library.models import Asset
 
-from project.models import DecorationMethod, MerchItem, WorkType
-from project.models.catalog import DeliveryMethod
+from project.models import DecorationMethod, MerchItem, WorkType, DeliveryMethod
+from project.constants import ProjectStatusChoices, TaskStatusChoices
 from user.constants import UserRoleChoices
-
 from project.constants import (
     ProjectComplexityChoices,
     ProjectProposalStatusChoices,
-    ProjectStatusChoices,
 )
 import re
 
@@ -28,7 +26,21 @@ USER_MODEL = "user.User"
 
 class ProjectModelManager(ModelManager):
     def get_queryset(self):
-        return super().get_queryset().filter(parent__isnull=True)
+        return (
+            super()
+            .get_queryset()
+            .filter(parent__isnull=True)
+            .exclude(status=ProjectStatusChoices.ARCHIVED)
+        )
+
+
+class ArchivedProjectModelManager(ModelManager):
+    def get_queryset(self):
+        return (
+            super()
+            .get_queryset()
+            .filter(parent__isnull=True, status=ProjectStatusChoices.ARCHIVED)
+        )
 
 
 class MerchandiseOrderManager(ProjectModelManager):
@@ -140,6 +152,8 @@ class Project(ModelMixin):
         default=0, help_text="Number of revisions allowed for this project"
     )
 
+    objects: ProjectModelManager = ProjectModelManager()
+
     def generate_code(self):
         client_initial = (
             "".join(i[0].upper() for i in self.client.name.split(" "))[:2]
@@ -192,6 +206,20 @@ class Project(ModelMixin):
             .aggregate(total_revision_count=models.Count("tasks__revisions"))
             .get("total_revision_count", 0)
         )
+
+    def on_set_status_archived(self):
+        from project.models import Task
+
+        now = timezone.now()
+        Task.objects.filter(project_id=self.pk).update(
+            status=TaskStatusChoices.ARCHIVED, archived_at=now
+        )
+
+    def save(self, *args, **kwargs) -> None:
+        instance = super().save(*args, **kwargs)
+        if self.has_status_changed and hasattr(self, f"on_set_status_{self.status}"):
+            getattr(self, f"on_set_status_{self.status}")()
+        return instance
 
 
 class ProjectMerchItem(models.Model):
@@ -302,3 +330,10 @@ class ProjectProposal(ModelMixin):
         if self.pk and self._old_status != self.status:
             if self.status == ProjectProposalStatusChoices.APPROVED:
                 self.on_approved()
+
+
+class ArchivedProject(Project):
+    objects: ArchivedProjectModelManager = ArchivedProjectModelManager()
+
+    class Meta:
+        proxy = True

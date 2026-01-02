@@ -33,62 +33,51 @@ logger = logging.getLogger(__name__)
 
 
 PRODUCT_SET_MUTATION = """
-mutation createProductAsynchronous($productSet: ProductSetInput!, $synchronous: Boolean!) {
-  productSet(synchronous: $synchronous, input: $productSet) {
+mutation createProductAsynchronous(
+  $productSet: ProductSetInput!
+  $synchronous: Boolean!
+) {
+  productSet(
+    synchronous: $synchronous
+    input: $productSet
+  ) {
     product {
       id
-    }
-    productSetOperation {
-      id
-      status
-      userErrors {
-        code
-        field
-        message
-      }
-    }
-    userErrors {
-      code
-      field
-      message
-    }
-  }
-}"""
-QUERY_SET_OPERATION = """
-query ProductSetOperationInventory($id: ID!) {
-  productOperation(id: $id) {
-    ... on ProductSetOperation {
-      id
-      status
-      userErrors {
-        code
-        field
-        message
-      }
-      product {
+      lfb_scout: metafield(
+        namespace: "LFB_SCOUT"
+        key: "product_id"
+      ) {
         id
-        lfb_product_id: metafield(namespace: "LFB_SCOUT", key: "product_id") {
-          value
-        }
-        variants(first: 100) {
-          edges {
-            node {
+        namespace
+        key
+        value
+      }
+      variants(first: 100) {
+        edges {
+          node {
+            id
+            lfb_scout: metafield(
+              namespace: "LFB_SCOUT"
+              key: "variant_id"
+            ) {
               id
-              lfb_variant_id: metafield(namespace: "LFB_SCOUT", key: "variant_id") {
-                value
-              }
-              inventoryItem {
-                id
-                inventoryLevels(first: 10) {
-                  edges {
-                    node {
-                      location {
-                        id
-                        name
-                      }
-                      quantities(names: ["available"]) {
-                        quantity
-                      }
+              namespace
+              key
+              value
+            }
+            inventoryItem {
+              id
+              inventoryLevels(first: 10) {
+                edges {
+                  node {
+                    id
+                    location {
+                      id
+                      name
+                    }
+                    quantities(names: ["available"]) {
+                      name
+                      quantity
                     }
                   }
                 }
@@ -98,8 +87,20 @@ query ProductSetOperationInventory($id: ID!) {
         }
       }
     }
+
+    productSetOperation {
+      id
+      status
+    }
+
+    userErrors {
+      code
+      field
+      message
+    }
   }
-}"""
+}
+"""
 
 
 class InventoryLocationData(BaseModel):
@@ -110,7 +111,7 @@ class InventoryLocationData(BaseModel):
 class ProductVariantsData(BaseModel):
     id: int
     name: str
-    unit_price: Decimal | str | int | float
+    unit_price: Decimal | str | int | float = 0
     sku: str = ""
     inventory_quantities: List[InventoryLocationData]
 
@@ -118,24 +119,16 @@ class ProductVariantsData(BaseModel):
 class ProductSetData(BaseModel):
     id: int
     name: str
-    variants: List[ProductVariantsData] = []
+    variants: List[ProductVariantsData] = Field(default_factory=list)
 
 
 class ShopifyInventoryLocation(BaseModel):
     shopify_object_id: str | None = Field(alias="shopifyObjectId", default=None)
     location: str = Field(default="Shopify Location")
-    quantity: int = Field(default=0)
 
     @field_validator("location", mode="before")
     def default_location(cls, value):
         return value or "Shopify Location"
-
-    @field_validator("quantity", mode="before")
-    def coerce_quantity(cls, value):
-        try:
-            return int(value or 0)
-        except (TypeError, ValueError):
-            return 0
 
 
 class ShopifyVariant(BaseModel):
@@ -435,11 +428,12 @@ def list_shopify_locations(
 
     GET_LOCATIONS_QUERY = """
     query GetLocations($first: Int = 20, $after: String) {
-    locations(first: $first, after: $after) {
+    locations(first: $first, after: $after, includeInactive: true) {
         edges {
         node {
             id
             name
+            isActive
             address {
             formatted
             }
@@ -453,13 +447,44 @@ def list_shopify_locations(
     }
     }
     """
-
+    GET_ALL_LOCATIONS_QUERY = """
+    query GetAllLocations(
+    $first: Int = 50
+    $after: String
+    $includeInactive: Boolean = true
+    $includeLegacy: Boolean = true
+    ) {
+    locations(
+        first: $first
+        after: $after
+        includeInactive: $includeInactive
+        includeLegacy: $includeLegacy
+    ) {
+        edges {
+        cursor
+        node {
+            id
+            name
+            activatable
+            isActive
+            address {
+            formatted
+            }
+        }
+        }
+        pageInfo {
+        hasNextPage
+        endCursor
+        }
+    }
+    }
+    """
     with httpx.Client(timeout=timeout) as client:
         while True:
             data = _execute_graphql(
                 client=client,
                 store_code=store_code,
-                query=GET_LOCATIONS_QUERY,
+                query=GET_ALL_LOCATIONS_QUERY,
                 variables={"first": page_size, "after": cursor},
                 api_version=api_version,
             )
@@ -475,7 +500,6 @@ def list_shopify_locations(
                         {
                             "shopifyObjectId": location_id,
                             "location": node.get("name") or location_id,
-                            "quantity": 0,
                         },
                         from_attributes=True,
                     )
@@ -935,27 +959,27 @@ def sync_product_to_inventory(
 
     now_iso = timezone.now().isoformat()
     integration_key = {
-        store_code: {
-            "id": shopify_product.shopify_object_id,
-            "last_sync_at": now_iso,
-        }
+        "id": shopify_product.shopify_object_id,
+        "last_sync_at": now_iso,
     }
 
     product = Product.objects.filter(
         client=client,
-        shopify_integration__contains={
-            store_code: {"id": shopify_product.shopify_object_id}
-        },
+        shopify_integration__contains={"id": shopify_product.shopify_object_id},
     ).first()
+    if not product:
+        product = Product.objects.filter(
+            client=client,
+            shopify_integration__contains={
+                store_code: {"id": shopify_product.shopify_object_id}
+            },
+        ).first()
 
     if product:
-        shopify_integration = product.shopify_integration or {}
-        shopify_integration.update(integration_key)
-
         product.name = shopify_product.name
         product.quantity = shopify_product.quantity
         product.category = shopify_product.category or ""
-        product.shopify_integration = shopify_integration
+        product.shopify_integration = integration_key
         product.save(
             update_fields=[
                 "name",
@@ -995,19 +1019,22 @@ def sync_product_with_variants(
 
     for variant in shopify_product.variants:
         integration_data = {
-            store_code: {
-                "id": variant.shopify_object_id,
-                "inventory_item_id": variant.inventory_item_id,
-                "last_sync_at": now_iso,
-            }
+            "id": variant.shopify_object_id,
+            "inventory_item_id": variant.inventory_item_id,
+            "last_sync_at": now_iso,
         }
 
         variant_obj = Product.objects.filter(
             client=client,
-            shopify_integration__contains={
-                store_code: {"id": variant.shopify_object_id}
-            },
+            shopify_integration__contains={"id": variant.shopify_object_id},
         ).first()
+        if not variant_obj:
+            variant_obj = Product.objects.filter(
+                client=client,
+                shopify_integration__contains={
+                    store_code: {"id": variant.shopify_object_id}
+                },
+            ).first()
 
         if not variant_obj and variant.sku:
             variant_obj = Product.objects.filter(
@@ -1017,15 +1044,12 @@ def sync_product_with_variants(
             ).first()
 
         if variant_obj:
-            shopify_integration = variant_obj.shopify_integration or {}
-            shopify_integration.update(integration_data)
-
             variant_obj.name = variant.name
             variant_obj.parent = parent
             variant_obj.sku = variant.sku or variant_obj.sku
             variant_obj.quantity = variant.quantity
             variant_obj.category = parent.category
-            variant_obj.shopify_integration = shopify_integration
+            variant_obj.shopify_integration = integration_data
 
             update_fields = [
                 "name",
@@ -1106,50 +1130,40 @@ def _sync_inventory_locations(
     current_total = sum(loc.quantity for loc in existing_locations)
     delta = total_quantity - current_total
 
-    if delta:
-        movement = StockMovement(
-            product=product,
-            movement_type=MovementTypeChoices.ADJUSTMENT,
-            source=SourceChoices.SHOPIFY,
-            note="Shopify inventory sync",
-            quantity_before=current_total,
-            quantity_delta=delta,
-            quantity_after=total_quantity,
-            location_changes=[
-                InventoryLocation(
-                    product=product,
-                    location=default_location,
-                    quantity_delta=delta,
-                )
-            ],
-        )
-        movement.save()
-
-    shopify_location = InventoryLocation.objects.filter(
-        product=product, location=default_location
-    ).first()
-    if not shopify_location:
-        shopify_location = InventoryLocation.objects.create(
+    # Preserve non-Shopify locations with zero delta so StockMovement does not delete them.
+    location_changes: list[InventoryLocation] = [
+        InventoryLocation(
             product=product,
             location=default_location,
-            quantity=total_quantity,
+            quantity_delta=delta,
             shopify_integration=entries,
         )
+    ]
+    for existing in existing_locations:
+        if existing.location_id == default_location.id:
+            continue
+        if existing.shopify_integration:
+            # keep parity with previous behavior: drop stale Shopify-linked locations
+            continue
+        location_changes.append(
+            InventoryLocation(
+                product=product,
+                location=existing.location,
+                quantity_delta=0,
+                shopify_integration=existing.shopify_integration,
+            )
+        )
 
-    update_fields: list[str] = []
-    if shopify_location.shopify_integration != entries:
-        shopify_location.shopify_integration = entries
-        update_fields.append("shopify_integration")
-    if update_fields:
-        if hasattr(shopify_location, "updated_at"):
-            update_fields.append("updated_at")
-        shopify_location.save(update_fields=update_fields)
-
-    stale_locations = InventoryLocation.objects.filter(
-        product=product, shopify_integration__isnull=False
-    ).exclude(id=shopify_location.id)
-    if stale_locations.exists():
-        stale_locations.delete()
+    StockMovement(
+        product=product,
+        movement_type=MovementTypeChoices.ADJUSTMENT,
+        source=SourceChoices.SHOPIFY,
+        note="Shopify inventory sync",
+        quantity_before=current_total,
+        quantity_delta=delta,
+        quantity_after=total_quantity,
+        location_changes=location_changes,
+    ).save(update_shopify_locations=False)
 
 
 def adjust_inventory_level(
@@ -1424,7 +1438,7 @@ def set_inventory_quantities(
 
 def set_product_on_shopify(store_code: str, product: ProductSetData):
     variables = {
-        "synchronous": False,
+        "synchronous": True,
         "productSet": {
             "title": product.name,
             "metafields": [
@@ -1437,7 +1451,7 @@ def set_product_on_shopify(store_code: str, product: ProductSetData):
             ],
             "productOptions": [
                 {
-                    "name": "Options",
+                    "name": "Title",
                     "position": 1,
                     "values": [{"name": item.name} for item in product.variants],
                 }
@@ -1446,7 +1460,7 @@ def set_product_on_shopify(store_code: str, product: ProductSetData):
                 {
                     "optionValues": [
                         {
-                            "optionName": "Options",
+                            "optionName": "Title",
                             "name": item.name,
                         }
                     ],
@@ -1483,33 +1497,23 @@ def set_product_on_shopify(store_code: str, product: ProductSetData):
     return res
 
 
-def query_product_set_operation(store_code, operation_id):
-    return _execute_graphql(
-        client=httpx.Client(),
-        store_code=store_code,
-        query=QUERY_SET_OPERATION,
-        variables={"id": operation_id},
-    )
-
-
-def simplify_product_query(data: dict) -> dict:
-    product = data.get("productOperation", {}).get("product", {})
+def simplify_product_set_data(data: dict) -> dict:
+    product = data.get("productSet", {}).get("product", {})
 
     result = {
         "product_id": product.get("id"),
-        "lfb_product_id": (product.get("lfb_product_id") or {}).get("value"),
+        "lfb_product_id": (product.get("lfb_scout") or {}).get("value"),
         "variants": [],
     }
 
     for v_edge in product.get("variants", {}).get("edges", []):
         variant = v_edge.get("node", {})
-
         inventory_item = variant.get("inventoryItem", {})
         item_id = inventory_item.get("id")
 
         variant_entry = {
             "variant_id": variant.get("id"),
-            "lfb_variant_id": (variant.get("lfb_variant_id") or {}).get("value"),
+            "lfb_variant_id": (variant.get("lfb_scout") or {}).get("value"),
             "item_id": item_id,
             "locations": [],
         }
@@ -1517,7 +1521,6 @@ def simplify_product_query(data: dict) -> dict:
         for l_edge in inventory_item.get("inventoryLevels", {}).get("edges", []):
             level = l_edge.get("node", {})
             location = level.get("location", {})
-
             for qty in level.get("quantities", []):
                 variant_entry["locations"].append(
                     {

@@ -2,6 +2,8 @@ import logging
 
 from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
+from rest_framework.exceptions import APIException
+from app.celery import is_celery_running
 from app.utils.serializers import BaseModelSerializer
 from inventory.integration.shopify import (
     InventoryLocationData,
@@ -35,6 +37,13 @@ class InventoryClientSerializer(BaseModelSerializer):
         ]
 
 
+class ShopifyIntegrationLocationSerializer(serializers.Serializer):
+    id = serializers.CharField(
+        help_text='shopify inventory location id, e.g. "gid://shopify/Location/111206629698"'
+    )
+    quantity = serializers.IntegerField(help_text="new quantity on that location")
+
+
 class LocationSerializer(BaseModelSerializer):
     class Meta:
         model = Location
@@ -42,6 +51,9 @@ class LocationSerializer(BaseModelSerializer):
 
 
 class InventoryLocationSerializer(BaseModelSerializer):
+    shopify_integration = ShopifyIntegrationLocationSerializer(
+        allow_null=True, required=False, many=True
+    )
     representor_serializers = {"location": LocationSerializer}
 
     class Meta:
@@ -77,6 +89,9 @@ class MiniProductSerializer(BaseModelSerializer):
 class StockMovementSerializer(BaseModelSerializer):
     class MovementInventoryLocationSerializer(BaseModelSerializer):
         quantity_delta = serializers.IntegerField()
+        shopify_integration = ShopifyIntegrationLocationSerializer(
+            allow_null=True, required=False, many=True
+        )
 
         class Meta:
             model = InventoryLocation
@@ -117,10 +132,12 @@ class StockMovementSerializer(BaseModelSerializer):
         return stock_movement
 
     def create(self, validated_data):
-        return self.get_stock_movement_instance(validated_data).save()
+        instance = self.get_stock_movement_instance(validated_data)
+        instance.save()
+        return instance
 
     def update(self, instance, validated_data):
-        raise NotImplementedError("update is disabled for stock movement")
+        raise APIException("update is disabled for stock movement")
 
 
 class ProductVariantSerializer(BaseModelSerializer):
@@ -276,12 +293,23 @@ class ProductSerializer(ProductVariantSerializer):
         stock_movement_data = validated_data.pop("stock_movement", None)
         created_variants = []
 
+        if not variants_data:
+            variants_data = [
+                {
+                    "name": "Default Title",
+                    "stock_movement": stock_movement_data,
+                    "sku": validated_data.get("sku"),
+                    "unit_price": validated_data.get("unit_price"),
+                    "unit_cost": validated_data.get("unit_cost"),
+                }
+            ]
+
         product = Product(**validated_data)
         if variants_data:
             product.save()
             stock_movement_serializer = StockMovementSerializer()
             for variant_data in variants_data:
-                variant_stock_movement_data = variant_data.pop("stock_movement", None)
+                variant_stock_movement_data = variant_data.pop("stock_movement", {})
                 variant_data.setdefault("client", product.client)
                 variant = Product(**variant_data | {"parent": product})
                 stock_movement_instance = (
@@ -293,20 +321,26 @@ class ProductSerializer(ProductVariantSerializer):
                 variant.quantity = stock_movement_instance.quantity_after
                 variant.save()
                 stock_movement_instance.product = variant  # assign saved product
+                stock_movement_instance.save(
+                    update_shopify_locations=False
+                )  # shopify inventory locations will be set directly from here
+                variant._inventory_locations = stock_movement_instance.location_changes
                 created_variants.append(variant)
-                stock_movement_instance.save()
-        else:
-            stock_movement_instance = (
-                StockMovementSerializer().get_stock_movement_instance(
-                    validated_data=stock_movement_data | {"product": product}
-                )
-            )
-            product.quantity = stock_movement_instance.quantity_after
-            product.save()
-            stock_movement_instance.product = (
-                product  # assign saved product, if not provided, it will raise error
-            )
-            stock_movement_instance.save()
+        # else:
+        #     stock_movement_instance = (
+        #         StockMovementSerializer().get_stock_movement_instance(
+        #             validated_data=stock_movement_data | {"product": product}
+        #         )
+        #     )
+        #     product.quantity = stock_movement_instance.quantity_after
+        #     product.save()
+        #     stock_movement_instance.product = (
+        #         product  # assign saved product, if not provided, it will raise error
+        #     )
+
+        #     stock_movement_instance.save(
+        #         update_shopify_locations=False
+        #     )  # shopify inventory locations will be set directly from here
 
         try:
             if product.client and product.client.is_shopify_inventory:
@@ -324,7 +358,7 @@ class ProductSerializer(ProductVariantSerializer):
                                     location_id=shopify_location.get("id"),
                                     quantity=shopify_location.get("quantity"),
                                 )
-                                for entry in item.inventory_locations.all()
+                                for entry in item._inventory_locations
                                 for shopify_location in (
                                     entry.shopify_integration or []
                                 )
@@ -333,10 +367,16 @@ class ProductSerializer(ProductVariantSerializer):
                         for item in created_variants
                     ],
                 )
-                sync_with_shopify.s(
-                    store_code=product.client.shopify_store_code,
-                    product_data=shopify_product_data,
-                ).apply_async()
+                if is_celery_running():
+                    sync_with_shopify.s(
+                        store_code=product.client.shopify_store_code,
+                        product_data=shopify_product_data,
+                    ).apply_async()
+                else:
+                    sync_with_shopify(
+                        store_code=product.client.shopify_store_code,
+                        product_data=shopify_product_data,
+                    )
         except Exception as e:
             logger.error(str(e))
         return product

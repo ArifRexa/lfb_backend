@@ -12,6 +12,7 @@ class InventoryLocationInline(admin.TabularInline):
 @admin.register(Product)
 class ProductAdmin(admin.ModelAdmin):
     inlines = [InventoryLocationInline]
+    list_display = ["id", "name", "parent"]
 
 
 @admin.register(StockMovement)
