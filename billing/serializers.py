@@ -67,6 +67,8 @@ class BillCreateSerializer(BaseModelSerializer):
             "purchase_order",
             "line_items",
             "subtotal",
+            "tax_type",
+            "tax_rate",
             "tax_amount",
             "total_amount",
             "due_date",
@@ -88,6 +90,8 @@ class BillUpdateSerializer(BaseModelSerializer):
         fields = [
             "line_items",
             "subtotal",
+            "tax_type",
+            "tax_rate",
             "tax_amount",
             "total_amount",
             "due_date",

@@ -45,6 +45,8 @@ class BillAdmin(admin.ModelAdmin):
             "fields": (
                 "subtotal",
                 "tax_amount",
+                "tax_rate",
+                "tax_type",
                 "total_amount",
             )
         }),

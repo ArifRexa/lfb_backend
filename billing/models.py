@@ -6,7 +6,7 @@ from django.utils import timezone
 import re
 
 from app.utils.mixins.models import ModelMixin
-from billing.constants import BillStatusChoices
+from billing.constants import BillStatusChoices, TaxTypeChoices
 from user.constants import UserRoleChoices
 
 
@@ -102,6 +102,20 @@ class Bill(ModelMixin):
     )
 
     # Tax details
+    tax_type = models.CharField(
+        max_length=16,
+        choices=TaxTypeChoices.choices,
+        default=TaxTypeChoices.PERCENTAGE,
+        help_text="Type of tax calculation (percentage or fixed amount)"
+    )
+
+    tax_rate = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Tax rate (percentage if tax_type is percentage, fixed amount if tax_type is amount)"
+    )
+
     tax_amount = models.DecimalField(
         max_digits=16,
         decimal_places=2,

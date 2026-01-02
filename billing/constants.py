@@ -8,3 +8,8 @@ class BillStatusChoices(TextChoices):
     PAID = "paid", "Paid"
     CANCELLED = "cancelled", "Cancelled"
     OVERDUE = "overdue", "Overdue"
+
+
+class TaxTypeChoices(TextChoices):
+    PERCENTAGE = "percentage", "Percentage"
+    AMOUNT = "amount", "Amount"
