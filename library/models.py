@@ -12,25 +12,42 @@ from django.contrib.contenttypes.fields import GenericForeignKey
 
 def asset_upload_path(instance: "Asset", filename: str) -> str:
     """
-    Store assets under a client/project specific folder when attached to a Project.
-    Falls back to the generic assets folder for other content types.
+    Store assets under organized folders based on content type.
+
+    Folder structure:
+    - Projects: assets/projects/{client_name}/{project_name}/
+    - Bills: assets/bills/{client_name}/{bill_code}/
+    - Purchase Orders: assets/purchase_orders/{vendor_name}/PO-{po_code}/
+    - Default: assets/
     """
     obj = getattr(instance, "content_object", None)
-    is_project = False
+    model_name = getattr(getattr(obj, "_meta", None), "model_name", "") if obj else ""
 
-    if obj and getattr(getattr(obj, "_meta", None), "model_name", "") == "project":
-        is_project = True
-    elif (
-        getattr(instance, "content_type", None)
-        and instance.content_type.model == "project"
-    ):
-        is_project = True
+    if not model_name and getattr(instance, "content_type", None):
+        model_name = instance.content_type.model
 
-    if is_project:
+    # Handle Project assets
+    if model_name == "project":
         client_name = getattr(getattr(obj, "client", None), "name", "") or "client"
         project_name = getattr(obj, "name", "") or "project"
-        return f"assets/{client_name}/{project_name}/{filename}"
+        return f"assets/projects/{client_name}/{project_name}/{filename}"
 
+    # Handle Bill assets
+    elif model_name == "bill":
+        client_name = getattr(getattr(obj, "client", None), "name", "") or "client"
+        bill_code = getattr(obj, "code", "") or "bill"
+        return f"assets/bills/{client_name}/{bill_code}/{filename}"
+
+    # Handle Purchase Order assets
+    elif model_name == "order":
+        # Check if it's purchase_order.Order
+        app_label = getattr(getattr(obj, "_meta", None), "app_label", "")
+        if app_label == "purchase_order":
+            vendor_name = getattr(getattr(obj, "vendor", None), "name", "") or "vendor"
+            po_code = getattr(obj, "code", "") or "po"
+            return f"assets/purchase_orders/{vendor_name}/PO-{po_code}/{filename}"
+
+    # Default path
     return f"assets/{filename}"
 
 

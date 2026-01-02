@@ -42,6 +42,12 @@ from .order_tools import (
     CreateSalesOrderTool,
     AddOrderItemTool,
 )
+from .product_order_tools import (
+    SearchProductTool,
+    CreateProductTool,
+    CreateSalesOrderTool as CreateSalesOrderToolV2,
+    AddOrderItemTool as AddOrderItemToolV2,
+)
 
 __all__ = [
     # Project tools
@@ -72,4 +78,9 @@ __all__ = [
     # Order tools
     'CreateSalesOrderTool',
     'AddOrderItemTool',
+    # Product Order tools (for project-to-order generation)
+    'SearchProductTool',
+    'CreateProductTool',
+    'CreateSalesOrderToolV2',
+    'AddOrderItemToolV2',
 ]

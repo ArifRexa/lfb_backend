@@ -2,4 +2,9 @@ from .order import Order, OrderItem, OrderVendorService
 from .vendor import Vendor
 
 
-__all__ = ["Order", "OrderItem", "Vendor", "OrderVendorService"]
+__all__ = [
+    "Order",
+    "OrderItem",
+    "Vendor",
+    "OrderVendorService",
+]

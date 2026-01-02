@@ -13,10 +13,13 @@ from datetime import date
 class MerchItemDetails(BaseModel):
     """Details for a single merchandise item."""
     item_name: str = Field(description="Name of merchandise item (e.g., 'T-Shirt', 'Mug', 'Hat')")
-    quantity: Optional[int] = Field(None, description="Number of items requested")
-    sizes: Optional[str] = Field(None, description="Sizes requested (e.g., 'S, M, L, XL' or '10 Small, 20 Medium')")
+    item_id: Optional[int] = Field(None, description="Database ID of the merch item if selected from catalog")
+    quantity: Optional[int] = Field(None, description="Total number of items requested")
+    sizes: Optional[str] = Field(None, description="Size breakdown (e.g., '10 Small, 20 Medium, 15 Large, 5 XL')")
     brand_preference: Optional[str] = Field(None, description="Brand preference if mentioned (e.g., 'Gildan', 'Nike')")
     decoration_method: Optional[str] = Field(None, description="Decoration method (e.g., 'Screen Printing', 'Embroidery')")
+    decoration_method_id: Optional[int] = Field(None, description="Database ID of decoration method if selected")
+    design_details: Optional[str] = Field(None, description="What will be printed/applied (logo, text, graphic, etc.)")
     additional_notes: Optional[str] = Field(None, description="Any additional notes about this item")
 
 
@@ -24,7 +27,8 @@ class ComprehensiveProjectExtraction(BaseModel):
     """
     Complete extraction of all project information from conversation.
 
-    This schema captures EVERYTHING discussed about the project.
+    This schema captures EVERYTHING discussed about the project including
+    database IDs when items are selected from the catalog.
     """
 
     # === BASIC PROJECT INFO ===
@@ -34,10 +38,20 @@ class ComprehensiveProjectExtraction(BaseModel):
 
     work_type_name: str = Field(
         description=(
-            "Type of project work. Examples: 'Design', 'Merchandise', 'Website', "
-            "'Digital Marketing', 'Logo Design', 'T-Shirts', 'Banner', 'Flyer', etc. "
-            "Be specific - extract the exact type mentioned."
+            "Exact name of the work type as shown from get_work_types tool. "
+            "Examples: 'Logo Design', 'Print Design', 'Apparel', 'Promotional Items', "
+            "'Website', 'Email Template', 'Social Graphics', etc."
         )
+    )
+
+    work_type_id: Optional[int] = Field(
+        None,
+        description="Database ID of the selected work type from get_work_types tool"
+    )
+
+    work_type_category: Optional[str] = Field(
+        None,
+        description="Category of work type: 'design', 'merchandise', or 'digital'"
     )
 
     # === DESCRIPTIONS ===
@@ -89,7 +103,12 @@ class ComprehensiveProjectExtraction(BaseModel):
     # === DELIVERY & SHIPPING ===
     delivery_method_mentioned: Optional[str] = Field(
         None,
-        description="How they want to receive it: 'shipping', 'pickup', 'digital delivery', 'email', etc."
+        description="Exact name of delivery method as shown from get_delivery_methods tool"
+    )
+
+    delivery_method_id: Optional[int] = Field(
+        None,
+        description="Database ID of the selected delivery method from get_delivery_methods tool"
     )
 
     delivery_date_mentioned: Optional[str] = Field(
@@ -102,22 +121,32 @@ class ComprehensiveProjectExtraction(BaseModel):
 
     needs_shipping_address: bool = Field(
         default=False,
-        description="True if physical shipping address is needed"
+        description="True if physical shipping address is needed (based on delivery_method.requires_address)"
     )
 
-    shipping_name: Optional[str] = Field(None, description="Name for shipping")
-    shipping_address: Optional[str] = Field(None, description="Street address")
+    shipping_name: Optional[str] = Field(None, description="Full name for shipping recipient")
+    shipping_address: Optional[str] = Field(None, description="Street address (line 1)")
     shipping_city: Optional[str] = Field(None, description="City")
     shipping_state: Optional[str] = Field(None, description="State/Province")
     shipping_zip: Optional[str] = Field(None, description="ZIP/Postal code")
 
-    # === DESIGN & STYLE ===
+    # === DESIGN & STYLE (for design work types) ===
+    purpose_or_goal: Optional[str] = Field(
+        None,
+        description="Purpose or goal of the project (e.g., 'company event', 'brand refresh', 'product launch')"
+    )
+
     style_preferences: Optional[str] = Field(
         None,
         description=(
             "Design style preferences: colors, fonts, mood, aesthetic, inspirations. "
             "Examples: 'modern and minimal', 'bright colors', 'professional corporate look'"
         )
+    )
+
+    color_preferences: Optional[str] = Field(
+        None,
+        description="Specific colors or color schemes mentioned"
     )
 
     target_audience: Optional[str] = Field(
@@ -127,12 +156,43 @@ class ComprehensiveProjectExtraction(BaseModel):
 
     file_formats_needed: Optional[str] = Field(
         None,
-        description="File formats needed (PDF, PNG, AI, EPS, JPG, etc.)"
+        description="File formats needed (PDF, PNG, AI, SVG, EPS, JPG, etc.)"
     )
 
     dimensions_or_size: Optional[str] = Field(
         None,
         description="Physical dimensions or size specifications (e.g., '8.5x11', 'large', '1920x1080px')"
+    )
+
+    specific_content_elements: Optional[str] = Field(
+        None,
+        description="Specific content to include (text, logos, images, taglines, etc.)"
+    )
+
+    design_inspirations: Optional[str] = Field(
+        None,
+        description="Reference examples, websites, or designs they like"
+    )
+
+    # === DIGITAL/WEBSITE SPECIFIC ===
+    digital_scope: Optional[str] = Field(
+        None,
+        description="For digital projects: number of pages, screens, slides, or overall scope"
+    )
+
+    digital_features: Optional[str] = Field(
+        None,
+        description="For digital projects: key features, functionality, or capabilities needed"
+    )
+
+    technical_requirements: Optional[str] = Field(
+        None,
+        description="For digital projects: platform, hosting, CMS, responsive requirements, etc."
+    )
+
+    content_readiness: Optional[str] = Field(
+        None,
+        description="Whether client has content ready or needs help creating it"
     )
 
     # === SPECIAL REQUIREMENTS ===

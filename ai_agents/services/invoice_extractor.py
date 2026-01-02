@@ -1,0 +1,340 @@
+"""
+AI-powered invoice extraction service using GPT-4o-mini with vision.
+Extracts structured data from invoice PDFs with high accuracy.
+"""
+
+import base64
+import json
+from io import BytesIO
+from typing import Optional
+from decimal import Decimal
+
+import pdfplumber
+from PIL import Image
+from openai import OpenAI
+from django.conf import settings
+
+from ai_agents.schemas.invoice_extraction import ExtractedInvoiceData
+
+
+class InvoiceExtractionService:
+    """
+    Service for extracting structured data from invoice PDFs using AI.
+
+    Uses GPT-4o-mini with vision for cost-effective and accurate extraction.
+    Handles various invoice formats and layouts.
+    """
+
+    def __init__(self):
+        """Initialize the service with OpenAI client."""
+        api_key = getattr(settings, "OPENAI_API_KEY", None)
+        if not api_key:
+            raise ValueError(
+                "OPENAI_API_KEY not configured. "
+                "Add it to your .env file: OPENAI_API_KEY='sk-...'"
+            )
+        self.client = OpenAI(api_key=api_key)
+        self.model = "gpt-4o-mini"
+
+    def extract_from_pdf(
+        self, pdf_file_path: str, temperature: float = 0.0, dpi: int = 400
+    ) -> ExtractedInvoiceData:
+        """
+        Extract structured invoice data from a PDF file.
+
+        Args:
+            pdf_file_path: Path to the PDF invoice file
+            temperature: OpenAI temperature (0.0 = deterministic, best for data extraction)
+            dpi: Image resolution for PDF conversion (400 DPI recommended for accurate table reading)
+
+        Returns:
+            ExtractedInvoiceData: Structured invoice data
+
+        Raises:
+            ValueError: If extraction fails or API key is missing
+            FileNotFoundError: If PDF file doesn't exist
+        """
+        # Convert PDF pages to images
+        images = self._pdf_to_images(pdf_file_path, dpi=dpi)
+
+        # Extract text from PDF for context
+        text_content = self._extract_text_from_pdf(pdf_file_path)
+
+        # Prepare messages for OpenAI API
+        messages = self._build_extraction_prompt(images, text_content)
+
+        try:
+            # Call OpenAI API with structured output
+            response = self.client.beta.chat.completions.parse(
+                model=self.model,
+                messages=messages,
+                response_format=ExtractedInvoiceData,
+                temperature=temperature,
+            )
+
+            # Parse the structured response
+            extracted_data = response.choices[0].message.parsed
+
+            return extracted_data
+
+        except Exception as e:
+            raise ValueError(f"Failed to extract invoice data: {str(e)}")
+
+    def _pdf_to_images(self, pdf_path: str, dpi: int = 400) -> list[str]:
+        """
+        Convert PDF pages to base64-encoded images.
+
+        Args:
+            pdf_path: Path to PDF file
+            dpi: DPI for image conversion (400 recommended for table accuracy, 300 for general use)
+
+        Returns:
+            List of base64-encoded PNG images
+        """
+        images = []
+
+        with pdfplumber.open(pdf_path) as pdf:
+            for page in pdf.pages:
+                # Convert page to PIL Image
+                pil_image = page.to_image(resolution=dpi).original
+
+                # Convert to base64
+                buffered = BytesIO()
+                pil_image.save(buffered, format="PNG")
+                img_base64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+
+                images.append(img_base64)
+
+        return images
+
+    def _extract_text_from_pdf(self, pdf_path: str) -> str:
+        """
+        Extract raw text from PDF for additional context.
+
+        Args:
+            pdf_path: Path to PDF file
+
+        Returns:
+            Extracted text content
+        """
+        text_parts = []
+
+        with pdfplumber.open(pdf_path) as pdf:
+            for page in pdf.pages:
+                text = page.extract_text()
+                if text:
+                    text_parts.append(text)
+
+        return "\n\n".join(text_parts)
+
+    def _build_extraction_prompt(
+        self, images: list[str], text_content: str
+    ) -> list[dict]:
+        """
+        Build the prompt messages for OpenAI API.
+
+        Args:
+            images: List of base64-encoded images
+            text_content: Extracted text from PDF
+
+        Returns:
+            List of message dictionaries for OpenAI API
+        """
+        system_prompt = """You are an expert invoice data extraction assistant with exceptional attention to detail.
+Your task is to extract ALL information from invoice PDFs with 100% accuracy by carefully reading EVERY character.
+
+CRITICAL REQUIREMENTS:
+1. Extract EVERY piece of information visible on the invoice
+2. Do NOT hallucinate or make up data
+3. If a field is not present, leave it as null/empty EXCEPT:
+   - currency: use "USD" if not specified
+   - tax_amount: use "0.00" if not shown
+   - shipping_cost: use "0.00" if not shown
+   - discount_amount: use "0.00" if not shown
+   - amount_paid: use "0.00" if not shown
+
+4. LINE ITEMS - READ THE TABLE STRUCTURE COLUMN BY COLUMN:
+   *** CRITICAL: Look at the Rate AND Amount columns - if they are EMPTY/BLANK, skip that row ***
+
+   STEP-BY-STEP PROCESS FOR EACH ROW:
+   a) Read the Description column
+   b) Read the Colors/Stitches column (if present)
+   c) Read the Size column (if present)
+   d) Read the Qty column
+   e) CHECK THE "Rate" COLUMN → Is there a number/price? YES or NO?
+   f) CHECK THE "Amount" COLUMN → Is there a number/total? YES or NO?
+
+   IF Rate column AND Amount column BOTH have numbers → EXTRACT THIS ROW ✓
+   IF Rate column OR Amount column is BLANK/EMPTY → SKIP THIS ROW ✗
+
+   REAL EXAMPLES FROM TYPICAL INVOICES:
+
+   ✓ EXTRACT - Row has ALL columns filled:
+   | Description                  | Color  | Size | Qty | Rate   | Amount  |
+   | Comfort Colors Sweatshirt 146| Pepper | M    | 68  | 2.76   | 187.68  | → EXTRACT
+   | Comfort Colors Sweatshirt 146| Pepper | XL   | 77  | 2.76   | 212.52  | → EXTRACT
+   | Ink: PUFF Ink set up         |        |      | 1   | 128.00 | 128.00  | → EXTRACT
+   | Screen Fee                   |        |      | 2   | 12.50  | 25.00   | → EXTRACT
+
+   ✗ SKIP - Row has Qty but NO Rate/Amount:
+   | Description              | Color | Size | Qty | Rate | Amount |
+   | Contract Printing_lla    |       |      | 293 |      |        | → SKIP (blank Rate and Amount)
+   | Fleece print fee         |       |      | 293 |      |        | → SKIP (blank Rate and Amount)
+   | Flash Charge             |       |      | 293 |      |        | → SKIP (blank Rate and Amount)
+   | Underbase for dark       |       |      | 293 |      |        | → SKIP (blank Rate and Amount)
+
+   IMPORTANT RULES:
+   - Each SIZE is a separate line item (S, M, L, XL, 2XL, 3XL = 6 separate items)
+   - Extract color from the "Colors/Stitches" column if present
+   - Extract size from the "Size" column if present
+   - If Rate or Amount columns are blank/empty, that row is NOT a billable item
+   - Only rows with BOTH Qty AND Rate AND Amount are valid line items
+
+5. FINANCIAL TOTALS - VERIFY CAREFULLY:
+   - Read ALL digits in monetary amounts (e.g., $961.68 not $96.68)
+   - Double-check that subtotal + tax + shipping = total
+   - Verify balance_due = total - amount_paid
+   - Look carefully at decimal places and commas
+
+6. PURCHASE ORDER vs VENDOR ORDER - CRITICAL DISTINCTION:
+   There are TWO different reference numbers - do NOT confuse them:
+
+   A) po_number (Customer's PO) - MOST IMPORTANT FOR MATCHING:
+      - Look for fields labeled: "PO:", "PO#", "P.O.", "Purchase Order:", "Customer PO:"
+      - This is the CUSTOMER'S internal reference number
+      - Example: "PO: 3897" or "PO: 3897 Staks Hoodies" → extract "3897"
+      - Also check "Ship To" attention lines like "Attn: LFB PO 3897" → extract "3897"
+      - Extract ONLY the numeric part (ignore text descriptions after the number)
+      - This is ESSENTIAL for matching the invoice to our system
+
+   B) order_number (Vendor's Order) - SEPARATE field:
+      - Look for fields labeled: "Order:", "Order#", "Order Number:", "Vendor Order:"
+      - This is the VENDOR'S internal order reference
+      - Example: "Order: 68781507" → extract "68781507"
+      - This is NOT the same as the customer's PO number
+
+   C) tracking_number:
+      - Look for: "Tracking:", "Tracking#", "Shipment Tracking:"
+      - This is the shipping carrier's tracking number
+
+7. OTHER IMPORTANT DATA:
+   - Vendor information (name, address, contact details)
+   - Customer billing and shipping addresses
+   - Invoice numbers, dates, and reference numbers
+   - Extract addresses in full detail (street, city, state, zip, country)
+
+8. ACCURACY:
+   - Zoom in mentally to read small text
+   - Verify all numbers are correct (check decimal places)
+   - Preserve exact values - do not round or approximate
+
+IMPORTANT FORMATTING:
+- For dates, use the format seen on the invoice (MM/DD/YYYY format preferred)
+- For monetary values, include cents (e.g., 55.00 not 55)
+- For tax_rate: extract as a decimal number (e.g., "0.0" for 0%, "5.5" for 5.5%) - DO NOT include the % symbol
+- Read the ENTIRE number including all digits before and after decimal point
+"""
+
+        # Build message content with images
+        content = []
+
+        # Add all invoice page images
+        for img_base64 in images:
+            content.append({
+                "type": "image_url",
+                "image_url": {
+                    "url": f"data:image/png;base64,{img_base64}",
+                    "detail": "high",  # High detail for accurate extraction
+                },
+            })
+
+        # Add extracted text as additional context
+        if text_content and text_content.strip():
+            content.append({
+                "type": "text",
+                "text": f"""Extract structured data from this invoice.
+
+Here is the text content extracted from the PDF for reference:
+{text_content}
+
+Now extract ALL fields into the structured format. Be thorough and accurate.
+
+CRITICAL LINE ITEM EXTRACTION PROCESS:
+1. Scan the invoice table row by row
+2. For EACH row, check these columns: Description | Color | Size | Qty | Rate | Amount
+3. Look at the "Rate" column - does it have a number/price?
+4. Look at the "Amount" column - does it have a number/total?
+5. IF BOTH Rate AND Amount have values → EXTRACT this row as a line item
+6. IF Rate OR Amount is blank/empty → SKIP this row (it's just a note)
+
+Remember: If you see a row with Qty but blank Rate and Amount columns, DO NOT extract it.""",
+            })
+        else:
+            # No text extracted - rely fully on vision
+            content.append({
+                "type": "text",
+                "text": """Extract structured data from this invoice image.
+
+CRITICAL LINE ITEM EXTRACTION - READ THE TABLE CAREFULLY:
+
+Look at the invoice table. It likely has columns like:
+[Description] [Color/Stitches] [Size] [Qty] [Rate] [Amount]
+
+FOR EACH ROW IN THE TABLE:
+1. Read the Qty column - note the quantity
+2. READ THE "Rate" COLUMN → Does it have a price? (like 2.76, 128.00, 12.50)
+3. READ THE "Amount" COLUMN → Does it have a total? (like 187.68, 128.00, 25.00)
+
+DECISION RULE:
+✓ IF Rate AND Amount BOTH have numbers → EXTRACT this row
+✗ IF Rate OR Amount is BLANK → SKIP this row
+
+Common pattern you'll see:
+- Product sizes (S, M, L, XL) will have Qty, Rate, Amount → EXTRACT these
+- Service descriptions may have Qty but NO Rate/Amount → SKIP these
+
+Read the table structure visually - check if each cell has a value or is empty.
+Only extract rows where Rate and Amount columns are filled in.""",
+            })
+
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": content},
+        ]
+
+        return messages
+
+    def extract_from_file_object(
+        self, file_object, filename: str, temperature: float = 0.0, dpi: int = 400
+    ) -> ExtractedInvoiceData:
+        """
+        Extract structured invoice data from an uploaded file object.
+
+        Args:
+            file_object: Django UploadedFile or file-like object
+            filename: Original filename
+            temperature: OpenAI temperature
+            dpi: Image resolution for PDF conversion (400 recommended for table accuracy)
+
+        Returns:
+            ExtractedInvoiceData: Structured invoice data
+        """
+        # Save temporarily to process with pdfplumber
+        import tempfile
+        import os
+
+        with tempfile.NamedTemporaryFile(
+            delete=False, suffix=".pdf"
+        ) as tmp_file:
+            # Write uploaded file to temp location
+            for chunk in file_object.chunks():
+                tmp_file.write(chunk)
+            tmp_path = tmp_file.name
+
+        try:
+            result = self.extract_from_pdf(tmp_path, temperature, dpi)
+            return result
+        finally:
+            # Clean up temp file
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)

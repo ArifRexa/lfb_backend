@@ -22,3 +22,8 @@ class AccessHaltReasonChoices(TextChoices):
     APPLICATION_PENDING = "application_pending", "Application Pending"
     SUBSCRIPTION_EXPIRED = "subscription_expired", "Subscription Expired"
     BANNED = "banned", "Banned"
+
+
+class ValueTypeChoices(TextChoices):
+    PERCENTAGE = "percentage", "Percentage"
+    AMOUNT = "amount", "Fixed Amount"

@@ -13,8 +13,9 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from asgiref.sync import sync_to_async
 from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, BaseMessage, ToolMessage
 
-from ai_agents.session import ChatbotSessionManager
-from ai_agents.session.manager import serialize_messages
+# from ai_agents.session import ChatbotSessionManager
+# from ai_agents.session.manager import serialize_messages
+from ai_agents.session.database_manager import DatabaseSessionManager
 
 
 class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
@@ -41,9 +42,6 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
         # Get session ID from URL
         self.session_id = self.scope["url_route"]["kwargs"]["session_id"]
 
-        # Initialize session manager
-        self.session_manager = ChatbotSessionManager(self.session_id)
-
         # Extract user from JWT
         self.user = self.scope.get("user")
 
@@ -51,18 +49,50 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             await self.close(code=4001)  # Unauthorized
             return
 
+        # Initialize session manager (using database instead of Redis)
+        self.session_manager = DatabaseSessionManager(self.session_id)
+
         # Accept connection
         await self.accept()
+
+        # Check if session is already completed
+        current_state = await self._load_state()
+        if current_state.get("project_created"):
+            project_code = current_state.get("project_code", "Unknown")
+            project_id = current_state.get("project_id")
+
+            print(f"⚠️  User reconnected to completed session. Project: {project_code}")
+
+            # Notify frontend that this session is completed
+            await self.send(text_data=json.dumps({
+                "type": "session_already_completed",
+                "message": f"This conversation already created project {project_code}. Please start a new chat.",
+                "project_id": project_id,
+                "project_code": project_code,
+            }))
+            return
 
         # Initialize agent
         await self._initialize_agent()
 
-        # Send welcome message
-        await self.send_greeting()
+        # Check if this is a reconnection (existing messages)
+        messages = current_state.get("messages", [])
+        if messages:
+            # This is a reconnection - send message history
+            print(f"🔄 User reconnected to active session. Restoring {len(messages)} messages.")
+            await self.send_message_history(messages)
+        else:
+            # New session - send welcome message
+            await self.send_greeting()
 
     async def disconnect(self, close_code):
         """Handle disconnection."""
-        pass  # Session persisted in Redis
+        # Session persisted in database - log disconnection event
+        if self.session_manager:
+            await sync_to_async(self.session_manager.log_event)(
+                event_type="user_disconnected",
+                description=f"User disconnected with code {close_code}"
+            )
 
     async def receive(self, text_data):
         """Handle incoming messages."""
@@ -71,9 +101,53 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             message_type = data.get("type")
 
             if message_type == "message":
+                # Plain text message
                 user_message = data.get("content", "").strip()
                 if user_message:
                     await self.handle_user_message(user_message)
+
+            elif message_type == "choice":
+                # User selected an option from a choice message
+                selected_value = data.get("value", "").strip()
+                if selected_value:
+                    # Format as text message for conversation history
+                    display_text = data.get("label", selected_value)
+                    await self.handle_user_message(
+                        user_message=display_text,
+                        choice_data={"type": "choice", "value": selected_value}
+                    )
+
+            elif message_type == "multi_select":
+                # User selected multiple options
+                selected_values = data.get("values", [])
+                if selected_values:
+                    # Format selected items as text
+                    labels = [item.get("label", item.get("value")) for item in selected_values]
+                    display_text = ", ".join(labels)
+                    await self.handle_user_message(
+                        user_message=display_text,
+                        choice_data={"type": "multi_select", "values": selected_values}
+                    )
+
+            elif message_type == "form":
+                # User submitted a form
+                form_data = data.get("data", {})
+                if form_data:
+                    # Format form data as text for display
+                    formatted = "\n".join([f"{k}: {v}" for k, v in form_data.items()])
+                    await self.handle_user_message(
+                        user_message=formatted,
+                        choice_data={"type": "form", "data": form_data}
+                    )
+
+            elif message_type == "confirmation":
+                # User clicked Yes/No
+                confirmed = data.get("confirmed", False)
+                display_text = "Yes" if confirmed else "No"
+                await self.handle_user_message(
+                    user_message=display_text,
+                    choice_data={"type": "confirmation", "confirmed": confirmed}
+                )
 
             elif message_type == "reset":
                 # Clear session and start fresh
@@ -115,8 +189,50 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             )
         )
 
-    async def handle_user_message(self, user_message: str):
-        """Process user message and stream AI response."""
+    async def send_message_history(self, messages: list):
+        """Send existing message history when user reconnects."""
+        # Convert LangChain messages to frontend format
+        history_messages = []
+
+        for msg in messages:
+            # Skip system messages and tool messages
+            if isinstance(msg, SystemMessage) or isinstance(msg, ToolMessage):
+                continue
+
+            role = "user" if isinstance(msg, HumanMessage) else "assistant"
+            content = msg.content if hasattr(msg, "content") else ""
+
+            # Skip empty messages
+            if not content or not isinstance(content, str):
+                continue
+
+            # Remove any system markers
+            content = content.replace("READY_TO_CREATE_PROJECT", "").strip()
+
+            if content:
+                history_messages.append({
+                    "role": role,
+                    "content": content,
+                })
+
+        # Send message history to frontend
+        await self.send(
+            text_data=json.dumps(
+                {
+                    "type": "message_history",
+                    "messages": history_messages,
+                }
+            )
+        )
+
+    async def handle_user_message(self, user_message: str, choice_data: dict = None):
+        """
+        Process user message and stream AI response.
+
+        Args:
+            user_message: Text message from user
+            choice_data: Selected choice/form data (if user clicked button/submitted form)
+        """
         try:
             # Send typing indicator
             await self.send(text_data=json.dumps({"type": "typing", "isTyping": True}))
@@ -124,24 +240,29 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             # Load current state
             current_state = await self._load_state()
 
-            # Check if we should reset the session
+            # Check if session is already completed (project created)
+            if current_state.get("project_created"):
+                print("⚠️  Session already completed with a project. Cannot continue conversation.")
+                await self.send(text_data=json.dumps({"type": "typing", "isTyping": False}))
+                await self.send_error(
+                    "This conversation has already been completed and a project was created. "
+                    "Please start a new conversation to create another project."
+                )
+                await self.send(text_data=json.dumps({
+                    "type": "session_completed",
+                    "message": "This session has been completed. Please start a new chat."
+                }))
+                return
+
+            # Check if too many messages (>50) - session might be stuck
             message_count = len(current_state.get("messages", []))
-
-            # Reset if: 1) Previous project completed, OR 2) Too many messages (>50)
-            should_reset = (
-                (current_state.get("project_created") and message_count > 0) or
-                message_count > 50
-            )
-
-            if should_reset:
-                if current_state.get("project_created"):
-                    print("🔄 Previous project completed. Starting fresh conversation.")
-                else:
-                    print(f"⚠️  Too many messages ({message_count}). Resetting session.")
-
-                # Clear the session and start fresh
-                await sync_to_async(self.session_manager.clear_state)()
-                current_state = await self._load_state()
+            if message_count > 50:
+                print(f"⚠️  Too many messages ({message_count}). Session limit reached.")
+                await self.send(text_data=json.dumps({"type": "typing", "isTyping": False}))
+                await self.send_error(
+                    "This conversation has become too long. Please start a new conversation."
+                )
+                return
 
             # Add user info if not set
             if not current_state.get("user_id"):
@@ -165,11 +286,69 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             await self.send_error(f"Agent error: {str(e)}")
             await self.send(text_data=json.dumps({"type": "typing", "isTyping": False}))
 
+    def _parse_interactive_message(self, content: str) -> tuple[str, dict | None]:
+        """
+        Parse agent response for interactive UI structures.
+
+        Returns:
+            (cleaned_text, interactive_message_dict or None)
+
+        The agent can include JSON blocks like:
+        ```json
+        {
+          "type": "choice",
+          "message": "Which decoration method?",
+          "options": [...]
+        }
+        ```
+        """
+        import re
+
+        # Look for JSON code blocks in the content
+        # More flexible pattern to handle various newline/whitespace combinations
+        json_block_pattern = r'```json\s*\n(.*?)\n\s*```'
+        matches = re.findall(json_block_pattern, content, re.DOTALL)
+
+        if matches:
+            try:
+                # Try to parse the first JSON block
+                import json as builtin_json
+                interactive_data = builtin_json.loads(matches[0])
+
+                # Validate it's an interactive message type
+                if interactive_data.get("type") in ["choice", "multi_select", "form", "confirmation"]:
+                    # Remove the ENTIRE JSON block including backticks from content
+                    # Also remove any trailing "Please select" type messages
+                    cleaned_content = re.sub(json_block_pattern, '', content, count=1, flags=re.DOTALL)
+
+                    # Remove common trailing prompts that come after JSON blocks
+                    cleaned_content = re.sub(
+                        r'\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$',
+                        '',
+                        cleaned_content,
+                        flags=re.IGNORECASE
+                    )
+
+                    cleaned_content = cleaned_content.strip()
+
+                    print(f"✂️ Removed JSON block from message (cleaned length: {len(cleaned_content)} chars)")
+                    return cleaned_content, interactive_data
+
+            except Exception as e:
+                print(f"⚠️ Failed to parse interactive message JSON: {e}")
+                import traceback
+                traceback.print_exc()
+
+        return content, None
+
     async def _stream_agent_response(self, state: dict):
         """Stream agent response with project creation."""
         message_buffer = ""
         final_state = state
         creation_marker_found = False
+        interactive_message = None
+        in_json_block = False  # Track if we're inside a JSON code block
+        json_block_started = False  # Track if we've started a JSON block
 
         # Debug: Log state going into agent
         msg_count = len(state.get("messages", []))
@@ -207,12 +386,33 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
                                 content += block["text"]
 
                 if content:
+                    # Add to buffer first (always buffer everything)
+                    message_buffer += content
+
+                    # Check if we're entering or inside a JSON block
+                    # Detect ```json opening
+                    if "```json" in message_buffer and not json_block_started:
+                        json_block_started = True
+                        in_json_block = True
+                        print("🎨 Interactive UI detected - stopping visible streaming")
+
+                        # Send only the text BEFORE the ```json marker
+                        text_before_json = message_buffer.split("```json")[0].strip()
+
+                        # If there's text before the JSON, send it
+                        if text_before_json:
+                            # We may have already streamed some of this, but that's ok
+                            # The frontend will handle duplicate content gracefully
+                            pass
+
+                    # Check if we're exiting JSON block
+                    if in_json_block and "```" in content and content.strip().endswith("```"):
+                        in_json_block = False
+                        print("🎨 Interactive UI complete - will send at end")
+
                     # Check if this chunk contains the creation marker
                     if "READY_TO_CREATE_PROJECT" in content:
                         creation_marker_found = True
-                        # Strip the marker from content before streaming
-                        content = content.replace("READY_TO_CREATE_PROJECT", "").strip()
-
                         # Send special signal to frontend that project creation is starting
                         await self.send(
                             text_data=json.dumps(
@@ -223,8 +423,18 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
                         )
                         print("🚀 Project creation marker detected - signal sent to frontend")
 
-                    # Only stream if there's actual content (after potential marker removal)
-                    if content:
+                    # Only stream tokens if:
+                    # 1. We're NOT inside a JSON block
+                    # 2. Content doesn't contain the creation marker
+                    # 3. There's actual content
+                    should_stream = (
+                        not in_json_block and
+                        not json_block_started and
+                        "READY_TO_CREATE_PROJECT" not in content and
+                        content.strip()
+                    )
+
+                    if should_stream:
                         await self.send(
                             text_data=json.dumps(
                                 {
@@ -234,9 +444,6 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
                             )
                         )
 
-                    # Add to buffer (with marker removed)
-                    message_buffer += content
-
             elif stream_mode == "values":
                 # Capture final state
                 final_state = data
@@ -244,15 +451,73 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
         # Clean up message buffer (remove marker if somehow still present)
         message_buffer = message_buffer.replace("READY_TO_CREATE_PROJECT", "").strip()
 
-        # Send message complete
-        await self.send(
-            text_data=json.dumps(
-                {
-                    "type": "message_complete",
-                    "content": message_buffer,
-                }
+        # Check if message contains interactive UI structure
+        cleaned_text, interactive_message = self._parse_interactive_message(message_buffer)
+
+        if interactive_message:
+            # If we were streaming text before hitting the JSON block,
+            # send a message_complete to finalize the markdown rendering
+            if json_block_started:
+                # We streamed text, then stopped at ```json
+                # Send message_complete to finalize the streamed content with proper markdown
+                await self.send(
+                    text_data=json.dumps({
+                        "type": "message_complete",
+                        "content": cleaned_text,
+                    })
+                )
+                print(f"✅ Sent message_complete for markdown rendering ({len(cleaned_text)} chars)")
+
+                # Don't include text_before in interactive message (already sent above)
+                interactive_message['text_before'] = ""
+
+                # Stop typing cursor before showing interactive UI
+                await self.send(
+                    text_data=json.dumps({"type": "typing", "isTyping": False})
+                )
+            else:
+                # No streaming happened, include all text in interactive message
+                if cleaned_text:
+                    interactive_message['text_before'] = cleaned_text
+
+            # Send the interactive message
+            await self.send(
+                text_data=json.dumps(
+                    {
+                        "type": "interactive",
+                        "data": interactive_message,
+                    }
+                )
             )
-        )
+            print(f"📊 Sent interactive message: {interactive_message.get('type')}")
+            if json_block_started:
+                print(f"   ✨ Streamed text finalized, then interactive UI sent")
+            elif cleaned_text:
+                print(f"   With prefix text: {len(cleaned_text)} chars")
+
+        else:
+            # Send normal message complete (only if we haven't already sent it)
+            if not json_block_started:
+                await self.send(
+                    text_data=json.dumps(
+                        {
+                            "type": "message_complete",
+                            "content": message_buffer,
+                        }
+                    )
+                )
+            else:
+                # We stopped streaming but there's no interactive message
+                # This shouldn't happen, but send whatever we have
+                await self.send(
+                    text_data=json.dumps(
+                        {
+                            "type": "message_complete",
+                            "content": message_buffer,
+                        }
+                    )
+                )
+                print("⚠️ JSON block detected but no interactive message parsed")
 
         # Debug: Log response summary
         print(f"✅ Agent response length: {len(message_buffer)} chars")
@@ -334,9 +599,13 @@ EXTRACT ALL OF THE FOLLOWING (if mentioned):
 
 **Basic Information:**
 - project_name: The name/title of the project
-- work_type_name: Type of work (T-Shirt, Logo, Flyer, Website, etc.)
+- work_type_name: EXACT name from the tool result when agent called get_work_types
+- work_type_id: Look in the TOOL RESULT from get_work_types call - find the ID field for the selected work type (IDs are NOT shown in conversation text)
+- work_type_category: design, merchandise, or digital
 - short_description: Brief 1-2 sentence summary
 - detailed_requirements: ALL specific requirements, quantities, specifications
+
+**IMPORTANT**: IDs are in TOOL CALL RESULTS, not in the conversation text. Look for AIMessage with tool_calls to find get_work_types, get_merch_items, get_decoration_methods, get_delivery_methods results.
 
 **Timeline:**
 - deadline_mentioned: CONVERT relative dates to absolute dates! If they say "tomorrow", write "{(today + timedelta(days=1)).strftime('%B %d, %Y')}". If they say "next week", write a specific date 7 days from today. If they say "in 2 weeks", calculate and write the actual date. ALWAYS provide absolute dates in format "Month DD, YYYY" (e.g., "December 15, 2025").
@@ -346,13 +615,17 @@ EXTRACT ALL OF THE FOLLOWING (if mentioned):
 - is_merchandise: true if it's apparel, promotional items, physical products
 - merchandise_items: List each item with:
   - item_name (T-Shirt, Mug, etc.)
+  - item_id: Look in TOOL RESULT from get_merch_items call - find the ID field for the item
   - quantity (number)
   - sizes (size breakdown like "10 S, 20 M, 15 L, 5 XL")
   - brand_preference (Gildan, Nike, etc.)
   - decoration_method (Screen Printing, Embroidery, etc.)
+  - decoration_method_id: Look in TOOL RESULT from get_decoration_methods call - find the ID field
+  - design_details: What will be printed (logo, text, etc.)
 
 **Delivery Information (IMPORTANT for merchandise):**
-- delivery_method_mentioned: How they want delivery (shipping, pickup, digital)
+- delivery_method_mentioned: EXACT name from the tool result when agent called get_delivery_methods
+- delivery_method_id: Look in TOOL RESULT from get_delivery_methods call - find the ID field for the selected method
 - delivery_date_mentioned: When they need it delivered - CONVERT to absolute date! If they say "by next Friday", calculate the actual date. Format: "Month DD, YYYY"
 - needs_shipping_address: true if physical shipping is needed
 - shipping_name: Recipient name
@@ -384,11 +657,14 @@ For shipping address, parse it carefully (e.g., "John Smith, 123 Main St, Chicag
 
             print(f"📋 Extracted Information:")
             print(f"   Project: {extracted.project_name}")
-            print(f"   Type: {extracted.work_type_name}")
+            print(f"   Type: {extracted.work_type_name} (ID: {extracted.work_type_id})")
+            print(f"   Category: {extracted.work_type_category}")
             print(f"   Is Merchandise: {extracted.is_merchandise}")
             print(f"   Merch Items: {len(extracted.merchandise_items)}")
+            for item in extracted.merchandise_items:
+                print(f"      - {item.item_name} (ID: {item.item_id}) - Qty: {item.quantity}, Decoration: {item.decoration_method} (ID: {item.decoration_method_id})")
             print(f"   Deadline: {extracted.deadline_mentioned}")
-            print(f"   Delivery Method: {extracted.delivery_method_mentioned}")
+            print(f"   Delivery Method: {extracted.delivery_method_mentioned} (ID: {extracted.delivery_method_id})")
             print(f"   Delivery Date: {extracted.delivery_date_mentioned}")
             print(f"   Needs Shipping: {extracted.needs_shipping_address}")
             if extracted.needs_shipping_address:
@@ -835,8 +1111,21 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
         import dateutil.parser
 
         try:
-            # Resolve work type with smart matching
-            work_type = await self._resolve_work_type(extracted.work_type_name, extracted.is_merchandise)
+            # Get work type - prefer ID, fallback to name matching
+            work_type = None
+            if extracted.work_type_id:
+                # Use ID directly (most accurate!)
+                work_type = await sync_to_async(
+                    lambda: WorkType.objects.filter(id=extracted.work_type_id, is_active=True).first()
+                )()
+                if work_type:
+                    print(f"✅ Used work_type_id={extracted.work_type_id} -> {work_type.name}")
+                else:
+                    print(f"⚠️  work_type_id={extracted.work_type_id} not found, falling back to name matching")
+
+            # Fallback to fuzzy matching if ID not available or not found
+            if not work_type:
+                work_type = await self._resolve_work_type(extracted.work_type_name, extracted.is_merchandise)
 
             # Generate elaborate description from conversation
             elaborate_description = await self._generate_elaborate_description(extracted, state)
@@ -876,8 +1165,21 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
             }
             priority = priority_map.get(extracted.urgency_level.lower(), 3)
 
-            # Resolve delivery method with smart matching
-            delivery_method = await self._resolve_delivery_method(extracted.delivery_method_mentioned)
+            # Get delivery method - prefer ID, fallback to name matching
+            delivery_method = None
+            if extracted.delivery_method_id:
+                # Use ID directly (most accurate!)
+                delivery_method = await sync_to_async(
+                    lambda: DeliveryMethod.objects.filter(id=extracted.delivery_method_id, is_active=True).first()
+                )()
+                if delivery_method:
+                    print(f"✅ Used delivery_method_id={extracted.delivery_method_id} -> {delivery_method.name}")
+                else:
+                    print(f"⚠️  delivery_method_id={extracted.delivery_method_id} not found, falling back to name matching")
+
+            # Fallback to fuzzy matching if ID not available or not found
+            if not delivery_method:
+                delivery_method = await self._resolve_delivery_method(extracted.delivery_method_mentioned)
 
             # Create project with proper field mapping
             # - description: elaborate AI-generated description
@@ -918,6 +1220,10 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
             state["project_code"] = project.code
             await self._save_state(state)
 
+            # 🛍️ Trigger product order generation (async Celery task)
+            print(f"🛍️ Triggering product order generation for project {project.code}")
+            await self._trigger_product_order_generation(project.id)
+
         except Exception as e:
             print(f"❌ Error saving project: {e}")
             traceback.print_exc()
@@ -929,13 +1235,26 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
 
         try:
             for item_data in merch_items_data:
-                # Find matching MerchItem
-                merch_item = await sync_to_async(
-                    lambda: MerchItem.objects.filter(
-                        name__icontains=item_data.item_name,
-                        is_active=True
-                    ).first()
-                )()
+                # Get merch item - prefer ID, fallback to name matching
+                merch_item = None
+                if item_data.item_id:
+                    # Use ID directly (most accurate!)
+                    merch_item = await sync_to_async(
+                        lambda: MerchItem.objects.filter(id=item_data.item_id, is_active=True).first()
+                    )()
+                    if merch_item:
+                        print(f"✅ Used item_id={item_data.item_id} -> {merch_item.name}")
+                    else:
+                        print(f"⚠️  item_id={item_data.item_id} not found, falling back to name matching")
+
+                # Fallback to name matching if ID not available or not found
+                if not merch_item:
+                    merch_item = await sync_to_async(
+                        lambda: MerchItem.objects.filter(
+                            name__icontains=item_data.item_name,
+                            is_active=True
+                        ).first()
+                    )()
 
                 if not merch_item and work_type:
                     # Try to find any merch item for this work type
@@ -947,9 +1266,18 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
                     )()
 
                 if merch_item:
-                    # Find decoration method
+                    # Get decoration method - prefer ID, fallback to name matching
                     decoration_method = None
-                    if item_data.decoration_method:
+                    if item_data.decoration_method_id:
+                        # Use ID directly (most accurate!)
+                        decoration_method = await sync_to_async(
+                            lambda: DecorationMethod.objects.filter(id=item_data.decoration_method_id, is_active=True).first()
+                        )()
+                        if decoration_method:
+                            print(f"✅ Used decoration_method_id={item_data.decoration_method_id} -> {decoration_method.name}")
+
+                    # Fallback to name matching if ID not available or not found
+                    if not decoration_method and item_data.decoration_method:
                         decoration_method = await sync_to_async(
                             lambda: DecorationMethod.objects.filter(
                                 name__icontains=item_data.decoration_method,
@@ -966,7 +1294,7 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
                         decoration_method=decoration_method,
                     )
 
-                    print(f"✅ Added merch item: {item_data.item_name} (qty: {item_data.quantity})")
+                    print(f"✅ Added merch item: {item_data.item_name} (ID: {item_data.item_id}, qty: {item_data.quantity})")
                 else:
                     print(f"⚠️  Could not find merch item: {item_data.item_name}")
 
@@ -1040,3 +1368,23 @@ Output plain text only (no HTML, no markdown formatting). Keep it concise but co
                 }
             )
         )
+
+    async def _trigger_product_order_generation(self, project_id: int):
+        """
+        Trigger Celery task to generate products and sales orders from project.
+
+        This is called automatically after project creation to convert
+        project requests into sales orders.
+        """
+        try:
+            from ai_agents.tasks import generate_product_order_from_project_task
+
+            # Trigger async Celery task (non-blocking)
+            await sync_to_async(generate_product_order_from_project_task.delay)(project_id)
+
+            print(f"✅ Product order generation task queued for project {project_id}")
+
+        except Exception as e:
+            # Don't fail the entire project creation if order generation fails
+            print(f"⚠️ Failed to queue product order generation: {e}")
+            traceback.print_exc()
