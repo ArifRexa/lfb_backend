@@ -32,8 +32,12 @@ RUN uv pip install --system --no-cache .
 # Stage 2: runtime image
 FROM python:3.13-slim AS app
 
-# Security: create a non-root user
-RUN useradd -m -u 10001 appuser
+ARG APP_UID=1000
+ARG APP_GID=1000
+
+# Security: create a non-root user aligned with host bind-mount permissions
+RUN groupadd -g ${APP_GID} appuser \
+    && useradd -m -u ${APP_UID} -g appuser appuser
 
 # Copy over system libs used at runtime (optional: keep runtime tiny)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -61,10 +65,10 @@ COPY entrypoint-celery.sh /entrypoint-celery.sh
 RUN chmod +x /entrypoint.sh /entrypoint-celery.sh
 
 # Static/media dirs (if not already in repo)
-RUN mkdir -p /app/staticfiles /app/mediafiles 
-#     && chown -R appuser:appuser /app
+RUN mkdir -p /app/staticfiles /app/mediafiles \
+    && chown -R appuser:appuser /app
 
-# USER appuser
+USER appuser
 
 EXPOSE 8000
 # Default CMD can be overridden by compose; keep a safe default

@@ -50,9 +50,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      # If you need build-time args, add:
-      # args:
-      #   - PIP_NO_BINARY=:all:
+      args:
+        APP_UID: ${APP_UID:-1000}
+        APP_GID: ${APP_GID:-1000}
+        # PIP_NO_BINARY: ${PIP_NO_BINARY:-}
     image: lfb:latest
     container_name: lfb_api
     restart: unless-stopped
