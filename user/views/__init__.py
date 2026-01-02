@@ -118,6 +118,10 @@ class UserViewSet(BaseModelViewSet):
                 "company_name",
                 "is_shopify_inventory",
                 "shopify_store_code",
+                "tax_value",
+                "tax_type",
+                "service_markup_value",
+                "service_markup_type",
             )
         )
         page = self.paginate_queryset(qs)

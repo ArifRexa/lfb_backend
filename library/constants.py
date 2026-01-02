@@ -14,4 +14,5 @@ class AssetTypeChoices(TextChoices):
     PROJECT_REQUIREMENT = "project_requirement", "Project Requirement"
     LEARNING = "learning", "Learning"
     TASK_ATTACHMENT = "task_attachment", "Task Attachment"
+    PURCHASE_ORDER_INVOICE = "purchase_order_invoice", "Purchase Order Invoice"
     OTHER = "other", "Other"

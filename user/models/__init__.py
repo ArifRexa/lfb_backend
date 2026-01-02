@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from app.utils import convert_to_webp
 from app.utils.mixins.models import ModelMixin
-from user.constants import AccessHaltReasonChoices, UserRoleChoices
+from user.constants import AccessHaltReasonChoices, UserRoleChoices, ValueTypeChoices
 from django.contrib.auth.models import UserManager as UserManager_
 
 
@@ -83,6 +83,28 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         default=False, help_text="whether inventory is maintained by shopify or not"
     )
     shopify_store_code = models.CharField(max_length=255, default="", blank=True)
+
+    tax_value = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0
+    )
+    tax_type = models.CharField(
+        max_length=20,
+        choices=ValueTypeChoices.choices,
+        default=ValueTypeChoices.PERCENTAGE
+    )
+
+    service_markup_value = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0
+    )
+    service_markup_type = models.CharField(
+        max_length=20,
+        choices=ValueTypeChoices.choices,
+        default=ValueTypeChoices.AMOUNT
+    )
 
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"

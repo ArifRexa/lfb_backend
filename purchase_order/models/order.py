@@ -4,6 +4,7 @@ from typing import Any
 from inventory.models import Product
 from purchase_order.models.vendor import VendorService
 from django.db import models
+from django.contrib.contenttypes.fields import GenericRelation
 
 from app.utils.mixins.models import ModelMixin
 from user.constants import UserRoleChoices
@@ -50,6 +51,8 @@ class Order(ModelMixin):
     )
 
     message_to_vendor = models.TextField(blank=True, default="")
+
+    assets = GenericRelation("library.Asset", related_query_name="purchase_order")
 
     @classmethod
     def generate_code(cls) -> int:
