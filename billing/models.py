@@ -1,0 +1,279 @@
+from decimal import Decimal
+from typing import Any
+from django.contrib.contenttypes.fields import GenericRelation
+from django.db import models, transaction
+from django.utils import timezone
+import re
+
+from app.utils.mixins.models import ModelMixin
+from billing.constants import BillStatusChoices
+from user.constants import UserRoleChoices
+
+
+class Bill(ModelMixin):
+    """
+    Bill/Invoice model for client billing.
+
+    Can be linked to:
+    - A client (required)
+    - A sales order (optional)
+    - A purchase order (optional)
+    - A project (optional)
+
+    Stores product/service information as JSON snapshot at time of bill creation.
+    All financial calculations (subtotal, tax, total) are done on the frontend
+    and stored directly in the database.
+    """
+
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
+    # Reference fields
+    client = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        limit_choices_to={"role": UserRoleChoices.CLIENT},
+        related_name="bills",
+        help_text="Client this bill is for"
+    )
+
+    order = models.ForeignKey(
+        "client.Order",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bills",
+        help_text="Optional: Sales order this bill is for"
+    )
+
+    purchase_order = models.ForeignKey(
+        "purchase_order.Order",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bills",
+        help_text="Optional: Purchase order this bill is for"
+    )
+
+    project = models.ForeignKey(
+        "project.Project",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bills",
+        help_text="Optional: Project this bill is for"
+    )
+
+    # Bill identification
+    code = models.CharField(
+        max_length=24,
+        unique=True,
+        null=True,
+        blank=True,
+        help_text="Unique bill number (e.g., INV-001)"
+    )
+
+    # Line items as JSON (snapshot at time of creation)
+    line_items = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="""List of line items with product/service details.
+        Structure: [
+            {
+                "product_name": "T-Shirt",
+                "description": "Custom printed t-shirt",
+                "quantity": 100,
+                "rate": 15.00,
+                "amount": 1500.00
+            }
+        ]"""
+    )
+
+    # Financial calculations
+    subtotal = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Subtotal before tax and markup"
+    )
+
+    # Tax details
+    tax_amount = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Calculated tax amount"
+    )
+
+    # Total amount
+    total_amount = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Total amount (subtotal + tax)"
+    )
+
+    # Bill dates
+    bill_date = models.DateField(
+        auto_now_add=True,
+        help_text="Date when bill was created"
+    )
+    due_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Payment due date"
+    )
+
+    # Additional information
+    notes = models.TextField(
+        blank=True,
+        default="",
+        help_text="Additional notes or instructions for the client"
+    )
+
+    # Status tracking
+    status = models.CharField(
+        max_length=32,
+        choices=BillStatusChoices.choices,
+        default=BillStatusChoices.DRAFT,
+        help_text="Current status of the bill"
+    )
+
+    # Email tracking
+    is_mailed = models.BooleanField(
+        default=False,
+        help_text="Whether bill has been emailed to client"
+    )
+    mailed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the bill was emailed to client"
+    )
+
+    # Status timestamps
+    draft_at = models.DateTimeField(
+        auto_now_add=True,
+        help_text="When bill was created as draft"
+    )
+    approved_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When bill was approved"
+    )
+    sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When bill was sent to client"
+    )
+    paid_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When bill was marked as paid"
+    )
+    cancelled_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When bill was cancelled"
+    )
+    overdue_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When bill became overdue"
+    )
+
+    # PDF storage via GenericRelation to Asset model
+    assets = GenericRelation(
+        "library.Asset",
+        related_query_name="bills",
+        help_text="Generated PDF bills and related documents"
+    )
+
+    def generate_code(self) -> str:
+        """
+        Generate unique bill code in format: INV-001, INV-002, etc.
+        """
+        with transaction.atomic():
+            # Lock to prevent race conditions
+            last_bill = (
+                Bill.objects.select_for_update()
+                .filter(code__startswith="INV-")
+                .order_by("-code")
+                .first()
+            )
+
+            if last_bill and last_bill.code:
+                # Extract number from last code
+                num_str = re.search(r"\d+", last_bill.code)
+                num_int = int(num_str.group()) + 1 if num_str else 1
+            else:
+                num_int = 1
+
+            # Format with zero-padding
+            new_code = f"INV-{num_int:05d}"
+
+            # Double-check uniqueness
+            while Bill.objects.filter(code=new_code).exists():
+                num_int += 1
+                new_code = f"INV-{num_int:05d}"
+
+            return new_code
+
+    def clean_code(self, value):
+        """Auto-generate code if not provided."""
+        if not value:
+            return self.generate_code()
+        return value
+
+    def clean_status(self, value):
+        """Set timestamp when status changes."""
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
+
+    def attach_pdf(self, pdf_file, details="Generated bill PDF"):
+        """
+        Attach a PDF file to this bill as an Asset.
+
+        Args:
+            pdf_file: File object or path to PDF
+            details: Description of the asset
+
+        Returns:
+            Asset: Created asset instance
+        """
+        from library.models import Asset
+        from library.constants import AssetTypeChoices, FileTypeChoices
+        from django.contrib.contenttypes.models import ContentType
+
+        bill_content_type = ContentType.objects.get_for_model(self)
+
+        asset = Asset.objects.create(
+            file=pdf_file,
+            content_type=bill_content_type,
+            object_id=self.id,
+            asset_type=AssetTypeChoices.BILL_INVOICE,
+            file_type=FileTypeChoices.DOCUMENT,
+            details=details,
+            tags=["invoice", "bill", self.code]
+        )
+
+        return asset
+
+    def save(self, *args, **kwargs):
+        """Save the bill instance."""
+        return super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.code} - {self.client.name} - {self.total_amount}"
+
+    class Meta:
+        ordering = ["-bill_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["client", "status"]),
+            models.Index(fields=["bill_date"]),
+            models.Index(fields=["due_date"]),
+        ]

@@ -15,4 +15,5 @@ class AssetTypeChoices(TextChoices):
     LEARNING = "learning", "Learning"
     TASK_ATTACHMENT = "task_attachment", "Task Attachment"
     PURCHASE_ORDER_INVOICE = "purchase_order_invoice", "Purchase Order Invoice"
+    BILL_INVOICE = "bill_invoice", "Bill/Invoice"
     OTHER = "other", "Other"

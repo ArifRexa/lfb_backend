@@ -114,6 +114,7 @@ class UserViewSet(BaseModelViewSet):
                 "name",
                 "image",
                 "email",
+                "username",
                 "role",
                 "company_name",
                 "is_shopify_inventory",

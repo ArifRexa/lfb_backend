@@ -37,7 +37,7 @@ class InvoiceExtractionService:
         self.model = "gpt-4o-mini"
 
     def extract_from_pdf(
-        self, pdf_file_path: str, temperature: float = 0.0, dpi: int = 300
+        self, pdf_file_path: str, temperature: float = 0.0, dpi: int = 400
     ) -> ExtractedInvoiceData:
         """
         Extract structured invoice data from a PDF file.
@@ -45,7 +45,7 @@ class InvoiceExtractionService:
         Args:
             pdf_file_path: Path to the PDF invoice file
             temperature: OpenAI temperature (0.0 = deterministic, best for data extraction)
-            dpi: Image resolution for PDF conversion (300 DPI recommended for accuracy)
+            dpi: Image resolution for PDF conversion (400 DPI recommended for accurate table reading)
 
         Returns:
             ExtractedInvoiceData: Structured invoice data
@@ -80,13 +80,13 @@ class InvoiceExtractionService:
         except Exception as e:
             raise ValueError(f"Failed to extract invoice data: {str(e)}")
 
-    def _pdf_to_images(self, pdf_path: str, dpi: int = 300) -> list[str]:
+    def _pdf_to_images(self, pdf_path: str, dpi: int = 400) -> list[str]:
         """
         Convert PDF pages to base64-encoded images.
 
         Args:
             pdf_path: Path to PDF file
-            dpi: DPI for image conversion (300 recommended for accuracy, 150 for cost savings)
+            dpi: DPI for image conversion (400 recommended for table accuracy, 300 for general use)
 
         Returns:
             List of base64-encoded PNG images
@@ -153,13 +153,42 @@ CRITICAL REQUIREMENTS:
    - discount_amount: use "0.00" if not shown
    - amount_paid: use "0.00" if not shown
 
-4. LINE ITEMS - READ TABLES VERY CAREFULLY:
-   - Look for separate columns for: Description, Color, Size, Quantity, Price, Total
-   - If Color and Size are in separate columns, extract them separately
-   - Some invoices may have "Colors/Stitches" and "Size" columns - read these carefully
-   - Each line item must include its specific color and size if shown
-   - Do NOT combine multiple sizes into one line item
-   - Each row in the table is a separate line item
+4. LINE ITEMS - READ THE TABLE STRUCTURE COLUMN BY COLUMN:
+   *** CRITICAL: Look at the Rate AND Amount columns - if they are EMPTY/BLANK, skip that row ***
+
+   STEP-BY-STEP PROCESS FOR EACH ROW:
+   a) Read the Description column
+   b) Read the Colors/Stitches column (if present)
+   c) Read the Size column (if present)
+   d) Read the Qty column
+   e) CHECK THE "Rate" COLUMN → Is there a number/price? YES or NO?
+   f) CHECK THE "Amount" COLUMN → Is there a number/total? YES or NO?
+
+   IF Rate column AND Amount column BOTH have numbers → EXTRACT THIS ROW ✓
+   IF Rate column OR Amount column is BLANK/EMPTY → SKIP THIS ROW ✗
+
+   REAL EXAMPLES FROM TYPICAL INVOICES:
+
+   ✓ EXTRACT - Row has ALL columns filled:
+   | Description                  | Color  | Size | Qty | Rate   | Amount  |
+   | Comfort Colors Sweatshirt 146| Pepper | M    | 68  | 2.76   | 187.68  | → EXTRACT
+   | Comfort Colors Sweatshirt 146| Pepper | XL   | 77  | 2.76   | 212.52  | → EXTRACT
+   | Ink: PUFF Ink set up         |        |      | 1   | 128.00 | 128.00  | → EXTRACT
+   | Screen Fee                   |        |      | 2   | 12.50  | 25.00   | → EXTRACT
+
+   ✗ SKIP - Row has Qty but NO Rate/Amount:
+   | Description              | Color | Size | Qty | Rate | Amount |
+   | Contract Printing_lla    |       |      | 293 |      |        | → SKIP (blank Rate and Amount)
+   | Fleece print fee         |       |      | 293 |      |        | → SKIP (blank Rate and Amount)
+   | Flash Charge             |       |      | 293 |      |        | → SKIP (blank Rate and Amount)
+   | Underbase for dark       |       |      | 293 |      |        | → SKIP (blank Rate and Amount)
+
+   IMPORTANT RULES:
+   - Each SIZE is a separate line item (S, M, L, XL, 2XL, 3XL = 6 separate items)
+   - Extract color from the "Colors/Stitches" column if present
+   - Extract size from the "Size" column if present
+   - If Rate or Amount columns are blank/empty, that row is NOT a billable item
+   - Only rows with BOTH Qty AND Rate AND Amount are valid line items
 
 5. FINANCIAL TOTALS - VERIFY CAREFULLY:
    - Read ALL digits in monetary amounts (e.g., $961.68 not $96.68)
@@ -229,8 +258,16 @@ Here is the text content extracted from the PDF for reference:
 {text_content}
 
 Now extract ALL fields into the structured format. Be thorough and accurate.
-Pay special attention to reading the table columns for Color and Size.
-Verify all monetary amounts are complete (don't miss digits).""",
+
+CRITICAL LINE ITEM EXTRACTION PROCESS:
+1. Scan the invoice table row by row
+2. For EACH row, check these columns: Description | Color | Size | Qty | Rate | Amount
+3. Look at the "Rate" column - does it have a number/price?
+4. Look at the "Amount" column - does it have a number/total?
+5. IF BOTH Rate AND Amount have values → EXTRACT this row as a line item
+6. IF Rate OR Amount is blank/empty → SKIP this row (it's just a note)
+
+Remember: If you see a row with Qty but blank Rate and Amount columns, DO NOT extract it.""",
             })
         else:
             # No text extracted - rely fully on vision
@@ -238,14 +275,26 @@ Verify all monetary amounts are complete (don't miss digits).""",
                 "type": "text",
                 "text": """Extract structured data from this invoice image.
 
-IMPORTANT: This invoice uses special fonts/formatting, so carefully read EVERY detail from the image:
-- Look for table columns labeled "Color", "Colors/Stitches", or similar
-- Look for table columns labeled "Size"
-- Read each row in the line items table as a separate item with its own color and size
-- Read ALL digits in monetary amounts carefully (e.g., check if it's $961.68 not $96.68)
-- Verify the totals at the bottom of the invoice match the line item sums
+CRITICAL LINE ITEM EXTRACTION - READ THE TABLE CAREFULLY:
 
-Extract ALL fields into the structured format with maximum accuracy.""",
+Look at the invoice table. It likely has columns like:
+[Description] [Color/Stitches] [Size] [Qty] [Rate] [Amount]
+
+FOR EACH ROW IN THE TABLE:
+1. Read the Qty column - note the quantity
+2. READ THE "Rate" COLUMN → Does it have a price? (like 2.76, 128.00, 12.50)
+3. READ THE "Amount" COLUMN → Does it have a total? (like 187.68, 128.00, 25.00)
+
+DECISION RULE:
+✓ IF Rate AND Amount BOTH have numbers → EXTRACT this row
+✗ IF Rate OR Amount is BLANK → SKIP this row
+
+Common pattern you'll see:
+- Product sizes (S, M, L, XL) will have Qty, Rate, Amount → EXTRACT these
+- Service descriptions may have Qty but NO Rate/Amount → SKIP these
+
+Read the table structure visually - check if each cell has a value or is empty.
+Only extract rows where Rate and Amount columns are filled in.""",
             })
 
         messages = [
@@ -256,7 +305,7 @@ Extract ALL fields into the structured format with maximum accuracy.""",
         return messages
 
     def extract_from_file_object(
-        self, file_object, filename: str, temperature: float = 0.0, dpi: int = 300
+        self, file_object, filename: str, temperature: float = 0.0, dpi: int = 400
     ) -> ExtractedInvoiceData:
         """
         Extract structured invoice data from an uploaded file object.
@@ -265,7 +314,7 @@ Extract ALL fields into the structured format with maximum accuracy.""",
             file_object: Django UploadedFile or file-like object
             filename: Original filename
             temperature: OpenAI temperature
-            dpi: Image resolution for PDF conversion (300 recommended)
+            dpi: Image resolution for PDF conversion (400 recommended for table accuracy)
 
         Returns:
             ExtractedInvoiceData: Structured invoice data

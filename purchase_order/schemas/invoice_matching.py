@@ -81,6 +81,7 @@ class MatchedVendorService(BaseModel):
     invoice_description: str = Field(default="", description="Description from invoice")
     invoice_quantity: int = Field(default=0, description="Quantity from invoice")
     invoice_unit_price: Optional[str] = Field(None, description="Unit price from invoice")
+    invoice_line_total: Optional[str] = Field(None, description="Line total from invoice (qty × price)")
     match_confidence: str = Field(default="none", description="Match confidence")
     match_score: float = Field(default=0.0, description="Match score 0.0-1.0")
 
@@ -170,6 +171,20 @@ class InvoiceServiceMatch(BaseModel):
     invoice_description: str = Field(default="", description="Description from invoice")
     invoice_quantity: int = Field(default=0, description="Quantity from invoice")
     invoice_unit_price: Optional[str] = Field(None, description="Unit price from invoice")
+    invoice_line_total: Optional[str] = Field(None, description="Line total from invoice (qty × price)")
+
+
+class InvoiceTotals(BaseModel):
+    """Financial totals from the invoice."""
+
+    subtotal: Optional[str] = Field(None, description="Subtotal before tax/shipping")
+    tax_rate: Optional[str] = Field(None, description="Tax rate percentage")
+    tax_amount: Optional[str] = Field(None, description="Tax amount")
+    shipping_cost: Optional[str] = Field(None, description="Shipping cost")
+    discount_amount: Optional[str] = Field(None, description="Discount amount")
+    total: Optional[str] = Field(None, description="Grand total")
+    amount_paid: Optional[str] = Field(None, description="Amount already paid")
+    balance_due: Optional[str] = Field(None, description="Balance due")
 
 
 class InvoiceMetadata(BaseModel):
@@ -177,5 +192,6 @@ class InvoiceMetadata(BaseModel):
 
     invoice_number: str = Field(default="UNKNOWN", description="Invoice number")
     invoice_date: Optional[str] = Field(None, description="Invoice date")
+    totals: Optional[InvoiceTotals] = Field(None, description="Invoice financial totals")
     warnings: List[str] = Field(default_factory=list, description="Warning messages")
     summary: MatchingSummary = Field(default_factory=MatchingSummary)

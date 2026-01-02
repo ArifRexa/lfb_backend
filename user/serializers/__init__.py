@@ -144,6 +144,7 @@ class ClientUserListSerializer(BaseModelSerializer):
             "name",
             "image",
             "email",
+            "username",
             "company_name",
             "is_shopify_inventory",
             "shopify_store_code",

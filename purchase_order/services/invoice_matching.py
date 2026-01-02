@@ -23,6 +23,7 @@ from purchase_order.schemas.invoice_matching import (
     InvoiceItemMatch,
     InvoiceServiceMatch,
     InvoiceMetadata,
+    InvoiceTotals,
 )
 
 
@@ -202,6 +203,7 @@ class InvoiceMatchingService:
                     invoice_description=matched_service.invoice_description,
                     invoice_quantity=matched_service.invoice_quantity,
                     invoice_unit_price=matched_service.invoice_unit_price,
+                    invoice_line_total=matched_service.invoice_line_total
                 )
 
         # Step 8: Merge invoice match data into order items
@@ -222,7 +224,18 @@ class InvoiceMatchingService:
                 # No match found for this service
                 service["invoice_match"] = None
 
-        # Step 10: Add invoice metadata
+        # Step 10: Add invoice metadata with totals
+        invoice_totals = InvoiceTotals(
+            subtotal=str(extracted_data.totals.subtotal) if extracted_data.totals.subtotal else None,
+            tax_rate=str(extracted_data.totals.tax_rate) if extracted_data.totals.tax_rate else None,
+            tax_amount=str(extracted_data.totals.tax_amount) if extracted_data.totals.tax_amount else None,
+            shipping_cost=str(extracted_data.totals.shipping_cost) if extracted_data.totals.shipping_cost else None,
+            discount_amount=str(extracted_data.totals.discount_amount) if extracted_data.totals.discount_amount else None,
+            total=str(extracted_data.totals.total) if extracted_data.totals.total else None,
+            amount_paid=str(extracted_data.totals.amount_paid) if extracted_data.totals.amount_paid else None,
+            balance_due=str(extracted_data.totals.balance_due) if extracted_data.totals.balance_due else None,
+        )
+
         invoice_metadata = InvoiceMetadata(
             invoice_number=extracted_data.metadata.invoice_number,
             invoice_date=(
@@ -230,6 +243,7 @@ class InvoiceMatchingService:
                 if extracted_data.metadata.invoice_date
                 else None
             ),
+            totals=invoice_totals,
             warnings=warnings,
             summary=summary,
         )
@@ -450,6 +464,7 @@ class InvoiceMatchingService:
                 invoice_description=invoice_item.description,
                 invoice_quantity=invoice_item.quantity,
                 invoice_unit_price=str(invoice_item.unit_price),
+                invoice_line_total=str(invoice_item.line_total),
                 match_confidence=self._get_confidence(best_score),
                 match_score=round(best_score, 2),
             )
