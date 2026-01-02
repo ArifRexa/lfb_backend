@@ -125,6 +125,7 @@ class ProductSetData(BaseModel):
 class ShopifyInventoryLocation(BaseModel):
     shopify_object_id: str | None = Field(alias="shopifyObjectId", default=None)
     location: str = Field(default="Shopify Location")
+    quantity: int = Field(default=0, exclude=True)
 
     @field_validator("location", mode="before")
     def default_location(cls, value):
@@ -593,7 +594,7 @@ def fetch_product_for_inventory_item(
             "title": product_node["title"],
             "totalInventory": product_node.get("totalInventory"),
             "category": product_node.get("category"),
-            "variants": [variant.model_dump(by_alias=True)],
+            "variants": [variant],
         },
         from_attributes=True,
     )

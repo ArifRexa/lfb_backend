@@ -3,12 +3,12 @@ import logging
 from typing import Collection, Iterable
 import warnings
 from django.db import models, transaction
+from django.db.models import Case, Sum, When
 from django.db.transaction import atomic
 from django.db.models.signals import post_migrate
 from django.dispatch import receiver
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
-from app.celery import is_celery_running
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from inventory.integration.shopify import set_inventory_quantities
 from inventory.integration.shopify import (
@@ -49,6 +49,14 @@ class ProductModelQuerySet(ModelQuerySet):
         """
 
         return self.annotate(
+            quantity=Case(
+                When(
+                    parent__isnull=True,
+                    then=Sum("variants__inventory_locations__quantity"),
+                ),
+                When(parent__isnull=False, then=Sum("inventory_locations__quantity")),
+                default=0,
+            ),
             location_qty_mismatch=models.F("quantity")
             - models.Sum("inventory_locations__quantity"),
         )
@@ -161,12 +169,12 @@ class InventoryLocationManager(ModelManager):
 
 
 class Product(ModelMixin):
-    _old_quantity = None
+    # _old_quantity = None
 
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-        if self.pk:
-            self._old_quantity = self.quantity
+    # def __init__(self, *args, **kwargs):
+    #     super().__init__(*args, **kwargs)
+    #     if self.pk:
+    #         self._old_quantity = self.quantity
 
     client = models.ForeignKey(
         ClientUser,
@@ -183,7 +191,7 @@ class Product(ModelMixin):
     )
     image = models.ImageField(upload_to="inventory/products", null=True, blank=True)
     sku = models.CharField(max_length=512, default="", blank=True)
-    quantity = models.PositiveIntegerField(default=0, editable=False)
+    # quantity = models.PositiveIntegerField(default=0, editable=False)
     alert_on_quantity = models.PositiveIntegerField(
         null=True,
         blank=True,

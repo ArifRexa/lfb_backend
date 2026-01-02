@@ -134,7 +134,7 @@ class OrderItem(ModelMixin):
         quantity_delta = self.received_quantity - self._old_received_quantity
         product: Product = self.product
         return product.build_stock_movement(
-            movement_type=MovementTypeChoices.SHIPMENT,
+            movement_type=MovementTypeChoices.SHIPMENT_OUT,
             quantity_delta=quantity_delta,
             staff=staff,
             note=note,

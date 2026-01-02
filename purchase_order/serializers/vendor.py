@@ -21,7 +21,7 @@ class VendorSerializer(BaseModelSerializer):
 
 
 class VendorServicePricingSerializer(BaseModelSerializer):
-    representor_serializers = {"pricing_group": PricingGroupSerializer}
+    representor_serializers = {"group": PricingGroupSerializer}
 
     class Meta:
         model = VendorServicePricing

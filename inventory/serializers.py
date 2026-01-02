@@ -1,5 +1,6 @@
 import logging
 
+from django.db.models import Sum
 from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from rest_framework.exceptions import APIException
@@ -143,6 +144,7 @@ class StockMovementSerializer(BaseModelSerializer):
 class ProductVariantSerializer(BaseModelSerializer):
     location_qty_mismatch = serializers.IntegerField(read_only=True)
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
+    quantity = serializers.SerializerMethodField(read_only=True)
 
     stock_movement = StockMovementSerializer(write_only=True)
 
@@ -151,7 +153,20 @@ class ProductVariantSerializer(BaseModelSerializer):
     class Meta:
         model = Product
         exclude = ["shopify_integration", "parent", "client"]
-        read_only_fields = ["quantity", "location_qty_mismatch"]
+        read_only_fields = ["location_qty_mismatch"]
+
+    def get_quantity(self, instance):
+        if (quantity := getattr(instance, "quantity", None)) is not None:
+            return quantity
+        prefetched = getattr(instance, "_prefetched_objects_cache", {})
+        if (locations := prefetched.get("inventory_locations")) is not None:
+            return sum(location.quantity for location in locations)
+        return (
+            instance.inventory_locations.aggregate(total=Sum("quantity"))["total"] or 0
+        )
+
+    def to_representation(self, instance):
+        return super().to_representation(instance)
 
 
 @extend_schema_serializer(
@@ -275,11 +290,22 @@ class ProductVariantSerializer(BaseModelSerializer):
 class ProductSerializer(ProductVariantSerializer):
     variants = ProductVariantSerializer(many=True, required=False)
     stock_movement = StockMovementSerializer(write_only=True, required=False)
+    quantity = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Product
         exclude = ["shopify_integration", "parent"]
         read_only_fields = ["quantity", "location_qty_mismatch"]
+
+    def get_quantity(self, instance):
+        if (quantity := getattr(instance, "quantity", None)) is not None:
+            return quantity
+        prefetched = getattr(instance, "_prefetched_objects_cache", {})
+        if (locations := prefetched.get("inventory_locations")) is not None:
+            return sum(location.quantity for location in locations)
+        return (
+            instance.inventory_locations.aggregate(total=Sum("quantity"))["total"] or 0
+        )
 
     def validate_stock_movement(self, value):
         if not value and not self.initial_data.get("variants"):

@@ -261,9 +261,17 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
 
     def create(self, validated_data: Any) -> Any:
         to_create_stock_movements: list[StockMovement] = []
-
         stock_movements_data = validated_data.pop("stock_movements", [])
+        purchase_order = validated_data.get("purchase_order")
+        product_deltas: dict[int, int] = {}
+
         for movement_data in stock_movements_data:
+            product = movement_data.get("product")
+            if product:
+                product_id = product.id if hasattr(product, "id") else product
+                product_deltas[product_id] = product_deltas.get(product_id, 0) + (
+                    movement_data.get("quantity_delta") or 0
+                )
             movement_data.update(
                 {
                     "staff": movement_data.get("staff", validated_data.get("staff")),
@@ -276,5 +284,20 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
                 )
             )
             to_create_stock_movements.append(stock_movement_instance)
+
+        if purchase_order and product_deltas:
+            to_update_items: list[OrderItem] = []
+            for order_item in OrderItem.objects.filter(
+                order=purchase_order, product_id__in=product_deltas.keys()
+            ):
+                delta = product_deltas.get(order_item.product_id, 0)
+                if not delta:
+                    continue
+                order_item.received_quantity = order_item.received_quantity + delta
+                to_update_items.append(order_item)
+            if to_update_items:
+                OrderItem.objects.bulk_update(
+                    to_update_items, fields=["received_quantity", "updated_at"]
+                )
         StockMovement.objects.bulk_create(to_create_stock_movements)
         return validated_data
