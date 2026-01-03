@@ -178,9 +178,9 @@ class InvoiceMetadata(BaseModel):
     @field_validator("invoice_date", "due_date", mode="before")
     @classmethod
     def parse_date(cls, v):
-        """Parse date from various formats"""
+        """Parse date from various formats, return None if unparseable"""
         if v is None:
-            return v
+            return None
         if isinstance(v, date):
             return v
         if isinstance(v, str):
@@ -192,7 +192,11 @@ class InvoiceMetadata(BaseModel):
                     return datetime.strptime(v, fmt).date()
                 except ValueError:
                     continue
-        return v
+            # If no format matches, return None instead of failing
+            # This handles cases like "Due on receipt", "NET 30", etc.
+            return None
+        # For any other type, return None
+        return None
 
 
 class ExtractedInvoiceData(BaseModel):

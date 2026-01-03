@@ -138,10 +138,23 @@ class InvoiceMatchingService:
         Returns a dict with order data + invoice_match fields nested in items/services.
         """
         from purchase_order.serializers import OrderSerializer
+        from pydantic import ValidationError
 
         # Step 1: Extract invoice data
         try:
             extracted_data = self.invoice_extractor.extract_from_file_object(file_object, filename)
+        except ValidationError as e:
+            # Pydantic validation error - provide detailed feedback
+            errors = []
+            for error in e.errors():
+                field = " -> ".join(str(x) for x in error["loc"])
+                msg = error["msg"]
+                errors.append(f"{field}: {msg}")
+            return {
+                "success": False,
+                "error": f"Invoice data validation failed. Some fields could not be extracted: {'; '.join(errors[:3])}",
+                "validation_errors": errors,
+            }
         except Exception as e:
             return {
                 "success": False,
