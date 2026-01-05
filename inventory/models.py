@@ -142,9 +142,13 @@ class InventoryLocationManager(ModelManager):
 
         created_items = super().bulk_create(objs, *args, **kwargs)
         if update_shopify:
-            self.set_shopify_inventory_changes(
-                store_code=shopify_store_code, items=shopify_inventory_items
-            )
+            # TODO: CHECK WHY UPDATE SHOPIFY IS COMING TRUE
+            try:
+                self.set_shopify_inventory_changes(
+                    store_code=shopify_store_code, items=shopify_inventory_items
+                )
+            except Exception as e:
+                logging.error("Error syncing shopify")
         return created_items
 
     def bulk_update(

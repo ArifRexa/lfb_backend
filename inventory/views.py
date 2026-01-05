@@ -85,6 +85,21 @@ class ProductViewSet(BaseModelViewSet):
         page = self.paginate_queryset(data)
         return self.get_paginated_response(page)
 
+    @method_decorator(cache_page(60 * 60 * 24))
+    @decorators.action(methods=["get"], detail=False, url_path="categories")
+    def get_categories(self, request, *args, **kwargs):
+        data = (
+            Product.objects.exclude(category="")
+            .annotate(
+                value=F("category"),
+            )
+            .values("value")
+            .order_by("value")
+            .distinct()
+        )
+        page = self.paginate_queryset(data)
+        return self.get_paginated_response(page)
+
 
 class InventoryLocationViewSet(BaseModelViewSet):
     serializer_class = InventoryLocationSerializer
