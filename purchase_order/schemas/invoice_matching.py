@@ -5,7 +5,7 @@ Designed to match the frontend ReceiveShipmentForm structure.
 
 from decimal import Decimal
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class LocationInfo(BaseModel):
@@ -25,6 +25,16 @@ class ClientOrderInfo(BaseModel):
     code: Optional[str] = None
     project_name: Optional[str] = None
     client_name: Optional[str] = None
+
+    @field_validator("code", "project_name", "client_name", mode="before")
+    @classmethod
+    def convert_to_string(cls, v):
+        """Convert to string if it's not already, handle various types gracefully"""
+        if v is None:
+            return None
+        if isinstance(v, str):
+            return v
+        return str(v)
 
 
 class MatchedItemForForm(BaseModel):
