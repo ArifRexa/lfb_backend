@@ -1,9 +1,12 @@
 from rest_framework import decorators, response, status, parsers
 from django.db import transaction
+from django.db.models import Q
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 from app.utils.views import BaseModelViewSet
 from billing.models import Bill
 from billing.filters import BillFilterSet
+from billing.permissions import BillPermission
+from billing.constants import BillStatusChoices
 from billing.serializers import (
     BillSerializer,
     BillListSerializer,
@@ -13,14 +16,22 @@ from billing.serializers import (
     BulkCreateBillsResponseSerializer,
     BulkCreateBillsErrorResponseSerializer,
 )
+from user.constants import UserRoleChoices
 
 
 class BillViewSet(BaseModelViewSet):
-    """ViewSet for Bill CRUD operations."""
+    """
+    ViewSet for Bill CRUD operations with role-based access control.
+
+    Permission Logic:
+    - CLIENT users: Can only view their own bills, excluding drafts
+    - All other users (OWNER, ADMIN, MANAGERS, LEADS): Full access to all bills
+    """
 
     queryset = Bill.objects.select_related("client", "project", "order", "purchase_order").all()
     serializer_class = BillSerializer
     filterset_class = BillFilterSet
+    permission_classes = [BillPermission]
     action_serializers = {
         "list": BillListSerializer,
         "create": BillCreateSerializer,
@@ -30,6 +41,24 @@ class BillViewSet(BaseModelViewSet):
     search_fields = ["code", "client__name", "client__email", "notes"]
     ordering_fields = ["bill_date", "due_date", "total_amount", "created_at"]
     ordering = ["-bill_date"]
+
+    def get_queryset(self):
+        """
+        Filter bills based on user role.
+
+        - CLIENT: Only their own bills, excluding drafts
+        - Others: All bills
+        """
+        queryset = super().get_queryset()
+        user = self.request.user
+
+        # If user is a CLIENT, apply restrictions
+        if user.role == UserRoleChoices.CLIENT:
+            queryset = queryset.filter(
+                Q(client=user) & ~Q(status=BillStatusChoices.DRAFT)
+            )
+
+        return queryset
 
     @decorators.action(
         methods=["post"],

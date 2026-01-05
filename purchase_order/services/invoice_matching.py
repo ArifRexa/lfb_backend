@@ -143,6 +143,7 @@ class InvoiceMatchingService:
         # Step 1: Extract invoice data
         try:
             extracted_data = self.invoice_extractor.extract_from_file_object(file_object, filename)
+            print(f"Extracted data: {extracted_data}")
         except ValidationError as e:
             # Pydantic validation error - provide detailed feedback
             errors = []
