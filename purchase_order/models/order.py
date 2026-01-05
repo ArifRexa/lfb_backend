@@ -47,7 +47,7 @@ class Order(ModelMixin):
     ship_via = models.CharField(max_length=255, blank=True, default="")
     vendor_account_number = models.CharField(max_length=255, blank=True, default="")
     code = models.BigIntegerField(
-        unique=True, editable=True, null=True, blank=True, help_text="Tracking Number"
+        unique=True, editable=True, null=True, blank=True, help_text="PO ID"
     )
 
     message_to_vendor = models.TextField(blank=True, default="")
@@ -125,6 +125,7 @@ class OrderItem(ModelMixin):
         blank=True,
         help_text="Client order for which the product is procured.",
     )
+    color = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         constraints = [
