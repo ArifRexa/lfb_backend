@@ -1,5 +1,7 @@
 import logging
 from django.core.cache import cache
+from django.utils.decorators import method_decorator
+from django.views.decorators.cache import cache_page
 from django.db.models.aggregates import Count
 from django.db.models import F, Q
 from drf_spectacular.types import OpenApiTypes
@@ -67,6 +69,21 @@ class ProductViewSet(BaseModelViewSet):
             # count_low_stock_alert=Count("id", filter=Q(parent__isnull=False)),
         )
         return response.Response(data)
+
+    @method_decorator(cache_page(60 * 60 * 24))
+    @decorators.action(methods=["get"], detail=False, url_path="brands")
+    def get_brands(self, request, *args, **kwargs):
+        data = (
+            Product.objects.exclude(brand="")
+            .annotate(
+                value=F("brand"),
+            )
+            .values("value")
+            .order_by("value")
+            .distinct()
+        )
+        page = self.paginate_queryset(data)
+        return self.get_paginated_response(page)
 
 
 class InventoryLocationViewSet(BaseModelViewSet):
