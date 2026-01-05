@@ -46,10 +46,11 @@ class ProductViewSet(BaseModelViewSet):
     )
     serializer_class = ProductSerializer
     filterset_class = ProductFilterSet
-    search_fields = ["name", "sku"]
+    search_fields = ["name", "sku", "brand"]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
     }
+    ordering = ["name"]
 
     def list(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))

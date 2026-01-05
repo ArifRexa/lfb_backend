@@ -288,9 +288,12 @@ class ProductVariantSerializer(BaseModelSerializer):
     ]
 )
 class ProductSerializer(ProductVariantSerializer):
+    from purchase_order.serializers.vendor import VendorMiniSerializer
+
     variants = ProductVariantSerializer(many=True, required=False)
     stock_movement = StockMovementSerializer(write_only=True, required=False)
     quantity = serializers.IntegerField(read_only=True)
+    representor_serializers = {"supplier": VendorMiniSerializer}
 
     class Meta:
         model = Product

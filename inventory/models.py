@@ -2,6 +2,7 @@ from __future__ import annotations
 import logging
 from typing import Collection, Iterable
 import warnings
+from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
 from django.db.models import Case, Sum, When
 from django.db.transaction import atomic
@@ -69,39 +70,38 @@ class ProductModelManager(ModelManager):
     def with_mismatch_annotations(self):
         return self.get_queryset().with_mismatch_annotations()
 
-    def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
-        to_create_stock_movements = []
-        for obj in objs:
-            if stock_movement := obj.build_stock_movement():
-                to_create_stock_movements.append(stock_movement)
-        products = super().bulk_create(objs, *args, **kwargs)
-        StockMovement.objects.bulk_create(to_create_stock_movements)
-        return products
+    # def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
+    #     to_create_stock_movements = []
+    #     for obj in objs:
+    #         if stock_movement := obj.build_stock_movement():
+    #             to_create_stock_movements.append(stock_movement)
+    #     products = super().bulk_create(objs, *args, **kwargs)
+    #     StockMovement.objects.bulk_create(to_create_stock_movements)
+    #     return products
 
 
 class StockMovementManager(ModelManager):
-    pass
-    # @atomic
-    # def bulk_create(self, objs: Iterable[StockMovement], *args, **kwargs) -> list:
-    #     to_create_inventory_changes = []
-    #     to_update_inventory_changes = []
-    #     to_update_products = []
-    #     for obj in objs:
-    #         obj.clean()
-    #         obj.product.quantity = obj.quantity_after
-    #         to_update_products.append(obj.product)
-    #         (
-    #             to_create_inventory_changes,
-    #             to_update_inventory_change,
-    #             to_delete_inventory_locations,
-    #         ) = obj.get_location_adjustment_entities()
-    #     created_items = super().bulk_create(objs, *args, **kwargs)
-    #     InventoryLocation.objects.bulk_create(to_create_inventory_changes)
-    #     InventoryLocation.objects.bulk_update(
-    #         to_update_inventory_changes, fields=["quantity"]
-    #     )
-    #     Product.objects.bulk_update(to_update_products, fields=["quantity"])
-    #     return created_items
+    @atomic
+    def bulk_create(self, objs: Iterable[StockMovement], *args, **kwargs) -> list:
+        to_create_inventory_changes = []
+        to_update_inventory_changes = []
+        to_update_products = []
+        for obj in objs:
+            obj.clean()
+            obj.product.quantity = obj.quantity_after
+            to_update_products.append(obj.product)
+            (
+                to_create_inventory_changes,
+                to_update_inventory_changes,
+                to_delete_inventory_locations,
+            ) = obj.get_location_adjustment_entities()
+        created_items = super().bulk_create(objs, *args, **kwargs)
+        InventoryLocation.objects.bulk_create(to_create_inventory_changes)
+        InventoryLocation.objects.bulk_update(
+            to_update_inventory_changes, fields=["quantity"]
+        )
+        Product.objects.bulk_update(to_update_products, fields=["quantity"])
+        return created_items
 
 
 class InventoryLocationManager(ModelManager):
@@ -169,12 +169,12 @@ class InventoryLocationManager(ModelManager):
 
 
 class Product(ModelMixin):
-    # _old_quantity = None
+    _old_quantity = None
 
-    # def __init__(self, *args, **kwargs):
-    #     super().__init__(*args, **kwargs)
-    #     if self.pk:
-    #         self._old_quantity = self.quantity
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_quantity = self.quantity
 
     client = models.ForeignKey(
         ClientUser,
@@ -216,6 +216,22 @@ class Product(ModelMixin):
         blank=True,
         default=dict,
         help_text="Schema: {id, last_sync_at, inventory_item_id}",
+    )
+    brand = models.CharField(max_length=255, blank=True, default="")
+    colors = ArrayField(
+        base_field=models.CharField(max_length=255), blank=True, default=list
+    )
+
+    supplier = models.ForeignKey(
+        "purchase_order.Vendor",
+        on_delete=models.CASCADE,
+        related_name="products",
+        null=True,
+        blank=True,
+    )
+
+    additional_info = models.JSONField(
+        default=dict, help_text="additional product information"
     )
 
     objects: ProductModelManager = ProductModelManager()
