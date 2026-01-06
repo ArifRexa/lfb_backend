@@ -491,6 +491,14 @@ class InventoryLocation(ModelMixin):
     location = models.ForeignKey(
         Location, on_delete=models.CASCADE, related_name="inventory_locations"
     )
+    client = models.ForeignKey(
+        "user.ClientUser",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        help_text="Client that this inventory belongs to",
+    )
+
     # shopify_location = models.CharField(
     #     max_length=255,
     #     default="",
@@ -549,7 +557,7 @@ class InventoryLocation(ModelMixin):
         ]
 
     class Meta:
-        unique_together = ("product", "location")
+        unique_together = ("product", "location", "client")
 
     def save(self, *args, **kwargs) -> None:
         # instance = super().save(*args, **kwargs)

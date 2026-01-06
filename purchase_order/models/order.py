@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db.models import UniqueConstraint
 from inventory.constants import MovementTypeChoices
 from typing import Any
