@@ -10,7 +10,7 @@ from client.serializers import (
     BrandKitSerializer,
     OrderSerializer,
 )
-from purchase_order.serializers.order import OrderItemSerializer
+from client.serializers import OrderItemSerializer
 
 
 User = get_user_model()

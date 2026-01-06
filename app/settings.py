@@ -160,13 +160,14 @@ AUTHENTICATION_BACKENDS = [
 
 REST_FRAMEWORK = {
     "DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema",
-    "EXCEPTION_HANDLER": "drf_standardized_errors.handler.exception_handler",
     "DEFAULT_VERSIONING_CLASS": "rest_framework.versioning.NamespaceVersioning",
     "DEFAULT_PAGINATION_CLASS": "app.utils.pagination.StandardPagination",
     "DEFAULT_RENDERER_CLASSES": ("app.utils.renderers.SuccessJsonResponse",),
     "DEFAULT_AUTHENTICATION_CLASSES": (
         "rest_framework_simplejwt.authentication.JWTAuthentication",
     ),
+    "EXCEPTION_FORMATTER_CLASS": "app.utils.exceptions.ExceptionFormatter",
+    "EXCEPTION_HANDLER": "app.utils.exceptions.custom_exception_handler",
     "DEFAULT_FILTER_BACKENDS": (
         "django_filters.rest_framework.DjangoFilterBackend",
         "app.utils.filters.ExtendedSearchFilter",
@@ -180,6 +181,7 @@ REST_FRAMEWORK = {
 
 DRF_STANDARDIZED_ERRORS = {
     "EXCEPTION_FORMATTER_CLASS": "app.utils.exceptions.ExceptionFormatter",
+    "EXCEPTION_HANDLER": "app.utils.exceptions.custom_exception_handler",
 }
 
 SPECTACULAR_SETTINGS = {
