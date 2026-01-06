@@ -169,7 +169,9 @@ class Order(ModelMixin):
         - matched_products: List of product matches with email mentions
         """,
     )
-    code = models.BigIntegerField(unique=True, editable=False, null=True, blank=True)
+    code = models.BigIntegerField(
+        unique=True, editable=False, null=True, blank=True, help_text="SO ID"
+    )
 
     def generate_code(self) -> int:
         latest_code = (
@@ -231,6 +233,7 @@ class OrderItem(ModelMixin):
     )
     rate = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
     quantity = models.PositiveIntegerField()
+    color = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         constraints = [

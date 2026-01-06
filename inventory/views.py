@@ -1,9 +1,10 @@
 import logging
 from django.core.cache import cache
+from django.db.models.functions import Coalesce
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from django.db.models.aggregates import Count
-from django.db.models import F, Q
+from django.db.models import F, Q, IntegerField, Sum, Value
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
@@ -60,16 +61,6 @@ class ProductViewSet(BaseModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
-    @decorators.action(methods=["get"], detail=False, url_path="summary")
-    def product_summary(self, request, *args, **kwargs):
-        qs = self.filter_queryset(Product.objects.all())
-        data = qs.aggregate(
-            count_main_total=Count("id", filter=Q(parent__isnull=True)),
-            count_variants_total=Count("id", filter=Q(parent__isnull=False)),
-            # count_low_stock_alert=Count("id", filter=Q(parent__isnull=False)),
-        )
-        return response.Response(data)
-
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(methods=["get"], detail=False, url_path="brands")
     def get_brands(self, request, *args, **kwargs):
@@ -99,6 +90,41 @@ class ProductViewSet(BaseModelViewSet):
         )
         page = self.paginate_queryset(data)
         return self.get_paginated_response(page)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="client",
+                description="client id",
+                required=False,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+            )
+        ]
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="summary")
+    def product_summary(self, request, *args, **kwargs):
+        client_id = request.query_params.get("client", None)
+        data = (
+            Product.objects.filter(client_id=client_id)
+            .annotate(
+                total_sku_qty=Coalesce(
+                    Sum("variants__inventory_locations__quantity"),
+                    Value(0),
+                    output_field=IntegerField(),
+                )
+            )
+            .aggregate(
+                count_total=Count("id", filter=Q(parent__isnull=True), distinct=True),
+                count_total_sku=Count("variants"),
+                total_qty=Sum("variants__inventory_locations__quantity", default=0),
+                count_low_qty_sku=Count(
+                    "id",
+                    filter=Q(total_sku_qty__lt=F("alert_on_quantity")),
+                ),
+            )
+        )
+        return response.Response(data)
 
 
 class InventoryLocationViewSet(BaseModelViewSet):
