@@ -18,7 +18,7 @@ class OrderViewSet(BaseModelViewSet):
             "items__product__parent",
             "items__product__inventory_locations__location",
             "items__client",
-            "items__client_order",
+            "items__client_order_item",
             "vendor_services",
             "vendor_services__vendor_service",
         )
@@ -82,7 +82,9 @@ class OrderViewSet(BaseModelViewSet):
         },
         responses={
             200: OpenApiResponse(description="Successfully matched invoice to PO"),
-            400: OpenApiResponse(description="Bad request - invalid file or PO not found"),
+            400: OpenApiResponse(
+                description="Bad request - invalid file or PO not found"
+            ),
             500: OpenApiResponse(description="Internal server error"),
         },
         tags=["Purchase Order - Invoice Matching"],
@@ -101,7 +103,10 @@ class OrderViewSet(BaseModelViewSet):
         # Validate file is present
         if "file" not in request.FILES:
             return response.Response(
-                {"success": False, "error": "No file provided. Please upload a PDF file."},
+                {
+                    "success": False,
+                    "error": "No file provided. Please upload a PDF file.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -110,7 +115,10 @@ class OrderViewSet(BaseModelViewSet):
         # Validate file type
         if not uploaded_file.name.lower().endswith(".pdf"):
             return response.Response(
-                {"success": False, "error": "Invalid file type. Only PDF files are supported."},
+                {
+                    "success": False,
+                    "error": "Invalid file type. Only PDF files are supported.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -121,7 +129,9 @@ class OrderViewSet(BaseModelViewSet):
             is_success = result.get("success", False)
             return response.Response(
                 result,
-                status=status.HTTP_200_OK if is_success else status.HTTP_400_BAD_REQUEST,
+                status=status.HTTP_200_OK
+                if is_success
+                else status.HTTP_400_BAD_REQUEST,
             )
 
         except Exception as e:

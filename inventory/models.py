@@ -233,7 +233,10 @@ class Product(ModelMixin):
     )
 
     additional_info = models.JSONField(
-        default=dict, help_text="additional product information"
+        default=dict,
+        help_text="additional product information",
+        blank=True,
+        null=True,
     )
 
     objects: ProductModelManager = ProductModelManager()
