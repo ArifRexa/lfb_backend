@@ -346,7 +346,7 @@ class InvoiceMatchingService:
                         "items__product__parent",
                         "items__product__inventory_locations__location",
                         "items__client",
-                        "items__client_order"
+                        "items__client_order_item__order"
                     )
                     .filter(code=order_code)
                     .first()
@@ -392,7 +392,7 @@ class InvoiceMatchingService:
         warnings = []
 
         order_items = list(
-            order.items.select_related("product__parent", "client", "client_order")
+            order.items.select_related("product__parent", "client", "client_order_item__order")
             .prefetch_related("product__inventory_locations__location")
             .all()
         )
@@ -577,14 +577,16 @@ class InvoiceMatchingService:
             if order_item.client:
                 client_name = getattr(order_item.client, "name", "") or getattr(order_item.client, "username", "")
 
-            # Build client order info if available
+            # Build client order info if available (via client_order_item → order)
             client_order_info = None
-            if order_item.client_order:
+            client_order_item = order_item.client_order_item
+            client_order = client_order_item.order if client_order_item else None
+            if client_order:
                 client_order_info = ClientOrderInfo(
-                    id=order_item.client_order.id,
-                    code=getattr(order_item.client_order, "code", None),
-                    project_name=getattr(order_item.client_order, "project_name", None),
-                    client_name=getattr(order_item.client_order, "client_name", None),
+                    id=client_order.id,
+                    code=getattr(client_order, "code", None),
+                    project_name=getattr(client_order, "project_name", None),
+                    client_name=getattr(client_order, "client_name", None),
                 )
 
             form_items.append(

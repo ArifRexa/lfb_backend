@@ -17,6 +17,7 @@ from billing.serializers import (
     BulkCreateBillsErrorResponseSerializer,
 )
 from user.constants import UserRoleChoices
+from billing.services.invoice_aggregation import InvoiceAggregationService
 
 
 class BillViewSet(BaseModelViewSet):
@@ -323,4 +324,86 @@ class BillViewSet(BaseModelViewSet):
                     "error": f"Failed to create bills: {str(e)}"
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    @extend_schema(
+        operation_id="aggregate_invoices_for_billing",
+        summary="Aggregate Multiple Vendor Invoices for Client Billing",
+        description="""
+        Upload multiple vendor invoice PDFs to extract and aggregate data for billing.
+
+        **Process:**
+        1. Extract structured data from each PDF using AI (GPT-4o-mini vision)
+        2. Find the matching Purchase Order for each invoice
+        3. Match line items to PO items using SKU, product name, color/size
+        4. Back-track to Sell Orders and Clients
+        5. Group all products by Client
+
+        **Response Structure:**
+        - Grouped by client, then by sell order, then by product
+        - Each product shows ALL invoices it appeared in with pricing
+        - Totals calculated per product and per client
+
+        **Use Case:**
+        Preview aggregated invoice data before creating client bills.
+        This endpoint does NOT create Bill records - it only returns JSON for visualization.
+        """,
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {
+                    "files": {
+                        "type": "array",
+                        "items": {"type": "string", "format": "binary"},
+                        "description": "Multiple vendor invoice PDF files",
+                    }
+                },
+                "required": ["files"],
+            }
+        },
+        responses={
+            200: OpenApiResponse(description="Successfully processed and aggregated invoices"),
+            400: OpenApiResponse(description="Bad request - no files or invalid file type"),
+            500: OpenApiResponse(description="Server error during processing"),
+        },
+        tags=["Bills - Invoice Aggregation"],
+    )
+    @decorators.action(
+        methods=["post"],
+        detail=False,
+        url_path="aggregate-invoices-for-billing",
+        url_name="aggregate_invoices_for_billing",
+        parser_classes=[parsers.MultiPartParser, parsers.FormParser],
+    )
+    def aggregate_invoices_for_billing(self, request, *args, **kwargs):
+        """
+        Upload multiple vendor invoice PDFs and aggregate data grouped by client.
+
+        Returns JSON preview for billing visualization - does NOT create Bill records.
+        """
+        files = request.FILES.getlist("files")
+
+        if not files:
+            return response.Response(
+                {"success": False, "error": "No files provided. Upload one or more PDF files."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Validate all files are PDFs
+        for f in files:
+            if not f.name.lower().endswith(".pdf"):
+                return response.Response(
+                    {"success": False, "error": f"Invalid file type: {f.name}. Only PDF files are supported."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        try:
+            service = InvoiceAggregationService()
+            result = service.aggregate_invoices(files)
+            return response.Response(result, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return response.Response(
+                {"success": False, "error": f"Processing failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
