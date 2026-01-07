@@ -1,5 +1,6 @@
 from django.db import models
 from app.utils.mixins.models import NameModelMixin
+from purchase_order.constants import VendorTypeChoices
 
 
 class PricingGroup(NameModelMixin):
@@ -15,6 +16,10 @@ class Vendor(NameModelMixin):
     notes = models.TextField(null=True, blank=True)
     mailing_address = models.TextField(default="", blank=True)
     account_number = models.CharField(max_length=255, default="", blank=True)
+    vendor_type = models.CharField(
+        default="",
+        choices=VendorTypeChoices.choices,
+    )
 
 
 class VendorService(NameModelMixin):

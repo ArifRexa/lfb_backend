@@ -15,13 +15,16 @@ from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers.vendor import VendorSerializer
 
 from rest_framework import serializers
-from client.serializers import OrderMiniSerializer as ClientOrderMiniSerializer
+from client.serializers import (
+    OrderMiniSerializer as ClientOrderMiniSerializer,
+    OrderItemSerializer as ClientOrderItemSerializer,
+)
 
 
 class OrderItemSerializer(BaseModelSerializer):
     representor_serializers = {
         "product": MiniProductSerializer,
-        "client_order": ClientOrderMiniSerializer,
+        "client_order_item": ClientOrderItemSerializer,
         "client": MiniUserSerializer,
     }
 
@@ -260,7 +263,7 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
         for movement_data in stock_movements_data:
             product = movement_data.get("product")
             if product:
-                product_id = product.id if hasattr(product, "id") else product
+                product_id = product.id
                 product_deltas[product_id] = product_deltas.get(product_id, 0) + (
                     movement_data.get("quantity_delta") or 0
                 )

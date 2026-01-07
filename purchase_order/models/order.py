@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db.models import UniqueConstraint
 from inventory.constants import MovementTypeChoices
 from typing import Any
@@ -47,7 +48,7 @@ class Order(ModelMixin):
     ship_via = models.CharField(max_length=255, blank=True, default="")
     vendor_account_number = models.CharField(max_length=255, blank=True, default="")
     code = models.BigIntegerField(
-        unique=True, editable=True, null=True, blank=True, help_text="Tracking Number"
+        unique=True, editable=True, null=True, blank=True, help_text="PO ID"
     )
 
     message_to_vendor = models.TextField(blank=True, default="")
@@ -118,13 +119,16 @@ class OrderItem(ModelMixin):
         blank=True,
         help_text="Client for whom the product is procured. If not set, defaults to the order's client (if any).",
     )
-    client_order = models.ForeignKey(
-        "client.Order",
+
+    client_order_item = models.ForeignKey(
+        "client.OrderItem",
         on_delete=models.PROTECT,
         null=True,
         blank=True,
-        help_text="Client order for which the product is procured.",
+        help_text="Client order item for which the product is procured.",
     )
+
+    color = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         constraints = [

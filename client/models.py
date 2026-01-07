@@ -147,7 +147,10 @@ class Order(ModelMixin):
     pending_at = models.DateTimeField(auto_now_add=True, editable=False)
     confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
     in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)
+    in_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
+    billed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    paid_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     staffs = models.ManyToManyField(
         to=USER_MODEL, blank=True, related_name="assigned_sale_orders"
@@ -169,7 +172,9 @@ class Order(ModelMixin):
         - matched_products: List of product matches with email mentions
         """,
     )
-    code = models.BigIntegerField(unique=True, editable=False, null=True, blank=True)
+    code = models.BigIntegerField(
+        unique=True, editable=False, null=True, blank=True, help_text="SO ID"
+    )
 
     def generate_code(self) -> int:
         latest_code = (
@@ -225,12 +230,45 @@ class Order(ModelMixin):
 
 
 class OrderItem(ModelMixin):
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
         "inventory.Product", on_delete=models.CASCADE, related_name="so_items"
     )
-    rate = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    rate = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="rate the customer pays per unit",
+    )
     quantity = models.PositiveIntegerField()
+    color = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(
+        max_length=32,
+        choices=OrderStatusChoices.choices,
+        default=OrderStatusChoices.PENDING,
+    )
+    unit_cost = models.DecimalField(
+        blank=True,
+        null=True,
+        decimal_places=2,
+        max_digits=16,
+        help_text="Cost per unit of the product LFB pays",
+    )
+    pending_at = models.DateTimeField(auto_now_add=True, editable=False)
+    confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)
+    delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
+    in_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
+    billed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    paid_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [
@@ -239,6 +277,11 @@ class OrderItem(ModelMixin):
                 name="unique_order_product",
             )
         ]
+
+    def clean_status(self, value):
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
 
 
 @receiver(post_save, sender=Order)

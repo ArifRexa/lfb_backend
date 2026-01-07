@@ -100,7 +100,6 @@ class StockMovementManager(ModelManager):
         InventoryLocation.objects.bulk_update(
             to_update_inventory_changes, fields=["quantity"]
         )
-        Product.objects.bulk_update(to_update_products, fields=["quantity"])
         return created_items
 
 
@@ -141,8 +140,7 @@ class InventoryLocationManager(ModelManager):
                 shopify_inventory_items.extend(shopify_inventory_level)
 
         created_items = super().bulk_create(objs, *args, **kwargs)
-        if update_shopify:
-            # TODO: CHECK WHY UPDATE SHOPIFY IS COMING TRUE
+        if update_shopify and shopify_inventory_items:
             try:
                 self.set_shopify_inventory_changes(
                     store_code=shopify_store_code, items=shopify_inventory_items
@@ -235,7 +233,10 @@ class Product(ModelMixin):
     )
 
     additional_info = models.JSONField(
-        default=dict, help_text="additional product information"
+        default=dict,
+        help_text="additional product information",
+        blank=True,
+        null=True,
     )
 
     objects: ProductModelManager = ProductModelManager()
@@ -490,6 +491,14 @@ class InventoryLocation(ModelMixin):
     location = models.ForeignKey(
         Location, on_delete=models.CASCADE, related_name="inventory_locations"
     )
+    client = models.ForeignKey(
+        "user.ClientUser",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        help_text="Client that this inventory belongs to",
+    )
+
     # shopify_location = models.CharField(
     #     max_length=255,
     #     default="",
@@ -548,7 +557,7 @@ class InventoryLocation(ModelMixin):
         ]
 
     class Meta:
-        unique_together = ("product", "location")
+        unique_together = ("product", "location", "client")
 
     def save(self, *args, **kwargs) -> None:
         # instance = super().save(*args, **kwargs)
