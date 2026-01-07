@@ -133,7 +133,8 @@ class OrderItem(ModelMixin):
     class Meta:
         constraints = [
             UniqueConstraint(
-                fields=["client", "product", "order"], name="unique_po_client_product"
+                fields=["client", "product", "order", "color"],
+                name="unique_color_variant_for_client",
             )
         ]
 
