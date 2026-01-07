@@ -241,7 +241,13 @@ class OrderItem(ModelMixin):
     product = models.ForeignKey(
         "inventory.Product", on_delete=models.CASCADE, related_name="so_items"
     )
-    rate = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    rate = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="rate the customer pays per unit",
+    )
     quantity = models.PositiveIntegerField()
     color = models.CharField(max_length=255, blank=True, default="")
     status = models.CharField(
@@ -249,7 +255,13 @@ class OrderItem(ModelMixin):
         choices=OrderStatusChoices.choices,
         default=OrderStatusChoices.PENDING,
     )
-
+    unit_cost = models.DecimalField(
+        blank=True,
+        null=True,
+        decimal_places=2,
+        max_digits=16,
+        help_text="Cost per unit of the product LFB pays",
+    )
     pending_at = models.DateTimeField(auto_now_add=True, editable=False)
     confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
     in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)

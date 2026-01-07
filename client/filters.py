@@ -31,6 +31,13 @@ class OrderFilterSet(BaseModelFilterSet):
 class OrderItemFilterSet(BaseModelFilterSet):
     client = filters.NumberFilter(method="filter_by_client")
     is_order_completed = filters.BooleanFilter(method="filter_is_order_completed")
+    product_supplier = filters.NumberFilter(method="filter_by_product_supplier")
+
+    def filter_by_product_supplier(self, queryset, name, value):
+        if value:
+            return queryset.filter(
+                Q(product__supplier=value) | Q(product__parent__supplier=value)
+            )
 
     def filter_is_order_completed(self, queryset, name, value):
         if value:
