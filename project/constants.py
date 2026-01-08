@@ -61,6 +61,10 @@ class TaskStatusChoices(models.TextChoices):
     ARCHIVED = "archived", "Archived"  # finalized and stored
 
 
+# Maximum allowed depth for task subtasks. 0 means no subtasks; 1 means one level, etc.
+MAX_SUBTASK_DEPTH = 2
+
+
 class TaskAssetEntryTypeChoices(models.TextChoices):
     """
     The type of file for this task. It can be either a file submitted by the assignee and a file that is part of the task itself.

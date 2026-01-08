@@ -198,6 +198,7 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
     class Meta:
         model = Task
         fields = ["id", "status"]
+        ref_name = "task_update_serializer"
 
     def validate_status(self, value):
         instance: Task | None = self.instance

@@ -10,6 +10,7 @@ from library.models import Asset
 from project.models import Project
 from user.models import ModelMixin
 from project.constants import (
+    MAX_SUBTASK_DEPTH,
     TaskAssetEntryTypeChoices,
     TaskStatusChoices,
 )
@@ -56,6 +57,7 @@ class Task(ModelMixin):
             self._old_assignee = self.assignee
             self._old_status = self.status
             self._old_due_at = self.due_at
+            self._old_parent_id = self.parent_id
 
     project = models.ForeignKey(
         Project,
@@ -194,8 +196,19 @@ class Task(ModelMixin):
     def clean(self):
         super().clean()
 
-        if self.depends_on_id and self.depends_on_id == self.pk:
-            raise ValidationError("A task cannot depend on itself.")
+        if self.parent_id and (not self.pk or self.parent_id != self._old_parent_id):
+            max_depth = MAX_SUBTASK_DEPTH
+            depth = self._get_parent_depth()
+            if depth > max_depth:
+                raise ValidationError(
+                    f"Maximum subtask depth of {max_depth} exceeded."
+                )
+
+        if self.depends_on_id:
+            if self.depends_on_id == self.pk:
+                raise ValidationError("A task cannot depend on itself.")
+            elif self.parent and self.depends_on_id == self.parent.depends_on_id:
+                raise ValidationError("A task cannot depend on its parent.")
 
         if self.status != self._old_status and (
             self.depends_on
@@ -218,6 +231,22 @@ class Task(ModelMixin):
     @property
     def is_active(self) -> bool:
         return self.status in {TaskStatusChoices.IN_PROGRESS, TaskStatusChoices.PAUSED}
+
+    def _get_parent_depth(self) -> int:
+        depth = 0
+        parent = self.parent
+        seen: set[int] = set()
+
+        while parent is not None:
+            if parent.pk is not None:
+                if parent.pk in seen:
+                    raise ValidationError("Task parent hierarchy contains a cycle.")
+                seen.add(parent.pk)
+
+            depth += 1
+            parent = parent.parent
+
+        return depth
 
     def accept_ai_suggestion(self):
         """Accept AI-suggested changes and apply them to the task."""
