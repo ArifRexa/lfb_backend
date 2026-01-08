@@ -205,6 +205,11 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
             return value
         if instance.parent_version or instance.parent:
             return value
+
+        if instance.subtasks.exists() or instance.revisions.exists():
+            raise serializers.ValidationError(
+                "You can not update status for this task. Please update subtasks/revisions for this task instead."
+            )
         allowed_statuses_for_role = {
             UserRoleChoices.DESIGN_LEAD: [
                 TaskStatusChoices.PENDING,

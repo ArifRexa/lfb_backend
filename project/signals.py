@@ -27,6 +27,13 @@ def _sync_parent_status_from_subtasks(parent: Task) -> None:
     if not parent.subtasks.exists():
         return
 
+    if parent.status == TaskStatusChoices.AWAITING_APPROVAL:
+        if not parent.in_progress_at:
+            parent.in_progress_at = timezone.now()
+        parent.status = TaskStatusChoices.IN_PROGRESS
+        parent.save(update_fields=["status", "in_progress_at"])
+        return
+
     all_subtasks_completed = not parent.subtasks.exclude(
         status=TaskStatusChoices.COMPLETED
     ).exists()
