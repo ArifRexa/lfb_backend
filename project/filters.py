@@ -19,6 +19,18 @@ class ProjectFilterSet(BaseModelFilterSet):
 
 class TaskFilterSet(BaseModelFilterSet):
     action_required = filters.BooleanFilter(method="filter_action_required")
+    dependency_eligible = filters.NumberFilter(
+        method="filter_eligible_for_dependency",
+    )
+
+    def filter_eligible_for_dependency(self, queryset, name, value):
+        """
+        returns the tasks where the parent can not be referenced for a given id
+        """
+        if value:
+            return queryset.exclude(
+                Q(id=value) | Q(parent_id=value) | Q(parent__parent_id=value)
+            )
 
     def filter_action_required(self, queryset, name, value):
         """
