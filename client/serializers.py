@@ -55,7 +55,7 @@ class BrandKitPublicSerializer(BaseModelSerializer):
 
 
 class OrderItemSerializer(BaseModelSerializer):
-    order_code = serializers.CharField(read_only=True)
+    order_code = serializers.CharField(read_only=True, source="order.code")
     representor_serializers = {"product": MiniProductSerializer}
 
     class Meta:
