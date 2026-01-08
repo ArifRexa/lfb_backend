@@ -695,22 +695,34 @@ class InvoiceMatchingService:
         return " ".join(terms).lower()
 
     def _calculate_match_score(self, search_terms: str, product, invoice_item: InvoiceLineItem) -> float:
-        """Calculate match score using multiple strategies."""
-        scores = []
+        """
+        Calculate match score using multiple strategies.
 
-        # Strategy 1: Direct name similarity
-        name_similarity = SequenceMatcher(None, search_terms, product.name.lower()).ratio()
-        scores.append(name_similarity)
-
-        # Strategy 2: SKU exact match
+        PRIORITY ORDER:
+        1. SKU exact match (highest priority - returns 1.0 immediately)
+        2. SKU fuzzy match
+        3. Product name similarity
+        4. Token-based matching
+        5. Parent product name
+        6. Color/Size variant matching
+        """
+        # HIGHEST PRIORITY: SKU exact match - return immediately
         if invoice_item.item_number and product.sku:
             if invoice_item.item_number.lower() == product.sku.lower():
-                scores.append(1.0)
-            else:
-                sku_similarity = SequenceMatcher(
-                    None, invoice_item.item_number.lower(), product.sku.lower()
-                ).ratio()
-                scores.append(sku_similarity)
+                return 1.0  # Perfect match - return immediately
+
+        scores = []
+
+        # Strategy 1: SKU fuzzy match (if not exact)
+        if invoice_item.item_number and product.sku:
+            sku_similarity = SequenceMatcher(
+                None, invoice_item.item_number.lower(), product.sku.lower()
+            ).ratio()
+            scores.append(sku_similarity)
+
+        # Strategy 2: Direct name similarity
+        name_similarity = SequenceMatcher(None, search_terms, product.name.lower()).ratio()
+        scores.append(name_similarity)
 
         # Strategy 3: Token-based matching
         search_tokens = set(t.strip() for t in search_terms.split() if len(t.strip()) > 2)

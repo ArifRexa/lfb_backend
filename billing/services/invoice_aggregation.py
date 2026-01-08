@@ -30,6 +30,8 @@ Fallback: If client_order_item is null, use PurchaseOrderItem.client directly.
 """
 
 import re
+from collections import defaultdict
+from copy import deepcopy
 from difflib import SequenceMatcher
 from typing import Optional
 from decimal import Decimal
@@ -279,56 +281,83 @@ class InvoiceAggregationService:
         """
         Match invoice line item to PO item or vendor service, then back-track to client.
 
+        HANDLES MULTIPLE CLIENTS:
+        If the same product is ordered by multiple clients in the same PO,
+        splits the invoice quantity across all matching clients.
+
         BACK-TRACKING PATH:
-        1. Find matching PurchaseOrderItem by SKU/name/color/variant
-        2. From PurchaseOrderItem.client_order_item → get ClientOrderItem
-        3. From ClientOrderItem.order → get SellOrder
-        4. From SellOrder.client OR PurchaseOrderItem.client → get Client
-        5. Add to client_data
+        1. Find ALL matching PurchaseOrderItems by SKU/name/color/variant
+        2. Split invoice quantity across matched items
+        3. For each match:
+           - From PurchaseOrderItem.client_order_item → get ClientOrderItem
+           - From ClientOrderItem.order → get SellOrder
+           - From SellOrder.client OR PurchaseOrderItem.client → get Client
+           - Add to client_data with split quantity
 
         Returns: "product", "service", or None
         """
-        # Try to match product first
-        po_item, match_score = self._find_matching_po_item(line_item, po)
+        # Try to match product - find ALL matching PO items (may have multiple clients)
+        matching_items = self._find_all_matching_po_items(line_item, po)
 
-        if po_item:
-            # BACK-TRACK: PO Item → Client Order Item → Sell Order → Client
-            client_order_item = po_item.client_order_item  # FK to client.OrderItem
-            sell_order = client_order_item.order if client_order_item else None  # FK to client.Order
-            client = po_item.client  # FK to ClientUser
+        if matching_items:
+            # Split invoice quantity across all matching clients
+            remaining_qty = line_item.quantity
+            products_added = 0
 
-            # Fallback: If no direct client, get from sell order
-            if not client and sell_order:
-                client = sell_order.client
+            for po_item, match_score in matching_items:
+                # BACK-TRACK: PO Item → Client Order Item → Sell Order → Client
+                client_order_item = po_item.client_order_item  # FK to client.OrderItem
+                sell_order = client_order_item.order if client_order_item else None  # FK to client.Order
+                client = po_item.client  # FK to ClientUser
 
-            if not client:
-                unmatched_items.append({
-                    "invoice_number": extracted.metadata.invoice_number,
-                    "description": line_item.description,
-                    "product_name": po_item.product.name if po_item.product else None,
-                    "quantity": line_item.quantity,
-                    "unit_price": str(line_item.unit_price),
-                    "line_total": str(line_item.line_total),
-                    "reason": "No client found for Purchase Order item",
-                })
-                return None
+                # Fallback: If no direct client, get from sell order
+                if not client and sell_order:
+                    client = sell_order.client
 
-            # Add product to client aggregation
-            self._add_product_to_client(
-                client_data, client, sell_order, client_order_item, po_item,
-                line_item, extracted, po, match_score
-            )
+                if not client:
+                    continue  # Skip this item if no client found
 
-            # Add warning for low confidence matches
-            if match_score < self.MATCH_THRESHOLD_MEDIUM:
-                client_name = getattr(client, "name", str(client))
-                warnings.append(
-                    f"Invoice {extracted.metadata.invoice_number}: Low confidence match "
-                    f"({match_score:.0%}) for '{line_item.description}' → '{po_item.product.name}' "
-                    f"(Client: {client_name})"
+                # Calculate quantity for this client
+                # Fill based on their PO quantity, but limited by remaining invoice qty
+                qty_for_client = min(remaining_qty, po_item.quantity) if remaining_qty > 0 else 0
+
+                # Create a modified line_item for this client with their portion of quantity
+                client_line_item = deepcopy(line_item)
+                client_line_item.quantity = qty_for_client
+
+                # Adjust line_total proportionally
+                if line_item.quantity > 0:
+                    client_line_item.line_total = (line_item.line_total / line_item.quantity) * qty_for_client
+                else:
+                    client_line_item.line_total = Decimal("0.00")
+
+                # Add product to client aggregation with split quantity
+                self._add_product_to_client(
+                    client_data, client, sell_order, client_order_item, po_item,
+                    client_line_item, extracted, po, match_score
                 )
 
-            return "product"
+                # Update remaining quantity
+                remaining_qty -= qty_for_client
+                products_added += 1
+
+                # Add warning for low confidence matches
+                if match_score < self.MATCH_THRESHOLD_MEDIUM:
+                    client_name = getattr(client, "name", str(client))
+                    warnings.append(
+                        f"Invoice {extracted.metadata.invoice_number}: Low confidence match "
+                        f"({match_score:.0%}) for '{line_item.description}' → '{po_item.product.name}' "
+                        f"(Client: {client_name}, Qty: {qty_for_client})"
+                    )
+
+            # Add warning if quantity was split across multiple clients
+            if products_added > 1:
+                warnings.append(
+                    f"Invoice {extracted.metadata.invoice_number}: Split '{line_item.description}' "
+                    f"quantity ({line_item.quantity}) across {products_added} clients"
+                )
+
+            return "product" if products_added > 0 else None
 
         # Try to match vendor service
         vendor_service_match = self._find_matching_vendor_service(line_item, po)
@@ -361,25 +390,35 @@ class InvoiceAggregationService:
         })
         return None
 
-    def _find_matching_po_item(
+    def _find_all_matching_po_items(
         self, line_item: InvoiceLineItem, po: PurchaseOrder
-    ) -> tuple[Optional[OrderItem], float]:
+    ) -> list[tuple[OrderItem, float]]:
         """
-        Find matching PO item using multi-strategy matching.
+        Find ALL matching PO items for an invoice line item FOR THE BEST MATCHING PRODUCT.
+
+        IMPORTANT: This handles the case where the same product is ordered by multiple clients,
+        but does NOT return matches for different products. Only the BEST matching product's
+        PO items are returned.
+
+        Example:
+        - Invoice line "73030005" matches:
+          * Product A (SKU: 73030005) with score 1.0
+          * Product B (SKU: 28330005) with score 0.75
+        - Returns: Only PO items for Product A (highest score)
 
         Uses same algorithm as InvoiceMatchingService for consistency:
         1. Pre-filter by variant (size/color) using exact matching
-        2. SKU exact match → return immediately (score = 1.0)
+        2. SKU exact match → score = 1.0
         3. SKU fuzzy match (SequenceMatcher)
         4. Product name similarity (SequenceMatcher)
         5. Token-based matching
         6. Parent product name (for variants)
         7. Color/Size exact matching score
 
-        Returns: (matched_po_item, match_score) or (None, 0)
+        Returns: List of (po_item, match_score) tuples for ALL items of the BEST matching product,
+                 sorted by match score (highest first)
         """
-        best_match = None
-        best_score = 0.0
+        matching_items = []
 
         po_items = po.items.select_related(
             "product__parent", "client", "client_order_item__order__client", "client_order_item__order__project"
@@ -399,12 +438,59 @@ class InvoiceAggregationService:
 
             score = self._calculate_match_score(search_terms, product, line_item)
 
-            # Update best match
-            if score > best_score and score >= self.MATCH_THRESHOLD:
-                best_score = score
-                best_match = po_item
+            # Add to matches if score meets threshold
+            if score >= self.MATCH_THRESHOLD:
+                matching_items.append((po_item, score))
 
-        return best_match, best_score
+        if not matching_items:
+            return []
+
+        # Group by product_id to find the best matching product
+        product_groups = defaultdict(list)
+        for po_item, score in matching_items:
+            product_groups[po_item.product.id].append((po_item, score))
+
+        # Find the highest score across all products
+        best_score = max(score for _, score in matching_items)
+
+        # Return ONLY the PO items for product(s) with the best score
+        best_product_items = []
+        for product_id, items in product_groups.items():
+            # Check if this product has the best score
+            product_best_score = max(score for _, score in items)
+            if product_best_score == best_score:
+                # Add all PO items for this product (handles multi-client case)
+                best_product_items.extend(items)
+
+        # Sort by match score (highest first)
+        best_product_items.sort(key=lambda x: x[1], reverse=True)
+
+        return best_product_items
+
+    def _find_matching_po_item(
+        self, line_item: InvoiceLineItem, po: PurchaseOrder
+    ) -> tuple[Optional[OrderItem], float]:
+        """
+        Find the BEST matching PO item using multi-strategy matching.
+
+        DEPRECATED: Use _find_all_matching_po_items() for multi-client handling.
+        This method is kept for backward compatibility.
+
+        Uses same algorithm as InvoiceMatchingService for consistency:
+        1. Pre-filter by variant (size/color) using exact matching
+        2. SKU exact match → return immediately (score = 1.0)
+        3. SKU fuzzy match (SequenceMatcher)
+        4. Product name similarity (SequenceMatcher)
+        5. Token-based matching
+        6. Parent product name (for variants)
+        7. Color/Size exact matching score
+
+        Returns: (matched_po_item, match_score) or (None, 0)
+        """
+        matching_items = self._find_all_matching_po_items(line_item, po)
+        if matching_items:
+            return matching_items[0]  # Return best match (highest score)
+        return None, 0.0
 
     def _build_search_terms(self, invoice_item: InvoiceLineItem) -> str:
         """Build a search string from invoice line item."""
@@ -421,22 +507,32 @@ class InvoiceAggregationService:
         """
         Calculate match score using multiple strategies.
         Same algorithm as InvoiceMatchingService for consistency.
+
+        PRIORITY ORDER:
+        1. SKU exact match (highest priority - returns 1.0 immediately)
+        2. SKU fuzzy match
+        3. Product name similarity
+        4. Token-based matching
+        5. Parent product name
+        6. Color/Size variant matching
         """
-        scores = []
-
-        # Strategy 1: Direct name similarity
-        name_similarity = SequenceMatcher(None, search_terms, product.name.lower()).ratio()
-        scores.append(name_similarity)
-
-        # Strategy 2: SKU exact match
+        # HIGHEST PRIORITY: SKU exact match - return immediately
         if invoice_item.item_number and product.sku:
             if invoice_item.item_number.lower() == product.sku.lower():
-                scores.append(1.0)  # Exact SKU match
-            else:
-                sku_similarity = SequenceMatcher(
-                    None, invoice_item.item_number.lower(), product.sku.lower()
-                ).ratio()
-                scores.append(sku_similarity)
+                return 1.0  # Perfect match - return immediately
+
+        scores = []
+
+        # Strategy 1: SKU fuzzy match (if not exact)
+        if invoice_item.item_number and product.sku:
+            sku_similarity = SequenceMatcher(
+                None, invoice_item.item_number.lower(), product.sku.lower()
+            ).ratio()
+            scores.append(sku_similarity)
+
+        # Strategy 2: Direct name similarity
+        name_similarity = SequenceMatcher(None, search_terms, product.name.lower()).ratio()
+        scores.append(name_similarity)
 
         # Strategy 3: Token-based matching
         search_tokens = set(t.strip() for t in search_terms.split() if len(t.strip()) > 2)
@@ -482,8 +578,19 @@ class InvoiceAggregationService:
         """
         Try to match invoice line item to a vendor service.
 
+        Services are identified by:
+        - No size/color variants
+        - Keywords like: setup, fee, charge, printing, screen, embroidery, ink
+
         Returns: (OrderVendorService, match_score) or None
         """
+        # Common service keywords that indicate this is a service charge
+        SERVICE_KEYWORDS = {
+            'setup', 'set up', 'fee', 'charge', 'printing', 'print', 'screen',
+            'embroidery', 'digitizing', 'ink', 'puff', 'flash', 'underbase',
+            'receiving', 'counting', 'contract'
+        }
+
         best_match = None
         best_score = 0.0
 
@@ -496,20 +603,32 @@ class InvoiceAggregationService:
             service_name = (vendor_service.name or "").lower()
             service_desc = (vendor_service.description or "").lower()
 
+            # Check if invoice item description contains service keywords
+            has_service_keywords = any(keyword in search_terms for keyword in SERVICE_KEYWORDS)
+
             # Calculate match scores
             name_score = SequenceMatcher(None, search_terms, service_name).ratio()
             desc_score = SequenceMatcher(None, search_terms, service_desc).ratio() if service_desc else 0
 
-            # Token-based matching
+            # Token-based matching (more lenient for services)
             search_tokens = set(t.strip() for t in search_terms.split() if len(t.strip()) > 2)
             token_score = 0
             if search_tokens:
                 token_matches = sum(1 for t in search_tokens if t in service_name or t in service_desc)
                 token_score = token_matches / len(search_tokens)
 
-            score = max(name_score, desc_score, token_score)
+            # Keyword boost: If invoice has service keywords and service name also has them
+            keyword_boost = 0
+            if has_service_keywords:
+                service_has_keywords = any(keyword in service_name or keyword in service_desc for keyword in SERVICE_KEYWORDS)
+                if service_has_keywords:
+                    keyword_boost = 0.3  # Boost score for service keyword match
 
-            if score > best_score and score >= self.MATCH_THRESHOLD:
+            score = max(name_score, desc_score, token_score) + keyword_boost
+
+            # Use lower threshold for services (0.4 instead of 0.5)
+            SERVICE_THRESHOLD = 0.4
+            if score > best_score and score >= SERVICE_THRESHOLD:
                 best_score = score
                 best_match = ovs
 
@@ -685,24 +804,6 @@ class InvoiceAggregationService:
                     "status": client_order_item.status if client_order_item else None,
                     "color": client_order_item.color if client_order_item else None,
                 } if client_order_item else None,
-                # Purchase Order Item info (purchase_order.OrderItem) - what we ordered from vendor
-                "purchase_order_item": {
-                    "id": po_item.id,
-                    "quantity": po_item.quantity,
-                    "received_quantity": po_item.received_quantity,
-                    "remaining_quantity": po_item.quantity - po_item.received_quantity,
-                    "unit_cost": str(po_item.unit_cost) if hasattr(po_item, "unit_cost") and po_item.unit_cost else None,
-                    "color": po_item.color,
-                },
-                # Purchase Order info (grouped)
-                "purchase_order": {
-                    "id": po.id,
-                    "code": po.code,
-                    "vendor": {
-                        "id": po.vendor.id if po.vendor else None,
-                        "name": po.vendor.name if po.vendor else None,
-                    } if po.vendor else None,
-                },
                 # Invoice entries for this product
                 "invoices": [],
                 # Aggregated totals
@@ -734,11 +835,31 @@ class InvoiceAggregationService:
             "vendor": {
                 "id": po.vendor.id if po.vendor else None,
                 "name": extracted.vendor.name,
+                "vendor_type": po.vendor.vendor_type if po.vendor and po.vendor.vendor_type else "",
             },
             # Match info
             "match": {
                 "confidence": self._get_confidence(match_score),
                 "score": round(match_score, 2),
+            },
+            # Purchase Order info - where this invoice line item came from
+            "purchase_order": {
+                "id": po.id,
+                "code": po.code,
+                "vendor": {
+                    "id": po.vendor.id if po.vendor else None,
+                    "name": po.vendor.name if po.vendor else None,
+                    "vendor_type": po.vendor.vendor_type if po.vendor and po.vendor.vendor_type else "",
+                } if po.vendor else None,
+                # Purchase Order Item - specific PO line item matched
+                "purchase_order_item": {
+                    "id": po_item.id,
+                    "quantity": po_item.quantity,
+                    "received_quantity": po_item.received_quantity,
+                    "remaining_quantity": po_item.quantity - po_item.received_quantity,
+                    "unit_cost": str(po_item.unit_cost) if hasattr(po_item, "unit_cost") and po_item.unit_cost else None,
+                    "color": po_item.color,
+                },
             },
         })
 
@@ -800,15 +921,6 @@ class InvoiceAggregationService:
                     "name": service_name,
                     "description": vendor_service.description if vendor_service else "",
                 },
-                # Purchase Order info
-                "purchase_order": {
-                    "id": po.id,
-                    "code": po.code,
-                    "vendor": {
-                        "id": po.vendor.id if po.vendor else None,
-                        "name": po.vendor.name if po.vendor else None,
-                    } if po.vendor else None,
-                },
                 "invoices": [],
                 "totals": {
                     "quantity": 0,
@@ -833,11 +945,22 @@ class InvoiceAggregationService:
             "vendor": {
                 "id": po.vendor.id if po.vendor else None,
                 "name": extracted.vendor.name,
+                "vendor_type": po.vendor.vendor_type if po.vendor and po.vendor.vendor_type else "",
             },
             # Match info
             "match": {
                 "confidence": self._get_confidence(match_score),
                 "score": round(match_score, 2),
+            },
+            # Purchase Order info - where this service invoice came from
+            "purchase_order": {
+                "id": po.id,
+                "code": po.code,
+                "vendor": {
+                    "id": po.vendor.id if po.vendor else None,
+                    "name": po.vendor.name if po.vendor else None,
+                    "vendor_type": po.vendor.vendor_type if po.vendor and po.vendor.vendor_type else "",
+                } if po.vendor else None,
             },
         })
 
