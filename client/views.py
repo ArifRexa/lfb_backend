@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.db.models import F
 from rest_framework import decorators, mixins, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -35,8 +36,10 @@ class OrderViewSet(BaseModelViewSet):
 
 class OrderItemViewSet(BaseModelViewSet):
     serializer_class = OrderItemSerializer
-    queryset = OrderItem.objects.select_related(
-        "order", "product", "order__client"
-    ).all()
+    queryset = (
+        OrderItem.objects.annotate(order_code=F("order__code"))
+        .select_related("order", "product", "order__client")
+        .all()
+    )
     filterset_class = OrderItemFilterSet
     http_method_names = ["get", "head", "options"]  # Limit to read-only operations
