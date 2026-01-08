@@ -244,9 +244,9 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
             UserRoleChoices.JR_DESIGNER: [],
             UserRoleChoices.JR_PRODUCTION: [],
         }
-        status_prerequisites = {
-            TaskStatusChoices.COMPLETED: [TaskStatusChoices.SUBMITTED],
-        }
+        # status_prerequisites = {
+        #     TaskStatusChoices.COMPLETED: [TaskStatusChoices.SUBMITTED],
+        # }
 
         user = self.context["request"].user
         if user and user.role and not instance.parent_id:
@@ -254,15 +254,15 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
                 raise serializers.ValidationError(
                     "Sorry, you are not authorized to set this status."
                 )
-        if value in status_prerequisites and not all(
-            [
-                getattr(instance, f"{status}_at")
-                for status in status_prerequisites[value]
-            ]
-        ):
-            raise serializers.ValidationError(
-                f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
-            )
+        # if value in status_prerequisites and not all(
+        #     [
+        #         getattr(instance, f"{status}_at")
+        #         for status in status_prerequisites[value]
+        #     ]
+        # ):
+        #     raise serializers.ValidationError(
+        #         f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
+        #     )
 
         return value
 
