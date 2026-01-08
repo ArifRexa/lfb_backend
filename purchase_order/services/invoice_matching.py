@@ -205,6 +205,8 @@ class InvoiceMatchingService:
                     invoice_quantity=matched_item.invoice_quantity,
                     invoice_unit_price=matched_item.invoice_unit_price,
                     suggested_receive_quantity=matched_item.adjust_by,
+                    product_color=matched_item.product_color,  # Product color from PO item
+                    locations=matched_item.locations,  # Include locations for receive shipment form
                 )
 
         # Map: order_vendor_service_id -> InvoiceServiceMatch
@@ -589,12 +591,16 @@ class InvoiceMatchingService:
                     client_name=getattr(client_order, "client_name", None),
                 )
 
+            # Get product color from PO item or invoice
+            product_color = order_item.color or invoice_item.color or None
+
             form_items.append(
                 MatchedItemForForm(
                     product=product_id,
                     product_label=product_label,
                     variant=variant_id,
                     variant_label=variant_label,
+                    product_color=product_color,
                     quantity=order_item.quantity,
                     receive_quantity=order_item.received_quantity,
                     adjust_by=qty_for_this_client,

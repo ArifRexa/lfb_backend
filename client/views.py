@@ -6,7 +6,6 @@ from app.utils.views import BaseListView, BaseModelViewSet
 from client.filters import BrandKitFilterSet, OrderFilterSet, OrderItemFilterSet
 from client.models import BrandKit, Order, OrderItem
 from client.serializers import (
-    BrandKitPublicSerializer,
     BrandKitSerializer,
     OrderSerializer,
 )

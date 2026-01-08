@@ -18,7 +18,7 @@ BACK-TRACKING PATH:
 ==================
 Invoice Line Item
     ↓ (match by SKU/name/color/size)
-PurchaseOrderItem
+PurchaseOrderItem (purchase_order.OrderItem)
     ↓ (.client_order_item)
 ClientOrderItem (client.OrderItem)
     ↓ (.order)
@@ -612,9 +612,12 @@ class InvoiceAggregationService:
         # Initialize client entry if not exists
         if client_id not in client_data:
             client_data[client_id] = {
-                "client_id": client_id,
-                "client_name": getattr(client, "name", None) or str(client),
-                "client_email": getattr(client, "email", None),
+                # Client info (grouped)
+                "client": {
+                    "id": client_id,
+                    "name": getattr(client, "name", None) or str(client),
+                    "email": getattr(client, "email", None),
+                },
                 "sell_orders": {},  # {sell_order_id: {...}}
                 "vendor_services": [],
                 "summary": {
@@ -634,11 +637,16 @@ class InvoiceAggregationService:
             project = sell_order.project if sell_order and hasattr(sell_order, "project") else None
 
             client_entry["sell_orders"][so_id] = {
-                "sell_order_id": sell_order.id if sell_order else None,
-                "sell_order_code": getattr(sell_order, "code", None) if sell_order else None,
-                "project_id": project.id if project else None,
-                "project_name": project.name if project else None,
-                "status": getattr(sell_order, "status", None) if sell_order else None,
+                # Sell Order info (client.Order) - grouped
+                "sell_order": {
+                    "id": sell_order.id if sell_order else None,
+                    "code": getattr(sell_order, "code", None) if sell_order else None,
+                    "status": getattr(sell_order, "status", None) if sell_order else None,
+                    "project": {
+                        "id": project.id,
+                        "name": project.name,
+                    } if project else None,
+                },
                 "products": {},  # {product_id: {...}}
             }
 
@@ -651,47 +659,92 @@ class InvoiceAggregationService:
         if prod_id not in so_entry["products"]:
             # Determine variant info
             is_variant = product.parent is not None
-            parent_product = product.parent if is_variant else product
+            parent_product = product.parent if is_variant else None
 
             so_entry["products"][prod_id] = {
-                "product_id": prod_id,
-                "product_name": product.name,
-                "sku": product.sku,
-                "variant_id": product.id if is_variant else None,
-                "variant_name": product.name if is_variant else None,
-                "color": po_item.color or (line_item.color if line_item.color else None),
-                "parent_product_id": parent_product.id if is_variant else None,
-                "parent_product_name": parent_product.name if is_variant else None,
-                "sell_order_quantity": client_order_item.quantity if client_order_item else 0,
-                "purchase_order_quantity": po_item.quantity,
-                "received_quantity": po_item.received_quantity,
+                # Product info (grouped)
+                "product": {
+                    "id": prod_id,
+                    "name": product.name,
+                    "sku": product.sku,
+                    "is_variant": is_variant,
+                    "color": po_item.color or (line_item.color if line_item.color else None),
+                    "unit_cost": str(product.unit_cost) if product.unit_cost else None,
+                    "unit_price": str(product.unit_price) if product.unit_price else None,
+                    "parent": {
+                        "id": parent_product.id,
+                        "name": parent_product.name,
+                    } if parent_product else None,
+                },
+                # Sell Order Item info (client.OrderItem) - what client ordered from us
+                "sell_order_item": {
+                    "id": client_order_item.id if client_order_item else None,
+                    "quantity": client_order_item.quantity if client_order_item else None,
+                    "rate": str(client_order_item.rate) if client_order_item and client_order_item.rate else None,
+                    "unit_cost": str(client_order_item.unit_cost) if client_order_item and client_order_item.unit_cost else None,
+                    "status": client_order_item.status if client_order_item else None,
+                    "color": client_order_item.color if client_order_item else None,
+                } if client_order_item else None,
+                # Purchase Order Item info (purchase_order.OrderItem) - what we ordered from vendor
+                "purchase_order_item": {
+                    "id": po_item.id,
+                    "quantity": po_item.quantity,
+                    "received_quantity": po_item.received_quantity,
+                    "remaining_quantity": po_item.quantity - po_item.received_quantity,
+                    "unit_cost": str(po_item.unit_cost) if hasattr(po_item, "unit_cost") and po_item.unit_cost else None,
+                    "color": po_item.color,
+                },
+                # Purchase Order info (grouped)
+                "purchase_order": {
+                    "id": po.id,
+                    "code": po.code,
+                    "vendor": {
+                        "id": po.vendor.id if po.vendor else None,
+                        "name": po.vendor.name if po.vendor else None,
+                    } if po.vendor else None,
+                },
+                # Invoice entries for this product
                 "invoices": [],
-                "total_quantity_invoiced": 0,
-                "total_cost": Decimal("0.00"),
+                # Aggregated totals
+                "totals": {
+                    "quantity_invoiced": 0,
+                    "cost": Decimal("0.00"),
+                },
             }
             client_entry["summary"]["total_products"] += 1
 
         prod_entry = so_entry["products"][prod_id]
 
-        # Add invoice pricing info
+        # Add invoice line item info
         line_total = Decimal(str(line_item.line_total))
         prod_entry["invoices"].append({
             "invoice_number": extracted.metadata.invoice_number,
             "invoice_date": str(extracted.metadata.invoice_date) if extracted.metadata.invoice_date else None,
-            "vendor_id": po.vendor.id if po.vendor else None,
-            "vendor_name": extracted.vendor.name,
-            "purchase_order_id": po.id,
-            "purchase_order_code": po.code,
-            "quantity": line_item.quantity,
-            "unit_price": str(line_item.unit_price),
-            "line_total": str(line_item.line_total),
-            "match_confidence": self._get_confidence(match_score),
-            "match_score": round(match_score, 2),
+            # Invoice line item details (what invoice says)
+            "line_item": {
+                "description": line_item.description,
+                "item_number": line_item.item_number,
+                "quantity": line_item.quantity,
+                "unit_price": str(line_item.unit_price),
+                "line_total": str(line_item.line_total),
+                "color": line_item.color,
+                "size": line_item.size,
+            },
+            # Vendor info from invoice
+            "vendor": {
+                "id": po.vendor.id if po.vendor else None,
+                "name": extracted.vendor.name,
+            },
+            # Match info
+            "match": {
+                "confidence": self._get_confidence(match_score),
+                "score": round(match_score, 2),
+            },
         })
 
         # Update totals
-        prod_entry["total_quantity_invoiced"] += line_item.quantity
-        prod_entry["total_cost"] += line_total
+        prod_entry["totals"]["quantity_invoiced"] += line_item.quantity
+        prod_entry["totals"]["cost"] += line_total
         client_entry["summary"]["total_products_cost"] += line_total
         client_entry["summary"]["grand_total"] += line_total
 
@@ -711,9 +764,12 @@ class InvoiceAggregationService:
         # Initialize client entry if not exists
         if client_id not in client_data:
             client_data[client_id] = {
-                "client_id": client_id,
-                "client_name": getattr(client, "name", None) or str(client),
-                "client_email": getattr(client, "email", None),
+                # Client info (grouped)
+                "client": {
+                    "id": client_id,
+                    "name": getattr(client, "name", None) or str(client),
+                    "email": getattr(client, "email", None),
+                },
                 "sell_orders": {},
                 "vendor_services": [],
                 "summary": {
@@ -732,16 +788,32 @@ class InvoiceAggregationService:
         service_entry = None
 
         for existing in client_entry["vendor_services"]:
-            if existing["service_name"] == service_name:
+            if existing["service"]["name"] == service_name:
                 service_entry = existing
                 break
 
         if not service_entry:
             service_entry = {
-                "service_name": service_name,
-                "description": vendor_service.description if vendor_service else "",
+                # Service info (grouped)
+                "service": {
+                    "id": vendor_service.id if vendor_service else None,
+                    "name": service_name,
+                    "description": vendor_service.description if vendor_service else "",
+                },
+                # Purchase Order info
+                "purchase_order": {
+                    "id": po.id,
+                    "code": po.code,
+                    "vendor": {
+                        "id": po.vendor.id if po.vendor else None,
+                        "name": po.vendor.name if po.vendor else None,
+                    } if po.vendor else None,
+                },
                 "invoices": [],
-                "total_cost": Decimal("0.00"),
+                "totals": {
+                    "quantity": 0,
+                    "cost": Decimal("0.00"),
+                },
             }
             client_entry["vendor_services"].append(service_entry)
 
@@ -750,18 +822,28 @@ class InvoiceAggregationService:
         service_entry["invoices"].append({
             "invoice_number": extracted.metadata.invoice_number,
             "invoice_date": str(extracted.metadata.invoice_date) if extracted.metadata.invoice_date else None,
-            "vendor_name": extracted.vendor.name,
-            "purchase_order_id": po.id,
-            "purchase_order_code": po.code,
-            "quantity": line_item.quantity,
-            "unit_price": str(line_item.unit_price),
-            "line_total": str(line_item.line_total),
-            "match_confidence": self._get_confidence(match_score),
-            "match_score": round(match_score, 2),
+            # Invoice line item details
+            "line_item": {
+                "description": line_item.description,
+                "quantity": line_item.quantity,
+                "unit_price": str(line_item.unit_price),
+                "line_total": str(line_item.line_total),
+            },
+            # Vendor info from invoice
+            "vendor": {
+                "id": po.vendor.id if po.vendor else None,
+                "name": extracted.vendor.name,
+            },
+            # Match info
+            "match": {
+                "confidence": self._get_confidence(match_score),
+                "score": round(match_score, 2),
+            },
         })
 
         # Update totals
-        service_entry["total_cost"] += line_total
+        service_entry["totals"]["quantity"] += line_item.quantity
+        service_entry["totals"]["cost"] += line_total
         client_entry["summary"]["total_services_cost"] += line_total
         client_entry["summary"]["grand_total"] += line_total
 
@@ -776,8 +858,8 @@ class InvoiceAggregationService:
                 # Convert products dict to list
                 products_list = []
                 for prod_entry in so_entry["products"].values():
-                    # Convert Decimal to string
-                    prod_entry["total_cost"] = str(prod_entry["total_cost"])
+                    # Convert Decimal to string in totals
+                    prod_entry["totals"]["cost"] = str(prod_entry["totals"]["cost"])
                     products_list.append(prod_entry)
                 so_entry["products"] = products_list
                 sell_orders_list.append(so_entry)
@@ -786,7 +868,7 @@ class InvoiceAggregationService:
 
             # Convert vendor_services totals to string
             for service in client_entry["vendor_services"]:
-                service["total_cost"] = str(service["total_cost"])
+                service["totals"]["cost"] = str(service["totals"]["cost"])
 
             # Convert summary totals to string
             client_entry["summary"]["total_products_cost"] = str(client_entry["summary"]["total_products_cost"])

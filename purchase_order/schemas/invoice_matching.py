@@ -48,6 +48,7 @@ class MatchedItemForForm(BaseModel):
     product_label: str = Field(default="", description="Product name")
     variant: Optional[int] = Field(None, description="Variant product ID if applicable")
     variant_label: str = Field(default="", description="Variant name")
+    product_color: Optional[str] = Field(None, description="Product color from PO item")
 
     # Quantities
     quantity: int = Field(description="Ordered quantity from PO")
@@ -167,6 +168,12 @@ class InvoiceItemMatch(BaseModel):
     invoice_unit_price: Optional[str] = Field(None, description="Unit price on invoice")
     suggested_receive_quantity: int = Field(
         default=0, description="Suggested quantity to receive based on invoice"
+    )
+    # Product color from PO item (if available)
+    product_color: Optional[str] = Field(None, description="Product color from PO item")
+    # Locations for receive shipment form
+    locations: List[LocationInfo] = Field(
+        default_factory=list, description="Inventory locations for this product"
     )
 
 
