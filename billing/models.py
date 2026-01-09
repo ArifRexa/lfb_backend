@@ -284,6 +284,46 @@ class Bill(ModelMixin):
     def __str__(self):
         return f"{self.code} - {self.client.name} - {self.total_amount}"
 
+    def attach_vendor_invoice(self, asset):
+        """
+        Link a vendor invoice asset to this bill.
+
+        Args:
+            asset: Asset instance (vendor invoice PDF)
+
+        Returns:
+            BillVendorInvoice: Junction record
+        """
+        junction, created = BillVendorInvoice.objects.get_or_create(
+            bill=self,
+            asset=asset
+        )
+        return junction
+
+    def get_vendor_invoices(self):
+        """
+        Get all vendor invoice assets linked to this bill.
+
+        Returns:
+            QuerySet of Asset instances
+        """
+        from library.models import Asset
+        return Asset.objects.filter(
+            billvendorinvoice__bill=self
+        ).distinct()
+
+    def get_bill_pdfs(self):
+        """
+        Get only the final bill PDF assets (not vendor invoices).
+
+        Returns:
+            QuerySet of Asset instances
+        """
+        from library.models import Asset
+        return self.assets.exclude(
+            id__in=self.get_vendor_invoices().values_list('id', flat=True)
+        )
+
     class Meta:
         ordering = ["-bill_date", "-created_at"]
         indexes = [
@@ -291,3 +331,42 @@ class Bill(ModelMixin):
             models.Index(fields=["bill_date"]),
             models.Index(fields=["due_date"]),
         ]
+
+
+class BillVendorInvoice(ModelMixin):
+    """
+    Junction table linking Bills to Vendor Invoice Assets (many-to-many).
+
+    Allows a single vendor invoice to be associated with multiple bills.
+
+    Example:
+        - Vendor Invoice #1 has products for Client A and Client B
+        - Bill 1 (Client A) links to Invoice #1
+        - Bill 2 (Client B) also links to Invoice #1
+    """
+
+    bill = models.ForeignKey(
+        Bill,
+        on_delete=models.CASCADE,
+        related_name="vendor_invoice_links",
+        help_text="Bill that uses data from this vendor invoice"
+    )
+
+    asset = models.ForeignKey(
+        "library.Asset",
+        on_delete=models.CASCADE,
+        related_name="billvendorinvoice",
+        help_text="Vendor invoice asset (PDF)"
+    )
+
+    class Meta:
+        unique_together = [("bill", "asset")]
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["bill", "asset"]),
+        ]
+        verbose_name = "Bill Vendor Invoice"
+        verbose_name_plural = "Bill Vendor Invoices"
+
+    def __str__(self):
+        return f"{self.bill.code} <- Vendor Invoice (Asset #{self.asset.id})"

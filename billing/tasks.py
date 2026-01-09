@@ -1,0 +1,268 @@
+"""
+Celery tasks for billing app.
+Handles email notifications for bills.
+"""
+from celery import shared_task
+import logging
+from django.core.mail import EmailMultiAlternatives
+from django.conf import settings
+from billing.models import Bill
+
+logger = logging.getLogger(__name__)
+
+
+@shared_task(name='billing.send_bill_email')
+def send_bill_email_task(bill_id, recipient_email, recipient_name, bill_pdf_url):
+    """
+    Send bill PDF to client via email.
+
+    Args:
+        bill_id: ID of the Bill instance
+        recipient_email: Client email address
+        recipient_name: Client name
+        bill_pdf_url: URL to the bill PDF file
+
+    Returns:
+        dict: Status and result message
+    """
+
+    logger.info(f"Starting email task for bill ID: {bill_id}")
+
+    try:
+        # Get bill instance
+        bill = Bill.objects.get(id=bill_id)
+
+        # Email subject
+        subject = f"Invoice {bill.code} - Payment Due"
+
+        # HTML email template
+        html_body = f"""
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body style="margin: 0; padding: 0; font-family: 'Segoe UI', Arial, sans-serif; background-color: #f4f4f4;">
+    <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f4f4f4; padding: 20px 0;">
+        <tr>
+            <td align="center">
+                <!-- Main Container -->
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="600" style="background-color: #ffffff; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); overflow: hidden;">
+
+                    <!-- Header -->
+                    <tr>
+                        <td style="background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); padding: 40px 30px; text-align: center;">
+                            <h1 style="margin: 0; color: #ffffff; font-size: 32px; font-weight: 600;">📄 Invoice</h1>
+                            <p style="margin: 10px 0 0 0; color: #ffffff; font-size: 16px; opacity: 0.95;">{bill.code}</p>
+                        </td>
+                    </tr>
+
+                    <!-- Content -->
+                    <tr>
+                        <td style="padding: 40px 30px;">
+                            <p style="font-size: 18px; color: #333333; margin: 0 0 20px 0;">Dear {recipient_name},</p>
+
+                            <p style="font-size: 15px; color: #555555; line-height: 1.6; margin: 0 0 25px 0;">
+                                Thank you for your business! Please find your invoice details below.
+                                The complete invoice PDF is attached to this email.
+                            </p>
+
+                            <!-- Invoice Details Box -->
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #f8f9fa; border-left: 4px solid #667eea; border-radius: 4px; margin: 25px 0;">
+                                <tr>
+                                    <td style="padding: 20px;">
+                                        <h2 style="margin: 0 0 15px 0; font-size: 16px; color: #667eea; font-weight: 600;">Invoice Details</h2>
+
+                                        <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="border-collapse: collapse;">
+                                            <tr>
+                                                <td style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
+                                                    <span style="font-weight: 600; color: #495057;">Invoice Number:</span>
+                                                </td>
+                                                <td align="right" style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
+                                                    <span style="color: #333333;">{bill.code}</span>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
+                                                    <span style="font-weight: 600; color: #495057;">Issue Date:</span>
+                                                </td>
+                                                <td align="right" style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
+                                                    <span style="color: #333333;">{bill.bill_date.strftime('%B %d, %Y')}</span>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
+                                                    <span style="font-weight: 600; color: #495057;">Due Date:</span>
+                                                </td>
+                                                <td align="right" style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
+                                                    <span style="color: #333333;">{bill.due_date.strftime('%B %d, %Y') if bill.due_date else 'Upon Receipt'}</span>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
+                                                    <span style="font-weight: 600; color: #495057;">Subtotal:</span>
+                                                </td>
+                                                <td align="right" style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
+                                                    <span style="color: #333333;">${bill.subtotal:,.2f}</span>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td style="padding: 10px 0; border-bottom: 2px solid #667eea;">
+                                                    <span style="font-weight: 600; color: #495057;">Tax:</span>
+                                                </td>
+                                                <td align="right" style="padding: 10px 0; border-bottom: 2px solid #667eea;">
+                                                    <span style="color: #333333;">${bill.tax_amount:,.2f}</span>
+                                                </td>
+                                            </tr>
+                                            <tr>
+                                                <td style="padding: 15px 0 0 0;">
+                                                    <span style="font-weight: 700; color: #333333; font-size: 18px;">Total Amount:</span>
+                                                </td>
+                                                <td align="right" style="padding: 15px 0 0 0;">
+                                                    <span style="font-weight: 700; color: #667eea; font-size: 24px;">${bill.total_amount:,.2f}</span>
+                                                </td>
+                                            </tr>
+                                        </table>
+                                    </td>
+                                </tr>
+                            </table>
+
+                            {f'''
+                            <!-- Notes Box -->
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #fff3cd; border-left: 4px solid #ffc107; border-radius: 4px; margin: 20px 0;">
+                                <tr>
+                                    <td style="padding: 15px;">
+                                        <p style="margin: 0; font-size: 14px; color: #856404;">
+                                            <strong>Note:</strong> {bill.notes}
+                                        </p>
+                                    </td>
+                                </tr>
+                            </table>
+                            ''' if bill.notes else ''}
+
+                            <!-- Attachment Notice -->
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0" width="100%" style="background-color: #d1ecf1; border-left: 4px solid #17a2b8; border-radius: 4px; margin: 20px 0;">
+                                <tr>
+                                    <td style="padding: 15px;">
+                                        <p style="margin: 0; font-size: 14px; color: #0c5460;">
+                                            📎 <strong>Attachment:</strong> Your detailed invoice PDF is attached to this email.
+                                        </p>
+                                    </td>
+                                </tr>
+                            </table>
+
+                            <p style="font-size: 15px; color: #555555; line-height: 1.6; margin: 25px 0 30px 0;">
+                                If you have any questions about this invoice, please don't hesitate to contact us.
+                                We appreciate your prompt payment.
+                            </p>
+
+                            <p style="font-size: 15px; color: #333333; margin: 0;">
+                                Best regards,<br>
+                                <strong style="color: #667eea;">LFB Team</strong>
+                            </p>
+                        </td>
+                    </tr>
+
+                    <!-- Footer -->
+                    <tr>
+                        <td style="background-color: #f8f9fa; padding: 25px 30px; text-align: center; border-top: 1px solid #e9ecef;">
+                            <p style="margin: 0 0 5px 0; font-size: 16px; color: #333333; font-weight: 600;">LFB - Learn From Best</p>
+                            <p style="margin: 5px 0; font-size: 13px; color: #6c757d;">This is an automated email. Please do not reply directly to this message.</p>
+                            <p style="margin: 10px 0 0 0; font-size: 12px; color: #adb5bd;">© 2026 LFB. All rights reserved.</p>
+                        </td>
+                    </tr>
+
+                </table>
+            </td>
+        </tr>
+    </table>
+</body>
+</html>
+        """.strip()
+
+        # Plain text fallback
+        text_body = f"""
+Dear {recipient_name},
+
+Please find attached your invoice {bill.code}.
+
+Invoice Details:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Invoice Number: {bill.code}
+Issue Date:     {bill.bill_date.strftime('%B %d, %Y')}
+Due Date:       {bill.due_date.strftime('%B %d, %Y') if bill.due_date else 'Upon Receipt'}
+Subtotal:       ${bill.subtotal:,.2f}
+Tax:            ${bill.tax_amount:,.2f}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+TOTAL AMOUNT:   ${bill.total_amount:,.2f}
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+{f'Note: {bill.notes}' if bill.notes else ''}
+
+📎 Your detailed invoice PDF is attached to this email.
+
+If you have any questions about this invoice, please don't hesitate to contact us.
+We appreciate your prompt payment.
+
+Thank you for your business!
+
+Best regards,
+LFB Team
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+LFB - Learn From Best
+This is an automated email.
+© 2026 LFB. All rights reserved.
+        """.strip()
+
+        # Create email with HTML
+        email = EmailMultiAlternatives(
+            subject=subject,
+            body=text_body,  # Plain text fallback
+            from_email=settings.DEFAULT_FROM_EMAIL,
+            to=[recipient_email],
+        )
+
+        # Attach HTML version
+        email.attach_alternative(html_body, "text/html")
+
+        # Attach PDF from URL (download from S3)
+        if bill_pdf_url:
+            import requests
+            pdf_response = requests.get(bill_pdf_url)
+            if pdf_response.status_code == 200:
+                email.attach(
+                    filename=f"Invoice_{bill.code}.pdf",
+                    content=pdf_response.content,
+                    mimetype='application/pdf'
+                )
+
+        # Send email
+        email.send(fail_silently=False)
+
+        logger.info(f"Email sent successfully for bill {bill.code} to {recipient_email}")
+
+        return {
+            'status': 'success',
+            'bill_id': bill_id,
+            'bill_code': bill.code,
+            'recipient': recipient_email,
+            'message': 'Email sent successfully'
+        }
+
+    except Bill.DoesNotExist:
+        logger.error(f"Bill with ID {bill_id} not found")
+        return {
+            'status': 'error',
+            'bill_id': bill_id,
+            'message': 'Bill not found'
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to send email for bill {bill_id}: {str(e)}")
+        return {
+            'status': 'error',
+            'bill_id': bill_id,
+            'message': str(e)
+        }
