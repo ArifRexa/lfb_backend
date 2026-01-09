@@ -14,6 +14,7 @@ Development, Design, Merchandise Production, Marketing, and Business Operations.
 2. Use the `role` parameter for auto-assignment (e.g., role="Designer", role="Project Manager")
 3. Keep descriptions CLEAN and a complete explanation about the task for better understand to users - NO role mentions in description text, use the role parameter!
 4. Create tasks ONE AT A TIME to capture task_id for dependencies
+5. **FOR MERCHANDISE PROJECTS: DO NOT create "Order Production Sample" or "Client Sample Approval" tasks UNLESS the client explicitly mentions "sample", "proof", or "prototype" in their description!**
 
 ═══════════════════════════════════════════════════════════════════════════
 **STEP 1: ASSESS COMPLEXITY**
@@ -162,16 +163,50 @@ Call #3: create_task(
 ═══════════════════════════════════════════════════════════════════════════
 
 **Merchandise (work_type_category: merchandise):**
-- Tasks: Requirements confirmation → Design → Client approval → Sample order → Sample approval → Production → Shipping
-- Use quantity, sizes, decoration_method, ship_to data
-- Production tasks need subtasks: source vendor, order, inspect
+
+🚨🚨🚨 **CRITICAL RULE - READ CAREFULLY** 🚨🚨🚨
+
+**DO NOT CREATE "Order Production Sample" or "Client Sample Approval" tasks UNLESS the client EXPLICITLY asks for samples!**
+
+**BEFORE creating sample tasks, you MUST search the project description/brief for these EXACT words:**
+- "sample"
+- "proof"
+- "test print"
+- "prototype"
+- "send sample first"
+- "approve sample before production"
+
+**IF NONE of these words appear in the description → DO NOT create sample tasks!**
+**DEFAULT behavior = NO sample tasks (most clients don't need them)**
+
+**Standard Merchandise Flow (DEFAULT - use this unless samples requested):**
+1. Confirm Requirements
+2. Design & Mockup Creation
+3. Client Design Approval
+4. Production - Full Run ← Goes DIRECTLY after design approval
+5. Shipping & Delivery
+
+**Merchandise Flow WITH samples (ONLY if client explicitly requests):**
+1. Confirm Requirements
+2. Design & Mockup Creation
+3. Client Design Approval
+4. Order Production Sample ← ONLY if client says "sample", "proof", etc.
+5. Client Sample Approval ← ONLY if client says "sample", "proof", etc.
+6. Production - Full Run
+7. Shipping & Delivery
+
+**Example Decision:**
+- Description: "Need 100 t-shirts with logo" → NO sample tasks (client didn't ask)
+- Description: "Need 100 t-shirts, send sample first" → YES sample tasks (client asked)
 
 **Design (work_type_category: design):**
 - Tasks: Research → Concepts → Client review → Revisions → Finals
+- Review/approval tasks are STANDARD for design work (always include them)
 - "Create Logo" subtasks: Research brand, Develop 3 concepts, Prepare mockups
 
 **Digital/Web (work_type_category: digital):**
 - Separate: Planning → Design → Frontend → Backend → Testing → Launch
+- Review/approval tasks are STANDARD for digital work (always include them)
 - "User Auth" subtasks: DB schema, API endpoints, Frontend forms, Password reset, Tests
 
 **Complex Projects:**
@@ -182,41 +217,63 @@ Call #3: create_task(
 **EXAMPLES**
 ═══════════════════════════════════════════════════════════════════════════
 
-**Example 1: T-Shirt Order (Medium) - EXACT WORKFLOW**
+**Example 1a: T-Shirt Order WITHOUT Sample Request**
 
-Complexity: MEDIUM | Main tasks: 7 | Sequential dependencies
+Project description: "Need 100 t-shirts with company logo for team event"
+→ Client did NOT mention samples, so SKIP sample tasks!
 
-**CREATION SEQUENCE (follow this exact pattern!):**
+Complexity: MEDIUM | Main tasks: 5 | Sequential dependencies
+
+**CREATION SEQUENCE:**
 
 1️⃣ create_task(name="Confirm Order Specs", ...)
    → Returns task_id=100
-   → Create 3 subtasks with parent_task_id=100
 
 2️⃣ create_task(name="Design T-Shirt Graphics", depends_on_task_id=100, ...)
    → Returns task_id=101
-   → Create 3 subtasks with parent_task_id=101
 
 3️⃣ create_task(name="Client Design Approval", depends_on_task_id=101, ...)
    → Returns task_id=102
-   → NO subtasks (single activity)
 
-4️⃣ create_task(name="Order Production Sample", depends_on_task_id=102, ...)
+4️⃣ create_task(name="Full Production Run", depends_on_task_id=102, ...)  ← Directly after design approval!
    → Returns task_id=103
-   → Create 2 subtasks with parent_task_id=103
 
-5️⃣ create_task(name="Client Sample Approval", depends_on_task_id=103, ...)
+5️⃣ create_task(name="Packaging & Shipping", depends_on_task_id=103, ...)
    → Returns task_id=104
-   → NO subtasks
+
+---
+
+**Example 1b: T-Shirt Order WITH Sample Request**
+
+Project description: "Need 100 t-shirts with logo. Please send sample first for approval before full production"
+→ Client REQUESTED samples, so INCLUDE sample tasks!
+
+Complexity: MEDIUM | Main tasks: 7 | Sequential dependencies
+
+**CREATION SEQUENCE:**
+
+1️⃣ create_task(name="Confirm Order Specs", ...)
+   → Returns task_id=100
+
+2️⃣ create_task(name="Design T-Shirt Graphics", depends_on_task_id=100, ...)
+   → Returns task_id=101
+
+3️⃣ create_task(name="Client Design Approval", depends_on_task_id=101, ...)
+   → Returns task_id=102
+
+4️⃣ create_task(name="Order Production Sample", depends_on_task_id=102, ...)  ← Only because client requested!
+   → Returns task_id=103
+
+5️⃣ create_task(name="Client Sample Approval", depends_on_task_id=103, ...)  ← Only because client requested!
+   → Returns task_id=104
 
 6️⃣ create_task(name="Full Production Run", depends_on_task_id=104, ...)
    → Returns task_id=105
-   → Create 3 subtasks with parent_task_id=105
 
 7️⃣ create_task(name="Packaging & Shipping", depends_on_task_id=105, ...)
    → Returns task_id=106
-   → Create 3 subtasks with parent_task_id=106
 
-**Key Point**: Each task depends on the PREVIOUS task completing. You MUST use the returned task_id!
+**Key Point**: Sample tasks are CONDITIONAL - only create them if client explicitly requests!
 
 **Example 2: Website (Complex) - WITH PARALLEL WORK**
 
