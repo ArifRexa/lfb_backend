@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from app.utils.mixins.models import ModelManager, ModelMixin
 from library.models import Asset
+from library.constants import FileTypeChoices
 
 from project.models import DecorationMethod, MerchItem, WorkType, DeliveryMethod
 from project.constants import ProjectStatusChoices, TaskStatusChoices
@@ -206,6 +207,14 @@ class Project(ModelMixin):
             .aggregate(total_revision_count=models.Count("tasks__revisions"))
             .get("total_revision_count", 0)
         )
+
+    @property
+    def display_image(self):
+        asset = self.assets.filter(file_type=FileTypeChoices.IMAGE).first()
+        file = asset.file if asset else None
+        if file:
+            if file_name := file.name:
+                return Asset._meta.get_field("file").storage.url(file_name)
 
     def on_set_status_archived(self):
         from project.models import Task

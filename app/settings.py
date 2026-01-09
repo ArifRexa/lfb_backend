@@ -270,7 +270,7 @@ LOGGING = {
             "handlers": ["console"],
             "level": "ERROR",
             "propagate": False,
-        }, 
+        },
         "django_userforeignkey": {
             "level": "WARNING",
         },
@@ -339,7 +339,7 @@ STORAGES = {
         "OPTIONS": {
             "file_overwrite": False,
             # "querystring_auth": False,
-            "querystring_expire": 3600 * 1000,
+            "querystring_expire": 3600 * 10000,
         },
     },
     "staticfiles": {

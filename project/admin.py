@@ -1,8 +1,10 @@
 from django.contrib import admin
+from django.contrib.contenttypes.admin import GenericTabularInline
 from django.urls import reverse
 from django.utils.html import format_html
 
 from library.admin import AssetInline
+from library.models import Asset
 from project.models import (
     DecorationMethod,
     MerchItem,
@@ -81,8 +83,8 @@ class TaskAssetInline(admin.TabularInline):
     extra = 0
 
 
-class ProjectAssetInline(admin.TabularInline):
-    model = ProjectAsset
+class ProjectAssetInline(GenericTabularInline):
+    model = Asset
     extra = 0
 
 
