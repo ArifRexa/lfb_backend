@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from billing.models import Bill
+from billing.models import Bill, BillVendorInvoice
 from user.serializers import UserBasicInfoSerializer
 from typing import List
 
@@ -105,6 +105,11 @@ class BulkCreateBillsRequestSerializer(serializers.Serializer):
     """Request serializer for bulk creating bills."""
 
     bills = BillCreateSerializer(many=True, help_text="Array of bills to create")
+    vendor_invoice_asset_ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False,
+        help_text="Optional: Array of Asset IDs (vendor invoice PDFs) to link to ALL bills"
+    )
 
     def validate_bills(self, value):
         """Validate that bills array is not empty."""
@@ -147,3 +152,15 @@ class BulkCreateBillsErrorResponseSerializer(serializers.Serializer):
         required=False,
         help_text="Number of bills that failed validation"
     )
+
+
+class VendorInvoiceAssetSerializer(serializers.Serializer):
+    """Serializer for vendor invoice asset details."""
+
+    id = serializers.IntegerField(read_only=True)
+    file_url = serializers.URLField(read_only=True)
+    file_type = serializers.CharField(read_only=True)
+    asset_type = serializers.CharField(read_only=True)
+    details = serializers.CharField(read_only=True)
+    tags = serializers.ListField(child=serializers.CharField(), read_only=True)
+    created_at = serializers.DateTimeField(read_only=True)
