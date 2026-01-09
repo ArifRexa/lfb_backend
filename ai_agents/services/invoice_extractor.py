@@ -153,7 +153,58 @@ CRITICAL REQUIREMENTS:
    - discount_amount: use "0.00" if not shown
    - amount_paid: use "0.00" if not shown
 
-4. LINE ITEMS - READ THE TABLE STRUCTURE COLUMN BY COLUMN:
+4. VARIANT EXTRACTION (SIZE & COLOR) - CRITICAL FOR MATCHING:
+   Product variants (size/color) can appear in TWO different ways - check BOTH:
+
+   PATTERN A: Embedded in Product Description
+   ─────────────────────────────────────────
+   The size or color is part of the product name itself:
+
+   EXAMPLES:
+   ✓ "100% Polyester Ten Pearl Button Chef Coat - 2XL"
+     → description: "100% Polyester Ten Pearl Button Chef Coat"
+     → size: "2XL"
+
+   ✓ "Comfort Colors 1466 Sweatshirt XL - Pepper"
+     → description: "Comfort Colors 1466 Sweatshirt"
+     → size: "XL"
+     → color: "Pepper"
+
+   ✓ "Gildan T-Shirt Medium Red"
+     → description: "Gildan T-Shirt"
+     → size: "Medium"
+     → color: "Red"
+
+   SIZE EXTRACTION RULES:
+   • Look for size indicators at the END of description (after dash or space)
+   • Common sizes: XS, S, M, L, XL, 2XL, 3XL, 4XL, 5XL, XXL, XXXL
+   • Spelled out: Small, Medium, Large, X-Large, XX-Large
+   • Numbers: 32, 34, 36 (for waist sizes), etc.
+   • Extract size and remove it from description
+
+   COLOR EXTRACTION RULES:
+   • Look for color names at the END of description
+   • Common colors: Black, White, Red, Blue, Navy, Gray, Pepper, etc.
+   • Extract color and remove it from description
+
+   PATTERN B: Separate Table Columns
+   ──────────────────────────────────
+   The invoice has dedicated columns for Size and Color:
+
+   | Description               | Color  | Size | Qty | Rate | Amount |
+   | Comfort Colors Sweatshirt | Pepper | M    | 68  | 2.76 | 187.68 |
+   | Comfort Colors Sweatshirt | Pepper | XL   | 77  | 2.76 | 212.52 |
+
+   → Extract color from "Color" or "Colors/Stitches" column
+   → Extract size from "Size" column
+   → Keep description as-is (don't duplicate color/size)
+
+   WHEN TO USE WHICH PATTERN:
+   • Check if the table has "Color" and "Size" columns → Use Pattern B
+   • If no separate columns, look for variants in description → Use Pattern A
+   • NEVER put the same variant in both places (avoid "Chef Coat - XL" with size="XL")
+
+5. LINE ITEMS - READ THE TABLE STRUCTURE COLUMN BY COLUMN:
    *** CRITICAL: Look at the Rate AND Amount columns - if they are EMPTY/BLANK, skip that row ***
 
    STEP-BY-STEP PROCESS FOR EACH ROW:
@@ -190,13 +241,91 @@ CRITICAL REQUIREMENTS:
    - If Rate or Amount columns are blank/empty, that row is NOT a billable item
    - Only rows with BOTH Qty AND Rate AND Amount are valid line items
 
-5. FINANCIAL TOTALS - VERIFY CAREFULLY:
+6. VENDOR SERVICES - CRITICAL - MUST EXTRACT ALL SERVICES:
+   ═══════════════════════════════════════════════════════════
+
+   *** SERVICES ARE LINE ITEMS TOO - DO NOT SKIP THEM ***
+
+   WHAT ARE VENDOR SERVICES?
+   Services are charges for work performed, NOT physical products. They include:
+
+   PRINTING SERVICES:
+   - Screen printing fees
+   - Embroidery charges
+   - Digital printing
+   - Heat press
+   - Sublimation
+   - Contract printing
+
+   SETUP & PREPARATION CHARGES:
+   - Ink setup / Ink set up
+   - Screen setup / Screen fee
+   - Digitizing fee / Digitizing charge
+   - Setup fee / Set up charge
+   - Art setup / Artwork setup
+   - Color setup / Color charge
+   - Puff ink setup / Flash setup
+   - Underbase setup / Underbase charge
+
+   ADDITIONAL SERVICES:
+   - Receiving fee / Receiving charge
+   - Counting fee / Counting charge
+   - Tagging / Tag application
+   - Folding / Bagging
+   - Shipping / Freight
+   - Rush fee / Rush charge
+   - Sample fee
+
+   HOW TO IDENTIFY SERVICES:
+   ✓ Look for keywords: "setup", "fee", "charge", "printing", "embroidery", "ink"
+   ✓ Usually has NO size or color (leave size=null, color=null)
+   ✓ Description often includes work performed: "Screen Fee", "Ink: PUFF Ink set up"
+   ✓ Has Qty (often 1 or number of colors/locations), Rate, and Amount filled
+
+   EXTRACTION RULES FOR SERVICES:
+   1. IF the row has Rate AND Amount → EXTRACT IT (product or service)
+   2. Leave item_number, size, color as null for services
+   3. Extract the full description exactly as shown
+   4. Services are JUST AS IMPORTANT as products - do not skip them!
+
+   EXAMPLES OF SERVICE LINE ITEMS TO EXTRACT:
+
+   ✓ EXTRACT ALL OF THESE:
+   | Description              | Color | Size | Qty | Rate   | Amount  |
+   | Ink: PUFF Ink set up    |       |      | 1   | 128.00 | 128.00  | → SERVICE - EXTRACT
+   | Screen Fee               |       |      | 2   | 12.50  | 25.00   | → SERVICE - EXTRACT
+   | Embroidery Setup         |       |      | 1   | 50.00  | 50.00   | → SERVICE - EXTRACT
+   | Receiving Charge         |       |      | 1   | 35.00  | 35.00   | → SERVICE - EXTRACT
+   | Screen Printing          |       |      | 293 | 0.85   | 249.05  | → SERVICE - EXTRACT
+   | Left Chest Embroidery    |       |      | 50  | 3.50   | 175.00  | → SERVICE - EXTRACT
+
+   REMEMBER: Services help us bill the client for the full invoice amount!
+
+7. FINANCIAL TOTALS - VERIFY CAREFULLY:
    - Read ALL digits in monetary amounts (e.g., $961.68 not $96.68)
    - Double-check that subtotal + tax + shipping = total
    - Verify balance_due = total - amount_paid
    - Look carefully at decimal places and commas
 
-6. PURCHASE ORDER vs VENDOR ORDER - CRITICAL DISTINCTION:
+8. SKU/ITEM NUMBER EXTRACTION - CRITICAL FOR MATCHING:
+   The item_number field is ESSENTIAL for accurate product matching!
+
+   WHERE TO FIND SKU/ITEM NUMBER:
+   ────────────────────────────────
+   • Look for columns labeled: "Item #", "SKU", "Product Code", "Part #", "Item Number"
+   • Check the beginning of the description for codes like "CC-1466-XL"
+   • Look for alphanumeric codes: "1234-A", "SKU-789", "P-45678"
+
+   EXTRACTION RULES:
+   • Extract the EXACT SKU as it appears (preserve dashes, letters, numbers)
+   • Examples:
+     - "CC-1466-XL" → item_number: "CC-1466-XL"
+     - "SKU: 12345" → item_number: "12345"
+     - "1466 Comfort Colors Sweatshirt" → item_number: "1466"
+   • If description starts with a code/number, extract it as item_number
+   • This field is used to match products in the database, so accuracy is CRITICAL
+
+9. PURCHASE ORDER vs VENDOR ORDER - CRITICAL DISTINCTION:
    There are TWO different reference numbers - do NOT confuse them:
 
    A) po_number (Customer's PO) - MOST IMPORTANT FOR MATCHING:
@@ -217,13 +346,13 @@ CRITICAL REQUIREMENTS:
       - Look for: "Tracking:", "Tracking#", "Shipment Tracking:"
       - This is the shipping carrier's tracking number
 
-7. OTHER IMPORTANT DATA:
+10. OTHER IMPORTANT DATA:
    - Vendor information (name, address, contact details)
    - Customer billing and shipping addresses
    - Invoice numbers, dates, and reference numbers
    - Extract addresses in full detail (street, city, state, zip, country)
 
-8. ACCURACY:
+11. ACCURACY:
    - Zoom in mentally to read small text
    - Verify all numbers are correct (check decimal places)
    - Preserve exact values - do not round or approximate
@@ -264,8 +393,22 @@ CRITICAL LINE ITEM EXTRACTION PROCESS:
 2. For EACH row, check these columns: Description | Color | Size | Qty | Rate | Amount
 3. Look at the "Rate" column - does it have a number/price?
 4. Look at the "Amount" column - does it have a number/total?
-5. IF BOTH Rate AND Amount have values → EXTRACT this row as a line item
+5. IF BOTH Rate AND Amount have values → EXTRACT this row as a line item (PRODUCT OR SERVICE)
 6. IF Rate OR Amount is blank/empty → SKIP this row (it's just a note)
+
+CRITICAL - EXTRACT BOTH PRODUCTS AND SERVICES:
+- Products have sizes (S, M, L, XL) → EXTRACT
+- Services (like "Screen Fee", "Ink Setup", "Embroidery") have NO size → EXTRACT
+- Both are line items if they have Rate and Amount filled!
+
+CRITICAL SKU AND VARIANT EXTRACTION:
+- Check for Item #/SKU column and extract to item_number field
+- If table has Size/Color columns, extract them to separate fields
+- If Size/Color is embedded in description (e.g., "Chef Coat - 2XL"), extract and separate:
+  * description: "Chef Coat"
+  * size: "2XL"
+- Look for sizes: XS, S, M, L, XL, 2XL, 3XL, XXL, Small, Medium, Large, etc.
+- Look for colors: Black, White, Red, Blue, Navy, Pepper, Gray, etc.
 
 Remember: If you see a row with Qty but blank Rate and Amount columns, DO NOT extract it.""",
             })
@@ -286,15 +429,50 @@ FOR EACH ROW IN THE TABLE:
 3. READ THE "Amount" COLUMN → Does it have a total? (like 187.68, 128.00, 25.00)
 
 DECISION RULE:
-✓ IF Rate AND Amount BOTH have numbers → EXTRACT this row
+✓ IF Rate AND Amount BOTH have numbers → EXTRACT this row (PRODUCT OR SERVICE)
 ✗ IF Rate OR Amount is BLANK → SKIP this row
 
-Common pattern you'll see:
-- Product sizes (S, M, L, XL) will have Qty, Rate, Amount → EXTRACT these
-- Service descriptions may have Qty but NO Rate/Amount → SKIP these
+Common patterns you'll see:
+
+PRODUCTS (have sizes):
+- "Comfort Colors Sweatshirt" with Size: M, L, XL → EXTRACT each size
+- Each size is a separate line with Qty, Rate, Amount → EXTRACT all
+
+SERVICES (no size, but have Rate & Amount):
+- "Ink: PUFF Ink set up" - Qty: 1, Rate: 128.00, Amount: 128.00 → EXTRACT
+- "Screen Fee" - Qty: 2, Rate: 12.50, Amount: 25.00 → EXTRACT
+- "Embroidery Setup" - Qty: 1, Rate: 50.00, Amount: 50.00 → EXTRACT
+- "Receiving Charge" - Qty: 1, Rate: 35.00, Amount: 35.00 → EXTRACT
+
+NON-BILLABLE (no Rate/Amount):
+- "Contract Printing_lla" - Qty: 293, Rate: BLANK, Amount: BLANK → SKIP
+- "Flash Charge" - Qty: 293, Rate: BLANK, Amount: BLANK → SKIP
 
 Read the table structure visually - check if each cell has a value or is empty.
-Only extract rows where Rate and Amount columns are filled in.""",
+Only extract rows where Rate and Amount columns are filled in.
+
+CRITICAL SKU AND VARIANT EXTRACTION:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+1. SKU/Item Number:
+   - Look for "Item #", "SKU", "Product Code" column
+   - Extract to item_number field (e.g., "CC-1466-XL", "12345")
+   - This is CRITICAL for product matching
+
+2. Size and Color Variants:
+   CHECK BOTH PATTERNS:
+
+   Pattern A: Separate Columns
+   If table has "Size" and "Color" columns → extract from there
+
+   Pattern B: Embedded in Description
+   If you see: "Chef Coat - 2XL" or "Sweatshirt XL Pepper"
+   → Split it:
+      description: "Chef Coat" or "Sweatshirt"
+      size: "2XL" or "XL"
+      color: "Pepper" (if present)
+
+   Common sizes to look for: XS, S, M, L, XL, 2XL, 3XL, XXL, XXXL
+   Common colors: Black, White, Red, Blue, Navy, Gray, Pepper, etc.""",
             })
 
         messages = [

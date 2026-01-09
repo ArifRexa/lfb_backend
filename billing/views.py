@@ -15,8 +15,11 @@ from billing.serializers import (
     BulkCreateBillsRequestSerializer,
     BulkCreateBillsResponseSerializer,
     BulkCreateBillsErrorResponseSerializer,
+    VendorInvoiceAssetSerializer,
 )
 from user.constants import UserRoleChoices
+from billing.services.invoice_aggregation import InvoiceAggregationService
+from billing.tasks import send_bill_email_task
 
 
 class BillViewSet(BaseModelViewSet):
@@ -60,6 +63,125 @@ class BillViewSet(BaseModelViewSet):
 
         return queryset
 
+    @extend_schema(
+        operation_id="send_to_client",
+        summary="Send Bill to Client",
+        description="""
+        Complete workflow to send bill to client in ONE API call.
+
+        **This endpoint does:**
+        1. Receives the bill PDF generated from frontend
+        2. Attaches the PDF to the bill as an asset
+        3. Updates bill status to "sent"
+        4. Sets is_mailed=True and sent_at timestamp
+        5. Triggers Celery task to email the PDF to the client
+
+        **Request:**
+        - file: PDF file (required)
+        - details: Description (optional, defaults to "Client Bill PDF - {code}")
+
+        **Response:**
+        Returns updated bill details and email task status.
+        """,
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "Bill PDF file"
+                    },
+                    "details": {
+                        "type": "string",
+                        "description": "Optional description"
+                    }
+                },
+                "required": ["file"],
+            }
+        },
+        responses={
+            200: OpenApiResponse(description="Bill sent to client successfully"),
+            400: OpenApiResponse(description="No file provided or invalid file type"),
+            404: OpenApiResponse(description="Bill not found"),
+        },
+        tags=["Bills - Client Communication"],
+    )
+    @decorators.action(
+        methods=["post"],
+        detail=True,
+        url_path="send-to-client",
+        url_name="send_to_client",
+        parser_classes=[parsers.MultiPartParser, parsers.FormParser],
+    )
+    def send_to_client(self, request, pk=None):
+        """
+        Send bill to client: upload PDF, update status, trigger email.
+
+        This is a complete workflow in one API call.
+        """
+        bill = self.get_object()
+
+        # Get PDF file
+        pdf_file = request.FILES.get("file")
+        if not pdf_file:
+            return response.Response(
+                {"success": False, "error": "No file provided"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Validate file is PDF
+        if not pdf_file.name.lower().endswith(".pdf"):
+            return response.Response(
+                {"success": False, "error": "Only PDF files are supported"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        details = request.data.get("details", f"Client Bill PDF - {bill.code}")
+
+        try:
+            # 1. Attach PDF to bill
+            asset = bill.attach_pdf(pdf_file, details=details)
+
+            # 2. Update bill status
+            bill.status = BillStatusChoices.SENT
+            bill.is_mailed = True
+            bill.save()
+
+            # 3. Trigger email task
+            task = send_bill_email_task.delay(
+                bill_id=bill.id,
+                recipient_email=bill.client.email,
+                recipient_name=bill.client.name,
+                bill_pdf_url=asset.file.url
+            )
+
+            return response.Response(
+                {
+                    "success": True,
+                    "message": "Bill sent to client successfully",
+                    "bill": {
+                        "id": bill.id,
+                        "code": bill.code,
+                        "status": bill.status,
+                        "is_mailed": bill.is_mailed,
+                        "sent_at": bill.sent_at,
+                    },
+                    "asset": {
+                        "id": asset.id,
+                        "file_url": asset.file.url,
+                    },
+                    "email_task_id": task.id
+                },
+                status=status.HTTP_200_OK
+            )
+
+        except Exception as e:
+            return response.Response(
+                {"success": False, "error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
     @decorators.action(
         methods=["post"],
         detail=True,
@@ -67,9 +189,14 @@ class BillViewSet(BaseModelViewSet):
         url_name="mark_as_sent",
     )
     def mark_as_sent(self, request, pk=None):
-        """Mark bill as sent to client."""
+        """
+        Mark bill as sent (without sending email).
+
+        Use this if you manually sent the bill and just want to update the status.
+        For automatic sending, use /send-to-client/ instead.
+        """
         bill = self.get_object()
-        bill.status = "sent"
+        bill.status = BillStatusChoices.SENT
         bill.is_mailed = True
         bill.save()
         return response.Response(
@@ -134,48 +261,6 @@ class BillViewSet(BaseModelViewSet):
             {"message": "Bill cancelled"},
             status=status.HTTP_200_OK
         )
-
-    @decorators.action(
-        methods=["post"],
-        detail=True,
-        url_path="upload-pdf",
-        url_name="upload_pdf",
-        parser_classes=[parsers.MultiPartParser, parsers.FormParser],
-    )
-    def upload_pdf(self, request, pk=None):
-        """
-        Upload PDF file to bill.
-
-        Expected form data:
-        - file: PDF file
-        - details: (optional) Description of the file
-        """
-        bill = self.get_object()
-
-        pdf_file = request.FILES.get("file")
-        if not pdf_file:
-            return response.Response(
-                {"error": "No file provided"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        details = request.data.get("details", f"Invoice PDF - {bill.code}")
-
-        try:
-            asset = bill.attach_pdf(pdf_file, details=details)
-            return response.Response(
-                {
-                    "message": "PDF uploaded successfully",
-                    "asset_id": asset.id,
-                    "file_url": asset.file.url,
-                },
-                status=status.HTTP_201_CREATED
-            )
-        except Exception as e:
-            return response.Response(
-                {"error": str(e)},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
 
     @decorators.action(
         methods=["get"],
@@ -256,6 +341,7 @@ class BillViewSet(BaseModelViewSet):
     def bulk_create(self, request):
         """Create multiple bills in a single atomic transaction."""
         bills_data = request.data.get("bills", [])
+        vendor_invoice_asset_ids = request.data.get("vendor_invoice_asset_ids", [])
 
         if not bills_data:
             return response.Response(
@@ -268,6 +354,22 @@ class BillViewSet(BaseModelViewSet):
                 {"success": False, "error": "'bills' must be an array of bill objects."},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+        # Validate vendor invoice assets exist if provided
+        vendor_invoice_assets = []
+        if vendor_invoice_asset_ids:
+            from library.models import Asset
+            vendor_invoice_assets = Asset.objects.filter(id__in=vendor_invoice_asset_ids)
+            if vendor_invoice_assets.count() != len(vendor_invoice_asset_ids):
+                found_ids = set(vendor_invoice_assets.values_list('id', flat=True))
+                missing_ids = set(vendor_invoice_asset_ids) - found_ids
+                return response.Response(
+                    {
+                        "success": False,
+                        "error": f"Vendor invoice assets not found: {list(missing_ids)}"
+                    },
+                    status=status.HTTP_404_NOT_FOUND
+                )
 
         # Validate all bills first
         serializers = []
@@ -304,6 +406,11 @@ class BillViewSet(BaseModelViewSet):
                     bill = serializer.save()
                     created_bills.append(bill)
 
+                    # Link vendor invoices to this bill
+                    if vendor_invoice_assets:
+                        for asset in vendor_invoice_assets:
+                            bill.attach_vendor_invoice(asset)
+
             # Serialize created bills for response
             response_serializer = BillSerializer(created_bills, many=True)
 
@@ -324,3 +431,183 @@ class BillViewSet(BaseModelViewSet):
                 },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
+
+    @extend_schema(
+        operation_id="aggregate_invoices_for_billing",
+        summary="Aggregate Multiple Vendor Invoices for Client Billing",
+        description="""
+        Upload multiple vendor invoice PDFs to extract and aggregate data for billing.
+
+        **Process:**
+        1. Extract structured data from each PDF using AI (GPT-4o-mini vision)
+        2. Find the matching Purchase Order for each invoice
+        3. Match line items to PO items using SKU, product name, color/size
+        4. Back-track to Sell Orders and Clients
+        5. Group all products by Client
+
+        **Response Structure:**
+        - Grouped by client, then by sell order, then by product
+        - Each product shows ALL invoices it appeared in with pricing
+        - Totals calculated per product and per client
+
+        **Use Case:**
+        Preview aggregated invoice data before creating client bills.
+        This endpoint does NOT create Bill records - it only returns JSON for visualization.
+        """,
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {
+                    "files": {
+                        "type": "array",
+                        "items": {"type": "string", "format": "binary"},
+                        "description": "Multiple vendor invoice PDF files",
+                    }
+                },
+                "required": ["files"],
+            }
+        },
+        responses={
+            200: OpenApiResponse(description="Successfully processed and aggregated invoices"),
+            400: OpenApiResponse(description="Bad request - no files or invalid file type"),
+            500: OpenApiResponse(description="Server error during processing"),
+        },
+        tags=["Bills - Invoice Aggregation"],
+    )
+    @decorators.action(
+        methods=["post"],
+        detail=False,
+        url_path="aggregate-invoices-for-billing",
+        url_name="aggregate_invoices_for_billing",
+        parser_classes=[parsers.MultiPartParser, parsers.FormParser],
+    )
+    def aggregate_invoices_for_billing(self, request, *args, **kwargs):
+        """
+        Upload multiple vendor invoice PDFs and aggregate data grouped by client.
+
+        Returns JSON preview for billing visualization - does NOT create Bill records.
+        """
+        files = request.FILES.getlist("files")
+
+        if not files:
+            return response.Response(
+                {"success": False, "error": "No files provided. Upload one or more PDF files."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Validate all files are PDFs
+        for f in files:
+            if not f.name.lower().endswith(".pdf"):
+                return response.Response(
+                    {"success": False, "error": f"Invalid file type: {f.name}. Only PDF files are supported."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        try:
+            service = InvoiceAggregationService()
+            result = service.aggregate_invoices(files)
+            return response.Response(result, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return response.Response(
+                {"success": False, "error": f"Processing failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @extend_schema(
+        operation_id="list_vendor_invoices",
+        summary="List Vendor Invoices for Bill",
+        description="""
+        Get all vendor invoice assets linked to this bill.
+
+        Returns only the vendor invoices (not the final bill PDFs).
+        """,
+        responses={
+            200: OpenApiResponse(
+                response=VendorInvoiceAssetSerializer(many=True),
+                description="List of vendor invoice assets"
+            ),
+        },
+        tags=["Bills - Vendor Invoice Management"],
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=True,
+        url_path="vendor-invoices",
+        url_name="list_vendor_invoices",
+    )
+    def list_vendor_invoices(self, request, pk=None):
+        """Get all vendor invoice assets linked to this bill."""
+        bill = self.get_object()
+        vendor_invoices = bill.get_vendor_invoices()
+
+        vendor_invoices_data = [
+            {
+                "id": asset.id,
+                "file_url": asset.file.url,
+                "file_type": asset.file_type,
+                "asset_type": asset.asset_type,
+                "details": asset.details,
+                "tags": asset.tags,
+                "created_at": asset.created_at,
+            }
+            for asset in vendor_invoices
+        ]
+
+        return response.Response(
+            {
+                "count": len(vendor_invoices_data),
+                "vendor_invoices": vendor_invoices_data
+            },
+            status=status.HTTP_200_OK
+        )
+
+    @extend_schema(
+        operation_id="list_bill_pdfs",
+        summary="List Bill PDFs Only",
+        description="""
+        Get only the final bill PDF assets (excludes vendor invoices).
+
+        This endpoint returns PDFs that are directly attached to this bill
+        (like the final client-facing invoice), not the vendor invoices used
+        to create this bill.
+        """,
+        responses={
+            200: OpenApiResponse(
+                response=VendorInvoiceAssetSerializer(many=True),
+                description="List of bill PDF assets"
+            ),
+        },
+        tags=["Bills - Vendor Invoice Management"],
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=True,
+        url_path="bill-pdfs",
+        url_name="list_bill_pdfs",
+    )
+    def list_bill_pdfs(self, request, pk=None):
+        """Get only the final bill PDF assets (not vendor invoices)."""
+        bill = self.get_object()
+        bill_pdfs = bill.get_bill_pdfs()
+
+        bill_pdfs_data = [
+            {
+                "id": asset.id,
+                "file_url": asset.file.url,
+                "file_type": asset.file_type,
+                "asset_type": asset.asset_type,
+                "details": asset.details,
+                "tags": asset.tags,
+                "created_at": asset.created_at,
+            }
+            for asset in bill_pdfs
+        ]
+
+        return response.Response(
+            {
+                "count": len(bill_pdfs_data),
+                "bill_pdfs": bill_pdfs_data
+            },
+            status=status.HTTP_200_OK
+        )

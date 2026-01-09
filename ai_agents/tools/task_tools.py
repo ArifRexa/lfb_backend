@@ -81,7 +81,7 @@ class CreateTaskInput(BaseModel):
     priority: int = Field(default=3, description="Priority level (1=highest, 5=lowest)")
     due_at: Optional[str] = Field(default=None, description="Due date/time in ISO format (YYYY-MM-DD HH:MM:SS)")
     status: str = Field(default="awaiting_approval",
-                        description="Initial status: awaiting_approval, pending, in_progress")
+                        description="Task status (ignored - always set to 'awaiting_approval' for PM review)")
     parent_task_id: Optional[int] = Field(default=None, description="ID of the parent task if this is a subtask")
     depends_on_task_id: Optional[int] = Field(
         default=None,
@@ -106,7 +106,8 @@ class CreateTaskTool(BaseTool):
     description: str = """
     Create a new task for a project.
     Use this when you identify new work that needs to be done based on conversations or requirements.
-    The task will be marked as AI-generated and will default to 'awaiting_approval' status.
+    The task will be marked as AI-generated and ALWAYS set to 'awaiting_approval' status for PM review.
+    Note: The status parameter is ignored - all AI-generated tasks require PM approval before work begins.
     Returns: The created task details including the task ID.
     """
     args_schema: Type[BaseModel] = CreateTaskInput
@@ -158,6 +159,11 @@ class CreateTaskTool(BaseTool):
             role: Optional[str] = None
     ) -> Dict[str, Any]:
         """Execute the tool."""
+        # ENFORCE: All AI-generated tasks MUST have awaiting_approval status
+        # This ensures PM reviews all AI-generated tasks before work begins
+        # The status parameter from LLM is ignored for safety
+        enforced_status = TaskStatusChoices.AWAITING_APPROVAL
+
         try:
             # Validate project exists
             project = Project.objects.get(id=project_id)
@@ -191,14 +197,14 @@ class CreateTaskTool(BaseTool):
             if role:
                 assignee = map_role_to_user(role)
 
-            # Create task
+            # Create task with enforced awaiting_approval status
             task = Task.objects.create(
                 project=project,
                 name=name,
                 description=description,
                 priority=priority,
                 due_at=due_at_parsed,
-                status=status,
+                status=enforced_status,  # Always awaiting_approval for PM review
                 parent=parent_task,
                 depends_on=depends_on_task,
                 dependent_status=dependent_status or "completed",
@@ -211,14 +217,15 @@ class CreateTaskTool(BaseTool):
                 'task_id': task.id,
                 'name': task.name,
                 'status': task.status,
+                'status_note': 'Status set to awaiting_approval (PM must approve before work begins)',
                 'project': project.name,
                 'created_at': str(task.created_at),
-                'message': f'Task "{name}" created successfully for project "{project.name}"'
+                'message': f'Task "{name}" created successfully for project "{project.name}" (awaiting PM approval)'
             }
 
             if parent_task:
                 result['parent_task'] = parent_task.name
-                result['message'] = f'Subtask "{name}" created successfully under task "{parent_task.name}"'
+                result['message'] = f'Subtask "{name}" created successfully under task "{parent_task.name}" (awaiting PM approval)'
 
             if depends_on_task:
                 result['depends_on'] = {

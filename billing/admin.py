@@ -1,10 +1,106 @@
 from django.contrib import admin
-from billing.models import Bill
+from django.contrib.contenttypes.admin import GenericTabularInline
+from django.utils.html import format_html
+
+from billing.models import Bill, BillVendorInvoice
+from library.models import Asset
+from library.constants import AssetTypeChoices
+
+
+class AssetInline(GenericTabularInline):
+    model = Asset
+    ct_field = "content_type"
+    ct_fk_field = "object_id"
+
+    extra = 0
+    can_delete = False
+    show_change_link = True
+
+    readonly_fields = (
+        "file_link",
+        "asset_type",
+        "file_type",
+        "tags",
+        "details",
+        "created_at",
+    )
+
+    fields = (
+        "file_link",
+        "asset_type",
+        "file_type",
+        "tags",
+        "details",
+        "created_at",
+    )
+
+    def file_link(self, obj):
+        if obj.file:
+            return format_html(
+                '<a href="{}" target="_blank">Download</a>',
+                obj.file.url
+            )
+        return "-"
+
+    file_link.short_description = "File"
+
+
+class BillVendorInvoiceInline(admin.TabularInline):
+    model = BillVendorInvoice
+    extra = 0
+    autocomplete_fields = ("asset",)
+    can_delete = False
+
+    readonly_fields = (
+        "asset_file",
+        "asset_type",
+        "file_type",
+        "tags",
+        "created_at",
+    )
+
+    fields = (
+        "asset",
+        "asset_file",
+        "asset_type",
+        "file_type",
+        "tags",
+        "created_at",
+    )
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "asset":
+            kwargs["queryset"] = Asset.objects.filter(
+                asset_type=AssetTypeChoices.BILL_INVOICE
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
+    def asset_file(self, obj):
+        if obj.asset and obj.asset.file:
+            return format_html(
+                '<a href="{}" target="_blank">Download</a>',
+                obj.asset.file.url
+            )
+        return "-"
+
+    def asset_type(self, obj):
+        return obj.asset.asset_type if obj.asset else "-"
+
+    def file_type(self, obj):
+        return obj.asset.file_type if obj.asset else "-"
+
+    def tags(self, obj):
+        return ", ".join(obj.asset.tags or []) if obj.asset else "-"
+
+    asset_file.short_description = "File"
+    asset_type.short_description = "Asset Type"
+    file_type.short_description = "File Type"
+    tags.short_description = "Tags"
 
 
 @admin.register(Bill)
 class BillAdmin(admin.ModelAdmin):
-    list_display = [
+    list_display = (
         "code",
         "client",
         "project",
@@ -15,10 +111,23 @@ class BillAdmin(admin.ModelAdmin):
         "bill_date",
         "due_date",
         "is_mailed",
-    ]
-    list_filter = ["status", "is_mailed", "bill_date", "due_date"]
-    search_fields = ["code", "client__name", "client__email", "notes"]
-    readonly_fields = [
+    )
+
+    list_filter = (
+        "status",
+        "is_mailed",
+        "bill_date",
+        "due_date",
+    )
+
+    search_fields = (
+        "code",
+        "client__name",
+        "client__email",
+        "notes",
+    )
+
+    readonly_fields = (
         "code",
         "subtotal",
         "tax_amount",
@@ -33,10 +142,17 @@ class BillAdmin(admin.ModelAdmin):
         "mailed_at",
         "created_at",
         "updated_at",
-    ]
+    )
+
     fieldsets = (
         ("Reference Information", {
-            "fields": ("client", "project", "order", "purchase_order", "code")
+            "fields": (
+                "client",
+                "project",
+                "order",
+                "purchase_order",
+                "code",
+            )
         }),
         ("Line Items", {
             "fields": ("line_items",)
@@ -44,14 +160,17 @@ class BillAdmin(admin.ModelAdmin):
         ("Financial Details", {
             "fields": (
                 "subtotal",
-                "tax_amount",
                 "tax_rate",
                 "tax_type",
+                "tax_amount",
                 "total_amount",
             )
         }),
         ("Dates", {
-            "fields": ("bill_date", "due_date")
+            "fields": (
+                "bill_date",
+                "due_date",
+            )
         }),
         ("Status & Tracking", {
             "fields": (
@@ -69,4 +188,9 @@ class BillAdmin(admin.ModelAdmin):
         ("Additional Information", {
             "fields": ("notes",)
         }),
+    )
+
+    inlines = (
+        AssetInline,              # Bill PDFs
+        BillVendorInvoiceInline,  # Vendor invoices
     )
