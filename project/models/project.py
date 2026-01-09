@@ -163,7 +163,10 @@ class Project(ModelMixin):
             .first()
             .get("code", 0)
         )
-        return latest_for_client + 1
+        try:
+            return int(latest_for_client) + 1
+        except:
+            return None
 
     def clean_code(self, value):
         if not value:
