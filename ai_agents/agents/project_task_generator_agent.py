@@ -216,6 +216,25 @@ Below is a suggested structure for {filled_template.get('work_type')} projects.
 Use as inspiration, but adapt to THIS project's actual needs!
 
 """
+        # Add merchandise-specific note about sample tasks
+        work_type_category = project_details.get('work_type_category', '').lower()
+        if work_type_category == 'merchandise':
+            # Check if client mentioned samples in description or brief
+            description = (project_details.get('description') or '').lower()
+            brief = (project_details.get('brief') or '').lower()
+            combined_text = description + ' ' + brief
+            sample_keywords = ['sample', 'proof', 'test print', 'prototype']
+            client_wants_sample = any(keyword in combined_text for keyword in sample_keywords)
+
+            if client_wants_sample:
+                template_ref += """⚠️ **NOTE:** Client REQUESTED samples in their description. Include "Order Production Sample" and "Client Sample Approval" tasks.
+
+"""
+            else:
+                template_ref += """🚨 **IMPORTANT:** Client did NOT request samples. SKIP "Order Production Sample" and "Client Sample Approval" tasks!
+Go directly from "Client Design Approval" → "Production - Full Run" → "Shipping & Delivery"
+
+"""
 
         for idx, main_task in enumerate(filled_template.get('main_tasks', []), 1):
             deps = f"→ depends on #{main_task.get('depends_on_order')}" if main_task.get('depends_on_order') else ""
