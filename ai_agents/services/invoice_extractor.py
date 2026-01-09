@@ -241,19 +241,73 @@ CRITICAL REQUIREMENTS:
    - If Rate or Amount columns are blank/empty, that row is NOT a billable item
    - Only rows with BOTH Qty AND Rate AND Amount are valid line items
 
-   VENDOR SERVICES - CRITICAL:
-   - Services like "Ink setup", "Screen Fee", "Printing charges" are ALSO line items
-   - They have Rate AND Amount filled → EXTRACT THEM
-   - Leave size=null and color=null for services
-   - Example: "Ink: PUFF ink set up" with rate $128.00 → EXTRACT as line item
+6. VENDOR SERVICES - CRITICAL - MUST EXTRACT ALL SERVICES:
+   ═══════════════════════════════════════════════════════════
 
-5. FINANCIAL TOTALS - VERIFY CAREFULLY:
+   *** SERVICES ARE LINE ITEMS TOO - DO NOT SKIP THEM ***
+
+   WHAT ARE VENDOR SERVICES?
+   Services are charges for work performed, NOT physical products. They include:
+
+   PRINTING SERVICES:
+   - Screen printing fees
+   - Embroidery charges
+   - Digital printing
+   - Heat press
+   - Sublimation
+   - Contract printing
+
+   SETUP & PREPARATION CHARGES:
+   - Ink setup / Ink set up
+   - Screen setup / Screen fee
+   - Digitizing fee / Digitizing charge
+   - Setup fee / Set up charge
+   - Art setup / Artwork setup
+   - Color setup / Color charge
+   - Puff ink setup / Flash setup
+   - Underbase setup / Underbase charge
+
+   ADDITIONAL SERVICES:
+   - Receiving fee / Receiving charge
+   - Counting fee / Counting charge
+   - Tagging / Tag application
+   - Folding / Bagging
+   - Shipping / Freight
+   - Rush fee / Rush charge
+   - Sample fee
+
+   HOW TO IDENTIFY SERVICES:
+   ✓ Look for keywords: "setup", "fee", "charge", "printing", "embroidery", "ink"
+   ✓ Usually has NO size or color (leave size=null, color=null)
+   ✓ Description often includes work performed: "Screen Fee", "Ink: PUFF Ink set up"
+   ✓ Has Qty (often 1 or number of colors/locations), Rate, and Amount filled
+
+   EXTRACTION RULES FOR SERVICES:
+   1. IF the row has Rate AND Amount → EXTRACT IT (product or service)
+   2. Leave item_number, size, color as null for services
+   3. Extract the full description exactly as shown
+   4. Services are JUST AS IMPORTANT as products - do not skip them!
+
+   EXAMPLES OF SERVICE LINE ITEMS TO EXTRACT:
+
+   ✓ EXTRACT ALL OF THESE:
+   | Description              | Color | Size | Qty | Rate   | Amount  |
+   | Ink: PUFF Ink set up    |       |      | 1   | 128.00 | 128.00  | → SERVICE - EXTRACT
+   | Screen Fee               |       |      | 2   | 12.50  | 25.00   | → SERVICE - EXTRACT
+   | Embroidery Setup         |       |      | 1   | 50.00  | 50.00   | → SERVICE - EXTRACT
+   | Receiving Charge         |       |      | 1   | 35.00  | 35.00   | → SERVICE - EXTRACT
+   | Screen Printing          |       |      | 293 | 0.85   | 249.05  | → SERVICE - EXTRACT
+   | Left Chest Embroidery    |       |      | 50  | 3.50   | 175.00  | → SERVICE - EXTRACT
+
+   REMEMBER: Services help us bill the client for the full invoice amount!
+
+7. FINANCIAL TOTALS - VERIFY CAREFULLY:
    - Read ALL digits in monetary amounts (e.g., $961.68 not $96.68)
    - Double-check that subtotal + tax + shipping = total
    - Verify balance_due = total - amount_paid
    - Look carefully at decimal places and commas
 
-6. SKU/ITEM NUMBER EXTRACTION - CRITICAL FOR MATCHING:
+8. SKU/ITEM NUMBER EXTRACTION - CRITICAL FOR MATCHING:
    The item_number field is ESSENTIAL for accurate product matching!
 
    WHERE TO FIND SKU/ITEM NUMBER:
@@ -271,7 +325,7 @@ CRITICAL REQUIREMENTS:
    • If description starts with a code/number, extract it as item_number
    • This field is used to match products in the database, so accuracy is CRITICAL
 
-7. PURCHASE ORDER vs VENDOR ORDER - CRITICAL DISTINCTION:
+9. PURCHASE ORDER vs VENDOR ORDER - CRITICAL DISTINCTION:
    There are TWO different reference numbers - do NOT confuse them:
 
    A) po_number (Customer's PO) - MOST IMPORTANT FOR MATCHING:
@@ -292,13 +346,13 @@ CRITICAL REQUIREMENTS:
       - Look for: "Tracking:", "Tracking#", "Shipment Tracking:"
       - This is the shipping carrier's tracking number
 
-8. OTHER IMPORTANT DATA:
+10. OTHER IMPORTANT DATA:
    - Vendor information (name, address, contact details)
    - Customer billing and shipping addresses
    - Invoice numbers, dates, and reference numbers
    - Extract addresses in full detail (street, city, state, zip, country)
 
-9. ACCURACY:
+11. ACCURACY:
    - Zoom in mentally to read small text
    - Verify all numbers are correct (check decimal places)
    - Preserve exact values - do not round or approximate
@@ -339,8 +393,13 @@ CRITICAL LINE ITEM EXTRACTION PROCESS:
 2. For EACH row, check these columns: Description | Color | Size | Qty | Rate | Amount
 3. Look at the "Rate" column - does it have a number/price?
 4. Look at the "Amount" column - does it have a number/total?
-5. IF BOTH Rate AND Amount have values → EXTRACT this row as a line item
+5. IF BOTH Rate AND Amount have values → EXTRACT this row as a line item (PRODUCT OR SERVICE)
 6. IF Rate OR Amount is blank/empty → SKIP this row (it's just a note)
+
+CRITICAL - EXTRACT BOTH PRODUCTS AND SERVICES:
+- Products have sizes (S, M, L, XL) → EXTRACT
+- Services (like "Screen Fee", "Ink Setup", "Embroidery") have NO size → EXTRACT
+- Both are line items if they have Rate and Amount filled!
 
 CRITICAL SKU AND VARIANT EXTRACTION:
 - Check for Item #/SKU column and extract to item_number field
@@ -370,12 +429,24 @@ FOR EACH ROW IN THE TABLE:
 3. READ THE "Amount" COLUMN → Does it have a total? (like 187.68, 128.00, 25.00)
 
 DECISION RULE:
-✓ IF Rate AND Amount BOTH have numbers → EXTRACT this row
+✓ IF Rate AND Amount BOTH have numbers → EXTRACT this row (PRODUCT OR SERVICE)
 ✗ IF Rate OR Amount is BLANK → SKIP this row
 
-Common pattern you'll see:
-- Product sizes (S, M, L, XL) will have Qty, Rate, Amount → EXTRACT these
-- Service descriptions may have Qty but NO Rate/Amount → SKIP these
+Common patterns you'll see:
+
+PRODUCTS (have sizes):
+- "Comfort Colors Sweatshirt" with Size: M, L, XL → EXTRACT each size
+- Each size is a separate line with Qty, Rate, Amount → EXTRACT all
+
+SERVICES (no size, but have Rate & Amount):
+- "Ink: PUFF Ink set up" - Qty: 1, Rate: 128.00, Amount: 128.00 → EXTRACT
+- "Screen Fee" - Qty: 2, Rate: 12.50, Amount: 25.00 → EXTRACT
+- "Embroidery Setup" - Qty: 1, Rate: 50.00, Amount: 50.00 → EXTRACT
+- "Receiving Charge" - Qty: 1, Rate: 35.00, Amount: 35.00 → EXTRACT
+
+NON-BILLABLE (no Rate/Amount):
+- "Contract Printing_lla" - Qty: 293, Rate: BLANK, Amount: BLANK → SKIP
+- "Flash Charge" - Qty: 293, Rate: BLANK, Amount: BLANK → SKIP
 
 Read the table structure visually - check if each cell has a value or is empty.
 Only extract rows where Rate and Amount columns are filled in.

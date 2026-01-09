@@ -128,7 +128,7 @@ class InvoiceAggregationService:
         try:
             # Step 1: Extract invoice data using AI (GPT-4o-mini vision)
             extracted = self.extractor.extract_from_file_object(file, file.name)
-
+            print(f"Extracted invoice data: {extracted.model_dump_json(indent=2)}")
             # Step 2: Find Purchase Order
             po = self._find_po(extracted)
             if not po:
@@ -355,20 +355,30 @@ class InvoiceAggregationService:
         if vendor_service_match:
             ovs, service_score = vendor_service_match
 
-            # For services, get client from PO or first PO item
-            client = po.client
-            if not client:
-                first_item = po.items.first()
-                if first_item:
-                    client_order_item = first_item.client_order_item
-                    sell_order = client_order_item.order if client_order_item else None
-                    client = first_item.client or (sell_order.client if sell_order else None)
+            # For services, add to ALL clients in this PO
+            # Services like setup fees, screen printing should be allocated to all clients
+            clients_in_po = set()
 
-            if client:
+            # Collect all unique clients from PO items
+            for po_item in po.items.select_related("client", "client_order_item__order__client").all():
+                client_order_item = po_item.client_order_item
+                sell_order = client_order_item.order if client_order_item else None
+                client = po_item.client or (sell_order.client if sell_order else None)
+
+                if client:
+                    clients_in_po.add((client.id, client))
+
+            # If no clients found in items, try PO level client
+            if not clients_in_po and po.client:
+                clients_in_po.add((po.client.id, po.client))
+
+            # Add service to each client
+            for client_id, client in clients_in_po:
                 self._add_service_to_client(
                     client_data, client, ovs, line_item, extracted, po, service_score
                 )
-                return "service"
+
+            return "service" if clients_in_po else None
 
         # No match found
         unmatched_items.append({
