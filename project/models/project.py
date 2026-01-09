@@ -10,6 +10,7 @@ from django.utils import timezone
 
 from app.utils.mixins.models import ModelManager, ModelMixin
 from library.models import Asset
+from library.constants import FileTypeChoices
 
 from project.models import DecorationMethod, MerchItem, WorkType, DeliveryMethod
 from project.constants import ProjectStatusChoices, TaskStatusChoices
@@ -79,7 +80,7 @@ class Project(ModelMixin):
         blank=True,
     )
     name = models.CharField(max_length=255)
-    code = models.CharField(max_length=24, unique=True, null=True, blank=True)
+    code = models.CharField(max_length=24, null=True, blank=True)
     description = models.TextField(blank=True, default="")
     start_date = models.DateField(blank=True, null=True)
     est_end_date = models.DateField(blank=True, null=True)
@@ -155,37 +156,14 @@ class Project(ModelMixin):
     objects: ProjectModelManager = ProjectModelManager()
 
     def generate_code(self):
-        client_initial = (
-            "".join(i[0].upper() for i in self.client.name.split(" "))[:2]
-            if self.client
-            else ""
+        latest_for_client = (
+            Project.objects.order_by("-code")
+            .filter(client=self.client)
+            .values("code")
+            .first()
+            .get("code", 0)
         )
-
-        with transaction.atomic():
-            # Lock relevant rows to prevent race conditions
-            last_entry = (
-                Project.objects.select_for_update()
-                .filter(code__startswith=client_initial)
-                .order_by("-code")
-                .first()
-            )
-
-            if last_entry:
-                last_code = last_entry.code
-                num_str = re.search(r"\d+", last_code or "").group()
-                num_int = int(num_str) + 1 if num_str else 1
-            else:
-                num_int = 1
-
-            # Ensure consistent zero-padding
-            new_code = f"{client_initial}{num_int:0{3}d}"
-
-            # Double-check uniqueness (in rare cases of concurrent insert)
-            while Project.objects.filter(code=new_code).exists():
-                num_int += 1
-                new_code = f"{client_initial}{num_int:0{3}d}"
-
-            return new_code
+        return latest_for_client + 1
 
     def clean_code(self, value):
         if not value:
@@ -206,6 +184,14 @@ class Project(ModelMixin):
             .aggregate(total_revision_count=models.Count("tasks__revisions"))
             .get("total_revision_count", 0)
         )
+
+    @property
+    def display_image(self):
+        asset = self.assets.filter(file_type=FileTypeChoices.IMAGE).first()
+        file = asset.file if asset else None
+        if file:
+            if file_name := file.name:
+                return Asset._meta.get_field("file").storage.url(file_name)
 
     def on_set_status_archived(self):
         from project.models import Task

@@ -1,3 +1,4 @@
+from django.core.exceptions import ValidationError
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
 from library.serializers import AssetSerializer
@@ -9,6 +10,7 @@ from project.models import (
     TaskRevision,
 )
 from project.models.task import TaskTaggedObject
+from project.permissions import has_task_status_change_permission
 from project.serializers.project import ProjectMiniSerializer
 
 from user.serializers import UserBasicInfoSerializer
@@ -211,58 +213,14 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
             raise serializers.ValidationError(
                 "You can not update status for this task. Please update subtasks/revisions for this task instead."
             )
-        allowed_statuses_for_role = {
-            UserRoleChoices.DESIGN_LEAD: [
-                TaskStatusChoices.PENDING,
-                TaskStatusChoices.PAUSED,
-                TaskStatusChoices.IN_PROGRESS,
-                TaskStatusChoices.SUBMITTED,
-            ],
-            UserRoleChoices.PRODUCTION_LEAD: [
-                TaskStatusChoices.PENDING,
-                TaskStatusChoices.PAUSED,
-                TaskStatusChoices.IN_PROGRESS,
-                TaskStatusChoices.SUBMITTED,
-            ],
-            UserRoleChoices.PROJECT_MANAGER: [
-                TaskStatusChoices.AWAITING_APPROVAL,
-                TaskStatusChoices.PENDING,
-                TaskStatusChoices.PAUSED,
-                TaskStatusChoices.IN_PROGRESS,
-                TaskStatusChoices.SUBMITTED,
-                TaskStatusChoices.REVIEW,
-                TaskStatusChoices.REVISIONS_REQUIRED,
-                TaskStatusChoices.COMPLETED,
-                TaskStatusChoices.CANCELLED,
-                TaskStatusChoices.BLOCKED,
-                TaskStatusChoices.ARCHIVED,
-            ],
-            UserRoleChoices.CLIENT: [
-                TaskStatusChoices.COMPLETED,
-                TaskStatusChoices.REVISIONS_REQUIRED,
-            ],
-            UserRoleChoices.JR_DESIGNER: [],
-            UserRoleChoices.JR_PRODUCTION: [],
-        }
-        # status_prerequisites = {
-        #     TaskStatusChoices.COMPLETED: [TaskStatusChoices.SUBMITTED],
-        # }
-
         user = self.context["request"].user
-        if user and user.role and not instance.parent_id:
-            if value not in allowed_statuses_for_role.get(user.role, []):
-                raise serializers.ValidationError(
-                    "Sorry, you are not authorized to set this status."
-                )
-        # if value in status_prerequisites and not all(
-        #     [
-        #         getattr(instance, f"{status}_at")
-        #         for status in status_prerequisites[value]
-        #     ]
-        # ):
-        #     raise serializers.ValidationError(
-        #         f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
-        #     )
+
+        if not has_task_status_change_permission(
+            task=instance,
+            status=value,
+            role=user.role,
+        ):
+            raise ValidationError("You dont have the permission to set this status!")
 
         return value
 

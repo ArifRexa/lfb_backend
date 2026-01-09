@@ -43,7 +43,7 @@ def filter_leads_task(user):
 
 
 def filter_jr_tasks(user):
-    return Q(assignee=user)
+    return Q(assignee=user) | Q(subtasks__assignee=user) | Q(revisions__assignee=user)
 
 
 role_audience_lookups = {
@@ -101,7 +101,7 @@ class TaskViewSet(BaseModelViewSet):
 
     """either the task was assigned by the user or assigned to the user or assigned to a jr under the user or the main task was assigned to the user"""
     audience_lookups = role_audience_lookups
-    search_fields = ["name"]
+    search_fields = ["name", "assignee__name"]
 
     def get_queryset(self):
         user = self.request.user

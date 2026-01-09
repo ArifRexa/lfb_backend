@@ -1,5 +1,7 @@
 from django.db import models
 
+from user.constants import UserRoleChoices
+
 # Maximum allowed depth for task subtasks. 0 means no subtasks; 1 means one level, etc.
 MAX_SUBTASK_DEPTH = 2
 
@@ -55,13 +57,218 @@ class TaskStatusChoices(models.TextChoices):
     REVIEW = "review", "Awaiting Client Review"  # client review phase
     REVISIONS_REQUIRED = (
         "revisions_required",
-        "Revisions Required",
+        "Client Requested Review",
     )  # feedback received, needs rework
 
     # --- Final States ---
     COMPLETED = "completed", "Completed"  # fully done and approved
     CANCELLED = "cancelled", "Cancelled"  # task intentionally cancelled
     ARCHIVED = "archived", "Archived"  # finalized and stored
+
+    @classmethod
+    def get_role_status_mapping(cls):
+        return {
+            UserRoleChoices.OWNER: {
+                "task": [
+                    TaskStatusChoices.AWAITING_APPROVAL,
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.BLOCKED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "subtask": [
+                    TaskStatusChoices.AWAITING_APPROVAL,
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.BLOCKED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "revision": [
+                    TaskStatusChoices.AWAITING_APPROVAL,
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.BLOCKED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+            },
+            UserRoleChoices.PROJECT_MANAGER: {
+                "task": [
+                    TaskStatusChoices.AWAITING_APPROVAL,
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.BLOCKED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "subtask": [
+                    TaskStatusChoices.AWAITING_APPROVAL,
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.BLOCKED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "revision": [
+                    TaskStatusChoices.AWAITING_APPROVAL,
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.BLOCKED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+            },
+            UserRoleChoices.DESIGN_LEAD: {
+                "task": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "subtask": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "revision": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+            },
+            UserRoleChoices.PRODUCTION_LEAD: {
+                "task": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "subtask": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "revision": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+            },
+            UserRoleChoices.PHOTOGRAPHER_LEAD: {
+                "task": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "subtask": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+                "revision": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                    TaskStatusChoices.REVIEW,
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.CANCELLED,
+                    TaskStatusChoices.ARCHIVED,
+                ],
+            },
+            UserRoleChoices.CLIENT: {
+                "task": [
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                ],
+                "subtask": [
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                ],
+                "revision": [
+                    TaskStatusChoices.COMPLETED,
+                    TaskStatusChoices.REVISIONS_REQUIRED,
+                ],
+            },
+            "default": {
+                "task": [],
+                "subtask": [
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                ],
+                "revision": [],
+            },
+        }
 
 
 class TaskAssetEntryTypeChoices(models.TextChoices):

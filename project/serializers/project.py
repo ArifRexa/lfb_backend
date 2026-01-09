@@ -65,6 +65,7 @@ class ProjectSerializer(BaseModelSerializer):
     proposal = ProjectProposalPlainSerializer(read_only=True)
     task_summary = serializers.JSONField(read_only=True)
     merch_items = ProjectMerchItemSerializer(many=True, required=False)
+    display_image = serializers.URLField(read_only=True)
 
     representor_serializers = {
         "client": MiniUserSerializer,
