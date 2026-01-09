@@ -2,22 +2,35 @@ from django.contrib import admin
 from purchase_order.models import Order, OrderItem, Vendor, OrderVendorService
 from purchase_order.models.vendor import VendorService, VendorServicePricing
 
-admin.site.register([Vendor, OrderItem])
+@admin.register(Vendor)
+class VendorAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "email", "phone_number", "vendor_type")
+    search_fields = ("name", "email", "phone_number")
 
 
 class OrderItemInline(admin.TabularInline):
     model = OrderItem
-    extra = 1
+    extra = 0
+    autocomplete_fields = ["product", "client", "client_order_item"]
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.select_related("product", "client", "client_order_item")
 
 
 class OrderVendorServiceInline(admin.TabularInline):
     model = OrderVendorService
-    extra = 1
+    extra = 0
+    autocomplete_fields = ["vendor_service"]
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.select_related("vendor_service")
 
 
 class VendorServicePricingInline(admin.TabularInline):
     model = VendorServicePricing
-    extra = 1
+    extra = 0
 
 
 @admin.register(VendorService)
@@ -28,9 +41,23 @@ class VendorServiceAdmin(admin.ModelAdmin):
     inlines = [VendorServicePricingInline]
 
 
+@admin.register(OrderItem)
+class OrderItemAdmin(admin.ModelAdmin):
+    list_display = ("id", "order", "product", "quantity", "received_quantity")
+    search_fields = ("order__code", "product__name", "product__sku")
+    autocomplete_fields = ["product", "client", "client_order_item", "order"]
+    list_select_related = ["order", "product", "client"]
+
+
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ("id", "project", "vendor", "created_at", "updated_at")
-    search_fields = ("project__name", "vendor__name")
+    list_display = ("id", "code", "project", "vendor", "created_at", "updated_at")
+    search_fields = ("code", "project__name", "vendor__name")
     list_filter = ("created_at", "updated_at")
+    list_select_related = ["project", "vendor", "client"]
+    autocomplete_fields = ["project", "vendor", "client", "sale_order"]
     inlines = [OrderVendorServiceInline, OrderItemInline]
+
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.select_related("project", "vendor", "client")

@@ -143,6 +143,7 @@ class InvoiceMatchingService:
         # Step 1: Extract invoice data
         try:
             extracted_data = self.invoice_extractor.extract_from_file_object(file_object, filename)
+            print(f"Extracted data: {extracted_data}")
         except ValidationError as e:
             # Pydantic validation error - provide detailed feedback
             errors = []
@@ -204,6 +205,8 @@ class InvoiceMatchingService:
                     invoice_quantity=matched_item.invoice_quantity,
                     invoice_unit_price=matched_item.invoice_unit_price,
                     suggested_receive_quantity=matched_item.adjust_by,
+                    product_color=matched_item.product_color,  # Product color from PO item
+                    locations=matched_item.locations,  # Include locations for receive shipment form
                 )
 
         # Map: order_vendor_service_id -> InvoiceServiceMatch
@@ -345,7 +348,7 @@ class InvoiceMatchingService:
                         "items__product__parent",
                         "items__product__inventory_locations__location",
                         "items__client",
-                        "items__client_order"
+                        "items__client_order_item__order"
                     )
                     .filter(code=order_code)
                     .first()
@@ -369,8 +372,8 @@ class InvoiceMatchingService:
 
         if match_score < self.MATCH_THRESHOLD_HIGH:
             return (
-                f"Vendor mismatch: Invoice shows '{extracted_data.vendor.name}' "
-                f"but PO is from '{order.vendor.name}'"
+                f"Invoice is from '{extracted_data.vendor.name}' "
+                f"but Purchase Order is from '{order.vendor.name}'"
             )
         return None
 
@@ -391,7 +394,7 @@ class InvoiceMatchingService:
         warnings = []
 
         order_items = list(
-            order.items.select_related("product__parent", "client", "client_order")
+            order.items.select_related("product__parent", "client", "client_order_item__order")
             .prefetch_related("product__inventory_locations__location")
             .all()
         )
@@ -420,7 +423,7 @@ class InvoiceMatchingService:
                 else:
                     # No match found for either product or vendor service
                     warnings.append(
-                        f"Line {idx + 1}: No matching product or service found for '{invoice_item.description}'"
+                        f"'{invoice_item.description}' - Could not find matching product or service"
                     )
 
         return form_items, matched_vendor_services, warnings
@@ -529,16 +532,6 @@ class InvoiceMatchingService:
         """
         form_items = []
         remaining_invoice_qty = invoice_item.quantity
-        total_remaining_to_receive = sum(
-            max(0, oi.quantity - oi.received_quantity) for oi, _ in matching_items
-        )
-
-        # Warn if invoice quantity exceeds total remaining across all clients
-        if invoice_item.quantity > total_remaining_to_receive and total_remaining_to_receive > 0:
-            warnings.append(
-                f"Line {line_idx + 1}: Invoice qty ({invoice_item.quantity}) exceeds "
-                f"total remaining to receive ({total_remaining_to_receive}) across all clients"
-            )
 
         for order_item, match_score in matching_items:
             if remaining_invoice_qty <= 0:
@@ -576,15 +569,20 @@ class InvoiceMatchingService:
             if order_item.client:
                 client_name = getattr(order_item.client, "name", "") or getattr(order_item.client, "username", "")
 
-            # Build client order info if available
+            # Build client order info if available (via client_order_item → order)
             client_order_info = None
-            if order_item.client_order:
+            client_order_item = order_item.client_order_item
+            client_order = client_order_item.order if client_order_item else None
+            if client_order:
                 client_order_info = ClientOrderInfo(
-                    id=order_item.client_order.id,
-                    code=getattr(order_item.client_order, "code", None),
-                    project_name=getattr(order_item.client_order, "project_name", None),
-                    client_name=getattr(order_item.client_order, "client_name", None),
+                    id=client_order.id,
+                    code=getattr(client_order, "code", None),
+                    project_name=getattr(client_order, "project_name", None),
+                    client_name=getattr(client_order, "client_name", None),
                 )
+
+            # Get product color from PO item or invoice
+            product_color = order_item.color or invoice_item.color or None
 
             form_items.append(
                 MatchedItemForForm(
@@ -592,6 +590,7 @@ class InvoiceMatchingService:
                     product_label=product_label,
                     variant=variant_id,
                     variant_label=variant_label,
+                    product_color=product_color,
                     quantity=order_item.quantity,
                     receive_quantity=order_item.received_quantity,
                     adjust_by=qty_for_this_client,
@@ -610,10 +609,9 @@ class InvoiceMatchingService:
             )
 
             if confidence == "low":
+                client_info = f" for {client_name}" if client_name else ""
                 warnings.append(
-                    f"Line {line_idx + 1}: Low confidence match ({match_score:.0%}) "
-                    f"for '{invoice_item.description}'"
-                    + (f" (Client: {client_name})" if client_name else "")
+                    f"'{invoice_item.description}' - Uncertain match ({match_score:.0%}){client_info}"
                 )
 
         return form_items
@@ -686,22 +684,34 @@ class InvoiceMatchingService:
         return " ".join(terms).lower()
 
     def _calculate_match_score(self, search_terms: str, product, invoice_item: InvoiceLineItem) -> float:
-        """Calculate match score using multiple strategies."""
-        scores = []
+        """
+        Calculate match score using multiple strategies.
 
-        # Strategy 1: Direct name similarity
-        name_similarity = SequenceMatcher(None, search_terms, product.name.lower()).ratio()
-        scores.append(name_similarity)
-
-        # Strategy 2: SKU exact match
+        PRIORITY ORDER:
+        1. SKU exact match (highest priority - returns 1.0 immediately)
+        2. SKU fuzzy match
+        3. Product name similarity
+        4. Token-based matching
+        5. Parent product name
+        6. Color/Size variant matching
+        """
+        # HIGHEST PRIORITY: SKU exact match - return immediately
         if invoice_item.item_number and product.sku:
             if invoice_item.item_number.lower() == product.sku.lower():
-                scores.append(1.0)
-            else:
-                sku_similarity = SequenceMatcher(
-                    None, invoice_item.item_number.lower(), product.sku.lower()
-                ).ratio()
-                scores.append(sku_similarity)
+                return 1.0  # Perfect match - return immediately
+
+        scores = []
+
+        # Strategy 1: SKU fuzzy match (if not exact)
+        if invoice_item.item_number and product.sku:
+            sku_similarity = SequenceMatcher(
+                None, invoice_item.item_number.lower(), product.sku.lower()
+            ).ratio()
+            scores.append(sku_similarity)
+
+        # Strategy 2: Direct name similarity
+        name_similarity = SequenceMatcher(None, search_terms, product.name.lower()).ratio()
+        scores.append(name_similarity)
 
         # Strategy 3: Token-based matching
         search_tokens = set(t.strip() for t in search_terms.split() if len(t.strip()) > 2)

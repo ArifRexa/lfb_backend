@@ -5,6 +5,12 @@ from django.dispatch import receiver
 
 from app.utils.mixins.models import ModelManager
 from library.constants import AssetTypeChoices, FileTypeChoices
+from library.utils import (
+    build_hierarchical_path,
+    get_client_from_object,
+    get_project_from_object,
+    get_vendor_from_object,
+)
 from user.models import ModelMixin
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.contenttypes.fields import GenericForeignKey
@@ -12,12 +18,16 @@ from django.contrib.contenttypes.fields import GenericForeignKey
 
 def asset_upload_path(instance: "Asset", filename: str) -> str:
     """
-    Store assets under organized folders based on content type.
+    Store assets under organized folders based on content type with hierarchical structure.
 
     Folder structure:
-    - Projects: assets/projects/{client_name}/{project_name}/
-    - Bills: assets/bills/{client_name}/{bill_code}/
-    - Purchase Orders: assets/purchase_orders/{vendor_name}/PO-{po_code}/
+    - Projects: assets/projects/{client_name}/{project_code}/
+    - Bills (with client & project): assets/bills/{client_name}/{project_code}/{bill_code}/
+    - Bills (with client only): assets/bills/{client_name}/{bill_code}/
+    - Bills (no client): assets/bills/{bill_code}/
+    - Purchase Orders (with client & project): assets/purchase_orders/{client_name}/{project_code}/PO-{po_code}/
+    - Purchase Orders (with client only): assets/purchase_orders/{client_name}/PO-{po_code}/
+    - Purchase Orders (no client): assets/purchase_orders/{vendor_name}/PO-{po_code}/
     - Default: assets/
     """
     obj = getattr(instance, "content_object", None)
@@ -28,24 +38,45 @@ def asset_upload_path(instance: "Asset", filename: str) -> str:
 
     # Handle Project assets
     if model_name == "project":
-        client_name = getattr(getattr(obj, "client", None), "name", "") or "client"
-        project_name = getattr(obj, "name", "") or "project"
-        return f"assets/projects/{client_name}/{project_name}/{filename}"
+        client = get_client_from_object(obj)
+        project_code = getattr(obj, "code", "") or "project"
+        return build_hierarchical_path(
+            base_folder="projects",
+            client=client,
+            entity_code=project_code,
+            filename=filename
+        )
 
     # Handle Bill assets
     elif model_name == "bill":
-        client_name = getattr(getattr(obj, "client", None), "name", "") or "client"
+        client = get_client_from_object(obj)
+        project = get_project_from_object(obj)
         bill_code = getattr(obj, "code", "") or "bill"
-        return f"assets/bills/{client_name}/{bill_code}/{filename}"
+        return build_hierarchical_path(
+            base_folder="bills",
+            client=client,
+            project=project,
+            entity_code=bill_code,
+            filename=filename
+        )
 
     # Handle Purchase Order assets
     elif model_name == "order":
         # Check if it's purchase_order.Order
         app_label = getattr(getattr(obj, "_meta", None), "app_label", "")
         if app_label == "purchase_order":
-            vendor_name = getattr(getattr(obj, "vendor", None), "name", "") or "vendor"
-            po_code = getattr(obj, "code", "") or "po"
-            return f"assets/purchase_orders/{vendor_name}/PO-{po_code}/{filename}"
+            client = get_client_from_object(obj)
+            project = get_project_from_object(obj)
+            vendor = get_vendor_from_object(obj)
+            po_code = f"PO-{getattr(obj, 'code', '') or 'po'}"
+            return build_hierarchical_path(
+                base_folder="purchase_orders",
+                client=client,
+                project=project,
+                entity_code=po_code,
+                vendor=vendor,
+                filename=filename
+            )
 
     # Default path
     return f"assets/{filename}"
