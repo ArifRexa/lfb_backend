@@ -264,8 +264,8 @@ class InvoiceAggregationService:
 
         if match_score < self.MATCH_THRESHOLD_HIGH:
             return (
-                f"Invoice {extracted.metadata.invoice_number}: Vendor mismatch - "
-                f"invoice shows '{extracted.vendor.name}' but PO is from '{po.vendor.name}'"
+                f"Invoice #{extracted.metadata.invoice_number} is from '{extracted.vendor.name}' "
+                f"but Purchase Order is from '{po.vendor.name}'"
             )
         return None
 
@@ -345,17 +345,8 @@ class InvoiceAggregationService:
                 if match_score < self.MATCH_THRESHOLD_MEDIUM:
                     client_name = getattr(client, "name", str(client))
                     warnings.append(
-                        f"Invoice {extracted.metadata.invoice_number}: Low confidence match "
-                        f"({match_score:.0%}) for '{line_item.description}' → '{po_item.product.name}' "
-                        f"(Client: {client_name}, Qty: {qty_for_client})"
+                        f"'{line_item.description}' - Uncertain match ({match_score:.0%}) for {client_name}"
                     )
-
-            # Add warning if quantity was split across multiple clients
-            if products_added > 1:
-                warnings.append(
-                    f"Invoice {extracted.metadata.invoice_number}: Split '{line_item.description}' "
-                    f"quantity ({line_item.quantity}) across {products_added} clients"
-                )
 
             return "product" if products_added > 0 else None
 
@@ -799,7 +790,7 @@ class InvoiceAggregationService:
                 "sell_order_item": {
                     "id": client_order_item.id if client_order_item else None,
                     "quantity": client_order_item.quantity if client_order_item else None,
-                    "rate": str(client_order_item.rate) if client_order_item and client_order_item.rate else None,
+                    "unit_price": str(client_order_item.unit_price) if client_order_item and client_order_item.unit_price else None,
                     "unit_cost": str(client_order_item.unit_cost) if client_order_item and client_order_item.unit_cost else None,
                     "status": client_order_item.status if client_order_item else None,
                     "color": client_order_item.color if client_order_item else None,

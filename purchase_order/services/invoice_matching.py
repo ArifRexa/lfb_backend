@@ -372,8 +372,8 @@ class InvoiceMatchingService:
 
         if match_score < self.MATCH_THRESHOLD_HIGH:
             return (
-                f"Vendor mismatch: Invoice shows '{extracted_data.vendor.name}' "
-                f"but PO is from '{order.vendor.name}'"
+                f"Invoice is from '{extracted_data.vendor.name}' "
+                f"but Purchase Order is from '{order.vendor.name}'"
             )
         return None
 
@@ -423,7 +423,7 @@ class InvoiceMatchingService:
                 else:
                     # No match found for either product or vendor service
                     warnings.append(
-                        f"Line {idx + 1}: No matching product or service found for '{invoice_item.description}'"
+                        f"'{invoice_item.description}' - Could not find matching product or service"
                     )
 
         return form_items, matched_vendor_services, warnings
@@ -532,16 +532,6 @@ class InvoiceMatchingService:
         """
         form_items = []
         remaining_invoice_qty = invoice_item.quantity
-        total_remaining_to_receive = sum(
-            max(0, oi.quantity - oi.received_quantity) for oi, _ in matching_items
-        )
-
-        # Warn if invoice quantity exceeds total remaining across all clients
-        if invoice_item.quantity > total_remaining_to_receive and total_remaining_to_receive > 0:
-            warnings.append(
-                f"Line {line_idx + 1}: Invoice qty ({invoice_item.quantity}) exceeds "
-                f"total remaining to receive ({total_remaining_to_receive}) across all clients"
-            )
 
         for order_item, match_score in matching_items:
             if remaining_invoice_qty <= 0:
@@ -619,10 +609,9 @@ class InvoiceMatchingService:
             )
 
             if confidence == "low":
+                client_info = f" for {client_name}" if client_name else ""
                 warnings.append(
-                    f"Line {line_idx + 1}: Low confidence match ({match_score:.0%}) "
-                    f"for '{invoice_item.description}'"
-                    + (f" (Client: {client_name})" if client_name else "")
+                    f"'{invoice_item.description}' - Uncertain match ({match_score:.0%}){client_info}"
                 )
 
         return form_items
