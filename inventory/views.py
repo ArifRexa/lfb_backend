@@ -49,7 +49,7 @@ class ProductViewSet(BaseModelViewSet):
     )
     serializer_class = ProductSerializer
     filterset_class = ProductFilterSet
-    search_fields = ["name", "sku", "brand"]
+    search_fields = ["name", "sku", "brand", "category", "supplier__name"]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
     }
@@ -64,8 +64,13 @@ class ProductViewSet(BaseModelViewSet):
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(methods=["get"], detail=False, url_path="brands")
     def get_brands(self, request, *args, **kwargs):
+        search_param = self.request.query_params.get("search", None)
+        q = Q()
+        if search_param:
+            q = Q(brand__icontains=search_param)
         data = (
             Product.objects.exclude(brand="")
+            .filter(q)
             .annotate(
                 value=F("brand"),
             )
@@ -79,8 +84,13 @@ class ProductViewSet(BaseModelViewSet):
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(methods=["get"], detail=False, url_path="categories")
     def get_categories(self, request, *args, **kwargs):
+        search_param = self.request.query_params.get("search", None)
+        q = Q()
+        if search_param:
+            q = Q(category__icontains=search_param)
         data = (
             Product.objects.exclude(category="")
+            .filter(q)
             .annotate(
                 value=F("category"),
             )

@@ -198,6 +198,7 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
     class Meta:
         model = Task
         fields = ["id", "status"]
+        ref_name = "task_update_serializer"
 
     def validate_status(self, value):
         instance: Task | None = self.instance
@@ -205,6 +206,11 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
             return value
         if instance.parent_version or instance.parent:
             return value
+
+        if instance.subtasks.exists() or instance.revisions.exists():
+            raise serializers.ValidationError(
+                "You can not update status for this task. Please update subtasks/revisions for this task instead."
+            )
         allowed_statuses_for_role = {
             UserRoleChoices.DESIGN_LEAD: [
                 TaskStatusChoices.PENDING,
@@ -238,9 +244,9 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
             UserRoleChoices.JR_DESIGNER: [],
             UserRoleChoices.JR_PRODUCTION: [],
         }
-        status_prerequisites = {
-            TaskStatusChoices.COMPLETED: [TaskStatusChoices.SUBMITTED],
-        }
+        # status_prerequisites = {
+        #     TaskStatusChoices.COMPLETED: [TaskStatusChoices.SUBMITTED],
+        # }
 
         user = self.context["request"].user
         if user and user.role and not instance.parent_id:
@@ -248,15 +254,15 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
                 raise serializers.ValidationError(
                     "Sorry, you are not authorized to set this status."
                 )
-        if value in status_prerequisites and not all(
-            [
-                getattr(instance, f"{status}_at")
-                for status in status_prerequisites[value]
-            ]
-        ):
-            raise serializers.ValidationError(
-                f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
-            )
+        # if value in status_prerequisites and not all(
+        #     [
+        #         getattr(instance, f"{status}_at")
+        #         for status in status_prerequisites[value]
+        #     ]
+        # ):
+        #     raise serializers.ValidationError(
+        #         f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
+        #     )
 
         return value
 

@@ -1,5 +1,8 @@
 from django.db import models
 
+# Maximum allowed depth for task subtasks. 0 means no subtasks; 1 means one level, etc.
+MAX_SUBTASK_DEPTH = 2
+
 
 class ProjectComplexityChoices(models.TextChoices):
     SIMPLE = "simple", "Simple"
@@ -9,8 +12,8 @@ class ProjectComplexityChoices(models.TextChoices):
 
 class ProjectStatusChoices(models.TextChoices):
     # --- Initial Phase ---
-    PENDING = "pending", "Awaiting Owner Approval"  # submitted, pending owner approval
-    APPROVED_BY_OWNER = "owner_approved", "Approved by Owner"  # approved to begin setup
+    PENDING = "pending", "Awaiting LFB Approval"  # submitted, pending owner approval
+    APPROVED_BY_OWNER = "owner_approved", "Approved by LFB"  # approved to begin setup
 
     # --- Execution Phase ---
     IN_PROGRESS = "in_progress", "In Progress"

@@ -1,5 +1,5 @@
 from decimal import Decimal
-from django.db.models import UniqueConstraint
+from django.db.models import F, UniqueConstraint
 from inventory.constants import MovementTypeChoices
 from typing import Any
 from inventory.models import Product
@@ -107,8 +107,14 @@ class OrderItem(ModelMixin):
         Product, on_delete=models.CASCADE, related_name="purchase_orders"
     )
 
-    rate = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
-    amount = models.DecimalField(max_digits=20, decimal_places=2, null=True, blank=True)
+    unit_cost = models.DecimalField(
+        max_digits=20, decimal_places=2, null=True, blank=True
+    )
+    amount = models.GeneratedField(
+        expression=F("unit_cost") * F("quantity"),
+        output_field=models.DecimalField(max_digits=10, decimal_places=2),
+        db_persist=True,
+    )
     quantity = models.PositiveIntegerField(help_text="Ordered quantity")
     received_quantity = models.PositiveIntegerField(default=0)
 
@@ -133,7 +139,8 @@ class OrderItem(ModelMixin):
     class Meta:
         constraints = [
             UniqueConstraint(
-                fields=["client", "product", "order"], name="unique_po_client_product"
+                fields=["client", "product", "order", "color"],
+                name="unique_color_variant_for_client",
             )
         ]
 

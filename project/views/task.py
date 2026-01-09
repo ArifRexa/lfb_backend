@@ -90,6 +90,7 @@ class TaskViewSet(BaseModelViewSet):
         "list_or_add_asset": TaskAssetSerializer,
         "list_or_add_comment": TaskCommentSerializer,
         "list_or_add_revision": TaskRevisionSerializer,
+        "get_or_set_status": TaskUpdateStatusSerializer,
     }
     ordering = ["due_at"]
     # action_querysets = {
@@ -417,6 +418,20 @@ class TaskViewSet(BaseModelViewSet):
 
         # Return successful result
         return response.Response(result, status=status.HTTP_200_OK)
+
+    @decorators.action(methods=["patch", "get", "post"], detail=True, url_path="status")
+    def get_or_set_status(self, request, pk, *args, **kwargs):
+        print(self.request.method)
+        if self.request.method in ["post", "patch", "put"]:
+            serializer = self.get_serializer(
+                data=request.data, instance=self.get_object(), partial=True
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return response.Response(serializer.data)
+        instance = Task.objects.filter(id=pk).values("id", "status").first()
+        print(instance)
+        return response.Response(self.get_serializer(instance).data)
 
 
 class ArchivedTaskViewSet(TaskViewSet):

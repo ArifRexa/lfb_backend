@@ -3,13 +3,66 @@ from django.template import Context, Template
 
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
-from project.constants import ProjectStatusChoices
+from project.constants import ProjectStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectStatusTracking, Task, TaskStatusTracking
 from django.utils import timezone
 from django.dispatch import receiver
 
 from user.constants import UserRoleChoices
 from user.models import User
+
+
+def _sync_parent_status_from_subtasks(parent: Task) -> None:
+    """
+    When all subtasks under a parent are completed, the parent task is set to completed and completed_at is stamped (unless dependency rules would block it).
+    If a parent was completed but now has any incomplete subtask, it moves back to in_progress and stamps in_progress_at (again respecting dependency rules)
+    """
+
+    if parent.status in {
+        TaskStatusChoices.CANCELLED,
+        TaskStatusChoices.ARCHIVED,
+    }:
+        return
+
+    if not parent.subtasks.exists():
+        return
+
+    if parent.status == TaskStatusChoices.AWAITING_APPROVAL:
+        if not parent.in_progress_at:
+            parent.in_progress_at = timezone.now()
+        parent.status = TaskStatusChoices.IN_PROGRESS
+        parent.save(update_fields=["status", "in_progress_at"])
+        return
+
+    all_subtasks_completed = not parent.subtasks.exclude(
+        status=TaskStatusChoices.COMPLETED
+    ).exists()
+
+    if all_subtasks_completed:
+        if parent.status != TaskStatusChoices.COMPLETED:
+            if (
+                parent.depends_on
+                and parent.dependent_status
+                and parent.depends_on.status != parent.dependent_status
+            ):
+                return
+            if not parent.completed_at:
+                parent.completed_at = timezone.now()
+            parent.status = TaskStatusChoices.COMPLETED
+            parent.save(update_fields=["status", "completed_at"])
+        return
+
+    if parent.status == TaskStatusChoices.COMPLETED:
+        if (
+            parent.depends_on
+            and parent.dependent_status
+            and parent.depends_on.status != parent.dependent_status
+        ):
+            return
+        if not parent.in_progress_at:
+            parent.in_progress_at = timezone.now()
+        parent.status = TaskStatusChoices.IN_PROGRESS
+        parent.save(update_fields=["status", "in_progress_at"])
 
 
 def notify_on_status_change(instance):
@@ -80,6 +133,18 @@ def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
             new_due_at=instance.due_at,
         )
         task_tracking.save()
+
+
+@receiver(post_save, sender=Task)
+def sync_parent_task_status(sender, instance: Task, created: bool, **kwargs):
+    if not instance.parent_id or instance.parent_version_id:
+        return
+
+    parent = instance.parent
+    if not parent:
+        return
+
+    _sync_parent_status_from_subtasks(parent)
 
 
 @receiver(post_save, sender=Project)

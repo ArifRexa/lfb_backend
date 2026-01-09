@@ -241,7 +241,7 @@ class OrderItem(ModelMixin):
     product = models.ForeignKey(
         "inventory.Product", on_delete=models.CASCADE, related_name="so_items"
     )
-    rate = models.DecimalField(
+    unit_price = models.DecimalField(
         max_digits=16,
         decimal_places=2,
         null=True,
@@ -273,8 +273,8 @@ class OrderItem(ModelMixin):
     class Meta:
         constraints = [
             constraints.UniqueConstraint(
-                fields=["order", "product"],
-                name="unique_order_product",
+                fields=["product", "order", "color"],
+                name="unique_color_variant_for_customer_order_item",
             )
         ]
 
