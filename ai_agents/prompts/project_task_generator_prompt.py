@@ -83,78 +83,136 @@ Rules:
 
 **CREATE (Use tools - STEP BY STEP!):**
 
-**CRITICAL WORKFLOW FOR DEPENDENCIES:**
+🚨🚨🚨 **CRITICAL: SUBTASKS vs DEPENDENCIES - KNOW THE DIFFERENCE!** 🚨🚨🚨
 
-Step 1: Create FIRST task (no dependency):
+**SUBTASK (use `parent_task_id`):**
+- Creates a task NESTED UNDER a parent task
+- Appears as a child in the task hierarchy
+- Example: "Create 3 Design Concepts" is a SUBTASK of "Design & Mockup Creation"
+
+**DEPENDENCY (use `depends_on_task_id`):**
+- Creates a task that CANNOT START until another task completes
+- Both tasks remain at the SAME level (both are main tasks)
+- Example: "Design & Mockup Creation" DEPENDS ON "Confirm Project Requirements"
+
+**WORKFLOW:**
+
+Step 1: Create MAIN task:
 ```python
-result = create_task(project_id=14, name="Task 1", ...)
-# Tool returns: {"task_id": 100, ...}
-# SAVE THIS: task_1_id = 100
+result = create_task(project_id=14, name="Confirm Requirements", ...)
+# Returns: {"task_id": 100}
+# SAVE: main_task_1_id = 100
 ```
 
-Step 2: Create SECOND task (IF it depends on Task 1):
+Step 2: Create SUBTASKS under the main task using `parent_task_id`:
+```python
+# SUBTASK 1
+result = create_task(
+    project_id=14,
+    name="Verify quantity",
+    parent_task_id=100,  # ← Makes this a SUBTASK of task 100
+    ...
+)
+
+# SUBTASK 2
+result = create_task(
+    project_id=14,
+    name="Confirm decoration method",
+    parent_task_id=100,  # ← Also a SUBTASK of task 100
+    ...
+)
+```
+
+Step 3: Create NEXT MAIN task with dependency:
 ```python
 result = create_task(
     project_id=14,
-    name="Task 2",
-    depends_on_task_id=100,  # USE the saved task_1_id
-    dependent_status="completed",
+    name="Design & Mockup",
+    depends_on_task_id=100,  # ← DEPENDS ON task 100 (not a subtask!)
     ...
 )
-# Tool returns: {"task_id": 101, ...}
-# SAVE THIS: task_2_id = 101
+# Returns: {"task_id": 101}
+# SAVE: main_task_2_id = 101
 ```
 
-Step 3: Create THIRD task (IF it depends on Task 2):
+Step 4: Create SUBTASKS for the second main task:
 ```python
 result = create_task(
     project_id=14,
-    name="Task 3",
-    depends_on_task_id=101,  # USE the saved task_2_id
-    dependent_status="completed",
+    name="Create 3 concepts",
+    parent_task_id=101,  # ← SUBTASK of task 101
     ...
 )
 ```
 
-**YOU MUST:**
-1. Create tasks ONE AT A TIME in sequential order
-2. LOOK AT the returned task_id from each call
-3. USE that task_id in the next dependent task's depends_on_task_id
-4. Don't create all tasks at once - you won't have the IDs!
+**REMEMBER:**
+- `parent_task_id` = SUBTASK (nested child)
+- `depends_on_task_id` = DEPENDENCY (blocking relationship between main tasks)
+- A task can have BOTH: be a subtask of one task AND depend on another task
 
-**Example with REAL workflow:**
+**Example with REAL workflow (Main Tasks + Subtasks):**
 ```
+# === MAIN TASK 1 ===
 Call #1: create_task(
     project_id=14,
-    name="Design Mockup",
-    description="<p>Create design mockups for client review</p>",
-    role="Designer",  # ← Auto-assigns to Designer
-    priority=1,
-    status="awaiting_approval"
+    name="Confirm Project Requirements",
+    description="<p>Verify all project requirements</p>",
+    role="Project Manager",
+    priority=1
 )
-Response: {"task_id": 2364, "assigned_to": {"name": "John", "role": "Design Lead"}}
+Response: {"task_id": 100}
 
+# === SUBTASKS for Main Task 1 ===
 Call #2: create_task(
     project_id=14,
-    name="Client Approval",
-    description="<p>Send mockups to client for approval</p>",
-    role="Project Manager",  # ← Auto-assigns to PM
-    depends_on_task_id=2364,  # ← USE ID from Call #1
-    dependent_status="completed",
-    priority=1,
-    status="awaiting_approval"
+    name="Verify quantity and sizes",
+    parent_task_id=100,  # ← SUBTASK of task 100
+    role="Project Manager",
+    priority=2
 )
-Response: {"task_id": 2367, "assigned_to": {"name": "Sarah", "role": "Project Manager"}}
 
 Call #3: create_task(
     project_id=14,
-    name="Order Sample",
-    description="<p>Order production sample from supplier</p>",
-    role="Production Lead",  # ← Auto-assigns to Production
-    depends_on_task_id=2367,  # ← USE ID from Call #2
-    dependent_status="completed",
-    priority=1,
-    status="awaiting_approval"
+    name="Confirm decoration method",
+    parent_task_id=100,  # ← SUBTASK of task 100
+    role="Project Manager",
+    priority=2
+)
+
+# === MAIN TASK 2 (depends on Main Task 1) ===
+Call #4: create_task(
+    project_id=14,
+    name="Design & Mockup Creation",
+    depends_on_task_id=100,  # ← DEPENDS ON task 100 (not subtask!)
+    role="Designer",
+    priority=1
+)
+Response: {"task_id": 101}
+
+# === SUBTASKS for Main Task 2 ===
+Call #5: create_task(
+    project_id=14,
+    name="Create 3 design concepts",
+    parent_task_id=101,  # ← SUBTASK of task 101
+    role="Designer",
+    priority=2
+)
+
+Call #6: create_task(
+    project_id=14,
+    name="Prepare digital mockups",
+    parent_task_id=101,  # ← SUBTASK of task 101
+    role="Designer",
+    priority=2
+)
+
+# === MAIN TASK 3 (depends on Main Task 2) ===
+Call #7: create_task(
+    project_id=14,
+    name="Client Design Approval",
+    depends_on_task_id=101,  # ← DEPENDS ON task 101
+    role="Project Manager",
+    priority=1
 )
 ```
 

@@ -55,8 +55,8 @@ class ProjectTaskGeneratorAgent(BaseAgent):
 
     agent_name = "project_task_generator_agent"
     default_model = "gpt-4o-mini"
-    default_temperature = 0.3  # Moderate temperature for creative but consistent generation
-    default_max_tokens = 6000  # Increased for comprehensive task generation
+    default_temperature = 0.1  # Low temperature for consistent, predictable task generation
+    default_max_tokens = 8000
 
     def get_system_prompt(self) -> str:
         """Return system prompt for task generation."""
