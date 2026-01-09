@@ -222,7 +222,7 @@ class TaskAdmin(admin.ModelAdmin):
         "due_at",
         "is_subtask",
     )
-    search_fields = ("name", "description", "project__name")
+    search_fields = ("name", "description", "project__name", "id")
     list_filter = ("status", "priority", "is_ai_generated", "ai_suggestion_status")
     autocomplete_fields = [
         "project",
