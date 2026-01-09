@@ -16,6 +16,10 @@ def _sync_parent_status_from_subtasks(parent: Task) -> None:
     """
     When all subtasks under a parent are completed, the parent task is set to completed and completed_at is stamped (unless dependency rules would block it).
     If a parent was completed but now has any incomplete subtask, it moves back to in_progress and stamps in_progress_at (again respecting dependency rules)
+
+    NOTE: We only auto-promote parent from AWAITING_APPROVAL to IN_PROGRESS when
+    a subtask is ACTUALLY being worked on (not just created with awaiting_approval).
+    This prevents AI-generated tasks from being auto-promoted before PM approval.
     """
 
     if parent.status in {
@@ -27,7 +31,21 @@ def _sync_parent_status_from_subtasks(parent: Task) -> None:
     if not parent.subtasks.exists():
         return
 
+    # Only auto-promote if a subtask is actually being worked on
+    has_active_work = parent.subtasks.filter(
+        status__in=[
+            TaskStatusChoices.IN_PROGRESS,
+            TaskStatusChoices.BLOCKED,
+            TaskStatusChoices.PAUSED,
+            TaskStatusChoices.SUBMITTED,
+            TaskStatusChoices.REVIEW,
+            TaskStatusChoices.REVISIONS_REQUIRED,
+        ]
+    ).exists()
+
     if parent.status == TaskStatusChoices.AWAITING_APPROVAL:
+        if not has_active_work:
+            return
         if not parent.in_progress_at:
             parent.in_progress_at = timezone.now()
         parent.status = TaskStatusChoices.IN_PROGRESS
@@ -53,6 +71,8 @@ def _sync_parent_status_from_subtasks(parent: Task) -> None:
         return
 
     if parent.status == TaskStatusChoices.COMPLETED:
+        if not has_active_work:
+            return
         if (
             parent.depends_on
             and parent.dependent_status
