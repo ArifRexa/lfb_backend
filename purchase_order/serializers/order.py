@@ -1,5 +1,4 @@
 import django.db.transaction
-from numpy.ma import product
 from inventory.constants import MovementTypeChoices
 from inventory.serializers import MiniProductSerializer, StockMovementSerializer
 from purchase_order.serializers.vendor import MiniVendorServiceSerializer
@@ -9,11 +8,10 @@ from project.serializers.project import (
 from inventory.models import StockMovement
 from user.models import User
 from user.serializers import MiniUserSerializer
-from typing import Any
+from typing import Any, Iterable
 from app.utils.serializers import BaseModelSerializer
 from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers.vendor import VendorSerializer
-
 from rest_framework import serializers
 from client.serializers import (
     OrderMiniSerializer as ClientOrderMiniSerializer,
@@ -22,6 +20,7 @@ from client.serializers import (
 
 
 class OrderItemSerializer(BaseModelSerializer):
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     representor_serializers = {
         "product": MiniProductSerializer,
         "client_order_item": ClientOrderItemSerializer,
@@ -64,6 +63,34 @@ class OrderSerializer(BaseModelSerializer):
         fields = "__all__"
         ref_name = "purchase_order"
 
+    def validate_items(self, data: list):
+        grouped: dict[tuple, dict[str, Any]] = {}
+        for entry in data:
+            product = entry.get("product")
+            client = entry.get("client")
+            client_order_item = entry.get("client_order_item")
+            key = (
+                entry.get("id"),
+                getattr(product, "id", None),
+                getattr(client, "id", None),
+                entry.get("color"),
+                entry.get("unit_cost"),
+                getattr(client_order_item, "id", None),
+            )
+            if existing := grouped.get(key):
+                existing["quantity"] += entry["quantity"]
+                continue
+            grouped[key] = {
+                "id": key[0],
+                "product_id": key[1],
+                "client_id": key[2],
+                "color": key[3],
+                "unit_cost": key[4],
+                "client_order_item_id": key[5],
+                "quantity": entry["quantity"],
+            }
+        return list(grouped.values())
+
     @django.db.transaction.atomic
     def create(self, validated_data: dict[str, Any]) -> Any:
         items_data = validated_data.pop("items", [])
@@ -81,7 +108,7 @@ class OrderSerializer(BaseModelSerializer):
         return purchase_order
 
     @django.db.transaction.atomic
-    def update(self, instance: Any, validated_data: dict[str, Any]) -> Any:
+    def update(self, instance: Order, validated_data: dict[str, Any]) -> Any:
         vendor_services_data = validated_data.pop("vendor_services", None)
         items_data = validated_data.pop("items", None)
         for attr, value in validated_data.items():
@@ -139,114 +166,33 @@ class OrderSerializer(BaseModelSerializer):
         if items_data == []:
             OrderItem.objects.filter(order=instance).delete()
             return
-        existing_items = {item.id: item for item in instance.items.all()}
-        item_fields = ("product", "quantity", "rate")
+
+        existing_items: dict[int, OrderItem] = instance.items.in_bulk()
         to_update: list[OrderItem] = []
         to_create: list[OrderItem] = []
-        processed_ids: set[int] = set()
 
-        for item_data in items_data:
-            item_id = item_data.get("id")
-            if item_id and item_id in existing_items:
-                order_item = existing_items[item_id]
-                for field in item_fields:
-                    if field in item_data:
-                        setattr(order_item, field, item_data[field])
-                to_update.append(order_item)
-                processed_ids.add(item_id)
-                continue
-
-            item_data = dict(item_data)
-            item_data.pop("id", None)
-            item_data["order"] = instance
-            to_create.append(OrderItem(**item_data))
-
-        if to_update:
-            OrderItem.objects.bulk_update(to_update, item_fields)
-
-        if to_create:
-            OrderItem.objects.bulk_create(to_create)
-
-        stale_ids = set(existing_items) - processed_ids
-        if stale_ids:
-            OrderItem.objects.filter(id__in=stale_ids).delete()
-
-
-# class OrderReceiveShipmentSerializer(BaseModelSerializer):
-#     class OrderItemShipmentReceiveSerializer(BaseModelSerializer):
-#         """
-#         a serializer with the combination of stock movement, inventory location and order item
-#         """
-
-#         class ShipmentReceiveInventoryLocationSerializer(BaseModelSerializer):
-#             class Meta:
-#                 model = InventoryLocation
-#                 fields = ["quantity", "location"]
-
-#         note = serializers.CharField(allow_blank=True)
-#         delta = serializers.IntegerField()
-#         inventory_locations = ShipmentReceiveInventoryLocationSerializer(many=True)
-
-#         class Meta:
-#             model = OrderItem
-#             fields = ["id", "product", "delta", "note", "inventory_locations"]
-
-#         def update(self, instance: Any, validated_data: Any) -> Any:
-#             return super().update(instance, validated_data)
-
-#     received_items = OrderItemShipmentReceiveSerializer(many=True)
-#     staff = serializers.PrimaryKeyRelatedField(
-#         queryset=User.objects.all(), allow_null=True
-#     )
-
-#     class Meta:
-#         model = Order
-#         fields = ["received_items", "staff"]
-
-#     @django.db.transaction.atomic
-#     def update(self, instance: Order, validated_data: dict[str, Any]) -> Order:
-#         received_items = validated_data.get("received_items", [])
-#         to_update_items: list[OrderItem] = []
-#         to_create_items: list[OrderItem] = []
-#         stock_movements: list[StockMovement] = []
-#         staff = validated_data.get("staff")
-
-#         if not received_items:
-#             return instance
-
-#         existing_items = {
-#             item.product_id: item
-#             for item in instance.items.select_related("product").all()
-#         }
-#         for item in received_items:
-#             product: Product = item.get("product")
-#             delta = item.get("delta")
-
-#             if order_item := existing_items.get(product.id):
-#                 to_update_items.append(order_item)
-
-#             else:
-#                 order_item = OrderItem(
-#                     order=instance,
-#                     product=product,
-#                     ordered_quantity=0,
-#                 )
-#                 to_create_items.append(order_item)
-
-#             order_item.received_quantity = order_item.received_quantity + delta
-#             if item_stock_movement := product.build_stock_movement(
-#                 quantity_delta=delta,
-#                 movement_type=MovementTypeChoices.SHIPMENT_IN,
-#             ):
-#                 item_stock_movement.staff = staff
-#                 item_stock_movement.note = item.get("note")
-#                 stock_movements.append(item_stock_movement)
-#         StockMovement.objects.bulk_create(stock_movements)
-#         OrderItem.objects.bulk_create(to_create_items)
-#         OrderItem.objects.bulk_update(
-#             to_update_items, fields=["received_quantity", "updated_at", "rate"]
-#         )
-#         return instance
+        for item in items_data:
+            if existing_item := next(
+                filter(
+                    lambda x: (
+                        x.client_id == item.get("client_id")
+                        or x.client_order_item_id == item.get("client_order_item_id")
+                    )
+                    and x.product_id == item.get("product_id")
+                    and x.color == item.get("color"),
+                    existing_items.values(),
+                ),
+                None,
+            ):
+                existing_item.unit_cost = item.get("unit_cost")
+                existing_item.quantity = item.get("quantity")
+                to_update.append(existing_item)
+                existing_items.pop(existing_item.id)
+            else:
+                to_create.append(OrderItem(**item | {"order": instance}))
+        OrderItem.objects.bulk_create(to_create)
+        OrderItem.objects.bulk_update(to_update, fields=["unit_cost", "quantity"])
+        OrderItem.objects.filter(id__in=existing_items.keys()).delete()
 
 
 class OrderReceiveShipmentSerializer(serializers.Serializer):

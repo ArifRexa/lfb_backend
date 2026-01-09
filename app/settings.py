@@ -270,6 +270,9 @@ LOGGING = {
             "handlers": ["console"],
             "level": "ERROR",
             "propagate": False,
+        }, 
+        "django_userforeignkey": {
+            "level": "WARNING",
         },
     },
 }
