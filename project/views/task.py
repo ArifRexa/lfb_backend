@@ -1,4 +1,5 @@
 from drf_spectacular.types import OpenApiTypes
+from app.utils.filters import AudienceFilter
 from app.utils.pagination import DummyPagination
 from django.db.models import Q, Count, Value
 from rest_framework import decorators, response, status
@@ -93,14 +94,13 @@ class TaskViewSet(BaseModelViewSet):
         "get_or_set_status": TaskUpdateStatusSerializer,
     }
     ordering = ["due_at"]
-    # action_querysets = {
-    #     "list": Task.objects.filter(parent__isnull=True).annotate(
-    #         subtask_count=Count("subtasks")
-    #     )
-    # }
-
-    """either the task was assigned by the user or assigned to the user or assigned to a jr under the user or the main task was assigned to the user"""
+    ordering_fields = [
+        "name",
+        "created_at",
+        "due_at",
+    ]
     audience_lookups = role_audience_lookups
+
     search_fields = ["name", "assignee__name"]
 
     def get_queryset(self):
@@ -124,20 +124,19 @@ class TaskViewSet(BaseModelViewSet):
                 filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
             ),
         }
-        qs = (
-            super()
-            .get_queryset()
-            .annotate(
-                count_action_required=role_based_action_required_annotations.get(
-                    role, Value(0)
-                )
+        qs = self.queryset.annotate(
+            count_action_required=role_based_action_required_annotations.get(
+                role, Value(0)
             )
         )
 
         if self.action == "list":
-            qs = qs.filter(
-                parent__isnull=True, parent_version__isnull=True
-            )  # only top-level tasks, not revisions
+            # only top-level tasks, not revisions and tasks filtered by the role
+            qs = AudienceFilter().filter_queryset(
+                request=self.request,
+                queryset=qs.filter(parent__isnull=True, parent_version__isnull=True),
+                view=self,
+            )
         return qs
 
     @extend_schema(

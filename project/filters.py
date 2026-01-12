@@ -22,6 +22,7 @@ class TaskFilterSet(BaseModelFilterSet):
     dependency_eligible = filters.NumberFilter(
         method="filter_eligible_for_dependency",
     )
+    status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
 
     def filter_eligible_for_dependency(self, queryset, name, value):
         """

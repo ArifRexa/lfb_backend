@@ -52,12 +52,28 @@ class TaskRevisionSerializer(BaseModelSerializer):
         ]
 
 
+class TaskMiniSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "assignee": UserBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = Task
+        fields = [
+            "id",
+            "name",
+            "status",
+            "assignee",
+        ]
+
+
 class TaskSerializer(BaseModelSerializer):
     representor_serializers = {
         "assignee": UserBasicInfoSerializer,
         "assigned_by": UserBasicInfoSerializer,
         "project": ProjectMiniSerializer,
         "revisions": TaskRevisionSerializer,
+        "depends_on": TaskMiniSerializer,
     }
     count_subtasks = serializers.IntegerField(read_only=True)
     count_completed_subtasks = serializers.IntegerField(read_only=True)
