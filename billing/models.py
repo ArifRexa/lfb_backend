@@ -17,7 +17,7 @@ class Bill(ModelMixin):
     Can be linked to:
     - A client (required)
     - A sales order (optional)
-    - A purchase order (optional)
+    - Multiple purchase orders (optional, many-to-many)
     - A project (optional)
 
     Stores product/service information as JSON snapshot at time of bill creation.
@@ -50,13 +50,11 @@ class Bill(ModelMixin):
         help_text="Optional: Sales order this bill is for"
     )
 
-    purchase_order = models.ForeignKey(
+    purchase_orders = models.ManyToManyField(
         "purchase_order.Order",
-        on_delete=models.SET_NULL,
-        null=True,
         blank=True,
         related_name="bills",
-        help_text="Optional: Purchase order this bill is for"
+        help_text="Optional: Purchase orders this bill is for (can be multiple)"
     )
 
     project = models.ForeignKey(

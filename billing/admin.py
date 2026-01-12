@@ -105,13 +105,22 @@ class BillAdmin(admin.ModelAdmin):
         "client",
         "project",
         "order",
-        "purchase_order",
+        "purchase_orders_display",
         "total_amount",
         "status",
         "bill_date",
         "due_date",
         "is_mailed",
     )
+
+    def purchase_orders_display(self, obj):
+        """Display purchase order codes as comma-separated list."""
+        po_codes = obj.purchase_orders.values_list('code', flat=True)
+        return ", ".join(str(code) for code in po_codes) if po_codes else "-"
+
+    purchase_orders_display.short_description = "Purchase Orders"
+
+    filter_horizontal = ("purchase_orders",)
 
     list_filter = (
         "status",
@@ -150,7 +159,7 @@ class BillAdmin(admin.ModelAdmin):
                 "client",
                 "project",
                 "order",
-                "purchase_order",
+                "purchase_orders",
                 "code",
             )
         }),
