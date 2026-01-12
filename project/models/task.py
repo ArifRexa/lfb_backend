@@ -11,6 +11,7 @@ from project.models import Project
 from user.models import ModelMixin
 from project.constants import (
     MAX_SUBTASK_DEPTH,
+    ProjectStatusChoices,
     TaskAssetEntryTypeChoices,
     TaskStatusChoices,
 )
@@ -184,13 +185,29 @@ class Task(ModelMixin):
             models.Index(fields=["due_at"]),
         ]
 
+    def _ensure_dependent_task_reached_the_dependent_status(self):
+        if self.depends_on and self.dependent_status:
+            if not getattr(self.depends_on, f"{self.dependent_status}_at"):
+                raise ValidationError(
+                    f'Dependent Task: "{self.depends_on.name}" must reach "{self.get_dependent_status_display()}" before Completing this Task.'
+                )
+
     def clean_status(self, value):
         # if the status is changing, set the new status at timestamp
         # if the status is not changing, do nothing
         # if the status is changing from a non-pending status to a pending status, set the new status at timestamp
+
         if value != self._old_status:
             if not getattr(self, f"{value}_at"):
                 setattr(self, f"{value}_at", timezone.now())
+
+            if self.project and self.project.status == ProjectStatusChoices.PENDING:
+                # if associated project is still pending, not allowing status to be changed.
+                raise ValidationError(
+                    "The associated project has not been approved by LFB"
+                )
+            if self.status == TaskStatusChoices.COMPLETED:
+                self._ensure_dependent_task_reached_the_dependent_status()
         return value
 
     def clean(self):
@@ -200,33 +217,13 @@ class Task(ModelMixin):
             max_depth = MAX_SUBTASK_DEPTH
             depth = self._get_parent_depth()
             if depth > max_depth:
-                raise ValidationError(
-                    f"Maximum subtask depth of {max_depth} exceeded."
-                )
+                raise ValidationError(f"Maximum subtask depth of {max_depth} exceeded.")
 
         if self.depends_on_id:
             if self.depends_on_id == self.pk:
                 raise ValidationError("A task cannot depend on itself.")
             elif self.parent and self.depends_on_id == self.parent.depends_on_id:
                 raise ValidationError("A task cannot depend on its parent.")
-
-        if self.status != self._old_status and (
-            self.depends_on
-            and self.dependent_status
-            and self.status
-            not in {
-                TaskStatusChoices.PENDING,
-                TaskStatusChoices.AWAITING_APPROVAL,
-            }
-            and self.depends_on.status != self.dependent_status
-        ):
-            dependent_status_display = self.get_dependent_status_display()
-            current_status_display = self.depends_on.get_status_display()
-            raise ValidationError(
-                f"Cannot set status to {self.get_status_display()} until "
-                f"{self.depends_on} reaches {dependent_status_display} "
-                f"(current status: {current_status_display})."
-            )
 
     @property
     def is_active(self) -> bool:

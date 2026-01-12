@@ -220,16 +220,13 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
 
     def validate_status(self, value):
         instance: Task | None = self.instance
+        user = self.context["request"].user
         if not instance:
             return value
-        if instance.parent_version or instance.parent:
-            return value
-
         if instance.subtasks.exists() or instance.revisions.exists():
             raise serializers.ValidationError(
                 "You can not update status for this task. Please update subtasks/revisions for this task instead."
             )
-        user = self.context["request"].user
 
         if not has_task_status_change_permission(
             task=instance,
