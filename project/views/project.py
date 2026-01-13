@@ -92,6 +92,7 @@ class ProjectViewSet(BaseModelViewSet):
         # UserRoleChoices.JR_DESIGNER:
         # UserRoleChoices.JR_PRODUCTION:
     }
+    search_fields = ["name"]
 
     def get_queryset(self):
         qs = super().get_queryset()

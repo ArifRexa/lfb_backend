@@ -40,16 +40,23 @@ class SearchFilter(SearchFilter_):
 
 
 class AudienceFilter(BaseFilterBackend):
-    def filter_queryset(self, request, queryset, view):
-        user = request.user
+    def filter_queryset(self, request, queryset, view, **kwargs):
+        """
+        Docstring for filter_queryset
+        :param kwargs: [audience_lookup]
+        """
         if not view.authentication_classes:  # if view doesn't have auth enforced, no need to check for audience. the view is open for all
             return queryset
+        user = request.user
+        audience_lookups = kwargs.get("audience_lookups", {})
+        if not audience_lookups and hasattr(view, "audience_lookups"):
+            audience_lookups = view.audience_lookups
         # if the user role is found in the audience_lookups of the view, filter the queryset accordingly
-        if hasattr(view, "audience_lookups") and user.role in view.audience_lookups:
-            if isinstance(view.audience_lookups[user.role], Callable):
+        if audience_lookups and user.role in audience_lookups:
+            if isinstance(audience_lookups[user.role], Callable):
                 "if the entry is a function, preferably lambda function. i.e. lambda user: Q(created_by=user), pass user as the first param"
-                return queryset.filter(view.audience_lookups[user.role](user))
-            return queryset.filter(**{view.audience_lookups[user.role]: user})
+                return queryset.filter(audience_lookups[user.role](user))
+            return queryset.filter(**{audience_lookups[user.role]: user})
         return queryset
 
 

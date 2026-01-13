@@ -7,9 +7,28 @@ from project.constants import ProjectStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectStatusTracking, Task, TaskStatusTracking
 from django.utils import timezone
 from django.dispatch import receiver
+from rest_framework.exceptions import ValidationError
 
 from user.constants import UserRoleChoices
 from user.models import User
+
+SUBTASKS_PARENT_TASK_SYNC_MAP = {
+    (
+        TaskStatusChoices.SUBMITTED,
+        TaskStatusChoices.REVIEW,
+        TaskStatusChoices.REVISIONS_REQUIRED,
+    ): TaskStatusChoices.SUBMITTED,
+    (
+        TaskStatusChoices.IN_PROGRESS,
+        TaskStatusChoices.BLOCKED,
+        TaskStatusChoices.PAUSED,
+    ): TaskStatusChoices.IN_PROGRESS,
+}
+
+SUBTASKS_PARENT_TASK_ALL_MATCH_MAP = {
+    (TaskStatusChoices.COMPLETED,): TaskStatusChoices.COMPLETED,
+    (TaskStatusChoices.CANCELLED,): TaskStatusChoices.CANCELLED,
+}
 
 
 def _sync_parent_status_from_subtasks(parent: Task) -> None:
@@ -43,46 +62,68 @@ def _sync_parent_status_from_subtasks(parent: Task) -> None:
         ]
     ).exists()
 
-    if parent.status == TaskStatusChoices.AWAITING_APPROVAL:
-        if not has_active_work:
-            return
-        if not parent.in_progress_at:
-            parent.in_progress_at = timezone.now()
-        parent.status = TaskStatusChoices.IN_PROGRESS
-        parent.save(update_fields=["status", "in_progress_at"])
+    target_status = None
+    for statuses, mapped_status in SUBTASKS_PARENT_TASK_ALL_MATCH_MAP.items():
+        if not parent.subtasks.exclude(status__in=statuses).exists():
+            target_status = mapped_status
+            break
+
+    if not target_status:
+        for statuses, mapped_status in SUBTASKS_PARENT_TASK_SYNC_MAP.items():
+            if parent.subtasks.filter(status__in=statuses).exists():
+                target_status = mapped_status
+                break
+
+    if (
+        parent.status == TaskStatusChoices.AWAITING_APPROVAL
+        and not has_active_work
+        and target_status
+        not in {TaskStatusChoices.COMPLETED, TaskStatusChoices.CANCELLED}
+    ):
         return
 
-    all_subtasks_completed = not parent.subtasks.exclude(
-        status=TaskStatusChoices.COMPLETED
-    ).exists()
-
-    if all_subtasks_completed:
-        if parent.status != TaskStatusChoices.COMPLETED:
-            if (
-                parent.depends_on
-                and parent.dependent_status
-                and parent.depends_on.status != parent.dependent_status
-            ):
-                return
-            if not parent.completed_at:
-                parent.completed_at = timezone.now()
-            parent.status = TaskStatusChoices.COMPLETED
-            parent.save(update_fields=["status", "completed_at"])
+    if not target_status or target_status == parent.status:
         return
 
-    if parent.status == TaskStatusChoices.COMPLETED:
-        if not has_active_work:
+    if target_status == TaskStatusChoices.COMPLETED:
+        try:
+            parent._ensure_dependent_task_reached_the_dependent_status()
+        except ValidationError:
             return
+
+    timestamp_field = f"{target_status}_at"
+    update_fields = ["status"]
+    if hasattr(parent, timestamp_field) and not getattr(parent, timestamp_field):
+        setattr(parent, timestamp_field, timezone.now())
+        update_fields.append(timestamp_field)
+    parent.status = target_status
+    parent.save(update_fields=update_fields)
+
+
+@receiver(pre_save, sender=Task)
+def validate_parent_status_sync(sender, instance: Task, *args, **kwargs):
+    if not instance.parent_id or instance.parent_version_id:
+        return
+
+    parent = instance.parent
+    if not parent or parent.status in {
+        TaskStatusChoices.CANCELLED,
+        TaskStatusChoices.ARCHIVED,
+    }:
+        return
+
+    other_subtasks = parent.subtasks.exclude(pk=instance.pk)
+    target_status = None
+    for statuses, mapped_status in SUBTASKS_PARENT_TASK_ALL_MATCH_MAP.items():
         if (
-            parent.depends_on
-            and parent.dependent_status
-            and parent.depends_on.status != parent.dependent_status
+            instance.status in statuses
+            and not other_subtasks.exclude(status__in=statuses).exists()
         ):
-            return
-        if not parent.in_progress_at:
-            parent.in_progress_at = timezone.now()
-        parent.status = TaskStatusChoices.IN_PROGRESS
-        parent.save(update_fields=["status", "in_progress_at"])
+            target_status = mapped_status
+            break
+
+    if target_status == TaskStatusChoices.COMPLETED:
+        parent._ensure_dependent_task_reached_the_dependent_status()
 
 
 def notify_on_status_change(instance):
