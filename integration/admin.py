@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 from integration.models import (
     SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel,
-    GmailAccount, ProjectGmailSender, GmailEmail
+    GmailAccount, ProjectGmailSender, GmailEmail, BillingEmail
 )
 
 
@@ -487,6 +487,7 @@ class GmailAccountAdmin(admin.ModelAdmin):
         'email_address',
         'user_link',
         'is_watching',
+        'is_billing_account',
         'token_expiry',
         'watch_expiration',
         'sender_count',
@@ -497,6 +498,7 @@ class GmailAccountAdmin(admin.ModelAdmin):
     list_filter = [
         'is_watching',
         'is_active',
+        'is_billing_account',
         'token_expiry',
         'watch_expiration',
         'created_at',
@@ -542,6 +544,7 @@ class GmailAccountAdmin(admin.ModelAdmin):
         ('Push Notifications', {
             'fields': (
                 'is_watching',
+                'is_billing_account',
                 'watch_expiration',
                 'history_id',
             )
@@ -945,3 +948,260 @@ class GmailEmailAdmin(admin.ModelAdmin):
         )
         self.message_user(request, f'{updated} email(s) marked as completed.')
     mark_as_completed.short_description = 'Mark as completed'
+
+
+# ============================================================================
+# Billing Email Admin
+# ============================================================================
+
+@admin.register(BillingEmail)
+class BillingEmailAdmin(admin.ModelAdmin):
+    """Admin interface for BillingEmail model (automated billing from email)."""
+
+    list_display = [
+        'id',
+        'subject_display',
+        'sender_display',
+        'gmail_account_link',
+        'processing_status_display',
+        'bills_created_display',
+        'attachments_count',
+        'received_at',
+        'processed_at',
+    ]
+
+    list_filter = [
+        'processing_status',
+        'received_at',
+        'processed_at',
+        'gmail_account__email_address',
+    ]
+
+    search_fields = [
+        'subject',
+        'sender_email',
+        'sender_name',
+        'message_id',
+        'thread_id',
+    ]
+
+    readonly_fields = [
+        'id',
+        'gmail_account',
+        'message_id',
+        'thread_id',
+        'sender_email',
+        'sender_name',
+        'subject',
+        'received_at',
+        'attachments_display',
+        'processing_status',
+        'processing_result_display',
+        'processed_at',
+        'raw_headers_display',
+        'created_at',
+        'updated_at',
+        'created_by',
+        'updated_by',
+    ]
+
+    fieldsets = (
+        ('Email Information', {
+            'fields': (
+                'id',
+                'gmail_account',
+                'message_id',
+                'thread_id',
+                'received_at',
+            )
+        }),
+        ('Sender Information', {
+            'fields': (
+                'sender_email',
+                'sender_name',
+                'subject',
+            )
+        }),
+        ('Attachments', {
+            'fields': (
+                'attachments_display',
+            )
+        }),
+        ('Processing Status', {
+            'fields': (
+                'processing_status',
+                'processing_result_display',
+                'processed_at',
+            )
+        }),
+        ('Raw Data', {
+            'fields': (
+                'raw_headers_display',
+            ),
+            'classes': ('collapse',)
+        }),
+        ('Metadata', {
+            'fields': (
+                'created_at',
+                'updated_at',
+                'created_by',
+                'updated_by',
+            ),
+            'classes': ('collapse',)
+        }),
+    )
+
+    actions = [
+        'reprocess_billing_emails',
+        'mark_as_pending',
+    ]
+
+    def has_add_permission(self, request):
+        """Disable manual billing email creation."""
+        return False
+
+    def subject_display(self, obj):
+        """Display email subject."""
+        if obj.subject:
+            return format_html('<strong>{}</strong>', obj.subject[:60])
+        return format_html('<em>No subject</em>')
+    subject_display.short_description = 'Subject'
+
+    def sender_display(self, obj):
+        """Display sender information."""
+        if obj.sender_name:
+            return format_html(
+                '<strong>{}</strong><br><small>{}</small>',
+                obj.sender_name,
+                obj.sender_email
+            )
+        return obj.sender_email
+    sender_display.short_description = 'From'
+
+    def gmail_account_link(self, obj):
+        """Display Gmail account as a link."""
+        if obj.gmail_account:
+            url = reverse('admin:integration_gmailaccount_change', args=[obj.gmail_account.id])
+            icon = '💰' if obj.gmail_account.is_billing_account else '📧'
+            return format_html('{} <a href="{}">{}</a>', icon, url, obj.gmail_account.email_address)
+        return '-'
+    gmail_account_link.short_description = 'Gmail Account'
+
+    def processing_status_display(self, obj):
+        """Display processing status with color."""
+        status_colors = {
+            'pending': '#ffc107',    # Yellow
+            'processing': '#17a2b8', # Blue
+            'completed': '#28a745',  # Green
+            'failed': '#dc3545',     # Red
+            'skipped': '#6c757d',    # Gray
+        }
+        color = status_colors.get(obj.processing_status, '#6c757d')
+        return format_html(
+            '<span style="background: {}; color: white; padding: 3px 8px; border-radius: 3px;">{}</span>',
+            color,
+            obj.get_processing_status_display()
+        )
+    processing_status_display.short_description = 'Status'
+
+    def bills_created_display(self, obj):
+        """Display count of bills created from this email."""
+        if obj.processing_result and obj.processing_result.get('bills_created'):
+            bill_ids = obj.processing_result['bills_created']
+            count = len(bill_ids)
+            if count > 0:
+                # Link to bills admin
+                return format_html(
+                    '<a href="{}?id__in={}">{} bill(s)</a>',
+                    reverse('admin:billing_bill_changelist'),
+                    ','.join(str(b) for b in bill_ids),
+                    count
+                )
+        return '-'
+    bills_created_display.short_description = 'Bills'
+
+    def attachments_count(self, obj):
+        """Display count of attachments."""
+        count = len(obj.attachments) if obj.attachments else 0
+        pdf_count = len(obj.get_pdf_attachments())
+        if count > 0:
+            return format_html('{} ({} PDFs)', count, pdf_count)
+        return '0'
+    attachments_count.short_description = 'Attachments'
+
+    def attachments_display(self, obj):
+        """Display attachments with links to assets."""
+        if not obj.attachments:
+            return format_html('<em>No attachments</em>')
+
+        html_parts = ['<ul style="margin: 0; padding-left: 20px;">']
+        for att in obj.attachments:
+            asset_id = att.get('asset_id')
+            filename = att.get('filename', 'Unknown')
+            mime_type = att.get('mime_type', '')
+            size = att.get('size', 0)
+
+            if asset_id:
+                asset_link = format_html(
+                    '<a href="{}">Asset #{}</a>',
+                    reverse('admin:library_asset_change', args=[asset_id]),
+                    asset_id
+                )
+                html_parts.append(
+                    f'<li><strong>{filename}</strong> ({mime_type}, {size} bytes) - {asset_link}</li>'
+                )
+            else:
+                html_parts.append(
+                    f'<li><strong>{filename}</strong> ({mime_type}, {size} bytes) - <em>Not saved</em></li>'
+                )
+        html_parts.append('</ul>')
+        return format_html(''.join(html_parts))
+    attachments_display.short_description = 'Attachments'
+
+    def processing_result_display(self, obj):
+        """Display processing result as formatted JSON."""
+        if obj.processing_result:
+            import json
+            formatted = json.dumps(obj.processing_result, indent=2, ensure_ascii=False)
+            return format_html(
+                '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 400px;">{}</pre>',
+                formatted
+            )
+        return format_html('<em>No result yet</em>')
+    processing_result_display.short_description = 'Processing Result'
+
+    def raw_headers_display(self, obj):
+        """Display formatted email headers."""
+        if obj.raw_headers:
+            import json
+            formatted = json.dumps(obj.raw_headers, indent=2, ensure_ascii=False)
+            return format_html(
+                '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 500px;">{}</pre>',
+                formatted
+            )
+        return '-'
+    raw_headers_display.short_description = 'Email Headers'
+
+    def reprocess_billing_emails(self, request, queryset):
+        """Bulk action to reprocess billing emails."""
+        from integration.tasks import process_single_billing_account_task
+        count = 0
+        for billing_email in queryset:
+            # Reset status to pending
+            billing_email.processing_status = BillingEmail.PENDING
+            billing_email.processing_result = {}
+            billing_email.processed_at = None
+            billing_email.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+            count += 1
+        self.message_user(request, f'Reset {count} email(s) to pending status. Run billing task to reprocess.')
+    reprocess_billing_emails.short_description = 'Reset and reprocess selected emails'
+
+    def mark_as_pending(self, request, queryset):
+        """Bulk action to mark emails as pending."""
+        updated = queryset.update(
+            processing_status=BillingEmail.PENDING,
+            processing_result={},
+            processed_at=None
+        )
+        self.message_user(request, f'{updated} email(s) marked as pending.')
+    mark_as_pending.short_description = 'Mark as pending (reset status)'

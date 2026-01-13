@@ -398,6 +398,14 @@ class BillingEmailProcessorService:
         """
         Create Bill records from aggregation service output.
 
+        Follows the billing calculation formulas (same as frontend):
+        - cost = unit_cost × quantity
+        - unit_price = unit_cost + markup (based on markup_type)
+        - amount = unit_price × quantity
+        - item_tax_amount = (amount × tax_rate) / 100 (ALWAYS percentage)
+        - subtotal = Σ(product amounts) + Σ(vendor service amounts)
+        - total_amount = subtotal + tax_amount
+
         Args:
             aggregation_result: Result from InvoiceAggregationService.aggregate_invoices()
             billing_email: BillingEmail instance
@@ -406,30 +414,43 @@ class BillingEmailProcessorService:
             List of created Bill instances
         """
         from library.models import Asset
+        from user.models import User  # Client is a User with role=CLIENT
 
         created_bills = []
 
         for client_data in aggregation_result.get("clients", []):
             client_id = client_data["client"]["id"]
 
-            # Build line_items in expected format
-            line_items = self.build_line_items(client_data)
+            # Get client (User) for markup and tax settings
+            try:
+                client = User.objects.get(id=client_id)
+                client_settings = self.get_client_billing_settings(client)
+            except User.DoesNotExist:
+                logger.warning(f"Client (User) {client_id} not found, using default settings")
+                client_settings = {
+                    "markup_type": "amount",  # Default per User model
+                    "markup_value": Decimal("0"),
+                    "tax_type": "percentage",  # Default per User model
+                    "tax_value": Decimal("0"),
+                }
 
-            # Calculate totals
-            subtotal = Decimal(client_data["summary"]["grand_total"])
-            tax_amount = Decimal("0.00")  # User can set tax later
-            total_amount = subtotal + tax_amount
+            # Build line_items with proper calculations
+            line_items, calculated_totals = self.build_line_items_with_calculations(
+                client_data, client_settings
+            )
 
             # Get purchase order IDs
             po_ids = self.extract_purchase_order_ids(client_data)
 
-            # Create bill
+            # Create bill with properly calculated values
             bill = Bill.objects.create(
                 client_id=client_id,
                 line_items=line_items,
-                subtotal=subtotal,
-                tax_amount=tax_amount,
-                total_amount=total_amount,
+                subtotal=calculated_totals["subtotal"],
+                tax_type=client_settings["tax_type"],
+                tax_rate=float(client_settings["tax_value"]),
+                tax_amount=calculated_totals["tax_amount"],
+                total_amount=calculated_totals["total_amount"],
                 status=BillStatusChoices.DRAFT,
                 source=BillSourceChoices.EMAIL,
                 billing_email=billing_email,
@@ -453,101 +474,293 @@ class BillingEmailProcessorService:
             created_bills.append(bill)
             logger.info(
                 f"Created draft bill {bill.code} for client {client_id} "
-                f"(total: {total_amount})"
+                f"(subtotal: {calculated_totals['subtotal']}, "
+                f"tax: {calculated_totals['tax_amount']}, "
+                f"total: {calculated_totals['total_amount']})"
             )
 
         return created_bills
 
-    def build_line_items(self, client_data: Dict[str, Any]) -> Dict[str, Any]:
+    def get_client_billing_settings(self, client) -> Dict[str, Any]:
         """
-        Convert aggregation output to line_items format.
+        Get client's markup and tax settings for bill calculation.
 
-        Expected format (from existing bills):
+        The client is a User model with role=CLIENT. Settings come from:
+        - service_markup_type: "percentage" or "amount" (default: "amount")
+        - service_markup_value: Decimal value for markup
+        - tax_type: "percentage" or "amount" (for reference only)
+        - tax_value: Decimal value for tax rate (always used as percentage for item tax)
+
+        Returns:
+            {
+                "markup_type": "percentage" | "amount",
+                "markup_value": Decimal,
+                "tax_type": "percentage" | "amount",
+                "tax_value": Decimal,  # Used as percentage for item tax calculation
+            }
+        """
+        # Get markup settings from User (client)
+        # User model has: service_markup_type (default "amount"), service_markup_value
+        markup_type = client.service_markup_type or "amount"
+        markup_value = Decimal(str(client.service_markup_value or 0))
+
+        # Get tax settings from User (client)
+        # User model has: tax_type (default "percentage"), tax_value
+        # Note: Item tax is ALWAYS calculated as percentage per frontend logic
+        tax_type = client.tax_type or "percentage"
+        tax_value = Decimal(str(client.tax_value or 0))
+
+        return {
+            "markup_type": markup_type,
+            "markup_value": markup_value,
+            "tax_type": tax_type,
+            "tax_value": tax_value,
+        }
+
+    def calculate_unit_price(
+        self,
+        unit_cost: Decimal,
+        markup_type: str,
+        markup_value: Decimal
+    ) -> Decimal:
+        """
+        Calculate unit price (sales price) based on markup settings.
+
+        Formulas:
+        - If markup_type = "amount": unit_price = unit_cost + markup_value
+        - If markup_type = "percentage": unit_price = unit_cost + (unit_cost × markup_value / 100)
+
+        Args:
+            unit_cost: Cost price per unit
+            markup_type: "percentage" or "amount"
+            markup_value: Markup value
+
+        Returns:
+            Calculated unit price
+        """
+        if unit_cost <= 0:
+            return unit_cost
+
+        if markup_type == "amount":
+            return unit_cost + markup_value
+        else:  # percentage
+            if markup_value > 0:
+                return unit_cost + (unit_cost * markup_value / Decimal("100"))
+            return unit_cost
+
+    def calculate_markup(
+        self,
+        cost_amount: Decimal,
+        amount: Decimal,
+        markup_type: str
+    ) -> Decimal:
+        """
+        Calculate markup value from cost and sales amount.
+
+        Formulas:
+        - If markup_type = "percentage": markup = ((amount - cost_amount) / cost_amount) × 100
+        - If markup_type = "amount": markup = amount - cost_amount
+
+        Args:
+            cost_amount: Total cost (unit_cost × quantity)
+            amount: Line total (unit_price × quantity)
+            markup_type: "percentage" or "amount"
+
+        Returns:
+            Calculated markup value
+        """
+        if cost_amount <= 0:
+            return Decimal("0")
+
+        if markup_type == "percentage":
+            return ((amount - cost_amount) / cost_amount) * Decimal("100")
+        else:  # amount
+            return amount - cost_amount
+
+    def build_line_items_with_calculations(
+        self,
+        client_data: Dict[str, Any],
+        client_settings: Dict[str, Any]
+    ) -> tuple[Dict[str, Any], Dict[str, Decimal]]:
+        """
+        Build line_items with proper calculations following billing formulas.
+
+        BILLING CALCULATION FORMULAS (identical to frontend):
+        - cost = unit_cost × quantity (total cost)
+        - unit_price = unit_cost + markup (based on markup_type)
+          - If markup_type = "amount": unit_price = unit_cost + service_markup_value
+          - If markup_type = "percentage": unit_price = unit_cost + (unit_cost × service_markup_value / 100)
+        - amount = unit_price × quantity (line total)
+        - item_tax_amount = ROUND((amount × tax_rate) / 100, 2) - ALWAYS percentage!
+        - markup = calculated from cost and amount (for display)
+
+        Output format matches frontend Bill payload EXACTLY:
         {
             "product_lists": [
                 {
-                    "product_id": 2007,
-                    "product_name": "...",
-                    "variant_id": 83881,
-                    "variant_label": "XL",
-                    "color": "White",
-                    "quantity": 5,
-                    "unit_cost": 18.03,
-                    "cost": 90.15,
-                    "unit_price": 19.83,
-                    "amount": 99.17,
-                    "markup": 0,
-                    "markup_type": "percentage",
-                    "tax_rate": 10,
-                    "tax_amount": 9.92
+                    "cost": 90.15,           # unit_cost × quantity
+                    "color": "White",        # Product color
+                    "amount": 99.17,         # unit_price × quantity (line total)
+                    "markup": 0,             # Calculated markup value
+                    "quantity": 5,           # Item quantity
+                    "tax_rate": 10,          # Tax rate (percentage) from client.tax_value
+                    "unit_cost": 18.03,      # Cost price per unit
+                    "product_id": 2007,      # Parent product ID
+                    "tax_amount": 9.92,      # ROUND((amount × tax_rate) / 100, 2)
+                    "unit_price": 19.83,     # Sales price per unit (with markup)
+                    "variant_id": 83881,     # Variant ID or null
+                    "markup_type": "percentage",  # From client settings
+                    "product_name": "Product Name",
+                    "variant_label": "XL"    # Variant label or null
                 }
             ],
             "vendor_lists": [
                 {
-                    "vendor_id": 1,
                     "name": "screen printing",
-                    "amount": 100
+                    "amount": 100,
+                    "vendor_id": 1
                 }
             ]
         }
+
+        Returns:
+            Tuple of (line_items dict, calculated_totals dict)
         """
+        # print("-"*100)
+        # print(f"Building line items for client {client_data} \n with settings: {client_settings}")
         product_lists = []
         vendor_lists = []
+
+        # Get client settings from User model
+        markup_type = client_settings["markup_type"]  # "percentage" or "amount"
+        markup_value = client_settings["markup_value"]  # service_markup_value
+        # tax_value is ALWAYS used as percentage for item tax calculation
+        tax_rate = client_settings["tax_value"]
+
+        # Track totals
+        products_subtotal = Decimal("0")
+        vendor_services_subtotal = Decimal("0")
+        total_tax_amount = Decimal("0")
 
         # Process products from sell_orders
         for so_entry in client_data.get("sell_orders", []):
             for prod_entry in so_entry.get("products", []):
                 product = prod_entry["product"]
                 totals = prod_entry["totals"]
-
-                # Get pricing from invoices
                 invoices = prod_entry.get("invoices", [])
-                unit_price = Decimal("0")
-                if invoices:
-                    invoice = invoices[0]  # Use first invoice for pricing
-                    unit_price = Decimal(str(invoice["line_item"]["unit_price"]))
-                elif product.get("unit_price"):
-                    unit_price = Decimal(str(product["unit_price"]))
 
-                # Get variant info
+                # Get quantity
+                quantity = totals.get("quantity_invoiced", 0)
+                if quantity <= 0:
+                    continue
+
+                # Get unit_cost from invoice line item (priority: invoice > product.unit_cost > product.unit_price)
+                unit_cost = Decimal("0")
+                if invoices:
+                    invoice = invoices[0]
+                    unit_cost = Decimal(str(invoice["line_item"]["unit_price"]))
+                elif product.get("unit_cost"):
+                    unit_cost = Decimal(str(product["unit_cost"]))
+                elif product.get("unit_price"):
+                    unit_cost = Decimal(str(product["unit_price"]))
+
+                # Calculate cost = unit_cost × quantity
+                cost = unit_cost * Decimal(str(quantity))
+
+                # Calculate unit_price using markup
+                # Formula depends on markup_type:
+                # - "amount": unit_price = unit_cost + service_markup_value
+                # - "percentage": unit_price = unit_cost + (unit_cost × service_markup_value / 100)
+                unit_price = self.calculate_unit_price(unit_cost, markup_type, markup_value)
+
+                # Calculate amount = unit_price × quantity (line total)
+                amount = unit_price * Decimal(str(quantity))
+
+                # Calculate item tax = ROUND((amount × tax_rate) / 100, 2)
+                # Item tax is ALWAYS calculated as percentage per frontend logic
+                item_tax_amount = (amount * tax_rate / Decimal("100")).quantize(Decimal("0.01"))
+
+                # Update totals
+                products_subtotal += amount
+                total_tax_amount += item_tax_amount
+
+                # Get variant info and product details
                 variant_id = None
                 variant_label = None
+                product_id = product["id"]
+                product_name = product.get("name", "")
+
                 if product.get("is_variant") and product.get("parent"):
                     variant_id = product["id"]
-                    # Try to extract size from product name
-                    name_parts = product["name"].split()
+                    product_id = product["parent"].get("id", product["id"])
+                    product_name = product["parent"].get("name", product.get("name", ""))
+                    # Extract variant label from name (e.g., "Product Name XL" -> "XL")
+                    name_parts = product.get("name", "").split()
                     if name_parts:
                         variant_label = name_parts[-1]
 
+                # Calculate markup from cost and amount for display
+                # Formula depends on markup_type:
+                # - percentage: ((amount - cost) / cost) × 100
+                # - amount: amount - cost
+                markup = self.calculate_markup(cost, amount, markup_type)
+
+                # Build product item matching frontend structure exactly
                 product_lists.append({
-                    "product_id": product["id"],
-                    "product_name": product["name"],
-                    "variant_id": variant_id,
-                    "variant_label": variant_label,
+                    "cost": float(cost.quantize(Decimal("0.01"))),
                     "color": product.get("color"),
-                    "quantity": totals["quantity_invoiced"],
-                    "unit_cost": float(unit_price),
-                    "cost": float(Decimal(str(totals["cost"]))),
-                    "unit_price": float(unit_price),
-                    "amount": float(Decimal(str(totals["cost"]))),  # Will be recalculated
-                    "markup": 0,
-                    "markup_type": "percentage",
-                    "tax_rate": 0,
-                    "tax_amount": 0
+                    "amount": float(amount.quantize(Decimal("0.01"))),
+                    "markup": float(markup.quantize(Decimal("0.01"))),
+                    "quantity": quantity,
+                    "tax_rate": float(tax_rate),
+                    "unit_cost": float(unit_cost.quantize(Decimal("0.01"))),
+                    "product_id": product_id,
+                    "tax_amount": float(item_tax_amount),
+                    "unit_price": float(unit_price.quantize(Decimal("0.01"))),
+                    "variant_id": variant_id,
+                    "markup_type": markup_type,
+                    "product_name": product_name,
+                    "variant_label": variant_label,
                 })
 
         # Process vendor services
         for service in client_data.get("vendor_services", []):
+            service_amount = Decimal(str(service["totals"]["cost"]))
+            vendor_services_subtotal += service_amount
+
+            # Build vendor item matching frontend structure exactly
             vendor_lists.append({
+                "name": service["service"].get("name", ""),
+                "amount": float(service_amount.quantize(Decimal("0.01"))),
                 "vendor_id": service["service"].get("id"),
-                "name": service["service"]["name"],
-                "amount": float(Decimal(str(service["totals"]["cost"])))
             })
 
-        return {
+        # Calculate final totals per frontend formula:
+        # subtotal = products_subtotal + vendor_services_subtotal
+        subtotal = (products_subtotal + vendor_services_subtotal).quantize(Decimal("0.01"))
+
+        # total_amount = ROUND(total_item_tax + subtotal, 2)
+        total_tax_amount = total_tax_amount.quantize(Decimal("0.01"))
+        total_amount = (subtotal + total_tax_amount).quantize(Decimal("0.01"))
+
+        line_items = {
             "product_lists": product_lists,
-            "vendor_lists": vendor_lists
+            "vendor_lists": vendor_lists,
         }
+
+        calculated_totals = {
+            "products_subtotal": products_subtotal.quantize(Decimal("0.01")),
+            "vendor_services_subtotal": vendor_services_subtotal.quantize(Decimal("0.01")),
+            "subtotal": subtotal,
+            "tax_amount": total_tax_amount,
+            "total_amount": total_amount,
+        }
+
+        # print("-"*100)
+        # print(f"Line items: {line_items}")
+        # print(f"Calculated totals: {calculated_totals}")
+
+        return line_items, calculated_totals
 
     def extract_purchase_order_ids(self, client_data: Dict[str, Any]) -> List[int]:
         """
