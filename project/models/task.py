@@ -227,17 +227,6 @@ class Task(ModelMixin, Timer):
         # if the status is changing from a non-pending status to a pending status, set the new status at timestamp
 
         if value != self._old_status:
-            if (
-                self._old_status == TaskStatusChoices.IN_PROGRESS
-                and self.time_started_at
-            ):
-                delta = timezone.now() - self.time_started_at
-                self.time_spent_seconds += int(delta.total_seconds())
-                self.time_started_at = None
-
-            if value == TaskStatusChoices.IN_PROGRESS and not self.time_started_at:
-                self.time_started_at = timezone.now()
-
             if not getattr(self, f"{value}_at"):
                 setattr(self, f"{value}_at", timezone.now())
 
