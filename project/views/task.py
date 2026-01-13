@@ -1,4 +1,7 @@
+from django.utils import timezone
+from django.utils.timezone import timedelta
 from drf_spectacular.types import OpenApiTypes
+from app.utils.filters import AudienceFilter
 from app.utils.pagination import DummyPagination
 from django.db.models import Q, Count, Value
 from rest_framework import decorators, response, status
@@ -91,16 +94,17 @@ class TaskViewSet(BaseModelViewSet):
         "list_or_add_comment": TaskCommentSerializer,
         "list_or_add_revision": TaskRevisionSerializer,
         "get_or_set_status": TaskUpdateStatusSerializer,
+        "start_time_tracker": None,
+        "stop_time_tracker": None,
     }
     ordering = ["due_at"]
-    # action_querysets = {
-    #     "list": Task.objects.filter(parent__isnull=True).annotate(
-    #         subtask_count=Count("subtasks")
-    #     )
-    # }
+    ordering_fields = [
+        "name",
+        "created_at",
+        "due_at",
+    ]
+    # audience_lookups = role_audience_lookups
 
-    """either the task was assigned by the user or assigned to the user or assigned to a jr under the user or the main task was assigned to the user"""
-    audience_lookups = role_audience_lookups
     search_fields = ["name", "assignee__name"]
 
     def get_queryset(self):
@@ -124,21 +128,28 @@ class TaskViewSet(BaseModelViewSet):
                 filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
             ),
         }
-        qs = (
-            super()
-            .get_queryset()
-            .annotate(
-                count_action_required=role_based_action_required_annotations.get(
-                    role, Value(0)
-                )
+        qs = self.queryset.annotate(
+            count_action_required=role_based_action_required_annotations.get(
+                role, Value(0)
             )
         )
-
-        if self.action == "list":
-            qs = qs.filter(
-                parent__isnull=True, parent_version__isnull=True
-            )  # only top-level tasks, not revisions
         return qs
+
+    def list(
+        self,
+        request,
+        *args,
+        **kwargs,
+    ) -> response.Response:
+        qs = self.get_queryset()
+        qs = AudienceFilter().filter_queryset(
+            request=self.request,
+            queryset=qs.filter(parent__isnull=True, parent_version__isnull=True),
+            view=self,
+            audience_lookups=role_audience_lookups,
+        )
+        page = self.paginate_queryset(self.filter_queryset(qs))
+        return self.get_paginated_response(self.get_serializer(page, many=True).data)
 
     @extend_schema(
         parameters=[
@@ -432,6 +443,44 @@ class TaskViewSet(BaseModelViewSet):
         instance = Task.objects.filter(id=pk).values("id", "status").first()
         print(instance)
         return response.Response(self.get_serializer(instance).data)
+
+    @extend_schema(tags=["Task Timer"])
+    @decorators.action(methods=["post"], detail=True, url_path="start-timer")
+    def start_time_tracker(self, request, pk, *args, **kwargs):
+        task: Task = Task.objects.get(id=pk)
+        task.start_tracker()
+        return response.Response({"message": "Timer Started"})
+
+    @extend_schema(tags=["Task Timer"])
+    @decorators.action(methods=["post"], detail=True, url_path="stop-timer")
+    def stop_time_tracker(self, request, pk, *args, **kwargs):
+        task: Task = Task.objects.get(id=pk)
+        task.stop_tracker()
+        return response.Response({"message": "Timer Stopped"})
+
+    @extend_schema(
+        tags=["Task Timer"],
+    )
+    @decorators.action(methods=["get"], detail=True, url_path="timer-status")
+    def timer_status(self, request, pk, *args, **kwargs):
+        task: Task = Task.objects.get(id=pk)
+        now = timezone.now()
+        current_duration = timedelta()
+
+        if task.is_timer_running and task.timer_started_at:
+            current_duration = now - task.timer_started_at
+
+        combined_duration = task.timer_elapsed + current_duration
+
+        return response.Response(
+            {
+                "is_running": task.is_timer_running,
+                "started_at": task.timer_started_at,
+                "total_duration": str(task.timer_elapsed),
+                "current_duration": str(current_duration),
+                "combined_duration": str(combined_duration),
+            }
+        )
 
 
 class ArchivedTaskViewSet(TaskViewSet):

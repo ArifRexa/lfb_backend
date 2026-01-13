@@ -52,12 +52,28 @@ class TaskRevisionSerializer(BaseModelSerializer):
         ]
 
 
+class TaskMiniSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "assignee": UserBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = Task
+        fields = [
+            "id",
+            "name",
+            "status",
+            "assignee",
+        ]
+
+
 class TaskSerializer(BaseModelSerializer):
     representor_serializers = {
         "assignee": UserBasicInfoSerializer,
         "assigned_by": UserBasicInfoSerializer,
         "project": ProjectMiniSerializer,
         "revisions": TaskRevisionSerializer,
+        "depends_on": TaskMiniSerializer,
     }
     count_subtasks = serializers.IntegerField(read_only=True)
     count_completed_subtasks = serializers.IntegerField(read_only=True)
@@ -204,16 +220,13 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
 
     def validate_status(self, value):
         instance: Task | None = self.instance
+        user = self.context["request"].user
         if not instance:
             return value
-        if instance.parent_version or instance.parent:
-            return value
-
         if instance.subtasks.exists() or instance.revisions.exists():
             raise serializers.ValidationError(
                 "You can not update status for this task. Please update subtasks/revisions for this task instead."
             )
-        user = self.context["request"].user
 
         if not has_task_status_change_permission(
             task=instance,
