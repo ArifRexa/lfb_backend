@@ -2,7 +2,7 @@
 Integration app models.
 """
 from .slack import SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel
-from .gmail import GmailAccount, ProjectGmailSender, GmailEmail
+from .gmail import GmailAccount, ProjectGmailSender, GmailEmail, BillingEmail
 
 __all__ = [
     # Slack
@@ -14,4 +14,5 @@ __all__ = [
     'GmailAccount',
     'ProjectGmailSender',
     'GmailEmail',
+    'BillingEmail',
 ]

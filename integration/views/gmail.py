@@ -17,7 +17,7 @@ import asyncio
 import jwt
 import time
 
-from integration.models import GmailAccount, ProjectGmailSender, GmailEmail
+from integration.models import GmailAccount, ProjectGmailSender, GmailEmail, BillingEmail
 from integration.serializers import (
     GmailAccountSerializer,
     ProjectGmailSenderSerializer,
@@ -956,3 +956,348 @@ class GmailViewSet(viewsets.ViewSet):
                 "message": "Internal error occurred",
                 "error": str(e)
             })
+
+    # =========================================================================
+    # Billing Email Endpoints
+    # =========================================================================
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="email_address",
+                description="Gmail account email address",
+                required=True,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.PATH
+            )
+        ],
+        request={
+            "type": "object",
+            "properties": {
+                "is_billing": {"type": "boolean", "default": True}
+            }
+        },
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "success": {"type": "boolean"},
+                    "message": {"type": "string"},
+                    "is_billing_account": {"type": "boolean"}
+                }
+            }
+        }
+    )
+    @action(detail=False, methods=['post'], url_path='set-billing-account/(?P<email_address>[^/.]+)')
+    def set_billing_account(self, request, email_address=None):
+        """
+        Mark/unmark a Gmail account as a billing account.
+
+        Billing accounts are used for automatic invoice processing.
+        A Celery task runs hourly to fetch new emails with PDF attachments,
+        extract invoice data, and create draft bills.
+
+        Request Body:
+            {
+                "is_billing": true  // or false to disable
+            }
+
+        Example:
+            POST /api/v1/integration/gmail/set-billing-account/billing@wearelfb.com
+
+        Response:
+            {
+                "success": true,
+                "message": "Successfully set billing@wearelfb.com as billing account",
+                "is_billing_account": true
+            }
+        """
+        account = GmailAccount.objects.filter(
+            user=request.user,
+            email_address=email_address,
+            is_active=True
+        ).first()
+
+        if not account:
+            return Response(
+                {"error": "Gmail account not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        is_billing = request.data.get('is_billing', True)
+        account.is_billing_account = is_billing
+        account.save(update_fields=['is_billing_account'])
+
+        action_text = "set as" if is_billing else "removed as"
+        logger.info(f"Gmail account {email_address} {action_text} billing account")
+
+        return Response({
+            "success": True,
+            "message": f"Successfully {action_text} billing account: {email_address}",
+            "is_billing_account": is_billing
+        })
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="email_address",
+                description="Gmail account email address",
+                required=True,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.PATH
+            )
+        ],
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "success": {"type": "boolean"},
+                    "message": {"type": "string"},
+                    "task_id": {"type": "string"}
+                }
+            }
+        }
+    )
+    @action(detail=False, methods=['post'], url_path='process-billing-emails/(?P<email_address>[^/.]+)')
+    def trigger_billing_processing(self, request, email_address=None):
+        """
+        Manually trigger billing email processing for a specific account.
+
+        This triggers the same processing that runs automatically every hour:
+        1. Fetches new emails with PDF attachments
+        2. Downloads and extracts invoice data
+        3. Creates draft bills for matched clients
+
+        Example:
+            POST /api/v1/integration/gmail/process-billing-emails/billing@wearelfb.com
+
+        Response:
+            {
+                "success": true,
+                "message": "Billing email processing started",
+                "task_id": "abc-123-def"
+            }
+        """
+        account = GmailAccount.objects.filter(
+            user=request.user,
+            email_address=email_address,
+            is_active=True,
+            is_billing_account=True
+        ).first()
+
+        if not account:
+            return Response(
+                {"error": "Billing account not found. Make sure the account exists and is set as a billing account."},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Trigger Celery task
+        from integration.tasks import process_single_billing_account_task
+        task = process_single_billing_account_task.delay(account.id)
+
+        logger.info(f"Triggered billing email processing for {email_address}")
+
+        return Response({
+            "success": True,
+            "message": f"Billing email processing started for {email_address}",
+            "task_id": task.id
+        })
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="email_address",
+                description="Gmail account email address (optional)",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY
+            ),
+            OpenApiParameter(
+                name="status",
+                description="Filter by processing status",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                enum=['pending', 'processing', 'completed', 'failed', 'skipped']
+            ),
+            OpenApiParameter(
+                name="limit",
+                description="Number of records to retrieve",
+                required=False,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                default=50
+            )
+        ],
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "count": {"type": "integer"},
+                    "billing_emails": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": {"type": "integer"},
+                                "gmail_account": {"type": "string"},
+                                "sender_email": {"type": "string"},
+                                "subject": {"type": "string"},
+                                "received_at": {"type": "string"},
+                                "processing_status": {"type": "string"},
+                                "bills_created": {"type": "array"},
+                                "attachments_count": {"type": "integer"}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    )
+    @action(detail=False, methods=['get'], url_path='billing-emails')
+    def billing_emails(self, request):
+        """
+        Get billing email processing history.
+
+        Query Parameters:
+            email_address: Filter by Gmail account email (optional)
+            status: Filter by processing status (optional)
+            limit: Number of records (default: 50)
+
+        Example:
+            GET /api/v1/integration/gmail/billing-emails?status=completed&limit=20
+
+        Response:
+            {
+                "count": 15,
+                "billing_emails": [
+                    {
+                        "id": 1,
+                        "gmail_account": "billing@wearelfb.com",
+                        "sender_email": "vendor@supplier.com",
+                        "subject": "Invoice #1234",
+                        "received_at": "2025-01-10T14:30:00Z",
+                        "processing_status": "completed",
+                        "bills_created": [{"id": 1, "code": "INV-00001"}],
+                        "attachments_count": 2
+                    }
+                ]
+            }
+        """
+        # Get user's billing accounts
+        billing_accounts = GmailAccount.objects.filter(
+            user=request.user,
+            is_billing_account=True,
+            is_active=True
+        )
+
+        # Build query
+        queryset = BillingEmail.objects.filter(
+            gmail_account__in=billing_accounts,
+            is_active=True
+        ).select_related('gmail_account').order_by('-received_at')
+
+        # Apply filters
+        email_address = request.query_params.get('email_address')
+        if email_address:
+            queryset = queryset.filter(gmail_account__email_address=email_address)
+
+        processing_status = request.query_params.get('status')
+        if processing_status:
+            queryset = queryset.filter(processing_status=processing_status)
+
+        limit = int(request.query_params.get('limit', 50))
+        billing_emails = queryset[:limit]
+
+        # Serialize
+        billing_emails_data = []
+        for email in billing_emails:
+            bills_created = []
+            result = email.processing_result or {}
+            if result.get('bills_created') and result.get('bill_codes'):
+                for bill_id, bill_code in zip(result['bills_created'], result.get('bill_codes', [])):
+                    bills_created.append({"id": bill_id, "code": bill_code})
+
+            billing_emails_data.append({
+                "id": email.id,
+                "gmail_account": email.gmail_account.email_address,
+                "sender_email": email.sender_email,
+                "sender_name": email.sender_name,
+                "subject": email.subject,
+                "received_at": email.received_at.isoformat() if email.received_at else None,
+                "processing_status": email.processing_status,
+                "processed_at": email.processed_at.isoformat() if email.processed_at else None,
+                "bills_created": bills_created,
+                "attachments_count": len(email.attachments) if email.attachments else 0,
+                "processing_result": email.processing_result,
+            })
+
+        return Response({
+            "count": len(billing_emails_data),
+            "billing_emails": billing_emails_data
+        })
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="billing_email_id",
+                description="Billing Email ID",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.PATH
+            )
+        ],
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "success": {"type": "boolean"},
+                    "message": {"type": "string"}
+                }
+            }
+        }
+    )
+    @action(detail=False, methods=['post'], url_path='reprocess-billing-email/(?P<billing_email_id>[^/.]+)')
+    def reprocess_billing_email(self, request, billing_email_id=None):
+        """
+        Reprocess a billing email (retry failed processing).
+
+        This resets the processing status and re-runs the invoice extraction
+        and bill creation logic.
+
+        Example:
+            POST /api/v1/integration/gmail/reprocess-billing-email/1
+
+        Response:
+            {
+                "success": true,
+                "message": "Billing email queued for reprocessing"
+            }
+        """
+        try:
+            billing_email = BillingEmail.objects.select_related('gmail_account').get(
+                id=billing_email_id,
+                gmail_account__user=request.user,
+                is_active=True
+            )
+        except BillingEmail.DoesNotExist:
+            return Response(
+                {"error": "Billing email not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Reset status to pending
+        billing_email.processing_status = BillingEmail.PENDING
+        billing_email.processing_result = {}
+        billing_email.processed_at = None
+        billing_email.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+
+        # Note: For now, we just reset the status. The next hourly run will pick it up.
+        # Alternatively, you could trigger immediate reprocessing here.
+
+        logger.info(f"Reset billing email {billing_email_id} for reprocessing")
+
+        return Response({
+            "success": True,
+            "message": "Billing email reset for reprocessing. It will be processed in the next hourly run."
+        })

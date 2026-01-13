@@ -6,7 +6,7 @@ from django.utils import timezone
 import re
 
 from app.utils.mixins.models import ModelMixin
-from billing.constants import BillStatusChoices, TaxTypeChoices
+from billing.constants import BillStatusChoices, TaxTypeChoices, BillSourceChoices
 from user.constants import UserRoleChoices
 
 
@@ -195,6 +195,22 @@ class Bill(ModelMixin):
         null=True,
         blank=True,
         help_text="When bill became overdue"
+    )
+
+    # Source tracking (for auto-generated bills from email)
+    source = models.CharField(
+        max_length=20,
+        choices=BillSourceChoices.choices,
+        default=BillSourceChoices.MANUAL,
+        help_text="How this bill was created (manual or auto-generated from email)"
+    )
+    billing_email = models.ForeignKey(
+        "integration.BillingEmail",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="generated_bills",
+        help_text="Billing email that generated this bill (if source=email)"
     )
 
     # PDF storage via GenericRelation to Asset model
