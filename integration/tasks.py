@@ -495,6 +495,158 @@ def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id
         }
 
 
+# ============================================================================
+# Billing Email Processing Tasks
+# ============================================================================
+
+@shared_task(name='integration.process_billing_emails')
+def process_billing_emails_task():
+    """
+    Periodic Celery task to process billing emails from all billing accounts.
+    Runs every hour to check for new vendor invoices.
+
+    Configure in settings.py CELERY_BEAT_SCHEDULE:
+
+    'process-billing-emails': {
+        'task': 'integration.process_billing_emails',
+        'schedule': crontab(minute=0),  # Every hour at :00
+    },
+    """
+    from integration.models import GmailAccount
+    from billing.services.billing_email_processor import BillingEmailProcessorService
+
+    logger.info("Starting Celery task: process_billing_emails")
+
+    try:
+        # Get all billing accounts
+        billing_accounts = GmailAccount.objects.filter(
+            is_billing_account=True,
+            is_active=True
+        )
+
+        if not billing_accounts.exists():
+            logger.info("No billing accounts configured. Skipping.")
+            return {
+                'status': 'skipped',
+                'reason': 'No billing accounts configured',
+            }
+
+        total_emails = 0
+        total_bills = 0
+        errors = []
+
+        for account in billing_accounts:
+            try:
+                # Run async function in event loop
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+
+                result = loop.run_until_complete(
+                    BillingEmailProcessorService().process_billing_emails(account)
+                )
+
+                loop.close()
+
+                total_emails += result.get('emails_processed', 0)
+                total_bills += result.get('bills_created', 0)
+
+                logger.info(
+                    f"Processed billing emails for {account.email_address}: "
+                    f"{result.get('emails_processed', 0)} emails, "
+                    f"{result.get('bills_created', 0)} bills created"
+                )
+
+            except Exception as e:
+                logger.error(
+                    f"Failed to process billing emails for {account.email_address}: {e}",
+                    exc_info=True
+                )
+                errors.append({
+                    'account': account.email_address,
+                    'error': str(e),
+                })
+
+        logger.info(
+            f"Billing email task completed: "
+            f"{total_emails} emails processed, {total_bills} bills created"
+        )
+
+        return {
+            'status': 'success',
+            'accounts_processed': len(billing_accounts),
+            'emails_processed': total_emails,
+            'bills_created': total_bills,
+            'errors': errors,
+        }
+
+    except Exception as e:
+        logger.error(f"Billing email task failed: {e}", exc_info=True)
+        return {
+            'status': 'error',
+            'error': str(e),
+        }
+
+
+@shared_task(name='integration.process_single_billing_account')
+def process_single_billing_account_task(account_id: int):
+    """
+    Process billing emails for a single account.
+    Can be triggered manually via API or scheduled.
+
+    Args:
+        account_id: Database ID of the GmailAccount
+    """
+    from integration.models import GmailAccount
+    from billing.services.billing_email_processor import BillingEmailProcessorService
+
+    logger.info(f"Starting Celery task: process_single_billing_account for account_id={account_id}")
+
+    try:
+        account = GmailAccount.objects.get(
+            id=account_id,
+            is_billing_account=True,
+            is_active=True
+        )
+
+        # Run async function in event loop
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        result = loop.run_until_complete(
+            BillingEmailProcessorService().process_billing_emails(account)
+        )
+
+        loop.close()
+
+        logger.info(
+            f"Processed billing emails for {account.email_address}: "
+            f"{result.get('emails_processed', 0)} emails, "
+            f"{result.get('bills_created', 0)} bills created"
+        )
+
+        return {
+            'status': 'success',
+            'account': account.email_address,
+            'emails_processed': result.get('emails_processed', 0),
+            'bills_created': result.get('bills_created', 0),
+            'warnings': result.get('warnings', []),
+            'errors': result.get('errors', []),
+        }
+
+    except GmailAccount.DoesNotExist:
+        logger.error(f"Billing account with id={account_id} not found")
+        return {
+            'status': 'error',
+            'error': f'Billing account with id={account_id} not found',
+        }
+    except Exception as e:
+        logger.error(f"Billing account processing failed: {e}", exc_info=True)
+        return {
+            'status': 'error',
+            'error': str(e),
+        }
+
+
 @shared_task(name='integration.renew_gmail_watches')
 def renew_gmail_watches_task():
     """

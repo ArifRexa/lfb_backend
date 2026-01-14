@@ -9,6 +9,33 @@ class BillSerializer(BaseModelSerializer):
     """Full Bill serializer with all fields."""
 
     client_details = UserBasicInfoSerializer(source="client", read_only=True)
+    purchase_orders_details = serializers.SerializerMethodField(read_only=True)
+
+    def get_purchase_orders_details(self, obj):
+        """Get detailed information about purchase orders."""
+        pos = obj.purchase_orders.select_related('vendor', 'project', 'client').all()
+        return [
+            {
+                "id": po.id,
+                "code": po.code,
+                "order_date": str(po.order_date) if po.order_date else None,
+                "due_date": str(po.due_date) if po.due_date else None,
+                "vendor": {
+                    "id": po.vendor.id if po.vendor else None,
+                    "name": po.vendor.name if po.vendor else None,
+                    "vendor_type": po.vendor.vendor_type if po.vendor and hasattr(po.vendor, 'vendor_type') else None,
+                } if po.vendor else None,
+                "project": {
+                    "id": po.project.id if po.project else None,
+                    "name": po.project.name if po.project else None,
+                } if po.project else None,
+                "client": {
+                    "id": po.client.id if po.client else None,
+                    "name": po.client.name if po.client else None,
+                } if po.client else None,
+            }
+            for po in pos
+        ]
 
     class Meta:
         model = Bill
@@ -32,7 +59,24 @@ class BillListSerializer(BaseModelSerializer):
     client_name = serializers.CharField(source="client.name", read_only=True)
     project_name = serializers.CharField(source="project.name", read_only=True)
     order_code = serializers.IntegerField(source="order.code", read_only=True)
-    purchase_order_code = serializers.IntegerField(source="purchase_order.code", read_only=True)
+    purchase_order_codes = serializers.SerializerMethodField(read_only=True)
+    purchase_orders_details = serializers.SerializerMethodField(read_only=True)
+
+    def get_purchase_order_codes(self, obj):
+        """Get list of purchase order codes."""
+        return list(obj.purchase_orders.values_list('code', flat=True))
+
+    def get_purchase_orders_details(self, obj):
+        """Get detailed information about purchase orders."""
+        pos = obj.purchase_orders.select_related('vendor').all()
+        return [
+            {
+                "id": po.id,
+                "code": po.code,
+                "vendor_name": po.vendor.name if po.vendor else None,
+            }
+            for po in pos
+        ]
 
     class Meta:
         model = Bill
@@ -45,8 +89,9 @@ class BillListSerializer(BaseModelSerializer):
             "project_name",
             "order",
             "order_code",
-            "purchase_order",
-            "purchase_order_code",
+            "purchase_orders",
+            "purchase_order_codes",
+            "purchase_orders_details",
             "total_amount",
             "status",
             "bill_date",
@@ -64,7 +109,7 @@ class BillCreateSerializer(BaseModelSerializer):
             "client",
             "project",
             "order",
-            "purchase_order",
+            "purchase_orders",
             "line_items",
             "subtotal",
             "tax_type",
@@ -88,6 +133,7 @@ class BillUpdateSerializer(BaseModelSerializer):
     class Meta:
         model = Bill
         fields = [
+            "purchase_orders",
             "line_items",
             "subtotal",
             "tax_type",

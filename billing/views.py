@@ -31,7 +31,7 @@ class BillViewSet(BaseModelViewSet):
     - All other users (OWNER, ADMIN, MANAGERS, LEADS): Full access to all bills
     """
 
-    queryset = Bill.objects.select_related("client", "project", "order", "purchase_order").all()
+    queryset = Bill.objects.select_related("client", "project", "order").prefetch_related("purchase_orders").all()
     serializer_class = BillSerializer
     filterset_class = BillFilterSet
     permission_classes = [BillPermission]

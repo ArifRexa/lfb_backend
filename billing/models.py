@@ -6,7 +6,7 @@ from django.utils import timezone
 import re
 
 from app.utils.mixins.models import ModelMixin
-from billing.constants import BillStatusChoices, TaxTypeChoices
+from billing.constants import BillStatusChoices, TaxTypeChoices, BillSourceChoices
 from user.constants import UserRoleChoices
 
 
@@ -17,7 +17,7 @@ class Bill(ModelMixin):
     Can be linked to:
     - A client (required)
     - A sales order (optional)
-    - A purchase order (optional)
+    - Multiple purchase orders (optional, many-to-many)
     - A project (optional)
 
     Stores product/service information as JSON snapshot at time of bill creation.
@@ -50,13 +50,11 @@ class Bill(ModelMixin):
         help_text="Optional: Sales order this bill is for"
     )
 
-    purchase_order = models.ForeignKey(
+    purchase_orders = models.ManyToManyField(
         "purchase_order.Order",
-        on_delete=models.SET_NULL,
-        null=True,
         blank=True,
         related_name="bills",
-        help_text="Optional: Purchase order this bill is for"
+        help_text="Optional: Purchase orders this bill is for (can be multiple)"
     )
 
     project = models.ForeignKey(
@@ -197,6 +195,22 @@ class Bill(ModelMixin):
         null=True,
         blank=True,
         help_text="When bill became overdue"
+    )
+
+    # Source tracking (for auto-generated bills from email)
+    source = models.CharField(
+        max_length=20,
+        choices=BillSourceChoices.choices,
+        default=BillSourceChoices.MANUAL,
+        help_text="How this bill was created (manual or auto-generated from email)"
+    )
+    billing_email = models.ForeignKey(
+        "integration.BillingEmail",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="generated_bills",
+        help_text="Billing email that generated this bill (if source=email)"
     )
 
     # PDF storage via GenericRelation to Asset model

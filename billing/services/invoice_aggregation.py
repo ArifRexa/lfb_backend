@@ -79,12 +79,13 @@ class InvoiceAggregationService:
 
         Returns:
             Comprehensive dict with clients, invoices_processed, unmatched_items,
-            warnings, and overall summary
+            warnings, purchase_orders, and overall summary
         """
         client_data = {}  # {client_id: client_entry}
         invoices_processed = []
         unmatched_items = []
         warnings = []
+        purchase_orders_data = {}  # {po_id: po_details} - Track all distinct POs
 
         # Track overall statistics
         total_products_matched = 0
@@ -92,13 +93,14 @@ class InvoiceAggregationService:
 
         for file in files:
             result = self._process_invoice(
-                file, client_data, invoices_processed, unmatched_items, warnings
+                file, client_data, invoices_processed, unmatched_items, warnings, purchase_orders_data
             )
             total_products_matched += result.get("products_matched", 0)
             total_services_matched += result.get("services_matched", 0)
 
         # Convert to final JSON structure
         clients_list = self._finalize_client_data(client_data)
+        purchase_orders_list = self._finalize_purchase_orders(purchase_orders_data)
 
         # Calculate overall summary
         overall_summary = self._calculate_overall_summary(
@@ -108,6 +110,7 @@ class InvoiceAggregationService:
         return {
             "success": True,
             "clients": clients_list,
+            "purchase_orders": purchase_orders_list,
             "invoices_processed": invoices_processed,
             "unmatched_items": unmatched_items,
             "warnings": warnings,
@@ -121,6 +124,7 @@ class InvoiceAggregationService:
         invoices_processed: list,
         unmatched_items: list,
         warnings: list,
+        purchase_orders_data: dict,
     ) -> dict:
         """Process a single invoice PDF and add to aggregation."""
         result = {"products_matched": 0, "services_matched": 0}
@@ -152,12 +156,16 @@ class InvoiceAggregationService:
                     })
                 return result
 
-            # Step 3: Check vendor match
+            # Step 3: Track PO information (just store PO ID for later retrieval)
+            if po.id not in purchase_orders_data:
+                purchase_orders_data[po.id] = po
+
+            # Step 4: Check vendor match
             vendor_warning = self._check_vendor_match(extracted, po)
             if vendor_warning:
                 warnings.append(vendor_warning)
 
-            # Step 4: Match and back-track each line item
+            # Step 5: Match and back-track each line item
             for line_item in extracted.line_items:
                 matched = self._match_and_aggregate(
                     line_item, po, extracted, client_data, unmatched_items, warnings
@@ -167,7 +175,7 @@ class InvoiceAggregationService:
                 elif matched == "service":
                     result["services_matched"] += 1
 
-            # Step 5: Record successful processing
+            # Step 6: Record successful processing
             invoices_processed.append({
                 "filename": file.name,
                 "invoice_number": extracted.metadata.invoice_number,
@@ -970,6 +978,26 @@ class InvoiceAggregationService:
         service_entry["totals"]["cost"] += line_total
         client_entry["summary"]["total_services_cost"] += line_total
         client_entry["summary"]["grand_total"] += line_total
+
+    def _finalize_purchase_orders(self, purchase_orders_data: dict) -> list:
+        """
+        Convert purchase_orders_data to simple list with basic info.
+
+        Returns list of POs with:
+        - id: PO ID
+        - code: PO code
+        - vendor_name: Vendor name
+        """
+        po_list = []
+
+        for po in purchase_orders_data.values():
+            po_list.append({
+                "id": po.id,
+                "code": po.code,
+                "vendor_name": po.vendor.name if po.vendor else None,
+            })
+
+        return po_list
 
     def _finalize_client_data(self, client_data: dict) -> list:
         """Convert client_data dicts to final JSON-serializable list."""

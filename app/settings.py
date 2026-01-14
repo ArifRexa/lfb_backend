@@ -248,6 +248,12 @@ CELERY_BEAT_SCHEDULE = {
     #     "task": "integration.renew_gmail_watches",
     #     "schedule": crontab(hour=2, minute=0),  # Daily at 2 AM
     # },
+    # Billing: Process billing emails from vendor invoices
+    # Runs every hour to fetch new emails with PDF attachments and create draft bills
+    "process-billing-emails": {
+        "task": "integration.process_billing_emails",
+        "schedule": crontab(minute=0),  # Every hour at :00
+    },
 }
 LOGGING = {
     "version": 1,

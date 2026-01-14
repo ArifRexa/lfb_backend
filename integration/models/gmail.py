@@ -52,6 +52,11 @@ class GmailAccount(ModelMixin):
         db_index=True,
         help_text="Whether Gmail push notifications are active for this account"
     )
+    is_billing_account = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Whether this account is used for automated billing email processing"
+    )
 
     class Meta:
         db_table = 'integration_gmail_accounts'
@@ -252,3 +257,174 @@ class GmailEmail(ModelMixin):
         if len(body) > max_length:
             return body[:max_length] + "..."
         return body
+
+
+class BillingEmail(ModelMixin):
+    """
+    Tracks emails processed for billing purposes.
+    Stores email metadata, attachment info, and processing results.
+
+    This model is used to:
+    1. Track which billing emails have been processed
+    2. Store attachment metadata (PDFs downloaded for invoice extraction)
+    3. Record processing results (bills created, warnings, errors)
+    4. Enable reprocessing of failed emails
+    """
+
+    # Processing status choices
+    PENDING = 'pending'
+    PROCESSING = 'processing'
+    COMPLETED = 'completed'
+    FAILED = 'failed'
+    SKIPPED = 'skipped'
+
+    PROCESSING_STATUS_CHOICES = [
+        (PENDING, 'Pending'),
+        (PROCESSING, 'Processing'),
+        (COMPLETED, 'Completed'),
+        (FAILED, 'Failed'),
+        (SKIPPED, 'Skipped'),
+    ]
+
+    gmail_account = models.ForeignKey(
+        GmailAccount,
+        on_delete=models.CASCADE,
+        related_name='billing_emails',
+        help_text="Gmail account this billing email belongs to"
+    )
+    message_id = models.CharField(
+        max_length=255,
+        db_index=True,
+        help_text="Gmail message ID (unique identifier)"
+    )
+    thread_id = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        help_text="Gmail thread ID"
+    )
+    sender_email = models.EmailField(
+        db_index=True,
+        help_text="Email address of the sender (vendor)"
+    )
+    sender_name = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        help_text="Display name of the sender"
+    )
+    subject = models.CharField(
+        max_length=500,
+        blank=True,
+        null=True,
+        help_text="Email subject line"
+    )
+    received_at = models.DateTimeField(
+        db_index=True,
+        help_text="When the email was received"
+    )
+
+    # Attachment tracking
+    attachments = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="""Array of attachment info:
+        [
+            {
+                "filename": "invoice.pdf",
+                "attachment_id": "...",
+                "mime_type": "application/pdf",
+                "size": 12345,
+                "asset_id": 123  # After saving to Asset library
+            }
+        ]"""
+    )
+
+    # Processing status
+    processing_status = models.CharField(
+        max_length=20,
+        choices=PROCESSING_STATUS_CHOICES,
+        default=PENDING,
+        db_index=True,
+        help_text="Current processing status"
+    )
+    processing_result = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="""Processing result:
+        {
+            "status": "success|no_match|error",
+            "bills_created": [1, 2, 3],
+            "summary": {...},
+            "warnings": [...],
+            "unmatched_items": [...],
+            "error": "..." (if failed)
+        }"""
+    )
+    processed_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        help_text="When processing was completed"
+    )
+
+    # Raw email data for reference
+    raw_headers = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Full email headers for reference"
+    )
+
+    class Meta:
+        db_table = 'integration_billing_emails'
+        verbose_name = 'Billing Email'
+        verbose_name_plural = 'Billing Emails'
+        unique_together = [['gmail_account', 'message_id']]
+        ordering = ['-received_at']
+        indexes = [
+            models.Index(fields=['gmail_account', 'message_id']),
+            models.Index(fields=['message_id']),
+            models.Index(fields=['sender_email']),
+            models.Index(fields=['processing_status']),
+            models.Index(fields=['received_at']),
+        ]
+
+    def __str__(self):
+        subject = self.subject[:50] if self.subject else "No subject"
+        return f"Billing: {self.sender_email} - {subject}"
+
+    def get_pdf_attachments(self):
+        """Get only PDF attachments."""
+        return [a for a in self.attachments if a.get('mime_type') == 'application/pdf']
+
+    def get_asset_ids(self):
+        """Get all asset IDs from attachments."""
+        return [a.get('asset_id') for a in self.attachments if a.get('asset_id')]
+
+    def mark_processing(self):
+        """Mark email as processing."""
+        self.processing_status = self.PROCESSING
+        self.save(update_fields=['processing_status'])
+
+    def mark_completed(self, result: dict):
+        """Mark email as completed with result."""
+        from django.utils import timezone
+        self.processing_status = self.COMPLETED
+        self.processing_result = result
+        self.processed_at = timezone.now()
+        self.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+
+    def mark_failed(self, error: str):
+        """Mark email as failed with error."""
+        from django.utils import timezone
+        self.processing_status = self.FAILED
+        self.processing_result = {"status": "error", "error": error}
+        self.processed_at = timezone.now()
+        self.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+
+    def mark_skipped(self, reason: str):
+        """Mark email as skipped with reason."""
+        from django.utils import timezone
+        self.processing_status = self.SKIPPED
+        self.processing_result = {"status": "skipped", "reason": reason}
+        self.processed_at = timezone.now()
+        self.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
