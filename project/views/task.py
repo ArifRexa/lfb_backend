@@ -449,14 +449,32 @@ class TaskViewSet(BaseModelViewSet):
     def start_time_tracker(self, request, pk, *args, **kwargs):
         task: Task = Task.objects.get(id=pk)
         task.start_tracker()
-        return response.Response({"message": "Timer Started"})
+        return response.Response(
+            {
+                "message": "Timer Started",
+                "is_running": task.is_timer_running,
+                "started_at": task.timer_started_at,
+                "total_duration": str(task.timer_elapsed),
+                "current_duration": 0,
+                "combined_duration": str(task.timer_elapsed),
+            }
+        )
 
     @extend_schema(tags=["Task Timer"])
     @decorators.action(methods=["post"], detail=True, url_path="stop-timer")
     def stop_time_tracker(self, request, pk, *args, **kwargs):
         task: Task = Task.objects.get(id=pk)
         task.stop_tracker()
-        return response.Response({"message": "Timer Stopped"})
+        return response.Response(
+            {
+                "message": "Timer Stopped",
+                "is_running": task.is_timer_running,
+                "started_at": task.timer_started_at,
+                "total_duration": str(task.timer_elapsed),
+                "current_duration": 0,
+                "combined_duration": str(task.timer_elapsed),
+            }
+        )
 
     @extend_schema(
         tags=["Task Timer"],
