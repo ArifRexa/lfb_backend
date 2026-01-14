@@ -452,6 +452,7 @@ class BillingEmailProcessorService:
                 tax_amount=calculated_totals["tax_amount"],
                 total_amount=calculated_totals["total_amount"],
                 status=BillStatusChoices.DRAFT,
+                due_date=timezone.now() + timedelta(days=15),
                 source=BillSourceChoices.EMAIL,
                 billing_email=billing_email,
                 notes=f"Auto-generated from email: {billing_email.subject or 'No subject'}"
@@ -646,19 +647,40 @@ class BillingEmailProcessorService:
         for so_entry in client_data.get("sell_orders", []):
             for prod_entry in so_entry.get("products", []):
                 product = prod_entry["product"]
-                totals = prod_entry["totals"]
                 invoices = prod_entry.get("invoices", [])
+                sell_order_item = prod_entry.get("sell_order_item") or {}
 
-                # Get quantity
-                quantity = totals.get("quantity_invoiced", 0)
+                # Get quantity from sell_order_item (what client ordered)
+                quantity = sell_order_item.get("quantity", 0)
                 if quantity <= 0:
                     continue
 
-                # Get unit_cost from invoice line item (priority: invoice > product.unit_cost > product.unit_price)
+                # Get unit_cost with priority:
+                # 1. invoice line_item.unit_price
+                # 2. purchase_order_item.unit_cost
+                # 3. sell_order_item.unit_cost
+                # 4. product.unit_cost
+                # 5. product.unit_price
                 unit_cost = Decimal("0")
                 if invoices:
                     invoice = invoices[0]
-                    unit_cost = Decimal(str(invoice["line_item"]["unit_price"]))
+                    # Priority 1: invoice line_item.unit_price
+                    if invoice.get("line_item", {}).get("unit_price"):
+                        unit_cost = Decimal(str(invoice["line_item"]["unit_price"]))
+                    # Priority 2: purchase_order_item.unit_cost
+                    elif invoice.get("purchase_order", {}).get("purchase_order_item", {}).get("unit_cost"):
+                        unit_cost = Decimal(str(invoice["purchase_order"]["purchase_order_item"]["unit_cost"]))
+                    # Priority 3: sell_order_item.unit_cost
+                    elif sell_order_item.get("unit_cost"):
+                        unit_cost = Decimal(str(sell_order_item["unit_cost"]))
+                    # Priority 4: product.unit_cost
+                    elif product.get("unit_cost"):
+                        unit_cost = Decimal(str(product["unit_cost"]))
+                    # Priority 5: product.unit_price
+                    elif product.get("unit_price"):
+                        unit_cost = Decimal(str(product["unit_price"]))
+                elif sell_order_item.get("unit_cost"):
+                    unit_cost = Decimal(str(sell_order_item["unit_cost"]))
                 elif product.get("unit_cost"):
                     unit_cost = Decimal(str(product["unit_cost"]))
                 elif product.get("unit_price"):

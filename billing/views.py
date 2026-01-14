@@ -20,6 +20,7 @@ from billing.serializers import (
 from user.constants import UserRoleChoices
 from billing.services.invoice_aggregation import InvoiceAggregationService
 from billing.tasks import send_bill_email_task
+from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 
 
 class BillViewSet(BaseModelViewSet):
@@ -43,7 +44,7 @@ class BillViewSet(BaseModelViewSet):
     }
     search_fields = ["code", "client__name", "client__email", "notes"]
     ordering_fields = ["bill_date", "due_date", "total_amount", "created_at"]
-    ordering = ["-bill_date"]
+    ordering = ["-created_at"]
 
     def get_queryset(self):
         """
@@ -611,3 +612,120 @@ class BillViewSet(BaseModelViewSet):
             },
             status=status.HTTP_200_OK
         )
+
+    @extend_schema(
+        operation_id="extract_general_invoice",
+        summary="Extract Data from Any Invoice (General Purpose)",
+        description="""
+        Extract billing information from ANY type of invoice PDF.
+
+        **Supported Invoice Types:**
+        - Subscription invoices (ChatGPT, Netflix, Spotify, etc.)
+        - Cloud service invoices (AWS, Google Cloud, Azure, DigitalOcean)
+        - Advertising platform invoices (Google Ads, Facebook Ads, LinkedIn Ads)
+        - Software licenses (Microsoft 365, Adobe Creative Cloud)
+        - Domain/hosting invoices (GoDaddy, Namecheap, Cloudflare)
+        - Any other service or subscription invoice
+
+        **This endpoint is NOT tied to Purchase Orders or Products.**
+        Use this when you want to add external charges/services to a client's bill.
+
+        **Response Structure:**
+        ```json
+        {
+            "success": true,
+            "data": {
+                "vendor_name": "OpenAI",
+                "invoice_number": "INV-2026-001234",
+                "invoice_date": "2026-01-01",
+                "currency": "USD",
+                "line_items": [
+                    {
+                        "description": "ChatGPT Plus Subscription - January 2026",
+                        "quantity": 1,
+                        "unit_price": "20.00",
+                        "amount": "20.00"
+                    }
+                ],
+                "totals": {
+                    "subtotal": "20.00",
+                    "tax_amount": "0.00",
+                    "total": "20.00"
+                }
+            }
+        }
+        ```
+
+        **Use Case:**
+        1. Upload any invoice (Google Ads, ChatGPT, etc.)
+        2. Get extracted line items and amounts
+        3. Use this data to add items to a client's bill as vendor services
+        """,
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {
+                    "file": {
+                        "type": "string",
+                        "format": "binary",
+                        "description": "Invoice PDF file (any type)",
+                    }
+                },
+                "required": ["file"],
+            }
+        },
+        responses={
+            200: OpenApiResponse(description="Successfully extracted invoice data"),
+            400: OpenApiResponse(description="Bad request - no file or invalid file type"),
+            500: OpenApiResponse(description="Server error during extraction"),
+        },
+        tags=["Bills - Invoice Extraction"],
+    )
+    @decorators.action(
+        methods=["post"],
+        detail=False,
+        url_path="extract-general-invoice",
+        url_name="extract_general_invoice",
+        parser_classes=[parsers.MultiPartParser, parsers.FormParser],
+    )
+    def extract_general_invoice(self, request, *args, **kwargs):
+        """
+        Extract billing data from any PDF invoice (subscriptions, ads, cloud services, etc.).
+
+        This is a general-purpose invoice extractor that works with ANY invoice type,
+        not just vendor invoices tied to Purchase Orders.
+
+        Returns extracted line items that can be added to bills as additional services.
+        """
+        file = request.FILES.get("file")
+
+        if not file:
+            return response.Response(
+                {"success": False, "error": "No file provided. Upload a PDF file."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if not file.name.lower().endswith(".pdf"):
+            return response.Response(
+                {"success": False, "error": f"Invalid file type: {file.name}. Only PDF files are supported."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            service = GeneralInvoiceExtractionService()
+            result = service.extract_from_file_object(file, file.name)
+
+            # Convert Pydantic model to dict for JSON response
+            return response.Response(
+                {
+                    "success": True,
+                    "data": result.model_dump(mode="json"),
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        except Exception as e:
+            return response.Response(
+                {"success": False, "error": f"Extraction failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
