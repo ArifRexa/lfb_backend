@@ -98,6 +98,9 @@ class InvoiceAggregationService:
             total_products_matched += result.get("products_matched", 0)
             total_services_matched += result.get("services_matched", 0)
 
+        # Split vendor service costs equally among all clients
+        self._split_vendor_service_costs(client_data)
+
         # Convert to final JSON structure
         clients_list = self._finalize_client_data(client_data)
         purchase_orders_list = self._finalize_purchase_orders(purchase_orders_data)
@@ -978,6 +981,52 @@ class InvoiceAggregationService:
         service_entry["totals"]["cost"] += line_total
         client_entry["summary"]["total_services_cost"] += line_total
         client_entry["summary"]["grand_total"] += line_total
+
+    def _split_vendor_service_costs(self, client_data: dict) -> None:
+        """
+        Split vendor service costs equally among all clients.
+
+        When invoices have vendor services (like screen printing, setup fees),
+        the cost is divided equally among ALL clients in the aggregation result.
+
+        Example:
+        - Invoice has "screen printing" service for $100
+        - 2 clients in the result
+        - Each client gets $50 for the service
+
+        This modifies client_data in place.
+        """
+        total_clients = len(client_data)
+        if total_clients <= 1:
+            return  # No splitting needed for 0 or 1 client
+
+        # Split each client's vendor service costs
+        for client_entry in client_data.values():
+            for service in client_entry.get("vendor_services", []):
+                # Divide service cost by total clients
+                original_cost = service["totals"]["cost"]
+                split_cost = original_cost / Decimal(str(total_clients))
+
+                # Update service totals
+                service["totals"]["cost"] = split_cost
+
+                # Update each invoice's line_total in the service
+                for invoice in service.get("invoices", []):
+                    line_item = invoice.get("line_item", {})
+                    if line_item.get("line_total"):
+                        original_line_total = Decimal(str(line_item["line_total"]))
+                        line_item["line_total"] = str(original_line_total / Decimal(str(total_clients)))
+
+            # Recalculate client summary totals
+            total_services_cost = Decimal("0.00")
+            for service in client_entry.get("vendor_services", []):
+                total_services_cost += service["totals"]["cost"]
+
+            # Update summary
+            client_entry["summary"]["total_services_cost"] = total_services_cost
+            client_entry["summary"]["grand_total"] = (
+                client_entry["summary"]["total_products_cost"] + total_services_cost
+            )
 
     def _finalize_purchase_orders(self, purchase_orders_data: dict) -> list:
         """
