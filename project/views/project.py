@@ -421,7 +421,7 @@ class ProjectViewSet(BaseModelViewSet):
             ),
         ],
     )
-    @decorators.action(methods=["get"], detail=False, url_path="timer")
+    @decorators.action(methods=["get"], detail=False, url_path="time-tracking")
     def list_timer(self, request, *args, **kwargs):
         qs = self.filter_queryset(
             Project.objects.alias(
