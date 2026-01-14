@@ -452,6 +452,7 @@ class BillingEmailProcessorService:
                 tax_amount=calculated_totals["tax_amount"],
                 total_amount=calculated_totals["total_amount"],
                 status=BillStatusChoices.DRAFT,
+                due_date=timezone.now() + timedelta(days=15),
                 source=BillSourceChoices.EMAIL,
                 billing_email=billing_email,
                 notes=f"Auto-generated from email: {billing_email.subject or 'No subject'}"
