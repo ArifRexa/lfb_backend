@@ -2,9 +2,10 @@ import tempfile
 import traceback
 from pathlib import Path
 
-from django.db.models import Q, Count, Value
-from django.db.models.functions import JSONObject
+from django.db.models import F, Q, Count, FloatField, Sum, Value
+from django.db.models.functions import Cast, ExtractSecond, JSONObject, Round
 from django.http import JsonResponse
+from django.utils.timezone import timedelta
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, response, status
@@ -409,6 +410,59 @@ class ProjectViewSet(BaseModelViewSet):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="client", type=OpenApiTypes.INT, location=OpenApiParameter.QUERY
+            ),
+            OpenApiParameter(
+                name="search", type=OpenApiTypes.STR, location=OpenApiParameter.QUERY
+            ),
+        ],
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="timer")
+    def list_timer(self, request, *args, **kwargs):
+        qs = self.filter_queryset(
+            Project.objects.alias(
+                total_tasks_elapsed_time=ExtractSecond(
+                    Sum(
+                        "tasks__timer_elapsed",
+                        filter=Q(tasks__is_timer_running=False),
+                        default=timedelta(0),
+                    )
+                ),
+                total_subtask_elapsed_time=ExtractSecond(
+                    Sum(
+                        "tasks__subtasks__timer_elapsed",
+                        filter=Q(tasks__subtasks__is_timer_running=False),
+                        default=timedelta(0),
+                    )
+                ),
+                total_revision_elapsed_time=ExtractSecond(
+                    Sum(
+                        "tasks__revisions__timer_elapsed",
+                        filter=Q(tasks__revisions__is_timer_running=False),
+                        default=timedelta(0),
+                    )
+                ),
+            )
+            .annotate(
+                total_elapsed_hour=Round(
+                    Cast(
+                        F("total_tasks_elapsed_time")
+                        + F("total_subtask_elapsed_time")
+                        + F("total_revision_elapsed_time"),
+                        FloatField(),
+                    )
+                    / 3600,
+                    2,
+                )
+            )
+            .values("id", "name", "total_elapsed_hour")
+            .order_by("-total_elapsed_hour")
+        )
+        return self.get_paginated_response(self.paginate_queryset(qs))
 
 
 class ProjectProposalViewSet(BaseModelViewSet):
