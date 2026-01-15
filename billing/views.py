@@ -1,3 +1,5 @@
+import os
+
 from rest_framework import decorators, response, status, parsers
 from django.db import transaction
 from django.db.models import Q
@@ -21,6 +23,10 @@ from user.constants import UserRoleChoices
 from billing.services.invoice_aggregation import InvoiceAggregationService
 from billing.tasks import send_bill_email_task
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
+
+
+# Supported file extensions for invoice extraction
+SUPPORTED_INVOICE_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
 
 class BillViewSet(BaseModelViewSet):
@@ -437,10 +443,14 @@ class BillViewSet(BaseModelViewSet):
         operation_id="aggregate_invoices_for_billing",
         summary="Aggregate Multiple Vendor Invoices for Client Billing",
         description="""
-        Upload multiple vendor invoice PDFs to extract and aggregate data for billing.
+        Upload multiple vendor invoices (PDF or images) to extract and aggregate data for billing.
+
+        **Supported File Types:**
+        - PDF files (.pdf)
+        - Images: PNG, JPG, JPEG, WebP, GIF, BMP
 
         **Process:**
-        1. Extract structured data from each PDF using AI (GPT-4o-mini vision)
+        1. Extract structured data from each file using AI (GPT-4o-mini vision)
         2. Find the matching Purchase Order for each invoice
         3. Match line items to PO items using SKU, product name, color/size
         4. Back-track to Sell Orders and Clients
@@ -462,7 +472,7 @@ class BillViewSet(BaseModelViewSet):
                     "files": {
                         "type": "array",
                         "items": {"type": "string", "format": "binary"},
-                        "description": "Multiple vendor invoice PDF files",
+                        "description": "Multiple vendor invoice files (PDF or images: PNG, JPG, JPEG, WebP, GIF, BMP)",
                     }
                 },
                 "required": ["files"],
@@ -484,7 +494,7 @@ class BillViewSet(BaseModelViewSet):
     )
     def aggregate_invoices_for_billing(self, request, *args, **kwargs):
         """
-        Upload multiple vendor invoice PDFs and aggregate data grouped by client.
+        Upload multiple vendor invoices (PDF or images) and aggregate data grouped by client.
 
         Returns JSON preview for billing visualization - does NOT create Bill records.
         """
@@ -492,15 +502,19 @@ class BillViewSet(BaseModelViewSet):
 
         if not files:
             return response.Response(
-                {"success": False, "error": "No files provided. Upload one or more PDF files."},
+                {"success": False, "error": "No files provided. Upload one or more files (PDF or images)."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Validate all files are PDFs
+        # Validate all files are supported types (PDF or images)
         for f in files:
-            if not f.name.lower().endswith(".pdf"):
+            file_ext = os.path.splitext(f.name.lower())[1]
+            if file_ext not in SUPPORTED_INVOICE_EXTENSIONS:
                 return response.Response(
-                    {"success": False, "error": f"Invalid file type: {f.name}. Only PDF files are supported."},
+                    {
+                        "success": False,
+                        "error": f"Invalid file type: {f.name}. Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP"
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -617,7 +631,11 @@ class BillViewSet(BaseModelViewSet):
         operation_id="extract_general_invoice",
         summary="Extract Data from Any Invoice (General Purpose)",
         description="""
-        Extract billing information from ANY type of invoice PDF.
+        Extract billing information from ANY type of invoice (PDF or image).
+
+        **Supported File Types:**
+        - PDF files (.pdf)
+        - Images: PNG, JPG, JPEG, WebP, GIF, BMP
 
         **Supported Invoice Types:**
         - Subscription invoices (ChatGPT, Netflix, Spotify, etc.)
@@ -657,7 +675,7 @@ class BillViewSet(BaseModelViewSet):
         ```
 
         **Use Case:**
-        1. Upload any invoice (Google Ads, ChatGPT, etc.)
+        1. Upload any invoice (Google Ads, ChatGPT, etc.) as PDF or image
         2. Get extracted line items and amounts
         3. Use this data to add items to a client's bill as vendor services
         """,
@@ -668,7 +686,7 @@ class BillViewSet(BaseModelViewSet):
                     "file": {
                         "type": "string",
                         "format": "binary",
-                        "description": "Invoice PDF file (any type)",
+                        "description": "Invoice file (PDF or image: PNG, JPG, JPEG, WebP, GIF, BMP)",
                     }
                 },
                 "required": ["file"],
@@ -690,10 +708,12 @@ class BillViewSet(BaseModelViewSet):
     )
     def extract_general_invoice(self, request, *args, **kwargs):
         """
-        Extract billing data from any PDF invoice (subscriptions, ads, cloud services, etc.).
+        Extract billing data from any invoice (PDF or image).
 
         This is a general-purpose invoice extractor that works with ANY invoice type,
         not just vendor invoices tied to Purchase Orders.
+
+        Supports: PDF, PNG, JPG, JPEG, WebP, GIF, BMP
 
         Returns extracted line items that can be added to bills as additional services.
         """
@@ -701,13 +721,17 @@ class BillViewSet(BaseModelViewSet):
 
         if not file:
             return response.Response(
-                {"success": False, "error": "No file provided. Upload a PDF file."},
+                {"success": False, "error": "No file provided. Upload a PDF or image file."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if not file.name.lower().endswith(".pdf"):
+        file_ext = os.path.splitext(file.name.lower())[1]
+        if file_ext not in SUPPORTED_INVOICE_EXTENSIONS:
             return response.Response(
-                {"success": False, "error": f"Invalid file type: {file.name}. Only PDF files are supported."},
+                {
+                    "success": False,
+                    "error": f"Invalid file type: {file.name}. Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP"
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 

@@ -1,10 +1,16 @@
 """
 AI-powered invoice extraction service using GPT-4o-mini with vision.
-Extracts structured data from invoice PDFs with high accuracy.
+Extracts structured data from invoice PDFs and images with high accuracy.
+
+Supports:
+- PDF files (converted to images internally)
+- Direct image uploads (PNG, JPG, JPEG, WebP, GIF, BMP)
 """
 
 import base64
 import json
+import os
+import tempfile
 from io import BytesIO
 from typing import Optional
 from decimal import Decimal
@@ -15,6 +21,11 @@ from openai import OpenAI
 from django.conf import settings
 
 from ai_agents.schemas.invoice_extraction import ExtractedInvoiceData
+
+
+# Supported file extensions
+SUPPORTED_PDF_EXTENSIONS = {".pdf"}
+SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
 
 class InvoiceExtractionService:
@@ -486,33 +497,129 @@ CRITICAL SKU AND VARIANT EXTRACTION:
         self, file_object, filename: str, temperature: float = 0.0, dpi: int = 400
     ) -> ExtractedInvoiceData:
         """
-        Extract structured invoice data from an uploaded file object.
+        Extract structured invoice data from an uploaded file object (PDF or image).
+
+        Automatically detects file type and routes to appropriate handler:
+        - PDF files: converted to images via pdfplumber
+        - Image files: processed directly without conversion
+
+        Args:
+            file_object: Django UploadedFile or file-like object
+            filename: Original filename (used to detect file type)
+            temperature: OpenAI temperature
+            dpi: Image resolution for PDF conversion (400 recommended for table accuracy, only applies to PDFs)
+
+        Returns:
+            ExtractedInvoiceData: Structured invoice data
+        """
+        # Determine file type from extension
+        file_ext = os.path.splitext(filename.lower())[1]
+
+        if file_ext in SUPPORTED_PDF_EXTENSIONS:
+            # PDF file - save temporarily and process with pdfplumber
+            with tempfile.NamedTemporaryFile(
+                delete=False, suffix=".pdf"
+            ) as tmp_file:
+                # Write uploaded file to temp location
+                for chunk in file_object.chunks():
+                    tmp_file.write(chunk)
+                tmp_path = tmp_file.name
+
+            try:
+                result = self.extract_from_pdf(tmp_path, temperature, dpi)
+                return result
+            finally:
+                # Clean up temp file
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+
+        elif file_ext in SUPPORTED_IMAGE_EXTENSIONS:
+            # Image file - process directly without PDF conversion
+            return self.extract_from_image(file_object, filename, temperature)
+
+        else:
+            raise ValueError(
+                f"Unsupported file type: {file_ext}. "
+                f"Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP"
+            )
+
+    def extract_from_image(
+        self, file_object, filename: str, temperature: float = 0.0
+    ) -> ExtractedInvoiceData:
+        """
+        Extract structured invoice data from an image file (PNG, JPG, etc.).
 
         Args:
             file_object: Django UploadedFile or file-like object
             filename: Original filename
             temperature: OpenAI temperature
-            dpi: Image resolution for PDF conversion (400 recommended for table accuracy)
 
         Returns:
             ExtractedInvoiceData: Structured invoice data
         """
-        # Save temporarily to process with pdfplumber
-        import tempfile
-        import os
+        # Convert image to base64
+        image_base64 = self._image_to_base64(file_object, filename)
+        images = [image_base64]
 
-        with tempfile.NamedTemporaryFile(
-            delete=False, suffix=".pdf"
-        ) as tmp_file:
-            # Write uploaded file to temp location
-            for chunk in file_object.chunks():
-                tmp_file.write(chunk)
-            tmp_path = tmp_file.name
+        # No text extraction for images (only PDFs have embedded text)
+        text_content = ""
+
+        # Prepare messages for OpenAI API
+        messages = self._build_extraction_prompt(images, text_content)
 
         try:
-            result = self.extract_from_pdf(tmp_path, temperature, dpi)
-            return result
-        finally:
-            # Clean up temp file
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
+            # Call OpenAI API with structured output
+            response = self.client.beta.chat.completions.parse(
+                model=self.model,
+                messages=messages,
+                response_format=ExtractedInvoiceData,
+                temperature=temperature,
+            )
+
+            # Parse the structured response
+            extracted_data = response.choices[0].message.parsed
+
+            return extracted_data
+
+        except Exception as e:
+            raise ValueError(f"Failed to extract invoice data from image: {str(e)}")
+
+    def _image_to_base64(self, file_object, filename: str) -> str:
+        """
+        Convert an uploaded image file to base64-encoded PNG.
+
+        Args:
+            file_object: Django UploadedFile or file-like object
+            filename: Original filename (for format detection)
+
+        Returns:
+            Base64-encoded PNG string
+        """
+        # Read the image data
+        if hasattr(file_object, 'chunks'):
+            # Django UploadedFile - read all chunks
+            image_data = b''.join(chunk for chunk in file_object.chunks())
+        else:
+            # Regular file-like object
+            image_data = file_object.read()
+
+        # Open with PIL and convert to PNG (for consistent format)
+        pil_image = Image.open(BytesIO(image_data))
+
+        # Convert to RGB if necessary (handles RGBA, P mode, etc.)
+        if pil_image.mode in ('RGBA', 'P', 'LA'):
+            # Create white background for transparency
+            background = Image.new('RGB', pil_image.size, (255, 255, 255))
+            if pil_image.mode == 'P':
+                pil_image = pil_image.convert('RGBA')
+            background.paste(pil_image, mask=pil_image.split()[-1] if pil_image.mode == 'RGBA' else None)
+            pil_image = background
+        elif pil_image.mode != 'RGB':
+            pil_image = pil_image.convert('RGB')
+
+        # Convert to base64 PNG
+        buffered = BytesIO()
+        pil_image.save(buffered, format="PNG")
+        img_base64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+
+        return img_base64

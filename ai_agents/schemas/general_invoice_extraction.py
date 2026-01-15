@@ -19,18 +19,54 @@ class LineItemType(str, Enum):
 
 
 class GeneralLineItem(BaseModel):
-    """Individual line item from any invoice - can be product or service"""
+    """
+    Individual line item from any invoice - can be product or service.
+
+    EACH ROW IN THE INVOICE TABLE = ONE GeneralLineItem.
+    NEVER combine multiple rows into one item.
+    """
 
     item_type: LineItemType = Field(
-        default=LineItemType.SERVICE,
-        description="Type of item: 'product' for physical goods, 'service' for subscriptions/services"
+        description="""REQUIRED: Determine the type of this line item.
+
+        'product' = Physical/tangible items that can be touched, shipped, or worn:
+        - Apparel: shirts, hoodies, jackets, pants, hats, caps
+        - Promotional: mugs, pens, bags, totes, bottles
+        - Equipment: chairs, desks, electronics
+        - Materials: paper, fabric, supplies
+        - Any item with color/size attributes
+
+        'service' = Non-physical work, fees, or digital services:
+        - Setup fees: screen setup, art setup, digitizing
+        - Printing services: screen printing, embroidery, heat press
+        - Subscriptions: ChatGPT, Netflix, software licenses
+        - Cloud services: AWS, Google Cloud, hosting
+        - Shipping: freight, delivery, handling
+        - Other fees: rush order, design, consulting
+
+        RULE: If the item has a physical name (shirt, mug, pen) → 'product'
+        RULE: If the item is a fee, service, or subscription → 'service'"""
     )
-    description: str = Field(description="Item/service description")
-    item_number: Optional[str] = Field(None, description="SKU, item number, or product code")
-    color: Optional[str] = Field(None, description="Color (for products)")
-    size: Optional[str] = Field(None, description="Size (for products)")
-    quantity: int = Field(default=1, description="Quantity")
-    unit_price: Decimal = Field(description="Price per unit")
+    description: str = Field(
+        description="Product name or service description. For products with embedded color/size, extract them separately."
+    )
+    item_number: Optional[str] = Field(
+        None,
+        description="SKU, item number, or product code (e.g., 'B08XYZ', 'CC1566', 'G500'). Usually for products only."
+    )
+    color: Optional[str] = Field(
+        None,
+        description="Color of the product (e.g., 'Black', 'Navy', 'Red'). MUST be null for services."
+    )
+    size: Optional[str] = Field(
+        None,
+        description="Size of the product (e.g., 'S', 'M', 'L', 'XL', '2XL'). MUST be null for services."
+    )
+    quantity: int = Field(
+        default=1,
+        description="Quantity ordered. Products often have qty > 1, services usually have qty = 1."
+    )
+    unit_price: Decimal = Field(description="Price per unit before multiplying by quantity")
     amount: Decimal = Field(description="Total for this line (quantity × unit_price)")
 
     @field_validator("unit_price", "amount", mode="before")
@@ -72,18 +108,43 @@ class GeneralInvoiceTotals(BaseModel):
 
 
 class GeneralExtractedInvoice(BaseModel):
-    """Complete extracted invoice data for general invoices (products + services)"""
+    """
+    Complete extracted invoice data for general invoices (products + services).
 
-    vendor_name: str = Field(description="Vendor/company name")
-    invoice_number: Optional[str] = Field(None, description="Invoice or receipt number")
-    invoice_date: Optional[date] = Field(None, description="Invoice date")
-    due_date: Optional[date] = Field(None, description="Payment due date")
-    currency: str = Field(default="USD", description="Currency code")
-    line_items: list[GeneralLineItem] = Field(
-        description="List of products and services on invoice"
+    CRITICAL: Extract EACH line/row from the invoice as a SEPARATE item in line_items.
+    If the invoice has 5 rows, line_items should have 5 entries.
+    NEVER combine multiple rows into one entry.
+    """
+
+    vendor_name: str = Field(
+        description="Name of the company that ISSUED this invoice (found at top/header)"
     )
-    totals: GeneralInvoiceTotals = Field(description="Invoice totals")
-    notes: Optional[str] = Field(None, description="Additional notes or payment info")
+    invoice_number: Optional[str] = Field(
+        None,
+        description="Invoice number, receipt number, or transaction ID"
+    )
+    invoice_date: Optional[date] = Field(
+        None,
+        description="Date the invoice was issued (format: YYYY-MM-DD)"
+    )
+    due_date: Optional[date] = Field(
+        None,
+        description="Payment due date (format: YYYY-MM-DD)"
+    )
+    currency: str = Field(
+        default="USD",
+        description="Currency code (USD, EUR, GBP, etc.)"
+    )
+    line_items: list[GeneralLineItem] = Field(
+        description="""CRITICAL: List ALL products and services from the invoice.
+        - EACH row in the invoice table = ONE entry in this list
+        - NEVER combine multiple rows into one entry
+        - If invoice has 5 rows, this list should have 5 items
+        - Include both products AND services
+        - Set item_type correctly for each: 'product' or 'service'"""
+    )
+    totals: GeneralInvoiceTotals = Field(description="Invoice totals (subtotal, tax, shipping, discount, total)")
+    notes: Optional[str] = Field(None, description="Additional notes, payment instructions, or special terms")
 
     @field_validator("invoice_date", "due_date", mode="before")
     @classmethod
