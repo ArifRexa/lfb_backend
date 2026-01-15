@@ -44,6 +44,7 @@ class UserViewSet(BaseModelViewSet):
         "full_name": "user_full_name",
         "user_role_display": "user_role",
     }
+    search_fields = ["name", "email", "username"]
 
     @decorators.action(
         methods=["put"],

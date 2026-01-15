@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.db.models import F
+from django.db.models import F, Q
 from rest_framework import decorators, mixins, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -11,6 +11,9 @@ from client.serializers import (
     OrderSerializer,
 )
 from client.serializers import OrderItemSerializer
+from project.constants import TaskStatusChoices
+from project.models import Task
+from project.serializers import TaskSerializer
 
 
 User = get_user_model()
@@ -42,3 +45,17 @@ class OrderItemViewSet(BaseModelViewSet):
     )
     filterset_class = OrderItemFilterSet
     http_method_names = ["get", "head", "options"]  # Limit to read-only operations
+
+
+class ActionRequiredTaskViewSet(BaseModelViewSet):
+    http_method_names = ["get"]
+    queryset = Task.objects.filter(status=TaskStatusChoices.REVIEW)
+    serializer_class = TaskSerializer
+
+    def get_queryset(self):
+        user = self.request.user
+        return (
+            super()
+            .get_queryset()
+            .filter(Q(project__client=user) | Q(parent__project__client=user))
+        )

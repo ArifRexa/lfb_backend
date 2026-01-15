@@ -23,6 +23,7 @@ class TaskFilterSet(BaseModelFilterSet):
         method="filter_eligible_for_dependency",
     )
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
+    client = filters.NumberFilter(field_name="project__client")
 
     def filter_eligible_for_dependency(self, queryset, name, value):
         """
@@ -56,7 +57,7 @@ class TaskFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = Task
-        fields = ["status", "project", "assignee", "action_required"]
+        fields = ["status", "project", "assignee", "action_required", "client"]
 
 
 class TaskAssetFilterSet(BaseModelFilterSet):
