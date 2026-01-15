@@ -3,8 +3,8 @@ Invoice aggregation service for client billing.
 
 FLOW:
 =====
-1. Upload multiple vendor invoice PDFs
-2. Extract data from each PDF using AI (GPT-4o-mini vision)
+1. Upload multiple vendor invoices (PDF or images: PNG, JPG, JPEG, WebP, GIF, BMP)
+2. Extract data from each file using AI (GPT-4o-mini vision)
 3. Find Purchase Order for each invoice by PO#, order#, or tracking#
 4. Match invoice line items to PO items using:
    - SKU exact match (highest priority)
@@ -72,10 +72,10 @@ class InvoiceAggregationService:
 
     def aggregate_invoices(self, files: list) -> dict:
         """
-        Process multiple invoice PDFs and return aggregated data grouped by client.
+        Process multiple invoice files and return aggregated data grouped by client.
 
         Args:
-            files: List of uploaded PDF file objects
+            files: List of uploaded file objects (PDF or images: PNG, JPG, JPEG, WebP, GIF, BMP)
 
         Returns:
             Comprehensive dict with clients, invoices_processed, unmatched_items,
@@ -129,7 +129,7 @@ class InvoiceAggregationService:
         warnings: list,
         purchase_orders_data: dict,
     ) -> dict:
-        """Process a single invoice PDF and add to aggregation."""
+        """Process a single invoice file (PDF or image) and add to aggregation."""
         result = {"products_matched": 0, "services_matched": 0}
 
         try:

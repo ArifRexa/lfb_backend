@@ -10,6 +10,10 @@ Works with:
 - Cloud service invoices (AWS, Google Cloud, Azure)
 - Advertising invoices (Google Ads, Facebook Ads)
 - Any other invoice format
+
+Supports:
+- PDF files (converted to images internally)
+- Direct image uploads (PNG, JPG, JPEG, WebP, GIF, BMP)
 """
 
 import base64
@@ -18,10 +22,16 @@ import os
 from io import BytesIO
 
 import pdfplumber
+from PIL import Image
 from openai import OpenAI
 from django.conf import settings
 
 from ai_agents.schemas.general_invoice_extraction import GeneralExtractedInvoice
+
+
+# Supported file extensions
+SUPPORTED_PDF_EXTENSIONS = {".pdf"}
+SUPPORTED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
 
 class GeneralInvoiceExtractionService:
@@ -77,28 +87,123 @@ class GeneralInvoiceExtractionService:
         self, file_object, filename: str, temperature: float = 0.0, dpi: int = 300
     ) -> GeneralExtractedInvoice:
         """
-        Extract billing data from an uploaded file object.
+        Extract billing data from an uploaded file object (PDF or image).
+
+        Automatically detects file type and routes to appropriate handler:
+        - PDF files: converted to images via pdfplumber
+        - Image files: processed directly without conversion
+
+        Args:
+            file_object: Django UploadedFile or file-like object
+            filename: Original filename (used to detect file type)
+            temperature: OpenAI temperature
+            dpi: Image resolution for PDF conversion (only applies to PDFs)
+
+        Returns:
+            GeneralExtractedInvoice: Extracted billing data
+        """
+        # Determine file type from extension
+        file_ext = os.path.splitext(filename.lower())[1]
+
+        if file_ext in SUPPORTED_PDF_EXTENSIONS:
+            # PDF file - save temporarily and process with pdfplumber
+            with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
+                for chunk in file_object.chunks():
+                    tmp_file.write(chunk)
+                tmp_path = tmp_file.name
+
+            try:
+                result = self.extract_from_pdf(tmp_path, temperature, dpi)
+                return result
+            finally:
+                if os.path.exists(tmp_path):
+                    os.unlink(tmp_path)
+
+        elif file_ext in SUPPORTED_IMAGE_EXTENSIONS:
+            # Image file - process directly without PDF conversion
+            return self.extract_from_image(file_object, filename, temperature)
+
+        else:
+            raise ValueError(
+                f"Unsupported file type: {file_ext}. "
+                f"Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP"
+            )
+
+    def extract_from_image(
+        self, file_object, filename: str, temperature: float = 0.0
+    ) -> GeneralExtractedInvoice:
+        """
+        Extract billing data from an image file (PNG, JPG, etc.).
 
         Args:
             file_object: Django UploadedFile or file-like object
             filename: Original filename
             temperature: OpenAI temperature
-            dpi: Image resolution for PDF conversion
 
         Returns:
             GeneralExtractedInvoice: Extracted billing data
         """
-        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_file:
-            for chunk in file_object.chunks():
-                tmp_file.write(chunk)
-            tmp_path = tmp_file.name
+        # Convert image to base64
+        image_base64 = self._image_to_base64(file_object, filename)
+        images = [image_base64]
+
+        # No text extraction for images (only PDFs have embedded text)
+        text_content = ""
+
+        messages = self._build_extraction_prompt(images, text_content)
 
         try:
-            result = self.extract_from_pdf(tmp_path, temperature, dpi)
-            return result
-        finally:
-            if os.path.exists(tmp_path):
-                os.unlink(tmp_path)
+            response = self.client.beta.chat.completions.parse(
+                model=self.model,
+                messages=messages,
+                response_format=GeneralExtractedInvoice,
+                temperature=temperature,
+            )
+
+            return response.choices[0].message.parsed
+
+        except Exception as e:
+            raise ValueError(f"Failed to extract invoice data from image: {str(e)}")
+
+    def _image_to_base64(self, file_object, filename: str) -> str:
+        """
+        Convert an uploaded image file to base64-encoded PNG.
+
+        Args:
+            file_object: Django UploadedFile or file-like object
+            filename: Original filename (for format detection)
+
+        Returns:
+            Base64-encoded PNG string
+        """
+        # Read the image data
+        if hasattr(file_object, 'chunks'):
+            # Django UploadedFile - read all chunks
+            image_data = b''.join(chunk for chunk in file_object.chunks())
+        else:
+            # Regular file-like object
+            image_data = file_object.read()
+
+        # Open with PIL and convert to PNG (for consistent format)
+        pil_image = Image.open(BytesIO(image_data))
+
+        # Convert to RGB if necessary (handles RGBA, P mode, etc.)
+        if pil_image.mode in ('RGBA', 'P', 'LA'):
+            # Create white background for transparency
+            background = Image.new('RGB', pil_image.size, (255, 255, 255))
+            if pil_image.mode == 'P':
+                pil_image = pil_image.convert('RGBA')
+            background.paste(pil_image, mask=pil_image.split()[-1] if pil_image.mode == 'RGBA' else None)
+            pil_image = background
+        elif pil_image.mode != 'RGB':
+            pil_image = pil_image.convert('RGB')
+
+        # Convert to base64 PNG
+        buffered = BytesIO()
+        pil_image.save(buffered, format="PNG")
+        img_base64 = base64.b64encode(buffered.getvalue()).decode("utf-8")
+
+        return img_base64
 
     def _pdf_to_images(self, pdf_path: str, dpi: int = 300) -> list[str]:
         """Convert PDF pages to base64-encoded images."""
@@ -131,128 +236,172 @@ class GeneralInvoiceExtractionService:
     ) -> list[dict]:
         """Build the prompt messages for OpenAI API."""
 
-        system_prompt = """You are an expert invoice data extraction assistant.
-Your task is to extract ALL billing information from ANY type of invoice.
-
-This invoice could contain:
-- PRODUCTS: Physical items (apparel, equipment, supplies, etc.)
-- SERVICES: Subscriptions, fees, setup charges, advertising, cloud services, etc.
-- Or BOTH products and services together
+        system_prompt = """You are an expert invoice data extraction assistant with exceptional attention to detail.
+Your task is to extract ALL billing information from ANY type of invoice with 100% accuracy.
 
 ═══════════════════════════════════════════════════════════════════════════════
-                         LINE ITEM EXTRACTION RULES
+                    CRITICAL: EXTRACT EACH LINE ITEM SEPARATELY
 ═══════════════════════════════════════════════════════════════════════════════
 
-FOR EACH LINE ITEM, DETERMINE THE TYPE:
+*** MOST IMPORTANT RULE: EACH ROW/LINE IN THE INVOICE = ONE SEPARATE LINE ITEM ***
 
-1. PRODUCTS (item_type = "product"):
-   ─────────────────────────────────
-   Physical goods that have:
-   - SKU/Item number (extract to item_number)
-   - Color (extract to color)
-   - Size (extract to size): XS, S, M, L, XL, 2XL, 3XL, etc.
-   - Quantity > 1 typically
-   - Unit price and total amount
+NEVER combine multiple items into one. If you see 5 rows in a table, extract 5 line items.
+If you see 10 charges listed, extract 10 line items.
 
-   EXAMPLES:
-   ✓ "Gildan T-Shirt - Black - XL" (qty: 50, price: $5.00)
-     → item_type: "product"
-     → description: "Gildan T-Shirt"
-     → color: "Black"
-     → size: "XL"
+EXAMPLE - CORRECT EXTRACTION:
+Invoice shows:
+| Description          | Qty | Price  | Amount |
+| T-Shirt Black M      | 10  | $5.00  | $50.00 |
+| T-Shirt Black L      | 15  | $5.00  | $75.00 |
+| T-Shirt Black XL     | 20  | $5.00  | $100.00|
+| Screen Setup Fee     | 1   | $25.00 | $25.00 |
 
-   ✓ "Office Chair Ergonomic" (SKU: B08XYZ, qty: 5)
-     → item_type: "product"
-     → description: "Office Chair Ergonomic"
-     → item_number: "B08XYZ"
-
-   ✓ "100% Polyester Chef Coat - White - 2XL"
-     → item_type: "product"
-     → description: "100% Polyester Chef Coat"
-     → color: "White"
-     → size: "2XL"
-
-2. SERVICES (item_type = "service"):
-   ──────────────────────────────────
-   Non-physical charges that have:
-   - No SKU (or service code)
-   - No color/size
-   - Usually quantity = 1
-   - Fees, subscriptions, setup charges
-
-   SERVICE KEYWORDS TO LOOK FOR:
-   • Subscription, monthly, annual, renewal
-   • Setup, set up, setup fee
-   • Screen printing, embroidery, printing
-   • Shipping, freight, delivery, handling
-   • Tax, fee, charge, service
-   • Advertising, ads, campaign, spend
-   • Hosting, domain, cloud, storage
-   • License, support, maintenance
-
-   EXAMPLES:
-   ✓ "ChatGPT Plus - Monthly Subscription"
-     → item_type: "service"
-     → description: "ChatGPT Plus - Monthly Subscription"
-
-   ✓ "Screen Printing Setup Fee"
-     → item_type: "service"
-     → description: "Screen Printing Setup Fee"
-
-   ✓ "Google Ads - Campaign: Summer Sale"
-     → item_type: "service"
-     → description: "Google Ads - Campaign: Summer Sale"
-
-   ✓ "AWS EC2 Instance - t2.micro (720 hours)"
-     → item_type: "service"
-     → description: "AWS EC2 Instance - t2.micro (720 hours)"
-
-   ✓ "Shipping & Handling"
-     → item_type: "service"
-     → description: "Shipping & Handling"
+✓ CORRECT: Extract 4 separate line items
+✗ WRONG: Combine into 1 or 2 items
 
 ═══════════════════════════════════════════════════════════════════════════════
-                         EXTRACTION RULES
+                         PRODUCT vs SERVICE DETECTION
+═══════════════════════════════════════════════════════════════════════════════
+
+STEP 1: Read each line/row carefully
+STEP 2: Determine if it's a PRODUCT or SERVICE using these rules:
+
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║  PRODUCTS (item_type = "product")                                             ║
+║  ─────────────────────────────────                                            ║
+║  Physical, tangible items you can touch/hold:                                 ║
+║                                                                               ║
+║  INDICATORS:                                                                  ║
+║  • Has a physical name: shirt, mug, pen, hat, hoodie, jacket, bag, etc.      ║
+║  • May have SKU/Item number                                                   ║
+║  • May have color (Black, White, Red, Navy, etc.)                            ║
+║  • May have size (S, M, L, XL, 2XL, etc.)                                    ║
+║  • Usually quantity > 1                                                       ║
+║  • Can be shipped/delivered physically                                        ║
+║                                                                               ║
+║  PRODUCT KEYWORDS:                                                            ║
+║  shirt, tee, t-shirt, polo, hoodie, sweatshirt, jacket, coat, pants,         ║
+║  shorts, hat, cap, beanie, bag, tote, mug, cup, bottle, pen, pencil,         ║
+║  notebook, sticker, banner, sign, card, box, package, item, product,         ║
+║  apparel, garment, merchandise, goods, material, supply, equipment           ║
+║                                                                               ║
+║  EXAMPLES:                                                                    ║
+║  • "Gildan 5000 T-Shirt Black L" → PRODUCT                                   ║
+║  • "Custom Printed Mug 11oz" → PRODUCT                                       ║
+║  • "Promotional Pen Blue" → PRODUCT                                          ║
+║  • "Comfort Colors 1566 Crunchberry M" → PRODUCT                             ║
+║  • "Chef Coat White 2XL" → PRODUCT                                           ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+╔═══════════════════════════════════════════════════════════════════════════════╗
+║  SERVICES (item_type = "service")                                             ║
+║  ──────────────────────────────────                                           ║
+║  Non-physical work, fees, subscriptions, or digital services:                 ║
+║                                                                               ║
+║  INDICATORS:                                                                  ║
+║  • Describes work performed or fee charged                                    ║
+║  • NO physical item name                                                      ║
+║  • NO color/size (these should be null)                                       ║
+║  • Usually quantity = 1                                                       ║
+║  • Cannot be shipped physically                                               ║
+║                                                                               ║
+║  SERVICE KEYWORDS:                                                            ║
+║  setup, set up, fee, charge, service, printing, print, screen,               ║
+║  embroidery, digitizing, embroidering, decoration, labor, work,              ║
+║  subscription, monthly, annual, yearly, renewal, plan, tier,                 ║
+║  shipping, freight, delivery, handling, postage,                             ║
+║  advertising, ads, campaign, marketing, promotion,                           ║
+║  hosting, domain, cloud, storage, bandwidth, API, usage,                     ║
+║  license, support, maintenance, consulting, design, artwork,                 ║
+║  tax, discount, credit, adjustment, surcharge                                ║
+║                                                                               ║
+║  EXAMPLES:                                                                    ║
+║  • "Screen Printing Setup" → SERVICE                                         ║
+║  • "Embroidery Fee" → SERVICE                                                ║
+║  • "ChatGPT Plus Subscription" → SERVICE                                     ║
+║  • "Google Ads Campaign" → SERVICE                                           ║
+║  • "AWS EC2 Usage" → SERVICE                                                 ║
+║  • "Shipping & Handling" → SERVICE                                           ║
+║  • "Rush Order Fee" → SERVICE                                                ║
+║  • "Art Setup Charge" → SERVICE                                              ║
+╚═══════════════════════════════════════════════════════════════════════════════╝
+
+DECISION TREE:
+1. Does it describe a physical item (shirt, mug, pen, etc.)? → PRODUCT
+2. Does it describe work, fee, subscription, or digital? → SERVICE
+3. Does it have color/size attributes? → Likely PRODUCT
+4. Contains "fee", "setup", "charge", "subscription"? → SERVICE
+5. Still unsure? → If it's tangible/shippable = PRODUCT, else = SERVICE
+
+═══════════════════════════════════════════════════════════════════════════════
+                         LINE ITEM EXTRACTION PROCESS
+═══════════════════════════════════════════════════════════════════════════════
+
+FOR EACH LINE/ROW IN THE INVOICE:
+
+1. READ the description/item name
+2. READ the quantity (default to 1 if not shown)
+3. READ the unit price (price per item)
+4. READ the amount/total (quantity × unit price)
+5. DETERMINE if PRODUCT or SERVICE
+6. For PRODUCTS: extract item_number, color, size if present
+7. For SERVICES: leave item_number, color, size as null
+8. CREATE a separate line_item entry
+
+PARSING PRODUCT DESCRIPTIONS:
+If description contains embedded color/size, split them:
+
+"Gildan 5000 Heavy Cotton Tee - Black - Large"
+→ description: "Gildan 5000 Heavy Cotton Tee"
+→ color: "Black"
+→ size: "Large"
+
+"CC1566 Comfort Colors Sweatshirt Pepper XL"
+→ description: "CC1566 Comfort Colors Sweatshirt"
+→ item_number: "CC1566" (if it looks like a SKU)
+→ color: "Pepper"
+→ size: "XL"
+
+═══════════════════════════════════════════════════════════════════════════════
+                         OTHER EXTRACTION RULES
 ═══════════════════════════════════════════════════════════════════════════════
 
 1. VENDOR NAME:
-   - Extract the company that ISSUED the invoice
-   - Examples: "Google LLC", "Amazon", "S&S Activewear", "OpenAI"
+   - Extract the company that ISSUED the invoice (at the top/header)
+   - Examples: "Google LLC", "Amazon", "S&S Activewear", "OpenAI", "SanMar"
 
 2. INVOICE NUMBER:
-   - Look for: Invoice #, Receipt #, Transaction ID, Order #
+   - Look for: Invoice #, Receipt #, Transaction ID, Order #, Ref #
 
 3. DATES:
-   - invoice_date: When invoice was issued
-   - due_date: Payment due date (if shown)
+   - invoice_date: When invoice was issued (Invoice Date, Date, Issued)
+   - due_date: Payment due date (Due Date, Payment Due, Due By)
+   - Format as YYYY-MM-DD if possible
 
-4. LINE ITEMS - EXTRACT ALL OF THEM:
-   For EACH charge on the invoice:
-   - Determine if it's a product or service
-   - Extract description, quantity, unit_price, amount
-   - For products: also extract item_number, color, size if present
+4. TOTALS:
+   - subtotal: Sum before tax (Subtotal, Net Amount)
+   - tax_amount: Tax charged (Tax, Sales Tax, VAT) - default "0.00"
+   - shipping_cost: Shipping/freight - default "0.00"
+   - discount_amount: Discounts - default "0.00"
+   - total: Final amount (Total, Grand Total, Amount Due)
 
-5. TOTALS:
-   - subtotal: Before tax
-   - tax_amount: Tax charged
-   - shipping_cost: Shipping/freight (0 if not shown)
-   - discount_amount: Discounts applied (0 if not shown)
-   - total: Final amount
-
-6. CURRENCY:
+5. CURRENCY:
    - Detect from symbols ($, €, £) or text (USD, EUR, GBP)
    - Default to "USD" if not specified
 
 ═══════════════════════════════════════════════════════════════════════════════
-                         IMPORTANT RULES
+                         ABSOLUTE RULES - DO NOT BREAK
 ═══════════════════════════════════════════════════════════════════════════════
 
-- Extract EVERY line item with a price/amount
-- Do NOT skip any charges
-- Do NOT hallucinate data - only extract what's visible
-- If a field is not present, leave it as null
-- For products: separate color/size from description if embedded
-- For services: leave color/size as null
+1. NEVER combine multiple line items into one
+2. NEVER skip any line item with a price/amount
+3. NEVER hallucinate data - only extract what's visible
+4. ALWAYS create separate entries for each row in the table
+5. ALWAYS set item_type correctly (product or service)
+6. For SERVICES: color and size MUST be null
+7. For PRODUCTS: extract color/size if present, null if not
+8. If unit_price is missing, calculate from amount/quantity
+9. If amount is missing, calculate from unit_price × quantity
 """
 
         content = []
@@ -268,24 +417,55 @@ FOR EACH LINE ITEM, DETERMINE THE TYPE:
             })
 
         # Add text content and instructions
-        user_prompt = """Extract ALL billing information from this invoice.
+        user_prompt = """Extract ALL billing information from this invoice image.
 
-STEP BY STEP:
-1. Identify the vendor (who issued this invoice)
-2. Find invoice number and dates
-3. Extract EVERY line item:
-   - For physical products: set item_type="product", extract SKU/color/size
-   - For services/fees: set item_type="service", leave color/size as null
-4. Extract all totals (subtotal, tax, shipping, discount, total)
+═══════════════════════════════════════════════════════════════════════════════
+                              EXTRACTION CHECKLIST
+═══════════════════════════════════════════════════════════════════════════════
 
-REMEMBER:
-- Products have SKU, color, size (e.g., "T-Shirt Black XL")
-- Services are fees, subscriptions, charges (e.g., "Setup Fee", "Monthly Subscription")
-- Extract ALL items - both products AND services
-- Do not skip any line with a price"""
+STEP 1: VENDOR & HEADER
+□ Find vendor name (company that issued this invoice)
+□ Find invoice number
+□ Find invoice date and due date
+
+STEP 2: LINE ITEMS - CRITICAL
+*** COUNT THE ROWS IN THE TABLE/LIST ***
+*** EACH ROW = ONE SEPARATE LINE ITEM ***
+
+For EACH row/line:
+□ Read description
+□ Read quantity
+□ Read unit price
+□ Read amount/total
+□ Determine: Is this a PRODUCT or SERVICE?
+  - PRODUCT = physical item (shirt, mug, pen, hat, etc.)
+  - SERVICE = fee, setup, subscription, shipping, printing, etc.
+□ For PRODUCTS: extract color and size if shown
+□ For SERVICES: set color and size to null
+
+STEP 3: TOTALS
+□ Extract subtotal
+□ Extract tax amount (0.00 if not shown)
+□ Extract shipping cost (0.00 if not shown)
+□ Extract discount (0.00 if not shown)
+□ Extract total
+
+═══════════════════════════════════════════════════════════════════════════════
+                              CRITICAL REMINDERS
+═══════════════════════════════════════════════════════════════════════════════
+
+✓ EACH table row = ONE line_item (NEVER combine!)
+✓ Products = tangible items (clothes, mugs, pens, etc.)
+✓ Services = fees, setup, printing, shipping, subscriptions
+✓ For services: color=null, size=null
+✓ For products: extract color/size from description if embedded
+✓ Extract EVERY line with a price - don't skip any!
+
+COUNT THE ITEMS: If you see 5 rows, you should have 5 line_items.
+If you see 10 charges, you should have 10 line_items."""
 
         if text_content and text_content.strip():
-            user_prompt += f"\n\nHere is the text from the PDF for reference:\n{text_content}"
+            user_prompt += f"\n\n═══════════════════════════════════════════════════════════════════════════════\n                              TEXT FROM DOCUMENT\n═══════════════════════════════════════════════════════════════════════════════\n{text_content}"
 
         content.append({
             "type": "text",
