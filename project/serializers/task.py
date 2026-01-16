@@ -83,6 +83,8 @@ class TaskSerializer(BaseModelSerializer):
         many=True, required=False, allow_empty=True, allow_null=True
     )
 
+    timer_elapsed_total = serializers.DurationField(read_only=True)
+
     class Meta:
         model = Task
         fields = "__all__"

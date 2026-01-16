@@ -94,6 +94,12 @@ class ProjectViewSet(BaseModelViewSet):
         # UserRoleChoices.JR_PRODUCTION:
     }
     search_fields = ["name"]
+    ordering_fields = [
+        "name",
+        "status",
+        "created_at",
+        "client",
+    ]
 
     def get_queryset(self):
         qs = super().get_queryset()

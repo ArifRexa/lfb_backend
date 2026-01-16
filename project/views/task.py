@@ -1,9 +1,10 @@
+from ast import alias
 from django.utils import timezone
 from django.utils.timezone import timedelta
 from drf_spectacular.types import OpenApiTypes
 from app.utils.filters import AudienceFilter
 from app.utils.pagination import DummyPagination
-from django.db.models import Q, Count, Value
+from django.db.models import F, Q, Case, Count, Sum, Value
 from rest_framework import decorators, response, status
 from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 
@@ -74,8 +75,31 @@ class TaskViewSet(BaseModelViewSet):
             "assigned_by",
             "parent_version",
         )
-        .prefetch_related("tagged_objects")
+        .prefetch_related("tagged_objects", "subtasks", "revisions")
         .all()
+        .alias(
+            total_elapsed_time=(
+                Sum(
+                    "timer_elapsed",
+                    filter=Q(is_timer_running=False),
+                    default=timedelta(0),
+                )
+            ),
+            total_subtask_elapsed_time=(
+                Sum(
+                    "subtasks__timer_elapsed",
+                    filter=Q(subtasks__is_timer_running=False),
+                    default=timedelta(0),
+                )
+            ),
+            total_revision_elapsed_time=(
+                Sum(
+                    "revisions__timer_elapsed",
+                    filter=Q(revisions__is_timer_running=False),
+                    default=timedelta(0),
+                )
+            ),
+        )
         .annotate(
             count_subtasks=Count("subtasks"),
             count_completed_subtasks=Count(
@@ -83,6 +107,11 @@ class TaskViewSet(BaseModelViewSet):
                 filter=Q(subtasks__status=TaskStatusChoices.COMPLETED),
             ),
             count_revisions=Count("revisions"),
+            timer_elapsed_total=(
+                F("total_elapsed_time")
+                + F("total_subtask_elapsed_time")
+                + F("total_revision_elapsed_time")
+            ),
         )
     )
     serializer_class = TaskSerializer
