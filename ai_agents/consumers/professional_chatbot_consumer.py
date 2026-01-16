@@ -682,59 +682,148 @@ For shipping address, parse it carefully (e.g., "John Smith, 123 Main St, Chicag
             await self.send_error(f"Failed to create project: {str(e)}")
 
     async def _generate_html_brief(self, extracted: Any, conversation: str) -> str:
-        """Generate professional HTML brief for the project (clean HTML content only)."""
+        """
+        Generate comprehensive, elaborate HTML brief for the project.
+
+        This is the MAIN detailed document that includes:
+        - Full project specifications
+        - Product details in HTML tables
+        - Delivery information
+        - Design/print specifications
+        - Timeline and deadlines
+
+        Used by the project team AND Task Generator Agent for detailed task breakdowns.
+        """
         try:
-            # Build merchandise section if applicable
-            merch_section = ""
+            # Build detailed merchandise table (HTML) if applicable
+            merch_table = ""
             if extracted.is_merchandise and extracted.merchandise_items:
-                merch_items_text = "\n".join([
-                    f"- {item.item_name}: {item.quantity or 'TBD'} units, Sizes: {item.sizes or 'TBD'}"
-                    for item in extracted.merchandise_items
-                ])
-                merch_section = f"""
-**Merchandise Items**:
-{merch_items_text}
-**Decoration Method**: {extracted.merchandise_items[0].decoration_method if extracted.merchandise_items else 'Not specified'}
+                total_qty = 0
+                rows = []
+                for item in extracted.merchandise_items:
+                    qty = item.quantity or 0
+                    if isinstance(qty, int):
+                        total_qty += qty
+                    rows.append(f"""
+                    Item: {item.item_name}
+                    Quantity: {qty}
+                    Sizes: {item.sizes or 'TBD'}
+                    Brand: {item.brand_preference or 'Not specified'}
+                    Decoration: {item.decoration_method or 'Not specified'}
+                    Design Details: {item.design_details or 'Not specified'}
+                    """)
+
+                merch_table = f"""
+=== MERCHANDISE SPECIFICATIONS ===
+Total Units: {total_qty}
+
+Items:
+{''.join(rows)}
+
+IMPORTANT: Generate an HTML TABLE for these items with columns: Item, Quantity, Sizes, Brand, Decoration Method, Design Details
 """
 
-            brief_prompt = f"""Generate a professional HTML project brief.
+            # Build delivery section
+            delivery_section = ""
+            if extracted.delivery_method_mentioned or extracted.needs_shipping_address:
+                delivery_parts = []
+                delivery_parts.append(f"Delivery Method: {extracted.delivery_method_mentioned or 'Not specified'}")
+                delivery_parts.append(f"Delivery Date: {extracted.delivery_date_mentioned or 'Not specified'}")
 
-IMPORTANT: Output ONLY clean HTML content with tags like <h2>, <h3>, <p>, <ul>, <li>, <strong>.
-DO NOT include <!DOCTYPE>, <html>, <head>, <body>, <style>, or any page structure.
-Just the content that goes inside a <div>.
+                if extracted.needs_shipping_address:
+                    delivery_parts.append(f"Recipient: {extracted.shipping_name or 'Not specified'}")
+                    delivery_parts.append(f"Address: {extracted.shipping_address or 'Not specified'}")
+                    delivery_parts.append(f"City: {extracted.shipping_city or 'Not specified'}")
+                    delivery_parts.append(f"State: {extracted.shipping_state or 'Not specified'}")
+                    delivery_parts.append(f"ZIP: {extracted.shipping_zip or 'Not specified'}")
 
-**Project Information**:
-- Project Name: {extracted.project_name}
-- Work Type: {extracted.work_type_name}
-- Description: {extracted.short_description}
+                delivery_section = f"""
+=== DELIVERY INFORMATION ===
+{chr(10).join(delivery_parts)}
 
-**Requirements**:
+IMPORTANT: Present this as a formatted delivery details section with clear labels.
+"""
+
+            # Build design/style section
+            design_section = ""
+            if extracted.style_preferences or extracted.target_audience or extracted.file_formats_needed:
+                design_parts = []
+                if extracted.style_preferences:
+                    design_parts.append(f"Style/Colors: {extracted.style_preferences}")
+                if extracted.target_audience:
+                    design_parts.append(f"Target Audience: {extracted.target_audience}")
+                if extracted.file_formats_needed:
+                    design_parts.append(f"File Formats Needed: {extracted.file_formats_needed}")
+
+                design_section = f"""
+=== DESIGN PREFERENCES ===
+{chr(10).join(design_parts)}
+"""
+
+            brief_prompt = f"""Generate a comprehensive, professional HTML project brief document.
+
+This brief will be used by the project team AND an AI Task Generator to create detailed task breakdowns.
+Include ALL specific details with proper HTML formatting and visualization.
+
+=== PROJECT OVERVIEW ===
+Project Name: {extracted.project_name}
+Work Type: {extracted.work_type_name} ({extracted.work_type_category or 'general'})
+Category: {extracted.work_type_category or 'Not specified'}
+
+=== CLIENT REQUEST ===
+{extracted.short_description}
+
+=== DETAILED REQUIREMENTS ===
 {extracted.detailed_requirements}
 
-**Timeline**: {extracted.deadline_mentioned or 'Not specified'}
-**Urgency**: {extracted.urgency_level}
-**Style Preferences**: {extracted.style_preferences or 'None specified'}
-**Target Audience**: {extracted.target_audience or 'Not specified'}
-**Special Requirements**: {extracted.special_requirements or 'None'}
-{merch_section}
+=== TIMELINE ===
+Deadline: {extracted.deadline_mentioned or 'Not specified'}
+Urgency Level: {extracted.urgency_level}
+{merch_table}{delivery_section}{design_section}
+=== SPECIAL REQUIREMENTS ===
+{extracted.special_requirements or 'None specified'}
 
-**Delivery**: {extracted.delivery_method_mentioned or 'Not specified'}
-**Delivery Date**: {extracted.delivery_date_mentioned or 'Not specified'}
-{f"**Shipping Address**: {extracted.shipping_name}, {extracted.shipping_address}, {extracted.shipping_city}, {extracted.shipping_state} {extracted.shipping_zip}" if extracted.needs_shipping_address else ""}
+=== ORIGINAL CONVERSATION (for context and details) ===
+{conversation[:4000] if conversation else 'No conversation available'}
 
-Create a well-organized brief with sections:
-1. Executive Summary (2-3 sentences)
-2. Project Objectives
-3. Detailed Requirements & Specifications
-4. Timeline & Deliverables
-5. Merchandise Details (if applicable)
-6. Delivery Information (if applicable)
-7. Additional Notes
+---
 
-Output clean HTML only. No full page structure."""
+OUTPUT REQUIREMENTS:
+1. Output ONLY clean HTML content (no <!DOCTYPE>, <html>, <head>, <body>, <style> tags)
+2. Use semantic HTML: <h2>, <h3>, <p>, <ul>, <li>, <strong>, <table>, <tr>, <th>, <td>
+3. USE HTML TABLES for product specifications (quantities, sizes, colors)
+4. USE BULLET LISTS for requirements and specifications
+5. Include ALL specific details from the conversation
+
+REQUIRED SECTIONS:
+1. <h2>Executive Summary</h2> - Brief 2-3 sentence overview
+2. <h2>Project Objectives</h2> - What the client wants to achieve
+3. <h2>Product Specifications</h2> - USE A TABLE with all item details (quantities, sizes, colors, decoration)
+4. <h2>Design Requirements</h2> - Print locations, logos, text, colors, style preferences
+5. <h2>Timeline & Deadlines</h2> - Deadline, urgency, any milestones
+6. <h2>Delivery Information</h2> - Method, address, delivery date (if applicable)
+7. <h2>Additional Notes</h2> - Special requirements, preferences, constraints
+
+EXAMPLE TABLE FORMAT:
+<table>
+<tr><th>Item</th><th>Qty</th><th>Sizes</th><th>Color</th><th>Decoration</th></tr>
+<tr><td>T-Shirt</td><td>50</td><td>10 S, 20 M, 15 L, 5 XL</td><td>Navy Blue</td><td>Screen Print</td></tr>
+</table>
+
+Generate the complete HTML brief now:"""
 
             response = await sync_to_async(self.agent.llm.invoke)([
-                SystemMessage(content="You are a project brief writer. Output ONLY clean HTML content (no DOCTYPE, html, head, body tags). Use h2, h3, p, ul, li, strong tags only."),
+                SystemMessage(content="""You are a professional project brief writer creating detailed HTML documents.
+
+Your briefs are used by project teams AND AI Task Generators, so include ALL specific details.
+
+CRITICAL FORMATTING RULES:
+- Output ONLY clean HTML content (NO DOCTYPE, html, head, body, style tags)
+- USE <table> for product specifications, quantities, sizes
+- USE <ul>/<li> for requirements lists
+- USE <strong> for emphasis on important details
+- Include specific numbers, quantities, sizes, colors
+- Make the brief comprehensive and actionable"""),
                 HumanMessage(content=brief_prompt)
             ])
 
@@ -743,11 +832,12 @@ Output clean HTML only. No full page structure."""
             # Clean up any accidental full HTML structure
             html_content = self._clean_html_content(html_content)
 
-            print(f"✅ Generated HTML brief ({len(html_content)} characters)")
+            print(f"✅ Generated elaborate HTML brief ({len(html_content)} characters)")
             return html_content
 
         except Exception as e:
             print(f"⚠️  Error generating HTML brief: {e}")
+            traceback.print_exc()
             # Return fallback brief
             return self._generate_fallback_brief(extracted)
 
@@ -784,38 +874,86 @@ Output clean HTML only. No full page structure."""
         return html
 
     def _generate_fallback_brief(self, extracted: Any) -> str:
-        """Generate fallback brief if LLM fails."""
+        """Generate fallback brief if LLM fails. Uses tables for better visualization."""
+        # Build merchandise table
         merch_html = ""
         if extracted.is_merchandise and extracted.merchandise_items:
-            items_html = "".join([
-                f"<li>{item.item_name}: {item.quantity or 'TBD'} units ({item.sizes or 'sizes TBD'})</li>"
+            total_qty = sum(
+                item.quantity for item in extracted.merchandise_items
+                if item.quantity and isinstance(item.quantity, int)
+            )
+            rows_html = "".join([
+                f"""<tr>
+                <td>{item.item_name}</td>
+                <td>{item.quantity or 'TBD'}</td>
+                <td>{item.sizes or 'TBD'}</td>
+                <td>{item.brand_preference or 'Not specified'}</td>
+                <td>{item.decoration_method or 'Not specified'}</td>
+                <td>{item.design_details or 'Not specified'}</td>
+                </tr>"""
                 for item in extracted.merchandise_items
             ])
-            merch_html = f"<h3>Merchandise Items</h3><ul>{items_html}</ul>"
+            merch_html = f"""<h2>Product Specifications</h2>
+<p><strong>Total Units:</strong> {total_qty}</p>
+<table>
+<tr><th>Item</th><th>Qty</th><th>Sizes</th><th>Brand</th><th>Decoration</th><th>Design</th></tr>
+{rows_html}
+</table>"""
 
+        # Build delivery section
         delivery_html = ""
-        if extracted.delivery_method_mentioned:
-            delivery_html = f"""<h3>Delivery Information</h3>
-<p><strong>Method:</strong> {extracted.delivery_method_mentioned}</p>
-<p><strong>Delivery Date:</strong> {extracted.delivery_date_mentioned or 'Not specified'}</p>"""
+        if extracted.delivery_method_mentioned or extracted.needs_shipping_address:
+            delivery_html = f"""<h2>Delivery Information</h2>
+<ul>
+<li><strong>Method:</strong> {extracted.delivery_method_mentioned or 'Not specified'}</li>
+<li><strong>Delivery Date:</strong> {extracted.delivery_date_mentioned or 'Not specified'}</li>"""
             if extracted.needs_shipping_address:
                 delivery_html += f"""
-<p><strong>Ship To:</strong> {extracted.shipping_name}, {extracted.shipping_address}, {extracted.shipping_city}, {extracted.shipping_state} {extracted.shipping_zip}</p>"""
+<li><strong>Recipient:</strong> {extracted.shipping_name or 'Not specified'}</li>
+<li><strong>Address:</strong> {extracted.shipping_address or 'Not specified'}</li>
+<li><strong>City:</strong> {extracted.shipping_city or 'Not specified'}</li>
+<li><strong>State:</strong> {extracted.shipping_state or 'Not specified'}</li>
+<li><strong>ZIP:</strong> {extracted.shipping_zip or 'Not specified'}</li>"""
+            delivery_html += "</ul>"
+
+        # Build design preferences section
+        design_html = ""
+        if extracted.style_preferences or extracted.target_audience or extracted.file_formats_needed:
+            design_html = "<h2>Design Preferences</h2><ul>"
+            if extracted.style_preferences:
+                design_html += f"<li><strong>Style/Colors:</strong> {extracted.style_preferences}</li>"
+            if extracted.target_audience:
+                design_html += f"<li><strong>Target Audience:</strong> {extracted.target_audience}</li>"
+            if extracted.file_formats_needed:
+                design_html += f"<li><strong>File Formats:</strong> {extracted.file_formats_needed}</li>"
+            design_html += "</ul>"
 
         return f"""<div>
-<h2>{extracted.project_name}</h2>
-<h3>Overview</h3>
+<h2>Executive Summary</h2>
 <p>{extracted.short_description}</p>
-<h3>Requirements</h3>
+
+<h2>Project Details</h2>
+<ul>
+<li><strong>Project Name:</strong> {extracted.project_name}</li>
+<li><strong>Work Type:</strong> {extracted.work_type_name}</li>
+<li><strong>Category:</strong> {extracted.work_type_category or 'Not specified'}</li>
+</ul>
+
+<h2>Requirements</h2>
 <p>{extracted.detailed_requirements}</p>
-<h3>Timeline</h3>
-<p><strong>Deadline:</strong> {extracted.deadline_mentioned or 'Not specified'}</p>
-<p><strong>Priority:</strong> {extracted.urgency_level}</p>
+
+<h2>Timeline</h2>
+<ul>
+<li><strong>Deadline:</strong> {extracted.deadline_mentioned or 'Not specified'}</li>
+<li><strong>Priority:</strong> {extracted.urgency_level}</li>
+</ul>
+
 {merch_html}
 {delivery_html}
-<h3>Additional Information</h3>
-<p><strong>Style:</strong> {extracted.style_preferences or 'Not specified'}</p>
-<p><strong>Target Audience:</strong> {extracted.target_audience or 'Not specified'}</p>
+{design_html}
+
+<h2>Special Requirements</h2>
+<p>{extracted.special_requirements or 'None specified'}</p>
 </div>"""
 
     async def _resolve_work_type(self, work_type_name: str, is_merchandise: bool):
@@ -999,56 +1137,46 @@ Output clean HTML only. No full page structure."""
 
     async def _generate_elaborate_description(self, extracted: Any, state: dict) -> str:
         """
-        Generate an elaborate, professional description of the project.
+        Generate a SHORT, SIMPLE plain text description of the project.
 
-        This goes in the 'description' field and should be a comprehensive
-        text summary of what the client needs.
+        This goes in the 'description' field and should be a brief summary.
+        The detailed information is in the 'brief' field (HTML).
+
+        This is just a quick overview - 2-4 sentences max.
         """
         try:
-            # Build context from extracted data
-            merch_info = ""
+            # Calculate total quantity if merchandise
+            total_qty = ""
             if extracted.is_merchandise and extracted.merchandise_items:
-                items = [f"{item.item_name} ({item.quantity or 'qty TBD'})" for item in extracted.merchandise_items]
-                merch_info = f"\nMerchandise: {', '.join(items)}"
+                qty_sum = sum(
+                    item.quantity for item in extracted.merchandise_items
+                    if item.quantity and isinstance(item.quantity, int)
+                )
+                if qty_sum > 0:
+                    items = [item.item_name for item in extracted.merchandise_items]
+                    total_qty = f" ({qty_sum} {', '.join(set(items))})"
 
-            # Build delivery info
-            delivery_info = ""
-            if extracted.delivery_method_mentioned:
-                delivery_info = f"\nDelivery: {extracted.delivery_method_mentioned}"
-                if extracted.delivery_date_mentioned:
-                    delivery_info += f" by {extracted.delivery_date_mentioned}"
-
-            prompt = f"""Write a professional, comprehensive project description (2-3 paragraphs).
+            prompt = f"""Write a SHORT, SIMPLE project description in 2-4 sentences.
 
 Project: {extracted.project_name}
 Type: {extracted.work_type_name}
-Client Request: {extracted.short_description}
+Request: {extracted.short_description}
+Deadline: {extracted.deadline_mentioned or 'Not specified'}
+Priority: {extracted.urgency_level}{total_qty}
 
-Requirements:
-{extracted.detailed_requirements}
-
-Timeline: {extracted.deadline_mentioned or 'Not specified'}
-Priority: {extracted.urgency_level}
-{merch_info}{delivery_info}
-
-Write a clear, professional description that:
-1. Summarizes what the client needs
-2. Lists key deliverables and specifications
-3. Notes any special requirements or preferences
-4. Mentions timeline/urgency and delivery details if relevant
-
-Output plain text only (no HTML, no markdown formatting). Keep it concise but comprehensive."""
+Write a brief plain text summary (2-4 sentences only). No bullet points, no formatting.
+Just a simple paragraph describing what the client needs."""
 
             response = await sync_to_async(self.agent.llm.invoke)([
-                SystemMessage(content="You are a professional project manager writing clear project descriptions. Output plain text only."),
+                SystemMessage(content="Write a brief 2-4 sentence project summary. Plain text only, no formatting."),
                 HumanMessage(content=prompt)
             ])
 
             description = response.content if hasattr(response, 'content') else str(response)
 
             # Clean up any accidental formatting
-            description = description.strip()
-            print(f"✅ Generated description ({len(description)} characters)")
+            description = description.replace("**", "").replace("*", "").strip()
+            print(f"✅ Generated short description ({len(description)} characters)")
             return description
 
         except Exception as e:
