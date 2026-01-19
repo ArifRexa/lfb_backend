@@ -1,6 +1,7 @@
 """
 Utility for importing projects and tasks from Asana Excel exports.
 """
+
 from __future__ import annotations
 
 import logging
@@ -8,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from django.utils.timezone import timedelta
 import pandas as pd
 from django.db import transaction
 from django.utils import timezone
@@ -16,6 +18,16 @@ from project.constants import ProjectStatusChoices, TaskStatusChoices
 from project.models.project import Project
 from project.models.task import Task
 from user.models import User
+from django.utils import timezone
+from project.constants import TaskStatusChoices
+from project.models import Project
+from user.models import User
+from django.core.exceptions import ValidationError
+from project.constants import ProjectStatusChoices
+from user.models import ClientUser
+from django.contrib.auth.hashers import make_password
+from user.constants import UserRoleChoices
+import pandas as pd
 
 logger = logging.getLogger(__name__)
 
@@ -161,9 +173,7 @@ class AsanaExcelImporter:
                     continue
 
                 # Check if task already exists
-                task = Task.objects.filter(
-                    project=project, name=task_name
-                ).first()
+                task = Task.objects.filter(project=project, name=task_name).first()
 
                 if task:
                     self._update_task(task, row)
@@ -369,3 +379,140 @@ class AsanaExcelImporter:
             return None
 
         return None
+
+
+user_list = User.objects.in_bulk(field_name="email")
+
+EXCEL_STATUS_TO_TASK_STATUS: dict[str, TaskStatusChoices] = {
+    "3rd email follow up sent": TaskStatusChoices.IN_PROGRESS,
+    "arrived at lfb": TaskStatusChoices.IN_PROGRESS,
+    "discuss in status": TaskStatusChoices.PENDING,
+    "fix problem with product": TaskStatusChoices.IN_PROGRESS,
+    "gathering assets & info, intro call/meeting made": TaskStatusChoices.PENDING,
+    "in clients hands": TaskStatusChoices.REVIEW,
+    "in design": TaskStatusChoices.IN_PROGRESS,
+    "in development": TaskStatusChoices.IN_PROGRESS,
+    "in production": TaskStatusChoices.IN_PROGRESS,
+    "in transit/install": TaskStatusChoices.IN_PROGRESS,
+    "intro call/meeting made": TaskStatusChoices.PENDING,
+    "intro call/meeting made, gathering assets & info": TaskStatusChoices.PENDING,
+    "intro email sent": TaskStatusChoices.PENDING,
+    "meeting w/ client": TaskStatusChoices.IN_PROGRESS,
+    "need more info": TaskStatusChoices.PENDING,
+    "need to start": TaskStatusChoices.PENDING,
+    "needs content": TaskStatusChoices.PENDING,
+    "needs edits": TaskStatusChoices.REVISIONS_REQUIRED,
+    "on hold": TaskStatusChoices.PAUSED,
+    "ongoing": TaskStatusChoices.IN_PROGRESS,
+    "out for client approval": TaskStatusChoices.REVIEW,
+    "posted": TaskStatusChoices.COMPLETED,
+    "researching": TaskStatusChoices.PENDING,
+    "reviewing": TaskStatusChoices.REVIEW,
+    "scheduled": TaskStatusChoices.PENDING,
+    "vendor quote requested": TaskStatusChoices.PENDING,
+    "waiting on client": TaskStatusChoices.BLOCKED,
+    "approved": TaskStatusChoices.COMPLETED,
+}
+
+
+def create_with_custom_timestamp(
+    instance,
+    created_at_field="created_at",
+    updated_at_field="updated_at",
+):
+    # Temporarily set auto_now_add to False
+    created_at_original_field = instance._meta.get_field(created_at_field)
+    updated_at_original_field = instance._meta.get_field(updated_at_field)
+    original_auto_now_add = created_at_original_field.auto_now_add
+    original_auto_now = updated_at_original_field.auto_now
+
+    setattr(created_at_original_field, "auto_now_add", False)
+    setattr(updated_at_original_field, "auto_now", False)
+    try:
+        instance.save()
+    finally:
+        setattr(created_at_original_field, "auto_now_add", original_auto_now_add)
+        setattr(updated_at_original_field, "auto_now", original_auto_now)
+
+
+def to_current_tz(value):
+    if value is None or pd.isna(value):
+        return None
+    if isinstance(value, pd.Timestamp):
+        value = value.to_pydatetime()
+    if timezone.is_naive(value):
+        return timezone.make_aware(value, timezone.get_current_timezone())
+    return value.astimezone(timezone.get_current_timezone())
+
+
+def create_tasks(df, status_col="Stage", project=None):
+    since = timezone.now() - timedelta(days=30)
+    tasks = []
+    df.replace({pd.NaT: None}, inplace=True)
+
+    def find_parent_task(task_name):
+        if parent_task := next(filter(lambda x: x.name == task_name, tasks), None):
+            if parent_task.parent:
+                return parent_task.parent
+            else:
+                return parent_task
+
+    def find_blocked_by_task(task_name):
+        if blocking_task := next(filter(lambda x: x.name == task_name, tasks), None):
+            if blocking_task:
+                return blocking_task
+
+    for i in df.to_dict(orient="records"):
+        created_at = to_current_tz(i.get("Created At"))
+        updated_at = to_current_tz(i.get("Last Modified"))
+        completed_at = to_current_tz(i.get("Completed At"))
+        due_at = to_current_tz(i.get("Due Date"))
+        description = i.get("Notes") if isinstance(i.get("Notes"), str) else ""
+        status = (
+            EXCEL_STATUS_TO_TASK_STATUS.get(
+                i.get(status_col).lower(), TaskStatusChoices.PENDING
+            )
+            if i.get(status_col) and isinstance(i.get(status_col), str)
+            else TaskStatusChoices.PENDING
+        )
+        task = Task(
+            name=i.get("Name") or "Untitled",
+            assignee=user_list.get(i.get("Assignee Email")),
+            status=status,
+            completed_at=completed_at,
+            created_at=created_at or timezone.now(),
+            updated_at=updated_at or timezone.now(),
+            due_at=due_at,
+            project=project,
+            description=description,
+        )
+        if parent_task_name := i.get("Parent task"):
+            task.parent = find_parent_task(parent_task_name)
+        if blocked_by_task_name := i.get("Blocked By (Dependencies)"):
+            blocked_by_task = find_blocked_by_task(blocked_by_task_name)
+            if task.parent != blocked_by_task:
+                task.depends_on = blocked_by_task
+                task.dependent_status = TaskStatusChoices.COMPLETED
+        if task.updated_at < since:
+            # Mark as archived if not updated recently (30 days). -Andrew, 20 Jan, 2026
+            task.status = TaskStatusChoices.ARCHIVED
+            task.archived_at = timezone.now()
+        tasks.append(task)
+
+    for task in tasks:
+        try:
+            create_with_custom_timestamp(task)
+        except ValidationError:
+            task.name = task.name[:255]
+            task.description = task.name + "\n" + task.description
+            create_with_custom_timestamp(task)
+
+
+def import_asana_excel(file_path, project=None, client=None):
+    df = pd.read_excel(file_path, header=2)
+    status_col = ""
+    if "Stage" in df.columns:
+        status_col = "Stage"
+    elif "Status" in df.columns:
+        status_col = "Status"
+    create_tasks(df=df, status_col=status_col, project=project)

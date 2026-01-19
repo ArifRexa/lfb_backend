@@ -2,6 +2,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
+from django.db.migrations import serializer
 from django.db.models import F, Q, Count, FloatField, Sum, Value
 from django.db.models.functions import Cast, ExtractSecond, JSONObject, Round
 from django.http import JsonResponse
@@ -9,6 +10,7 @@ from django.utils.timezone import timedelta
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, response, status
+from rest_framework.parsers import MultiPartParser
 
 
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
@@ -38,7 +40,10 @@ from project.serializers import (
     ProjectStatusUpdateSerializer,
     TaskSerializer,
 )
-from project.serializers.project import ProjectMerchItemSerializer
+from project.serializers.project import (
+    ProjectMerchItemSerializer,
+    UploadAsanaProjectSerializer,
+)
 from user.constants import UserRoleChoices
 from project.views.task import role_audience_lookups as tasks_role_audience_lookups
 from project.services.calendar_service import ProjectCalendarService
@@ -85,6 +90,7 @@ class ProjectViewSet(BaseModelViewSet):
         "calendar": ProjectCalendarSerializer,
         "merch_items": ProjectMerchItemSerializer,
         "list_mini": ProjectMiniSerializer,
+        "upload_asana_project": UploadAsanaProjectSerializer,
     }
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
@@ -471,6 +477,20 @@ class ProjectViewSet(BaseModelViewSet):
             .order_by("-total_elapsed_hour")
         )
         return self.get_paginated_response(self.paginate_queryset(qs))
+
+    # TODO: REMOVE THE upload-asana-project METHOD IF NOT NEEDED ANYMORE. UNSAFE
+    @decorators.action(
+        methods=["post"],
+        detail=False,
+        url_path="upload-asana-project",
+        permission_classes=[],
+        parser_classes=[MultiPartParser],
+    )
+    def upload_asana_project(self, request, *args, **kwargs):
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return response.Response(status=status.HTTP_201_CREATED)
 
 
 class ProjectProposalViewSet(BaseModelViewSet):
