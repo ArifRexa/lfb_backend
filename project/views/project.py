@@ -70,8 +70,10 @@ class ProjectViewSet(BaseModelViewSet):
     queryset = (
         Project.objects.select_related(
             "client",
+            "delivery_method",
+            "work_type",
         )
-        .prefetch_related("proposal", "tasks")
+        .prefetch_related("proposal", "merch_items")
         .all()
     )
     serializer_class = ProjectSerializer
