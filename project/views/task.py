@@ -76,6 +76,7 @@ class TaskViewSet(BaseModelViewSet):
             "parent_version",
         )
         .prefetch_related(
+            "revisions",
             "tagged_objects",
         )
         .all()

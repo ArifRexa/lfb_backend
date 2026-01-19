@@ -1,5 +1,5 @@
 from django.contrib.auth import get_user_model
-from django.db.models import F, Q
+from django.db.models import F, Q, Count
 from rest_framework import decorators, mixins, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -49,13 +49,24 @@ class OrderItemViewSet(BaseModelViewSet):
 
 class ActionRequiredTaskViewSet(BaseModelViewSet):
     http_method_names = ["get"]
-    queryset = Task.objects.filter(status=TaskStatusChoices.REVIEW)
+    queryset = Task.objects.annotate(
+        count_subtasks=Count("subtasks"),
+        count_completed_subtasks=Count(
+            "subtasks",
+            filter=Q(subtasks__status=TaskStatusChoices.COMPLETED),
+        ),
+        count_revisions=Count("revisions"),
+    ).all()
     serializer_class = TaskSerializer
+    ordering = ["-review_at"]
 
     def get_queryset(self):
         user = self.request.user
-        return (
-            super()
-            .get_queryset()
-            .filter(Q(project__client=user) | Q(parent__project__client=user))
+
+        client_filter = Q(project__client=user) | Q(parent__project__client=user)
+        review_filter = Q(parent__isnull=False, status=TaskStatusChoices.REVIEW) | Q(
+            parent__isnull=True,
+            status=TaskStatusChoices.REVIEW,
+            count_subtasks=0,
         )
+        return self.queryset.filter(client_filter).filter(review_filter)
