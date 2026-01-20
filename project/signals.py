@@ -176,6 +176,26 @@ def add_project_status_tracking(sender, instance: Project, created, *args, **kwa
         )
 
 
+@receiver(signal=post_save, sender=Project)
+def trigger_product_order_on_approval(sender, instance: Project, created, *args, **kwargs):
+
+    if created:
+        return
+    # Check if status changed from PENDING to APPROVED_BY_OWNER
+    if (
+        instance._old_status == ProjectStatusChoices.PENDING
+        and instance.status == ProjectStatusChoices.APPROVED_BY_OWNER
+    ):
+        try:
+            from ai_agents.tasks import generate_product_order_from_project_task
+
+            # Trigger async Celery task (non-blocking)
+            generate_product_order_from_project_task.delay(instance.id)
+
+        except Exception as e:
+            print(f"⚠️ Failed to queue product order generation for {instance.code}: {e}")
+
+
 @receiver(signal=post_save, sender=Task)
 def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
     if (

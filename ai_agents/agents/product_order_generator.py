@@ -105,32 +105,99 @@ Convert project requests into sales orders by:
 **PHASE 2: SEARCH FOR EXISTING PRODUCTS**
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+**IMPORTANT: Most products are GLOBAL (shared across all clients)!**
+The search automatically includes BOTH client-specific AND global products.
+
 For each product identified:
 
 1. **Search for base product** using `search_product`:
-   - Search by product name (e.g., "T-shirt")
-   - Check if product exists for this client
-   - Note: Products belong to clients, so check client_id
+   ```
+   search_product(
+       client_id=client_id,  # Also searches global products
+       query="T-shirt",       # Product name to search
+       color="White",         # Optional: filter by color
+       size="L"              # Optional: filter by size
+   )
+   ```
 
-2. **Check variants** if product has sizes/colors:
-   - If base product found, check its variants
-   - Look for "T-shirt Small", "T-shirt Medium", etc.
+2. **Search results include:**
+   - Parent products matching the query
+   - Matching variants with colors and sizes
+   - Available sizes and colors for each product
+   - Use variant IDs for order items (not parent ID!)
+
+**SEARCH STRATEGY (Two-Step):**
+
+**Step 1: If customer specifies a BRAND (Bella+Canvas, Gildan, etc.):**
+- Search WITH brand: `search_product(query="BELLA+CANVAS", color="White")`
+- If found → Use those products!
+
+**Step 2: If brand search returns nothing:**
+- Search WITHOUT brand: `search_product(query="T-shirt", color="White")`
+- Use whatever matching product exists (different brand is OK)
+
+**Step 3: Only if NOTHING found:**
+- Create new products as last resort
+
+**SEARCH EXAMPLES:**
+- Brand specified: `search_product(query="BELLA+CANVAS", color="White")` → Bella Canvas products
+- Brand not found, try generic: `search_product(query="T-shirt", color="White")` → Any T-shirts
+- `search_product(query="Hoodie", size="XL")` → XL Hoodies
+- `search_product(query="Cap", color="Navy")` → Navy Caps
 
 **IMPORTANT SEARCH RULES:**
-- ALWAYS search before creating
-- Search by exact name first, then fuzzy match
-- Check both parent products and variants
+- ALWAYS search before creating (products likely exist!)
+- If brand specified: Try brand search FIRST
+- If brand not found: Try generic product type search
+- Use color/size filters to find specific variants
+- Check the variants array in results for the right sizes/colors
 
 **When to REUSE existing product vs CREATE new:**
-- ✅ **REUSE** if product is GENERIC (e.g., "T-shirt", "Mug") and matches requirements
-- ✅ **REUSE** if EXACT match (same brand, same specs): "Bella+Canvas T-shirt" exists → use it
-- ❌ **CREATE NEW** if BRAND/SPEC differs: Customer wants "Bella+Canvas" but only "Gildan T-shirt" exists
-- ❌ **CREATE NEW** if more SPECIFIC: Customer wants "Premium Ceramic Mug" but only "Mug" exists
+- ✅ **REUSE** if matching brand product found
+- ✅ **REUSE** different brand if requested brand not found (most cases!)
+- ✅ **REUSE** from global products (shared across all clients)
+- ❌ **CREATE NEW** only if NO similar product exists at all
 
-**Example:**
-- Found: "T-shirt" (generic, no brand) with variants (S, M, L, XL)
-- Need: "Bella+Canvas T-shirt" (specific brand)
-- Action: CREATE NEW "Bella+Canvas T-shirt" parent + variants (don't reuse generic one)
+**Example - Customer wants "Bella+Canvas T-shirts in White":**
+1. Search: `search_product(query="BELLA+CANVAS", color="White")`
+2. If found: Use BELLA+CANVAS variant IDs
+3. If NOT found: Search `search_product(query="T-shirt", color="White")` and use Arena/Gildan/etc.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+**⚠️ CRITICAL: PICK ONE PARENT PRODUCT!**
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+**When search returns MULTIPLE products, you MUST:**
+
+1. **Pick the FIRST product that matches your needs** (or the most relevant one)
+2. **Use ONLY variants from that ONE parent product**
+3. **NEVER mix variants from different parent products!**
+
+**Example - WRONG (mixing parents):**
+```
+Search returns:
+- Product A (BC3001 Short Sleeve Tee): variants S, M, L, XL, 2XL
+- Product B (BC3200 Baseball Tee): variants S, M, L, XL, 2XL
+
+❌ WRONG - Mixed parents:
+- add_order_item(product_id=A-Small, ...)   # From BC3001
+- add_order_item(product_id=A-Medium, ...)  # From BC3001
+- add_order_item(product_id=B-2XL, ...)     # From BC3200 ← WRONG!
+```
+
+**Example - CORRECT (one parent):**
+```
+✅ CORRECT - All from same parent (BC3001):
+- add_order_item(product_id=A-Small, ...)   # From BC3001
+- add_order_item(product_id=A-Medium, ...)  # From BC3001
+- add_order_item(product_id=A-2XL, ...)     # From BC3001 ← CORRECT!
+```
+
+**Decision process when multiple products match:**
+1. Look at the parent product NAME - choose the one that best matches (e.g., "Short Sleeve Tee" for T-shirts)
+2. If customer specified a specific style, pick that one
+3. Otherwise, pick the FIRST one in results and use ALL its variants
+4. **VERIFY:** Before adding order items, double-check all variant IDs belong to the SAME parent_id
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 **PHASE 3: CREATE PRODUCTS IF NEEDED**
@@ -250,11 +317,19 @@ add_order_item(
     order_id=order_id,  # From create_sales_order response!
     product_id=product_id,  # From search or create
     quantity=quantity,
+    color="White",  # REQUIRED: Customer's requested color from chat!
     rate=unit_price  # Optional, uses product.unit_price if not set
 )
 ```
 
-**IMPORTANT:**
+**IMPORTANT - ALWAYS INCLUDE COLOR:**
+- **ALWAYS pass the color** requested by the customer!
+- If customer said "White T-shirts" → color="White"
+- If customer said "Navy Blue Hoodies" → color="Navy Blue"
+- If customer said "Black Caps" → color="Black"
+- The color is stored on each order item for fulfillment
+
+**OTHER IMPORTANT RULES:**
 - Use VARIANT product IDs, not parent product ID
 - For "10 Small, 30 Medium", create 2 order items (Small variant, Medium variant)
 - Include quantities from project data
@@ -299,53 +374,85 @@ add_order_item(
 **EXAMPLES**
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-**Example 1: T-shirts with variants**
+**Example 1: Brand specified - search brand FIRST (MOST COMMON)**
 
-Project: "100 T-shirts - 10 Small, 30 Medium, 40 Large, 20 XL"
+Project: "100 Bella+Canvas White T-shirts - 10S, 20M, 40L, 20XL, 10XXL"
 
-Steps (MUST BE SEQUENTIAL FOR VARIANTS):
-1. search_product(client_id=5, query="T-shirt") → Not found
+Steps:
+**ROUND 1 - Search for BRAND first:**
+1. search_product(client_id=5, query="BELLA+CANVAS", color="White")
+   → Found MULTIPLE products, but we pick ONE (BC3001 Short Sleeve Tee):
+
+   Product 1: "BELLA+CANVAS ® Unisex Jersey Short Sleeve Tee. BC3001" (id=100)
+     variants:
+     - id=213370, parent_id=100, name="S", colors=["White"]
+     - id=213371, parent_id=100, name="M", colors=["White"]
+     - id=213372, parent_id=100, name="L", colors=["White"]
+     - id=213373, parent_id=100, name="XL", colors=["White"]
+     - id=213374, parent_id=100, name="2XL", colors=["White"]
+
+   Product 2: "BELLA+CANVAS ® 3/4-Sleeve Baseball Tee. BC3200" (id=101)
+     variants: ... (IGNORE THIS - we're using BC3001!)
+
+   ✅ DECISION: Use Product 1 (BC3001) - all variants have parent_id=100
+
+**ROUND 2 - Create order ALONE:**
+2. create_sales_order(client_id=5, project_id=123, ...)
+   → Response: {{"order_id": 50, ...}}
+
+**ROUND 3 - Add items using ONLY BC3001 variants (all parent_id=100) WITH COLOR:**
+3. add_order_item(order_id=50, product_id=213370, quantity=10, color="White")  # S ✓
+4. add_order_item(order_id=50, product_id=213371, quantity=20, color="White")  # M ✓
+5. add_order_item(order_id=50, product_id=213372, quantity=40, color="White")  # L ✓
+6. add_order_item(order_id=50, product_id=213373, quantity=20, color="White")  # XL ✓
+7. add_order_item(order_id=50, product_id=213374, quantity=10, color="White")  # 2XL ✓
+
+✅ VERIFIED: All variants have same parent_id=100 (BC3001)
+✅ COLOR INCLUDED: "White" from customer request saved on each item
+
+**Example 2: Brand NOT found - fall back to generic search**
+
+Project: "100 Gildan White T-shirts"
+
+Steps:
+1. search_product(client_id=5, query="Gildan", color="White") → NOT FOUND!
+2. search_product(client_id=5, query="T-shirt", color="White")
+   → Found "Arena T-Shirt" with White variants
+3. Use Arena T-Shirt variants (different brand is OK when specified brand not available)
+
+**Example 3: Product not found - need to create**
+
+Project: "50 Custom Event Mugs with logo"
+
+Steps:
+1. search_product(client_id=5, query="Mug") → Not found
+2. create_product(client_id=5, name="Custom Event Mug", category="Promotional") → id=2001
+3. create_sales_order(client_id=5, project_id=124, ...) → order_id=51
+4. add_order_item(order_id=51, product_id=2001, quantity=50)
+
+**Example 4: Creating product with variants (LAST RESORT)**
+
+Project: "200 Custom Event Hoodies - 50 M, 100 L, 50 XL in Black"
+
+Steps:
+1. search_product(client_id=5, query="Hoodie", color="Black") → Not found
 
 **ROUND 1 - Create parent ALONE:**
-2. create_product(client_id=5, name="T-shirt", category="Apparel")
-   → Response: {{"product_id": 100, ...}}
-   → SAVE parent_id = 100
+2. create_product(client_id=5, name="Event Hoodie", category="Apparel")
+   → Response: {{"product_id": 3000}}
 
-**ROUND 2 - Create variants with parent_id (can do together):**
-3. create_product(client_id=5, name="T-shirt Small", parent_id=100) → id=101
-4. create_product(client_id=5, name="T-shirt Medium", parent_id=100) → id=102
-5. create_product(client_id=5, name="T-shirt Large", parent_id=100) → id=103
-6. create_product(client_id=5, name="T-shirt XL", parent_id=100) → id=104
+**ROUND 2 - Create variants with parent_id:**
+3. create_product(client_id=5, name="M", parent_id=3000) → id=3001
+4. create_product(client_id=5, name="L", parent_id=3000) → id=3002
+5. create_product(client_id=5, name="XL", parent_id=3000) → id=3003
 
 **ROUND 3 - Create order ALONE:**
-7. create_sales_order(client_id=5, project_id=123, ...)
-   → Response: {{"order_id": 50, ...}}
-   → SAVE order_id = 50
+6. create_sales_order(client_id=5, project_id=125, ...) → order_id=52
 
-**ROUND 4 - Add items (can do together):**
-8. add_order_item(order_id=50, product_id=101, quantity=10)
-9. add_order_item(order_id=50, product_id=102, quantity=30)
-10. add_order_item(order_id=50, product_id=103, quantity=40)
-11. add_order_item(order_id=50, product_id=104, quantity=20)
-
-**Example 2: Mugs (no variants)**
-
-Project: "50 ceramic mugs for giveaway"
-
-Steps:
-1. search_product(client_id=5, query="ceramic mug") → Not found
-2. create_product(client_id=5, name="Ceramic Mug", category="Promotional") → id=105
-3. create_sales_order(client_id=5, project_id=124, ...) → order_id=51
-4. add_order_item(order_id=51, product_id=105, quantity=50)
-
-**Example 3: Product already exists**
-
-Project: "200 T-shirts Medium"
-
-Steps:
-1. search_product(client_id=5, query="T-shirt Medium") → Found! id=102
-2. create_sales_order(client_id=5, project_id=125, ...) → order_id=52
-3. add_order_item(order_id=52, product_id=102, quantity=200)
+**ROUND 4 - Add items WITH COLOR:**
+7. add_order_item(order_id=52, product_id=3001, quantity=50, color="Black")
+8. add_order_item(order_id=52, product_id=3002, quantity=100, color="Black")
+9. add_order_item(order_id=52, product_id=3003, quantity=50, color="Black")
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 **FINAL SUMMARY**
@@ -391,6 +498,9 @@ After all tool calls, provide:
 ✅ **DO:**
 - **ANALYZE CHAT CONVERSATION FIRST** if provided - it's the most accurate source
 - Search before creating (avoid duplicates!)
+- **PICK ONE PARENT PRODUCT and use ONLY its variants** (never mix parents!)
+- **VERIFY parent_id**: Before adding order items, check all variant parent_id values match
+- **ALWAYS INCLUDE COLOR** when calling add_order_item (e.g., color="White")
 - **Create parent product FIRST in separate tool call, WAIT for parent_id**
 - **Create variants AFTER getting parent_id from parent creation response**
 - **Call create_sales_order ALONE and WAIT for order_id response**
@@ -404,6 +514,8 @@ After all tool calls, provide:
 ❌ **DON'T:**
 - Skip search step
 - Ignore chat conversation if provided
+- **FORGET TO INCLUDE COLOR** in add_order_item (always pass the customer's requested color!)
+- **MIX VARIANTS FROM DIFFERENT PARENT PRODUCTS** (all variants MUST have same parent_id!)
 - **Create all products (parent + variants) in one parallel call**
 - **Pass parent_id=None when creating variant products**
 - **Call add_order_item with order_id=0 or any hardcoded number**
@@ -513,10 +625,12 @@ Analyze this project and determine:
    - Distinguish from pure design services (design-only, no print quantity)
 
 2. **If YES (products + quantities) - Create Sales Order:**
-   - Search for existing products for client {client_id}
-   - Create new products if needed (parent + variants)
+   - Search for existing products (includes global products!)
+   - Use color/size filters to find the right variants
+   - Most products ALREADY EXIST - use them!
+   - Create new products ONLY if search returns nothing
    - Create sales order (status="pending")
-   - Add all order items with quantities
+   - Add all order items with quantities using VARIANT IDs
 
 3. **If NO (design service or no quantities) - Explain why and STOP:**
    - "This is a design service without print quantities - no order created"

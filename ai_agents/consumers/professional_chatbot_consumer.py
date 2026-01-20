@@ -1349,8 +1349,10 @@ Just a simple paragraph describing what the client needs."""
             await self._save_state(state)
 
             # 🛍️ Trigger product order generation (async Celery task)
-            print(f"🛍️ Triggering product order generation for project {project.code}")
-            await self._trigger_product_order_generation(project.id)
+            # print(f"🛍️ Triggering product order generation for project {project.code}")
+            # await self._trigger_product_order_generation(project.id)
+            # Note: Product order generation is now triggered when project
+            # status changes from PENDING to APPROVED_BY_OWNER (see project/signals.py)
 
         except Exception as e:
             print(f"❌ Error saving project: {e}")

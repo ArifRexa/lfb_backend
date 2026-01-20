@@ -24,35 +24,45 @@ logger = logging.getLogger(__name__)
 class SearchProductInput(BaseModel):
     """Input for SearchProductTool."""
 
-    client_id: int = Field(description="Client ID to search products for")
-    query: str = Field(description="Product name or keyword to search")
-    include_parent: bool = Field(
-        default=True,
-        description="Include parent products (products without parent)"
+    client_id: int = Field(description="Client ID to search products for (also searches global products)")
+    query: str = Field(description="Product name or keyword to search (e.g., 'T-shirt', 'Chef Coat', 'Cap')")
+    color: Optional[str] = Field(
+        default=None,
+        description="Optional color to filter by (e.g., 'White', 'Black', 'Navy')"
     )
-    include_variants: bool = Field(
-        default=True,
-        description="Include variant products (products with parent)"
+    size: Optional[str] = Field(
+        default=None,
+        description="Optional size to filter by (e.g., 'S', 'M', 'L', 'XL', '2XL')"
     )
 
 
 class SearchProductTool(BaseTool):
     """
-    Search for products in inventory for a specific client.
+    Search for products in inventory.
 
-    Returns matching products with their details including variants.
+    Searches BOTH client-specific products AND global products (client=null).
+    Returns parent products with their matching variants.
     """
 
     name: str = "search_product"
     description: str = """Search for products in the inventory database.
 
-    Use this to check if a product already exists before creating it.
-    Searches by name for the specified client.
+    Use this to find existing products before creating new ones.
+    Searches by product name, and optionally filters by color and size.
 
-    Returns list of matching products with:
+    IMPORTANT: Most products are global (not client-specific).
+    The search includes both client products AND global products.
+
+    Returns list of parent products with:
     - id, name, sku, category
     - quantity, unit_price, unit_cost
-    - parent_id (if variant), variants (if parent)
+    - variants: list of variants matching color/size filter
+      - Each variant has: id, parent_id, name (size), sku, colors[], quantity, unit_price
+      - parent_id is CRITICAL: use this to verify all variants come from the SAME parent!
+    - available_sizes: all sizes available for this product
+    - available_colors: all colors available for this product
+
+    COLOR FILTERING: When you specify color="White", only variants containing "White" in their colors array are returned.
     """
     args_schema: type[BaseModel] = SearchProductInput
 
@@ -60,43 +70,50 @@ class SearchProductTool(BaseTool):
         self,
         client_id: int,
         query: str,
-        include_parent: bool = True,
-        include_variants: bool = True,
+        color: Optional[str] = None,
+        size: Optional[str] = None,
     ) -> dict:
-        """Search for products."""
+        """Search for products by name, optionally filtering by color/size."""
         from inventory.models import Product
         from django.db.models import Q, Prefetch
 
         try:
-            # Build query
+            # Search PARENT products (products without parent)
+            # Include both client-specific AND global products
             queryset = Product.objects.filter(
-                client_id=client_id,
+                Q(client_id=client_id) | Q(client__isnull=True),
+                parent__isnull=True,  # Only parent products
                 is_active=True,
             )
 
-            # Filter by parent/variant
-            if not include_parent:
-                queryset = queryset.exclude(parent__isnull=True)
-            if not include_variants:
-                queryset = queryset.exclude(parent__isnull=False)
+            # Search by name (case-insensitive)
+            search_terms = query.lower().split()
+            name_q = Q()
+            for term in search_terms:
+                name_q &= Q(name__icontains=term)
+            queryset = queryset.filter(name_q)
 
-            # Search by name
-            queryset = queryset.filter(
-                Q(name__icontains=query) |
-                Q(sku__icontains=query) |
-                Q(category__icontains=query)
-            )
+            # Build variant filter for prefetch
+            variant_filter = Q(is_active=True)
+            if color:
+                # Colors are stored in an array, search within array elements
+                variant_filter &= Q(colors__icontains=color)
+            if size:
+                # Size is often in the variant name (e.g., "2XL", "L", "Adjustable")
+                variant_filter &= Q(name__icontains=size)
 
-            # Prefetch variants for parent products
+            # Prefetch matching variants
             queryset = queryset.prefetch_related(
                 Prefetch(
                     'variants',
-                    queryset=Product.objects.filter(is_active=True)
+                    queryset=Product.objects.filter(variant_filter),
+                    to_attr='matching_variants'
                 )
             )
 
-            # Get results
-            products = list(queryset[:10])  # Limit to 10 results
+            # Order by name and limit results
+            queryset = queryset.order_by('name')[:15]
+            products = list(queryset)
 
             if not products:
                 return {
@@ -104,39 +121,62 @@ class SearchProductTool(BaseTool):
                     "found": False,
                     "count": 0,
                     "products": [],
-                    "message": f"No products found matching '{query}' for client {client_id}",
+                    "message": f"No products found matching '{query}'",
+                    "search_tip": "Try simpler terms (e.g., 'T-shirt' instead of 'Bella Canvas T-shirt')",
                 }
 
             # Format results
             results = []
             for product in products:
+                variants = getattr(product, 'matching_variants', [])
+
+                # If color/size filter applied but no variants match, skip this parent
+                if (color or size) and not variants:
+                    continue
+
                 product_data = {
                     "id": product.id,
                     "name": product.name,
-                    "sku": product.sku,
-                    "category": product.category,
-                    "quantity": product.quantity,
+                    "sku": product.sku or "",
+                    "category": product.category or "",
+                    "is_global": product.client_id is None,
                     "unit_price": float(product.unit_price) if product.unit_price else None,
                     "unit_cost": float(product.unit_cost) if product.unit_cost else None,
-                    "is_variant": product.parent_id is not None,
-                    "parent_id": product.parent_id,
                 }
 
-                # Add variants if this is a parent product
-                if product.parent_id is None:
-                    variants = product.variants.all()
-                    product_data["variants"] = [
-                        {
-                            "id": v.id,
-                            "name": v.name,
-                            "quantity": v.quantity,
-                            "unit_price": float(v.unit_price) if v.unit_price else None,
-                        }
-                        for v in variants
-                    ]
-                    product_data["variant_count"] = len(variants)
+                # Add matching variants with color/size info
+                # Include parent_id so AI can verify all variants come from the same parent
+                product_data["variants"] = [
+                    {
+                        "id": v.id,
+                        "parent_id": product.id,  # CRITICAL: parent_id for verification
+                        "name": v.name,  # Usually size (e.g., "L", "2XL")
+                        "sku": v.sku,
+                        "colors": v.colors or [],  # Color options
+                        "quantity": v.quantity,
+                        "unit_price": float(v.unit_price) if v.unit_price else None,
+                    }
+                    for v in variants[:20]  # Limit variants to 20
+                ]
+                product_data["variant_count"] = len(variants)
+                product_data["available_sizes"] = list(set(v.name for v in variants if v.name))
+                product_data["available_colors"] = list(set(
+                    c for v in variants for c in (v.colors or [])
+                ))[:10]
 
                 results.append(product_data)
+
+            # If no results after filtering
+            if not results:
+                return {
+                    "success": True,
+                    "found": False,
+                    "count": 0,
+                    "products": [],
+                    "message": f"No products found matching '{query}'" +
+                              (f" with color '{color}'" if color else "") +
+                              (f" with size '{size}'" if size else ""),
+                }
 
             return {
                 "success": True,
@@ -407,6 +447,10 @@ class AddOrderItemInput(BaseModel):
     order_id: int = Field(description="Order ID returned from create_sales_order")
     product_id: int = Field(description="Product ID to add")
     quantity: int = Field(description="Quantity to order")
+    color: Optional[str] = Field(
+        default=None,
+        description="Color requested by customer (e.g., 'White', 'Black', 'Navy'). Get this from the customer's request in chat."
+    )
     rate: Optional[float] = Field(
         default=None,
         description="Price per unit (uses product.unit_price if not provided)"
@@ -429,7 +473,12 @@ class AddOrderItemTool(BaseTool):
     - order_id (from create_sales_order)
     - product_id (from search_product or create_product)
     - quantity
+    - color (IMPORTANT: pass the color requested by customer, e.g., "White", "Black")
     - rate (optional, defaults to product.unit_price)
+
+    ALWAYS include the color from the customer's request!
+    - If customer said "White T-shirts", pass color="White"
+    - If customer said "Navy Blue Hoodies", pass color="Navy Blue"
 
     Returns success status and item details.
     """
@@ -440,6 +489,7 @@ class AddOrderItemTool(BaseTool):
         order_id: int,
         product_id: int,
         quantity: int,
+        color: Optional[str] = None,
         rate: Optional[float] = None,
     ) -> dict:
         """Add an order item."""
@@ -478,17 +528,18 @@ class AddOrderItemTool(BaseTool):
                 )
                 logger.warning(stock_warning)
 
-            # Create order item
+            # Create order item with color (OrderItem uses unit_price, not rate)
             order_item = OrderItem.objects.create(
                 order=order,
                 product=product,
                 quantity=quantity,
-                rate=rate,
+                color=color or "",  # Save the customer's requested color
+                unit_price=rate if rate else 0,
             )
 
             logger.info(
                 f"✅ Added order item: {product.name} (x{quantity}) "
-                f"to Order #{order.id}"
+                f"color={color or 'N/A'} to Order #{order.id}"
             )
 
             return {
@@ -498,10 +549,11 @@ class AddOrderItemTool(BaseTool):
                 "product_id": product_id,
                 "product_name": product.name,
                 "quantity": quantity,
+                "color": color,
                 "rate": float(rate) if rate else None,
                 "stock_available": product.quantity,
                 "stock_warning": stock_warning,
-                "message": f"Added {quantity}x {product.name} to order #{order_id}",
+                "message": f"Added {quantity}x {product.name} ({color or 'no color'}) to order #{order_id}",
             }
 
         except Exception as e:
