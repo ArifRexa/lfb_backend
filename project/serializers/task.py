@@ -84,6 +84,9 @@ class TaskSerializer(BaseModelSerializer):
     )
 
     timer_elapsed_total = serializers.DurationField(read_only=True)
+    latest_revision = serializers.SerializerMethodField(
+        method_name="get_latest_revision"
+    )
 
     class Meta:
         model = Task
@@ -107,6 +110,19 @@ class TaskSerializer(BaseModelSerializer):
             "ai_suggestion_created_at",
             "ai_suggestion_reason",
         ]
+
+    def get_latest_revision(self, obj):
+        prefetched_revisions = getattr(obj, "prefetched_revisions", None)
+        if prefetched_revisions is None:
+            prefetched_cache = getattr(obj, "_prefetched_objects_cache", {})
+            prefetched_revisions = prefetched_cache.get("revisions")
+        if prefetched_revisions is not None:
+            latest_revision = max(
+                prefetched_revisions, key=lambda rev: rev.created_at, default=None
+            )
+        else:
+            latest_revision = obj.revisions.order_by("-created_at").first()
+        return TaskRevisionSerializer(latest_revision).data if latest_revision else None
 
     def validate_status(self, value):
         """

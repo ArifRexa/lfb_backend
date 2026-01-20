@@ -75,7 +75,10 @@ class TaskViewSet(BaseModelViewSet):
             "assigned_by",
             "parent_version",
         )
-        .prefetch_related("tagged_objects", "subtasks", "revisions")
+        .prefetch_related(
+            "revisions",
+            "tagged_objects",
+        )
         .all()
         .alias(
             total_elapsed_time=(
@@ -198,6 +201,13 @@ class TaskViewSet(BaseModelViewSet):
         pagination_class=DummyPagination,
     )
     def get_task_summary(self, request, *args, **kwargs):
+        status_aggregations = {
+            status: Count(
+                "id",
+                filter=Q(status=status),
+            )
+            for status in TaskStatusChoices.values
+        }
         project_id = request.query_params.get("project")
         user = request.user
         role = user.role
@@ -207,13 +217,13 @@ class TaskViewSet(BaseModelViewSet):
             filters = filters & role_audience_filtering(user)
         if project_id:
             filters = filters & Q(project_id=project_id)
-        qs = (
-            Task.objects.filter(filters)
-            .values("status")
-            .annotate(count=Count("id", distinct=True))
-            .values("status", "count")
+        qs = self.filter_queryset(Task.objects.filter(filters))
+        data = qs.aggregate(**status_aggregations)
+        return self.get_paginated_response(
+            self.paginate_queryset(
+                [{"status": status, "count": count} for status, count in data.items()]
+            )
         )
-        return self.get_paginated_response(self.paginate_queryset(qs))
 
     @decorators.action(methods=["post"], detail=True, url_path="assign-user")
     def assign_user(self, request, pk=None, *args, **kwargs):

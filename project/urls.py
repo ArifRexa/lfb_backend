@@ -15,7 +15,6 @@ from project.views import (
 )
 
 from project.views.catalog import DeliveryMethodViewSet
-from project.views.import_excel import BulkExcelImportView, ExcelImportView
 
 
 app_name = "project"
@@ -42,7 +41,4 @@ router.register(
     "catalog/delivery-methods", DeliveryMethodViewSet, basename="delivery-method"
 )
 
-urlpatterns = [
-    path("import/excel/", ExcelImportView.as_view(), name="import-excel"),
-    path("import/excel/bulk/", BulkExcelImportView.as_view(), name="import-excel-bulk"),
-] + router.urls
+urlpatterns = router.urls

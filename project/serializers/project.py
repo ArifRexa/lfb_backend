@@ -1,3 +1,4 @@
+from django.contrib.auth.hashers import make_password
 from django.core.validators import FileExtensionValidator
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
@@ -356,3 +357,39 @@ class OnlyProjectDetailsMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Project
         fields = ["id", "code", "name", "status"]
+
+
+class UploadAsanaProjectSerializer(serializers.Serializer):
+    client_name = serializers.CharField(max_length=255, required=False)
+    client_email = serializers.EmailField()
+    project_name = serializers.CharField(max_length=255, required=False)
+    file = serializers.FileField(
+        validators=[FileExtensionValidator(allowed_extensions=["xlsx"])]
+    )
+
+    def create(self, validated_data):
+        from user.models import ClientUser
+        from project.utils.excel_import import import_asana_excel
+
+        file = validated_data["file"]
+        project_name = validated_data.get("project_name") or file.name.rsplit(".", 1)[
+            0
+        ].replace("_", " ")
+
+        client_email = validated_data["client_email"]
+        client, _ = ClientUser.objects.get_or_create(
+            email=client_email,
+            defaults={
+                "name": validated_data.get("client_name") or client_email.split("@")[0],
+                "username": client_email.split("@")[0].replace(".", "_"),
+                "password": make_password("Password123"),
+            },
+        )
+
+        project, _ = Project.objects.get_or_create(
+            name=project_name,
+            client=client,
+            defaults={"status": ProjectStatusChoices.APPROVED_BY_OWNER},
+        )
+        import_asana_excel(file_path=file, project=project)
+        return project

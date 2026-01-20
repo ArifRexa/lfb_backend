@@ -161,10 +161,11 @@ class Project(ModelMixin):
             .filter(client=self.client)
             .values("code")
             .first()
-            .get("code", 0)
         )
         try:
-            return int(latest_for_client) + 1
+            if latest_for_client:
+                latest_client_code = latest_for_client.get("code", 0)
+                return int(latest_client_code) + 1
         except:
             return None
 
