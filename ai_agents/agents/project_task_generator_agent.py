@@ -24,6 +24,7 @@ This agent acts as an experienced PM, analyzing projects and creating detailed t
 - Provides role hints for team assignment
 """
 from typing import Any, Dict, List
+from datetime import date, datetime, timedelta
 
 from langchain_core.tools import BaseTool
 
@@ -156,6 +157,50 @@ class ProjectTaskGeneratorAgent(BaseAgent):
         description = project_details.get('description') or 'No description provided'
         brief = project_details.get('brief') or 'No brief provided'
 
+        # Calculate timeline information for due date planning
+        today = date.today()
+        today_str = today.strftime('%Y-%m-%d')
+
+        # Get project deadline (prefer desired_due_date, fallback to est_end_date)
+        desired_due = project_details.get('desired_due_date')
+        est_end = project_details.get('est_end_date')
+        deadline = desired_due or est_end
+
+        # Calculate available days and deadline info
+        available_days = None
+        deadline_info = "Not set"
+        timeline_warning = ""
+
+        if deadline:
+            try:
+                # Parse deadline (could be string or date object)
+                if isinstance(deadline, str):
+                    deadline_date = datetime.strptime(deadline, '%Y-%m-%d').date()
+                else:
+                    deadline_date = deadline
+
+                available_days = (deadline_date - today).days
+                deadline_info = f"{deadline} ({available_days} days from today)"
+
+                # Add warnings for tight timelines
+                if available_days < 0:
+                    timeline_warning = "⚠️ **WARNING:** Deadline has PASSED! Prioritize and compress timeline."
+                elif available_days < 7:
+                    timeline_warning = "⚠️ **WARNING:** Very tight timeline! Minimize tasks and compress durations."
+                elif available_days < 14:
+                    timeline_warning = "📋 **NOTE:** Moderate timeline - keep tasks focused and efficient."
+            except (ValueError, TypeError):
+                deadline_info = f"{deadline} (unable to calculate days)"
+        else:
+            # No deadline set - provide default guidance
+            timeline_warning = "📋 **NOTE:** No deadline set. Assume 2-3 weeks based on complexity."
+            if complexity and complexity.lower() == 'simple':
+                available_days = 14  # 2 weeks for simple
+            elif complexity and complexity.lower() == 'complex':
+                available_days = 28  # 4 weeks for complex
+            else:
+                available_days = 21  # 3 weeks default
+
         project_info = f"""
 ## PROJECT DETAILS
 
@@ -171,9 +216,13 @@ class ProjectTaskGeneratorAgent(BaseAgent):
 **Brief:**
 {brief}
 
-**Timeline:**
+**Timeline & Due Dates:**
+- **TODAY:** {today_str} ← Use this as starting point for due dates!
+- **Project Deadline:** {deadline_info}
+- **Available Days:** {available_days if available_days else 'Calculate based on complexity'}
 - Desired Due: {project_details.get('desired_due_date') or 'Not set'}
 - Est End: {project_details.get('est_end_date') or 'Not set'}
+{timeline_warning}
 """
 
         # Add merchandise-specific info if applicable (None-safe)
@@ -257,32 +306,45 @@ Follow the framework from your system prompt:
 1. **ASSESS:** Review complexity ({project_details.get('complexity')})
 2. **APPLY DECISION TREE:** For each main task, determine if subtasks needed
 3. **IDENTIFY DEPENDENCIES:** Only use depends_on_task_id for HARD BLOCKERS
-4. **CREATE TASKS:** Call create_task() for each task/subtask
+4. **CALCULATE DUE DATES:** Based on TODAY ({today_str}) and available time ({available_days} days)
+5. **CREATE TASKS:** Call create_task() for each task/subtask with due_at
 
 **Key Points:**
 - Use template above as reference, NOT rigid copy
 - Adapt to THIS project's specific needs
 - **Use `role` parameter for auto-assignment** (e.g., role="Designer", role="Project Manager")
-- Keep descriptions CLEAN - pure task description, no role mentions needed
-- Use HTML formatting for descriptions
+- **ALWAYS set `due_at` for EVERY task** (see DUE DATE CALCULATION in system prompt)
+- Keep descriptions RICH and contextual - reference project name and details!
+- Use HTML formatting for descriptions with `<strong>` for emphasis
 - status="awaiting_approval" for all tasks
 - Save returned task_id for creating subtasks/dependencies
 
+**Due Date Calculation for this project:**
+- Start from: {today_str}
+- Deadline: {deadline_info}
+- Distribute {available_days} days across all task phases
+- Format: "YYYY-MM-DD HH:MM:SS" (e.g., "2025-01-20 17:00:00")
+
 **Role Auto-Assignment:**
 Available roles: "Designer", "Project Manager", "Production Lead", "Junior Designer", "Photographer"
-Example:
+
+**Example with due_at:**
 ```python
 create_task(
     project_id={project_id},
     name="Create Design Mockups",
-    description="<p>Create 3 mockup concepts for client review</p>",
-    role="Designer",  # ← Auto-assigns to first available Designer
+    description="<p>For the <strong>Project Name</strong>, create 3 mockup concepts...</p>",
+    role="Designer",
     priority=1,
+    due_at="2025-01-20 17:00:00",  # ← ALWAYS include due_at!
     status="awaiting_approval"
 )
 ```
 
-**Remember:** Apply SUBTASK DECISION TREE and DEPENDENCY LOGIC from your training!
+**Remember:**
+- Apply SUBTASK DECISION TREE and DEPENDENCY LOGIC from your training!
+- Write DETAILED descriptions referencing project name and specifics!
+- Set REALISTIC due dates based on task complexity and dependencies!
 
 Begin creating tasks NOW using create_task() tool!
 """
