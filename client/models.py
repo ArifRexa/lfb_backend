@@ -284,6 +284,10 @@ class OrderItem(ModelMixin):
         return value
 
 
+# class Shipment(ModelMixin):
+#     pass
+
+
 @receiver(post_save, sender=Order)
 def add_task_on_order_update(
     sender: Any,

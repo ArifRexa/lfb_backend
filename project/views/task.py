@@ -91,7 +91,8 @@ class TaskViewSet(BaseModelViewSet):
             total_subtask_elapsed_time=(
                 Sum(
                     "subtasks__timer_elapsed",
-                    filter=Q(subtasks__is_timer_running=False),
+                    filter=Q(subtasks__is_timer_running=False)
+                    & ~Q(subtasks__status=TaskStatusChoices.ARCHIVED),
                     default=timedelta(0),
                 )
             ),
@@ -104,10 +105,13 @@ class TaskViewSet(BaseModelViewSet):
             ),
         )
         .annotate(
-            count_subtasks=Count("subtasks"),
+            count_subtasks=Count(
+                "subtasks", filter=~Q(subtasks__status=TaskStatusChoices.ARCHIVED)
+            ),
             count_completed_subtasks=Count(
                 "subtasks",
-                filter=Q(subtasks__status=TaskStatusChoices.COMPLETED),
+                filter=Q(subtasks__status=TaskStatusChoices.COMPLETED)
+                & ~Q(subtasks__status=TaskStatusChoices.ARCHIVED),
             ),
             count_revisions=Count("revisions"),
             timer_elapsed_total=(
@@ -236,7 +240,9 @@ class TaskViewSet(BaseModelViewSet):
 
     @decorators.action(methods=["get"], detail=True, url_path="subtasks")
     def get_subtasks(self, request, pk=None, *args, **kwargs):
-        qs = SubTask.objects.filter(parent_id=pk)
+        qs = SubTask.objects.exclude(status=TaskStatusChoices.ARCHIVED).filter(
+            parent_id=pk
+        )
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)

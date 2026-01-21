@@ -31,101 +31,6 @@ SUBTASKS_PARENT_TASK_ALL_MATCH_MAP = {
 }
 
 
-def _sync_parent_status_from_subtasks(parent: Task) -> None:
-    """
-    When all subtasks under a parent are completed, the parent task is set to completed and completed_at is stamped (unless dependency rules would block it).
-    If a parent was completed but now has any incomplete subtask, it moves back to in_progress and stamps in_progress_at (again respecting dependency rules)
-
-    NOTE: We only auto-promote parent from AWAITING_APPROVAL to IN_PROGRESS when
-    a subtask is ACTUALLY being worked on (not just created with awaiting_approval).
-    This prevents AI-generated tasks from being auto-promoted before PM approval.
-    """
-
-    if parent.status in {
-        TaskStatusChoices.CANCELLED,
-        TaskStatusChoices.ARCHIVED,
-    }:
-        return
-
-    if not parent.subtasks.exists():
-        return
-
-    # Only auto-promote if a subtask is actually being worked on
-    has_active_work = parent.subtasks.filter(
-        status__in=[
-            TaskStatusChoices.IN_PROGRESS,
-            TaskStatusChoices.BLOCKED,
-            TaskStatusChoices.PAUSED,
-            TaskStatusChoices.SUBMITTED,
-            TaskStatusChoices.REVIEW,
-            TaskStatusChoices.REVISIONS_REQUIRED,
-        ]
-    ).exists()
-
-    target_status = None
-    for statuses, mapped_status in SUBTASKS_PARENT_TASK_ALL_MATCH_MAP.items():
-        if not parent.subtasks.exclude(status__in=statuses).exists():
-            target_status = mapped_status
-            break
-
-    if not target_status:
-        for statuses, mapped_status in SUBTASKS_PARENT_TASK_SYNC_MAP.items():
-            if parent.subtasks.filter(status__in=statuses).exists():
-                target_status = mapped_status
-                break
-
-    if (
-        parent.status == TaskStatusChoices.AWAITING_APPROVAL
-        and not has_active_work
-        and target_status
-        not in {TaskStatusChoices.COMPLETED, TaskStatusChoices.CANCELLED}
-    ):
-        return
-
-    if not target_status or target_status == parent.status:
-        return
-
-    if target_status == TaskStatusChoices.COMPLETED:
-        try:
-            parent._ensure_dependent_task_reached_the_dependent_status()
-        except ValidationError:
-            return
-
-    timestamp_field = f"{target_status}_at"
-    update_fields = ["status"]
-    if hasattr(parent, timestamp_field) and not getattr(parent, timestamp_field):
-        setattr(parent, timestamp_field, timezone.now())
-        update_fields.append(timestamp_field)
-    parent.status = target_status
-    parent.save(update_fields=update_fields)
-
-
-@receiver(pre_save, sender=Task)
-def validate_parent_status_sync(sender, instance: Task, *args, **kwargs):
-    if not instance.parent_id or instance.parent_version_id:
-        return
-
-    parent = instance.parent
-    if not parent or parent.status in {
-        TaskStatusChoices.CANCELLED,
-        TaskStatusChoices.ARCHIVED,
-    }:
-        return
-
-    other_subtasks = parent.subtasks.exclude(pk=instance.pk)
-    target_status = None
-    for statuses, mapped_status in SUBTASKS_PARENT_TASK_ALL_MATCH_MAP.items():
-        if (
-            instance.status in statuses
-            and not other_subtasks.exclude(status__in=statuses).exists()
-        ):
-            target_status = mapped_status
-            break
-
-    if target_status == TaskStatusChoices.COMPLETED:
-        parent._ensure_dependent_task_reached_the_dependent_status()
-
-
 def notify_on_status_change(instance):
     messages = {
         ProjectStatusChoices.PENDING: {
@@ -194,18 +99,6 @@ def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
             new_due_at=instance.due_at,
         )
         task_tracking.save()
-
-
-@receiver(post_save, sender=Task)
-def sync_parent_task_status(sender, instance: Task, created: bool, **kwargs):
-    if not instance.parent_id or instance.parent_version_id:
-        return
-
-    parent = instance.parent
-    if not parent:
-        return
-
-    _sync_parent_status_from_subtasks(parent)
 
 
 @receiver(post_save, sender=Project)

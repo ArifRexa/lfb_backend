@@ -22,7 +22,12 @@ USER_MODEL = "user.User"
 
 class SubTaskManager(ModelManager):
     def get_queryset(self):
-        return super().get_queryset().filter(parent__isnull=False)
+        return (
+            super()
+            .get_queryset()
+            .exclude(status=TaskStatusChoices.ARCHIVED)
+            .filter(parent__isnull=False)
+        )
 
 
 class TaskRevisionManager(ModelManager):

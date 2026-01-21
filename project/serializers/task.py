@@ -241,11 +241,6 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
         user = self.context["request"].user
         if not instance:
             return value
-        if instance.subtasks.exists() or instance.revisions.exists():
-            raise serializers.ValidationError(
-                "You can not update status for this task. Please update subtasks/revisions for this task instead."
-            )
-
         if not has_task_status_change_permission(
             task=instance,
             status=value,
@@ -254,6 +249,47 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
             raise ValidationError("You dont have the permission to set this status!")
 
         return value
+
+    def save(self, **kwargs):
+        instance: Task | None = self.instance
+
+        if instance and (instance.parent or instance.parent_version):
+            old_status = instance.status
+            super().save(**kwargs)
+            if instance.status != old_status:
+                # If status changed, update parent task status accordingly
+                parent_task = instance.parent or instance.parent_version
+                if parent_task:
+                    subtasks = parent_task.subtasks.exclude(
+                        status__in=[TaskStatusChoices.ARCHIVED]
+                    )
+                    if subtasks.exists():
+                        if all(
+                            subtask.status == TaskStatusChoices.COMPLETED
+                            for subtask in subtasks
+                        ):
+                            parent_task.status = TaskStatusChoices.COMPLETED
+                        elif any(
+                            subtask.status == TaskStatusChoices.IN_PROGRESS
+                            for subtask in subtasks
+                        ):
+                            parent_task.status = TaskStatusChoices.IN_PROGRESS
+                        else:
+                            parent_task.status = TaskStatusChoices.PENDING
+                    else:
+                        parent_task.status = TaskStatusChoices.PENDING
+                    parent_task.save()
+
+        else:
+            super().save(**kwargs)
+            if instance.status in [
+                TaskStatusChoices.COMPLETED,
+                TaskStatusChoices.CANCELLED,
+                TaskStatusChoices.ARCHIVED,
+            ]:
+                instance.subtasks.exclude(status=TaskStatusChoices.ARCHIVED).update(
+                    status=instance.status
+                )
 
 
 class AcceptAISuggestionSerializer(serializers.Serializer):
