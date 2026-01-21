@@ -22,7 +22,7 @@ from project.models import (
 )
 from project.models import SubTask
 from project.models.catalog import DeliveryMethod, MerchItemBrandSuggestion
-from project.models.task import TaskTaggedObject
+from project.models.task import TaskStatusTracking, TaskTaggedObject
 
 admin.site.register(
     [
@@ -114,6 +114,12 @@ class TaskRevisionInline(admin.TabularInline):
         """Optimize queryset"""
         qs = super().get_queryset(request)
         return qs.select_related("assignee").order_by("-created_at")
+
+
+@admin.register(TaskStatusTracking)
+class TasksStatusTrackingAdmin(admin.ModelAdmin):
+    list_display = ("task", "created_at", "created_by")
+    autocomplete_fields = ["task", "created_by"]
 
 
 @admin.register(Project)

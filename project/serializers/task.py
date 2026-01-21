@@ -9,7 +9,7 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
-from project.models.task import TaskTaggedObject
+from project.models.task import TaskStatusTracking, TaskTaggedObject
 from project.permissions import has_task_status_change_permission
 from project.serializers.project import ProjectMiniSerializer
 
@@ -332,3 +332,16 @@ class TaskRevisionDescriptionSerializer(serializers.Serializer):
     task_revision_id = serializers.IntegerField(read_only=True, required=False)
     task_name = serializers.CharField(read_only=True, required=False)
     project_name = serializers.CharField(read_only=True, required=False)
+
+
+class TaskStatusTrackingSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "created_by": UserBasicInfoSerializer,
+        "new_assignee": UserBasicInfoSerializer,
+        "old_assignee": UserBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = TaskStatusTracking
+        fields = "__all__"
+        ignore_always_exclude_fields = ["created_at", "created_by"]

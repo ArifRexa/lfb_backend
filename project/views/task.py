@@ -23,7 +23,7 @@ from project.models import (
     TaskRevision,
 )
 
-from project.models.task import TaskArchive
+from project.models.task import TaskArchive, TaskStatusTracking
 from project.serializers import (
     AcceptAISuggestionSerializer,
     TaskAssetSerializer,
@@ -34,6 +34,7 @@ from project.serializers import (
     TaskSerializer,
     TaskUpdateStatusSerializer,
 )
+from project.serializers.task import TaskStatusTrackingSerializer
 from user.constants import UserRoleChoices
 
 
@@ -132,6 +133,7 @@ class TaskViewSet(BaseModelViewSet):
         "get_or_set_status": TaskUpdateStatusSerializer,
         "start_time_tracker": None,
         "stop_time_tracker": None,
+        "get_status_tracking": TaskStatusTrackingSerializer,
     }
     ordering = ["due_at"]
     ordering_fields = [
@@ -544,6 +546,17 @@ class TaskViewSet(BaseModelViewSet):
                 "combined_duration": str(combined_duration),
             }
         )
+
+    @decorators.action(methods=["get"], detail=True, url_path="status-tracking")
+    def get_status_tracking(self, request, pk=None, *args, **kwargs):
+        qs = (
+            TaskStatusTracking.objects.filter(task_id=pk)
+            .select_related("task", "created_by", "new_assignee", "old_assignee")
+            .order_by("-created_at")
+        )
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class ArchivedTaskViewSet(TaskViewSet):
