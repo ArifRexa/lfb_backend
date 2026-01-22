@@ -1,10 +1,10 @@
 from django.contrib.auth import get_user_model
 from django.db.models import F, Q, Count
-from rest_framework import decorators, mixins, viewsets
+from rest_framework import decorators, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
-from rest_framework import status
+from rest_framework.viewsets import ViewSet
 from app.utils.views import BaseListView, BaseModelViewSet
 from client.filters import BrandKitFilterSet, OrderFilterSet, OrderItemFilterSet
 from client.models import BrandKit, Order, OrderItem
@@ -77,24 +77,17 @@ class ActionRequiredTaskViewSet(BaseModelViewSet):
         return self.queryset.filter(client_filter).filter(review_filter)
 
 
-class ClientDetailsViewSet(BaseModelViewSet):
+class ClientDetailsViewSet(ViewSet):
     """
-    ViewSet to get comprehensive details about a specific client
-    including client info, projects, orders, and task status breakdown
+    ViewSet to get summary details about a specific client
     """
-    queryset = User.objects.filter(role='client')
-    serializer_class = ClientDetailsSerializer
-    lookup_field = 'pk'
 
-    def retrieve(self, request, *args, **kwargs):
+    def get_object(self):
         """
-        Retrieve comprehensive details about a specific client
+        Get the client user object by primary key
         """
-        instance = self.get_object()
-
-        # Create a context-aware serializer
-        serializer = self.get_serializer(instance, context={'request': request})
-        return Response(serializer.data)
+        pk = self.kwargs.get('pk')
+        return User.objects.filter(role='client').get(pk=pk)
 
     @decorators.action(detail=True, methods=['get'], url_path='summary')
     def summary(self, request, pk=None):
