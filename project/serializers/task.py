@@ -74,6 +74,7 @@ class TaskSerializer(BaseModelSerializer):
         "project": ProjectMiniSerializer,
         "revisions": TaskRevisionSerializer,
         "depends_on": TaskMiniSerializer,
+        "parent": TaskMiniSerializer,
     }
     count_subtasks = serializers.IntegerField(read_only=True)
     count_completed_subtasks = serializers.IntegerField(read_only=True)

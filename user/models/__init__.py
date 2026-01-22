@@ -84,26 +84,18 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     )
     shopify_store_code = models.CharField(max_length=255, default="", blank=True)
 
-    tax_value = models.DecimalField(
-        max_digits=10,
-        decimal_places=2,
-        default=0
-    )
+    tax_value = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     tax_type = models.CharField(
         max_length=20,
         choices=ValueTypeChoices.choices,
-        default=ValueTypeChoices.PERCENTAGE
+        default=ValueTypeChoices.PERCENTAGE,
     )
 
     service_markup_value = models.DecimalField(
-        max_digits=10,
-        decimal_places=2,
-        default=0
+        max_digits=10, decimal_places=2, default=0
     )
     service_markup_type = models.CharField(
-        max_length=20,
-        choices=ValueTypeChoices.choices,
-        default=ValueTypeChoices.AMOUNT
+        max_length=20, choices=ValueTypeChoices.choices, default=ValueTypeChoices.AMOUNT
     )
 
     EMAIL_FIELD = "email"
@@ -154,3 +146,29 @@ class ClientUser(User):
         if not self.role or self.role != UserRoleChoices.CLIENT:
             self.role = UserRoleChoices.CLIENT
         return super().save(*args, **kwargs)
+
+
+class Address(ModelMixin):
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="addresses",
+        blank=True,
+        null=True,
+    )
+    name = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Name of the person at this address",
+    )
+    phone = models.CharField(max_length=20, blank=True, default="")
+    email = models.EmailField(blank=True, default="")
+    address_line1 = models.CharField(max_length=255)
+    address_line2 = models.CharField(max_length=255, blank=True, default="")
+    city = models.CharField(max_length=255)
+    state = models.CharField(max_length=100)
+    postal_code = models.CharField(max_length=20)
+    is_residential = models.BooleanField(blank=True, null=True)
+    is_billing_address = models.BooleanField(default=False)
+    is_shipping_address = models.BooleanField(default=False)
