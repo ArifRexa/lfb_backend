@@ -1,4 +1,5 @@
 from django.contrib.auth import get_user_model
+from django.db.models import Count, Q
 from rest_framework import serializers
 
 from app.utils.serializers import BaseModelSerializer
@@ -6,8 +7,10 @@ from client.models import BrandKit, Order, OrderItem
 from inventory.serializers import MiniProductSerializer
 from user.serializers import UserBasicInfoSerializer
 from integration.serializers.gmail import GmailEmailDetailSerializer
-from project.serializers.project import ProjectMiniSerializer
-from project.models import Project
+from project.serializers.project import ProjectMiniSerializer, ProjectSerializer
+from project.serializers.task import TaskSerializer
+from project.models import Project, Task
+from project.constants import TaskStatusChoices
 
 User = get_user_model()
 
@@ -172,3 +175,134 @@ class OrderMiniSerializer(BaseModelSerializer):
             "project_name",
             "client_name",
         ]
+
+
+class ClientProjectSerializer(ProjectSerializer):
+    """
+    Custom ProjectSerializer that includes task statistics for the client details endpoint
+    """
+    task_stats = serializers.SerializerMethodField()
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # Remove the client field from representation since it's redundant in client details context
+        if 'client' in self.fields:
+            del self.fields['client']
+
+    def get_task_stats(self, obj):
+        """
+        Get task statistics for this specific project
+        """
+        try:
+            tasks = Task.objects.filter(project=obj)
+
+            # Count tasks by status
+            status_counts = {}
+            for status_choice in TaskStatusChoices.choices:
+                status_value = status_choice[0]
+                count = tasks.filter(status=status_value).count()
+                if count > 0:
+                    status_counts[status_value] = count
+
+            # Count top-level tasks (not subtasks)
+            top_level_tasks = tasks.filter(parent__isnull=True)
+
+            # Specific status categories that might be of interest
+            stats = {
+                'total_tasks': tasks.count(),
+                'top_level_tasks': top_level_tasks.count(),
+                'status_breakdown': status_counts,
+                'pending_tasks': top_level_tasks.filter(status=TaskStatusChoices.PENDING).count(),
+                'in_progress_tasks': top_level_tasks.filter(status=TaskStatusChoices.IN_PROGRESS).count(),
+                'awaiting_approval_tasks': top_level_tasks.filter(status=TaskStatusChoices.AWAITING_APPROVAL).count(),
+                'review_tasks': top_level_tasks.filter(status=TaskStatusChoices.REVIEW).count(),
+                'completed_tasks': top_level_tasks.filter(status=TaskStatusChoices.COMPLETED).count(),
+            }
+
+            return stats
+        except Exception as e:
+            print(f"Error getting task stats for project {obj.id}: {e}")
+            return {}
+
+
+class ClientDetailsSerializer(serializers.Serializer):
+    """
+    Serializer for comprehensive client details including projects and task status counts
+    """
+    client_info = serializers.SerializerMethodField()
+    brand_kit = serializers.SerializerMethodField()
+    projects = serializers.SerializerMethodField()
+    orders = serializers.SerializerMethodField()
+    task_summary = serializers.SerializerMethodField()
+
+    def get_client_info(self, obj):
+        # obj is the client user instance
+        try:
+            return UserBasicInfoSerializer(obj, context=self.context).data
+        except Exception as e:
+            # Log the error for debugging purposes
+            print(f"Error serializing client_info: {e}")
+            return {}
+
+    def get_brand_kit(self, obj):
+        try:
+            brand_kits = obj.brand_kits.all()
+            return BrandKitPublicSerializer(brand_kits, many=True).data if brand_kits.exists() else []
+        except Exception as e:
+            print(f"Error serializing brand_kit: {e}")
+            return []
+
+    def get_projects(self, obj):
+        try:
+            projects = Project.objects.filter(client=obj).select_related(
+                'client', 'delivery_method', 'work_type'
+            ).prefetch_related('proposal', 'merch_items')
+
+            return ClientProjectSerializer(projects, many=True, context=self.context).data
+        except Exception as e:
+            print(f"Error serializing projects: {e}")
+            return []
+
+    def get_orders(self, obj):
+        try:
+            orders = Order.objects.filter(client=obj).select_related(
+                "client"
+            ).prefetch_related("staffs", "items", "items__product")
+
+            return OrderSerializer(orders, many=True, context=self.context).data
+        except Exception as e:
+            print(f"Error serializing orders: {e}")
+            return []
+
+    def get_task_summary(self, obj):
+        try:
+            # Get all tasks for projects belonging to this client
+            tasks = Task.objects.filter(project__client=obj)
+
+            # Count tasks by status
+            status_counts = {}
+            for status_choice in TaskStatusChoices.choices:
+                status_value = status_choice[0]
+                count = tasks.filter(status=status_value).count()
+                if count > 0:
+                    status_counts[status_value] = count
+
+            # Also get top-level tasks (not subtasks) for specific status categories
+            top_level_tasks = tasks.filter(parent__isnull=True)
+
+            # Specific status categories that might be of interest
+            summary = {
+                'total_tasks': tasks.count(),
+                'top_level_tasks': top_level_tasks.count(),
+                'status_breakdown': status_counts,
+                'pending_tasks': top_level_tasks.filter(status=TaskStatusChoices.PENDING).count(),
+                'in_progress_tasks': top_level_tasks.filter(status=TaskStatusChoices.IN_PROGRESS).count(),
+                'awaiting_approval_tasks': top_level_tasks.filter(status=TaskStatusChoices.AWAITING_APPROVAL).count(),
+                'review_tasks': top_level_tasks.filter(status=TaskStatusChoices.REVIEW).count(),
+                'completed_tasks': top_level_tasks.filter(status=TaskStatusChoices.COMPLETED).count(),
+            }
+
+            return summary
+        except Exception as e:
+            print(f"Error serializing task_summary: {e}")
+            return {}

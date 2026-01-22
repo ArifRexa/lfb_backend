@@ -189,3 +189,6 @@ staticfiles/*
 uv.lock
 *.md
 *.ipynb
+
+# MeiliSearch data
+meili_data/
