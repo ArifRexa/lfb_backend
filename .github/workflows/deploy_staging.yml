@@ -24,4 +24,4 @@ jobs:
             cd /home/${{ secrets.REMOTE_APP_DIR }}/staging_projects/lfb_backend
             git reset --hard
             git pull origin staging
-            docker compose -f docker-compose.staging.yml up -d --build
+            docker compose -p lfb_staging -f docker-compose.staging.yml up -d --build
