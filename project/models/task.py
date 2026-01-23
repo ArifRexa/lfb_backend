@@ -1,6 +1,6 @@
 from datetime import timedelta
 from typing import Any
-from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from django.utils import timezone
@@ -475,6 +475,7 @@ class TaskTaggedObject(NameModelMixin):
     some tasks might have orders, invoices, products associated with them. this model saves those
     """
 
+    name = models.CharField(max_length=255, blank=True, default="")
     task = models.ForeignKey(
         Task, on_delete=models.CASCADE, related_name="tagged_objects"
     )

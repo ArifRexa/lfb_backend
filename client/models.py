@@ -1,3 +1,4 @@
+from django.contrib.contenttypes.fields import GenericRelation
 from django.db.models import constraints
 from django.db.models.signals import post_save
 from django.dispatch import receiver
@@ -8,12 +9,15 @@ from django.db import models
 from django.utils import timezone
 
 from app.utils.mixins.models import ModelMixin
-from client.constants import OrderStatusChoices
+from client.constants import (
+    OrderStatusChoices,
+    ShipmentStatusChoices,
+)
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
 from project.models import Task
 from project.models.task import TaskTaggedObject
-from user.models import User, UserRoleChoices
+from user.models import Address, User, UserRoleChoices
 
 CLIENT_USER_MODEL = "user.ClientUser"
 USER_MODEL = "user.User"
@@ -151,6 +155,7 @@ class Order(ModelMixin):
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     billed_at = models.DateTimeField(null=True, blank=True, editable=False)
     paid_at = models.DateTimeField(null=True, blank=True, editable=False)
+    cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     staffs = models.ManyToManyField(
         to=USER_MODEL, blank=True, related_name="assigned_sale_orders"
@@ -174,6 +179,12 @@ class Order(ModelMixin):
     )
     code = models.BigIntegerField(
         unique=True, editable=False, null=True, blank=True, help_text="SO ID"
+    )
+
+    tagged_tasks = GenericRelation(
+        TaskTaggedObject,
+        content_type_field="content_type",
+        object_id_field="object_id",
     )
 
     def generate_code(self) -> int:
@@ -269,6 +280,8 @@ class OrderItem(ModelMixin):
     in_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
     billed_at = models.DateTimeField(null=True, blank=True, editable=False)
     paid_at = models.DateTimeField(null=True, blank=True, editable=False)
+    cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
+    returned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         constraints = [
@@ -284,8 +297,62 @@ class OrderItem(ModelMixin):
         return value
 
 
-# class Shipment(ModelMixin):
-#     pass
+class Shipment(ModelMixin):
+    tracking_number = models.CharField(
+        max_length=255,
+        unique=True,
+        null=True,
+        blank=True,
+        help_text="Tracking number from shipping carrier",
+    )
+    order = models.ForeignKey(
+        Order, on_delete=models.CASCADE, related_name="shipments", null=True, blank=True
+    )
+    status = models.CharField(
+        max_length=32,
+        choices=ShipmentStatusChoices.choices,
+        default=ShipmentStatusChoices.PENDING,
+    )
+    client = models.ForeignKey(
+        CLIENT_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="shipments",
+        null=True,
+        help_text="if shipment has order, `client` is taken from order",
+    )
+    ship_from_address = models.ForeignKey(
+        Address,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="shipments_from",
+    )
+    ship_to_address = models.ForeignKey(
+        Address,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="shipments_to",
+    )
+    return_to_address = models.ForeignKey(
+        Address,
+        on_delete=models.SET_NULL,
+        null=True,
+        related_name="return_shipments",
+    )
+
+    def clean_client(self, value):
+        if self.order:
+            return self.order.client
+        return value
+
+
+class ShipmentItem(ModelMixin):
+    shipment = models.ForeignKey(
+        Shipment, on_delete=models.CASCADE, related_name="shipment_items"
+    )
+    order_item = models.ForeignKey(
+        OrderItem, on_delete=models.CASCADE, related_name="shipment_items"
+    )
+    quantity = models.PositiveIntegerField()
 
 
 @receiver(post_save, sender=Order)

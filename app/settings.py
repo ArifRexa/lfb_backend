@@ -444,10 +444,7 @@ OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
 # Email Configuration
 # ========================================
 
-EMAIL_BACKEND = env.str(
-    "EMAIL_BACKEND",
-    "django.core.mail.backends.smtp.EmailBackend"
-)
+EMAIL_BACKEND = env.str("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
 
 EMAIL_HOST = env.str("EMAIL_HOST", "smtp.gmail.com")
 EMAIL_PORT = env.int("EMAIL_PORT", 587)
@@ -460,4 +457,3 @@ DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)
 SERVER_EMAIL = env.str("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
 
 EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", 30)
-
