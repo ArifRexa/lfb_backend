@@ -1,6 +1,7 @@
 import logging
 
 from django.db.models import Sum
+from django.db.transaction import atomic
 from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from rest_framework.exceptions import APIException
@@ -142,6 +143,7 @@ class StockMovementSerializer(BaseModelSerializer):
 
 
 class ProductVariantSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
     location_qty_mismatch = serializers.IntegerField(read_only=True)
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
     quantity = serializers.SerializerMethodField(read_only=True)
@@ -320,6 +322,7 @@ class ProductSerializer(ProductVariantSerializer):
             )
         return value
 
+    @atomic
     def create(self, validated_data):
         variants_data = validated_data.pop("variants", [])
         stock_movement_data = validated_data.pop("stock_movement", None)
@@ -341,7 +344,9 @@ class ProductSerializer(ProductVariantSerializer):
             product.save()
             stock_movement_serializer = StockMovementSerializer()
             for variant_data in variants_data:
-                variant_stock_movement_data = variant_data.pop("stock_movement", {})
+                variant_stock_movement_data = (
+                    variant_data.pop("stock_movement", {}) or {}
+                )
                 variant_data.setdefault("client", product.client)
                 variant = Product(**variant_data | {"parent": product})
                 stock_movement_instance = (
@@ -413,67 +418,48 @@ class ProductSerializer(ProductVariantSerializer):
             logger.error(str(e))
         return product
 
+    @atomic
     def update(self, instance, validated_data):
         variants_data = validated_data.pop("variants", [])
         stock_movement_data = validated_data.pop("stock_movement", None)
         updated_variants = []
+        to_delete_variant_ids = []
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
+        existing_variants = instance.variants.in_bulk()
 
-        if variants_data:
-            stock_movement_serializer = StockMovementSerializer()
-            existing_variants = {
-                variant.id: variant for variant in instance.variants.all()
-            }
-            for variant_data in variants_data:
-                variant_stock_movement_data = variant_data.pop("stock_movement", None)
-                variant_id = variant_data.pop("id", None)
-                variant = (
-                    existing_variants.get(variant_id)
-                    if variant_id
-                    else Product(parent=instance)
-                )
-                if variant is None:
-                    variant = instance.variants.get(id=variant_id)
-                variant_data.setdefault("client", instance.client)
-                for attr, value in variant_data.items():
-                    setattr(variant, attr, value)
-                variant.save()
-                if variant_stock_movement_data:
-                    stock_movement_instance = (
-                        stock_movement_serializer.get_stock_movement_instance(
-                            validated_data=variant_stock_movement_data
-                            | {"product": variant}
-                        )
-                    )
-                    variant.quantity = stock_movement_instance.quantity_after
-                    stock_movement_instance.product = variant
-                    stock_movement_instance.save(update_shopify_locations=False)
-                    variant._inventory_locations = (
-                        stock_movement_instance.location_changes
-                    )
-                    updated_variants.append(variant)
-        elif stock_movement_data:
-            target_product = instance
-            if instance.parent_id is None:
-                target_product = instance.variants.first() or instance
-
-            stock_movement_instance = (
-                StockMovementSerializer().get_stock_movement_instance(
-                    validated_data=stock_movement_data | {"product": target_product}
-                )
+        for variant_data in variants_data:
+            variant_stock_movement_data = variant_data.pop("stock_movement", None)
+            variant_id = variant_data.pop("id", None)
+            variant = (
+                existing_variants.pop(variant_id)
+                if variant_id
+                else Product(parent=instance)
             )
-            target_product.quantity = stock_movement_instance.quantity_after
-            target_product.save()
-            stock_movement_instance.product = target_product
-            stock_movement_instance.save(update_shopify_locations=False)
-            target_product._inventory_locations = (
-                stock_movement_instance.location_changes
-            )
-            updated_variants.append(target_product)
-
+            if variant is None:
+                variant = instance.variants.get(id=variant_id)
+            variant_data.setdefault("client", instance.client)
+            for attr, value in variant_data.items():
+                setattr(variant, attr, value)
+            variant.save()
+            if variant_stock_movement_data:
+                stock_movement_instance = (
+                    StockMovementSerializer().get_stock_movement_instance(
+                        validated_data=variant_stock_movement_data
+                        | {"product": variant}
+                    )
+                )
+                variant.quantity = stock_movement_instance.quantity_after
+                stock_movement_instance.product = variant
+                stock_movement_instance.save(update_shopify_locations=False)
+                variant._inventory_locations = stock_movement_instance.location_changes
+                updated_variants.append(variant)
+        to_delete_variant_ids = set(existing_variants.keys())
+        if to_delete_variant_ids:
+            instance.variants.filter(id__in=to_delete_variant_ids).delete()
+        # TODO: NEED TESTING
         try:
             if (
                 instance.client
@@ -516,3 +502,93 @@ class ProductSerializer(ProductVariantSerializer):
         except Exception as e:
             logger.error(str(e))
         return instance
+
+        #     for variant_data in variants_data:
+        #         variant_stock_movement_data = variant_data.pop("stock_movement", None)
+        #         variant_id = variant_data.pop("id", None)
+        #         variant = (
+        #             existing_variants.get(variant_id)
+        #             if variant_id
+        #             else Product(parent=instance)
+        #         )
+        #         if variant is None:
+        #             variant = instance.variants.get(id=variant_id)
+        #         variant_data.setdefault("client", instance.client)
+        #         for attr, value in variant_data.items():
+        #             setattr(variant, attr, value)
+        #         variant.save()
+        #         if variant_stock_movement_data:
+        #             stock_movement_instance = (
+        #                 stock_movement_serializer.get_stock_movement_instance(
+        #                     validated_data=variant_stock_movement_data
+        #                     | {"product": variant}
+        #                 )
+        #             )
+        #             variant.quantity = stock_movement_instance.quantity_after
+        #             stock_movement_instance.product = variant
+        #             stock_movement_instance.save(update_shopify_locations=False)
+        #             variant._inventory_locations = (
+        #                 stock_movement_instance.location_changes
+        #             )
+        #             updated_variants.append(variant)
+        # elif stock_movement_data:
+        #     target_product = instance
+        #     if instance.parent_id is None:
+        #         target_product = instance.variants.first() or instance
+
+        #     stock_movement_instance = (
+        #         StockMovementSerializer().get_stock_movement_instance(
+        #             validated_data=stock_movement_data | {"product": target_product}
+        #         )
+        #     )
+        #     target_product.quantity = stock_movement_instance.quantity_after
+        #     target_product.save()
+        #     stock_movement_instance.product = target_product
+        #     stock_movement_instance.save(update_shopify_locations=False)
+        #     target_product._inventory_locations = (
+        #         stock_movement_instance.location_changes
+        #     )
+        #     updated_variants.append(target_product)
+
+        # try:
+        #     if (
+        #         instance.client
+        #         and instance.client.is_shopify_inventory
+        #         and updated_variants
+        #     ):
+        #         shopify_product_data = ProductSetData(
+        #             id=instance.id,
+        #             name=instance.name,
+        #             variants=[
+        #                 ProductVariantsData(
+        #                     id=item.id,
+        #                     name=item.name,
+        #                     unit_price=item.unit_price,
+        #                     sku=item.sku,
+        #                     inventory_quantities=[
+        #                         InventoryLocationData(
+        #                             location_id=shopify_location.get("id"),
+        #                             quantity=shopify_location.get("quantity"),
+        #                         )
+        #                         for entry in item._inventory_locations
+        #                         for shopify_location in (
+        #                             entry.shopify_integration or []
+        #                         )
+        #                     ],
+        #                 )
+        #                 for item in updated_variants
+        #             ],
+        #         )
+        #         if is_celery_running():
+        #             sync_with_shopify.s(
+        #                 store_code=instance.client.shopify_store_code,
+        #                 product_data=shopify_product_data,
+        #             ).apply_async()
+        #         else:
+        #             sync_with_shopify(
+        #                 store_code=instance.client.shopify_store_code,
+        #                 product_data=shopify_product_data,
+        #             )
+        # except Exception as e:
+        #     logger.error(str(e))
+        # return instance
