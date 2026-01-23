@@ -20,6 +20,7 @@ jobs:
           host: ${{ secrets.REMOTE_HOST }}
           username: ${{ secrets.REMOTE_USER }}
           key: ${{ secrets.REMOTE_SSH_KEY }}
+          debug: true
           script: |
             cd /home/${{ secrets.REMOTE_APP_DIR }}/staging_projects/lfb_backend
             git reset --hard
