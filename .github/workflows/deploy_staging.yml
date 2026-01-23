@@ -1,0 +1,28 @@
+name: Staging Deployment Workflow
+
+on:
+  push:
+    branches:
+      - staging
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: staging
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v2
+
+      - name: SSH Deploy
+        uses: appleboy/ssh-action@master
+        with:
+          host: ${{ secrets.REMOTE_HOST }}
+          username: ${{ secrets.REMOTE_USER }}
+          key: ${{ secrets.REMOTE_SSH_KEY }}
+          debug: true
+          script: |
+            cd /home/${{ secrets.REMOTE_APP_DIR }}/staging_projects/lfb_backend
+            git reset --hard
+            git pull origin staging
+            docker compose -p lfb_staging -f docker-compose.staging.yml up -d --build

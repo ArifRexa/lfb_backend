@@ -24,4 +24,4 @@ jobs:
             cd /home/${{ secrets.REMOTE_APP_DIR }}/lfb_backend
             git reset --hard
             git pull origin main
-            docker compose restart api 
+            docker compose -p lfb_prod up -d --build 
