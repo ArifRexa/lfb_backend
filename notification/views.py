@@ -23,8 +23,8 @@ class NotificationViewSet(BaseModelViewSet):
             {"message": "Notification marked as read"}, status=status.HTTP_200_OK
         )
 
-    @decorators.action(methods=["post"], detail=True, url_path="mark-all-as-read")
-    def mark_all_as_read(self, request, pk=None):
+    @decorators.action(methods=["post"], detail=False, url_path="mark-all-as-read")
+    def mark_all_as_read(self, request):
         """
         Mark all notifications for the current user as read.
         """
