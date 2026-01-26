@@ -6,6 +6,7 @@ from client.views import (
     ClientDetailsViewSet,
     OrderItemViewSet,
     OrderViewSet,
+    ShipmentViewSet,
 )
 
 app_name = "client"
@@ -15,5 +16,5 @@ router.register(r"brand-kits", BrandKitViewSet)
 router.register(r"orders", OrderViewSet)
 router.register(r"order-items", OrderItemViewSet)
 router.register(r"action-required-tasks", ActionRequiredTaskViewSet)
-router.register(r"clients", ClientDetailsViewSet, basename="client-details")
+router.register(r"shipments", ShipmentViewSet)
 urlpatterns = router.urls

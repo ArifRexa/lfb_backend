@@ -1,9 +1,8 @@
 from rest_framework import decorators, response
 from app.utils.views import BaseModelViewSet
+from user.filters import AddressFilterSet
 from user.models import Address
 from user.serializers.address import (
-    AddressCreateUpdateSerializer,
-    AddressListSerializer,
     AddressSerializer,
 )
 
@@ -26,4 +25,13 @@ class AddressViewSet(BaseModelViewSet):
         "updated_at",
     ]
     ordering = ["-created_at"]
-    search_fields = ["name", "phone", "email", "address_line1", "city", "state", "postal_code"]
+    search_fields = [
+        "name",
+        "phone",
+        "email",
+        "address_line1",
+        "city",
+        "state",
+        "postal_code",
+    ]
+    filterset_class = AddressFilterSet

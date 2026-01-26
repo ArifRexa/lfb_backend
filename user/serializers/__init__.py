@@ -17,8 +17,6 @@ from user.utils import generate_username
 
 from user.serializers.address import (
     AddressSerializer,
-    AddressCreateUpdateSerializer,
-    AddressListSerializer,
 )
 
 

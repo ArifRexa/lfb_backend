@@ -7,11 +7,12 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 from app.utils.views import BaseListView, BaseModelViewSet
 from client.filters import BrandKitFilterSet, OrderFilterSet, OrderItemFilterSet
-from client.models import BrandKit, Order, OrderItem
+from client.models import BrandKit, Order, OrderItem, Shipment
 from client.serializers import (
     BrandKitSerializer,
     OrderSerializer,
     ClientDetailsSerializer,
+    ShipmentSerializer,
 )
 from client.serializers import OrderItemSerializer
 from project.constants import TaskStatusChoices
@@ -86,10 +87,10 @@ class ClientDetailsViewSet(ViewSet):
         """
         Get the client user object by primary key
         """
-        pk = self.kwargs.get('pk')
-        return User.objects.filter(role='client').get(pk=pk)
+        pk = self.kwargs.get("pk")
+        return User.objects.filter(role="client").get(pk=pk)
 
-    @decorators.action(detail=True, methods=['get'], url_path='summary')
+    @decorators.action(detail=True, methods=["get"], url_path="summary")
     def summary(self, request, pk=None):
         """
         Get a summary of client details without full project and order data
@@ -97,20 +98,32 @@ class ClientDetailsViewSet(ViewSet):
         instance = self.get_object()
 
         # Get basic client info
-        client_serializer = UserBasicInfoSerializer(instance, context={'request': request})
+        client_serializer = UserBasicInfoSerializer(
+            instance, context={"request": request}
+        )
 
         # Get task summary only
         tasks = Task.objects.filter(project__client=instance)
         top_level_tasks = tasks.filter(parent__isnull=True)
 
         task_summary = {
-            'total_tasks': tasks.count(),
-            'top_level_tasks': top_level_tasks.count(),
-            'pending_tasks': top_level_tasks.filter(status=TaskStatusChoices.PENDING).count(),
-            'in_progress_tasks': top_level_tasks.filter(status=TaskStatusChoices.IN_PROGRESS).count(),
-            'awaiting_approval_tasks': top_level_tasks.filter(status=TaskStatusChoices.AWAITING_APPROVAL).count(),
-            'review_tasks': top_level_tasks.filter(status=TaskStatusChoices.REVIEW).count(),
-            'completed_tasks': top_level_tasks.filter(status=TaskStatusChoices.COMPLETED).count(),
+            "total_tasks": tasks.count(),
+            "top_level_tasks": top_level_tasks.count(),
+            "pending_tasks": top_level_tasks.filter(
+                status=TaskStatusChoices.PENDING
+            ).count(),
+            "in_progress_tasks": top_level_tasks.filter(
+                status=TaskStatusChoices.IN_PROGRESS
+            ).count(),
+            "awaiting_approval_tasks": top_level_tasks.filter(
+                status=TaskStatusChoices.AWAITING_APPROVAL
+            ).count(),
+            "review_tasks": top_level_tasks.filter(
+                status=TaskStatusChoices.REVIEW
+            ).count(),
+            "completed_tasks": top_level_tasks.filter(
+                status=TaskStatusChoices.COMPLETED
+            ).count(),
         }
 
         # Get project count
@@ -120,10 +133,37 @@ class ClientDetailsViewSet(ViewSet):
         order_count = Order.objects.filter(client=instance).count()
 
         summary_data = {
-            'client_info': client_serializer.data,
-            'project_count': project_count,
-            'order_count': order_count,
-            'task_summary': task_summary
+            "client_info": client_serializer.data,
+            "project_count": project_count,
+            "order_count": order_count,
+            "task_summary": task_summary,
         }
 
         return Response(summary_data)
+
+
+class ShipmentViewSet(BaseModelViewSet):
+    serializer_class = ShipmentSerializer
+    queryset = Shipment.objects.select_related(
+        "ship_from_address", "ship_to_address", "return_to_address"
+    ).all()
+    search_fields = [
+        "id",
+        "tracking_number",
+    ]
+
+    @decorators.action(
+        detail=False, methods=["get", "post"], url_path="shipstation-tracking-webhook"
+    )
+    def shipstation_tracking_webhook(self, request, *args, **kwargs):
+        data = request.data
+        resource_type = data.get("resource_type")
+        if resource_type == "TRACK_EVENT_V2":
+            body = data.get("data", {})
+            tracking_number = body.get("tracking_number")
+            status = body.get("status_description")
+            status_description = body.get("status_detail_description")
+
+            shipments = Shipment.objects.filter(
+                tracking_number=tracking_number
+            ).update()
