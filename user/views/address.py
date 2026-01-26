@@ -11,12 +11,6 @@ from user.serializers.address import (
 class AddressViewSet(BaseModelViewSet):
     queryset = Address.objects.all()
     serializer_class = AddressSerializer
-    action_serializers = {
-        "list": AddressListSerializer,
-        "create": AddressCreateUpdateSerializer,
-        "update": AddressCreateUpdateSerializer,
-        "partial_update": AddressCreateUpdateSerializer,
-    }
     ordering_fields = [
         "id",
         "name",
