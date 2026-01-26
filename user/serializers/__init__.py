@@ -159,3 +159,9 @@ class ClientUserListSerializer(BaseModelSerializer):
             "service_markup_value",
             "service_markup_type",
         ]
+
+
+class AddressSerializer(BaseModelSerializer):
+    class Meta:
+        model = Address
+        fields = "__all__"
