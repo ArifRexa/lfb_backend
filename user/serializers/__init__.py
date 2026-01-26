@@ -10,10 +10,16 @@ from app.utils.serializers import (
     ExtendableModelSerializer,
 )
 from user.constants import UserRoleChoices
-from user.models import AccessHaltReasonChoices, User
+from user.models import AccessHaltReasonChoices, User, Address
 from django.contrib.auth.models import Permission
 
 from user.utils import generate_username
+
+from user.serializers.address import (
+    AddressSerializer,
+    AddressCreateUpdateSerializer,
+    AddressListSerializer,
+)
 
 
 class UserPermissionSerializer(BaseModelSerializer):
@@ -153,3 +159,9 @@ class ClientUserListSerializer(BaseModelSerializer):
             "service_markup_value",
             "service_markup_type",
         ]
+
+
+class AddressSerializer(BaseModelSerializer):
+    class Meta:
+        model = Address
+        fields = "__all__"

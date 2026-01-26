@@ -7,6 +7,7 @@ from typing import Any
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.utils import timezone
+import logging
 
 from app.utils.mixins.models import ModelMixin
 from client.constants import (
@@ -19,8 +20,13 @@ from project.models import Task
 from project.models.task import TaskTaggedObject
 from user.models import Address, User, UserRoleChoices
 
+# Import the ShipStation integration
+from client.integrations.shipstation import format_shipment_for_shipstation, create_shipstation_shipment
+
 CLIENT_USER_MODEL = "user.ClientUser"
 USER_MODEL = "user.User"
+
+logger = logging.getLogger(__name__)
 
 
 class ClientProfile(ModelMixin):
@@ -390,3 +396,31 @@ def add_task_on_order_update(
             instance, f"on_set_status_{instance.status}"
         ):
             getattr(instance, f"on_set_status_{instance.status}")()
+
+
+@receiver(post_save, sender=Shipment)
+def sync_shipment_with_shipstation(
+    sender : Any, 
+    instance : Shipment, 
+    created : bool, 
+    *args : Any, 
+    **kwargs : Any
+):
+    """
+    Signal to sync shipment with ShipStation API when a shipment is created.
+    """
+    if created:
+        try:
+            # Format the shipment data for ShipStation
+            shipment_data = format_shipment_for_shipstation(instance)
+
+            # Call the ShipStation API to create the shipment
+            response = create_shipstation_shipment(shipment_data)
+
+            if response:
+                logger.info(f"Successfully synced shipment {instance.id} with ShipStation")
+            else:
+                logger.error(f"Failed to sync shipment {instance.id} with ShipStation")
+
+        except Exception as e:
+            logger.error(f"Error syncing shipment {instance.id} with ShipStation: {str(e)}")
