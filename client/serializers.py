@@ -1,3 +1,4 @@
+from typing import Any
 from django.contrib.auth import get_user_model
 from django.db.models import Count, Q
 from rest_framework import serializers
@@ -77,6 +78,28 @@ class OrderSerializer(BaseModelSerializer):
         model = Order
         fields = "__all__"
 
+    def validate_items(self, data: list):
+        grouped: dict[tuple, dict[str, Any]] = {}
+        for entry in data:
+            product = entry.get("product")
+            key = (
+                entry.get("id"),
+                getattr(product, "id", None),
+                entry.get("color"),
+                entry.get("unit_cost"),
+            )
+            if existing := grouped.get(key):
+                existing["quantity"] += entry["quantity"]
+                continue
+            grouped[key] = {
+                "id": key[0],
+                "product_id": key[1],
+                "color": key[2],
+                "unit_cost": key[3],
+                "quantity": entry["quantity"],
+            }
+        return list(grouped.values())
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
 
@@ -125,41 +148,35 @@ class OrderSerializer(BaseModelSerializer):
         instance = super().update(instance, validated_data)
 
         if items_data is None:
-            return instance
+            return instance  # return the updated instance if items not provided
         if items_data == []:
-            instance.items.all().delete()
+            OrderItem.objects.filter(
+                order=instance
+            ).delete()  # delete all items if empty list provided
             return instance
-        existing_items = {item.id: item for item in instance.items.all()}
-        item_fields = ("product", "quantity")
+
+        existing_items: dict[int, OrderItem] = instance.items.in_bulk()
         to_update: list[OrderItem] = []
         to_create: list[OrderItem] = []
-        processed_ids: set[int] = set()
 
-        for item_data in items_data:
-            item_id = item_data.get("id")
-            if item_id and item_id in existing_items:
-                order_item = existing_items[item_id]
-                for field in item_fields:
-                    if field in item_data:
-                        setattr(order_item, field, item_data[field])
-                to_update.append(order_item)
-                processed_ids.add(item_id)
-                continue
-
-            item_data = dict(item_data)
-            item_data.pop("id", None)
-            item_data["order"] = instance
-            to_create.append(OrderItem(**item_data))
-
-        if to_update:
-            OrderItem.objects.bulk_update(to_update, item_fields)
-        if to_create:
-            OrderItem.objects.bulk_create(to_create)
-
-        stale_ids = set(existing_items) - processed_ids
-        if stale_ids:
-            OrderItem.objects.filter(id__in=stale_ids).delete()
-
+        for item in items_data:
+            if existing_item := next(
+                filter(
+                    lambda x: x.product_id == item.get("product_id")
+                    and x.color == item.get("color"),
+                    existing_items.values(),
+                ),
+                None,
+            ):
+                existing_item.unit_cost = item.get("unit_cost")
+                existing_item.quantity = item.get("quantity")
+                to_update.append(existing_item)
+                existing_items.pop(existing_item.id)
+            else:
+                to_create.append(OrderItem(**item | {"order": instance}))
+        OrderItem.objects.bulk_create(to_create)
+        OrderItem.objects.bulk_update(to_update, fields=["unit_cost", "quantity"])
+        OrderItem.objects.filter(id__in=existing_items.keys()).delete()
         return instance
 
 

@@ -49,7 +49,15 @@ class ProductViewSet(BaseModelViewSet):
     )
     serializer_class = ProductSerializer
     filterset_class = ProductFilterSet
-    search_fields = ["name", "sku", "brand", "category", "supplier__name"]
+    search_fields = [
+        "name",
+        "sku",
+        "brand",
+        "category",
+        "supplier__name",
+        "variants__sku",
+        "variants__name",
+    ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
     }

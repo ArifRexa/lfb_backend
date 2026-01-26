@@ -19,45 +19,60 @@ class UserFilterSet(BaseModelFilterSet):
         fields = ["user_role", "username", "superior", "role"]
 
     def filter_superior(self, queryset, name, value):
-        role_subordinates_table = {
-            UserRoleChoices.OWNER: Q(
-                role__in=[
-                    UserRoleChoices.PROJECT_MANAGER,
-                    UserRoleChoices.PRODUCTION_LEAD,
-                    UserRoleChoices.PHOTOGRAPHER_LEAD,
-                    UserRoleChoices.DESIGN_LEAD,
-                    UserRoleChoices.OTHER,
-                ]
-            ),
-            UserRoleChoices.DESIGN_LEAD: Q(
-                role__in=[
-                    UserRoleChoices.JR_DESIGNER,
-                    UserRoleChoices.PHOTOGRAPHER_LEAD,
-                    UserRoleChoices.JR_PHOTOGRAPHER,
-                    UserRoleChoices.OTHER,
-                ]
-            ),
-            UserRoleChoices.PRODUCTION_LEAD: Q(
-                role__in=[
-                    UserRoleChoices.JR_PRODUCTION,
-                    UserRoleChoices.PHOTOGRAPHER_LEAD,
-                    UserRoleChoices.JR_PHOTOGRAPHER,
-                    UserRoleChoices.OTHER,
-                ]
-            ),
-            UserRoleChoices.PHOTOGRAPHER_LEAD: Q(
-                role__in=[
-                    UserRoleChoices.JR_PHOTOGRAPHER,
-                    UserRoleChoices.OTHER,
-                ]
-            ),
-        }
-        filters = Q(superior=value)
-        if value:
-            if superior := User.objects.filter(id=value).only("id", "role").first():
-                if superior.role in role_subordinates_table:
-                    filters = filters | role_subordinates_table.get(superior.role)
-        return queryset.filter(filters)
+        """* Keep the commented code for future usage. They might be needed later.
+        this filter returns users who report to the given superior directly or indirectly.*"""
+        # role_subordinates_table = {
+        #     UserRoleChoices.OWNER: Q(
+        #         role__in=[
+        #             UserRoleChoices.PROJECT_MANAGER,
+        #             UserRoleChoices.PRODUCTION_LEAD,
+        #             UserRoleChoices.PHOTOGRAPHER_LEAD,
+        #             UserRoleChoices.DESIGN_LEAD,
+        #             UserRoleChoices.OTHER,
+        #         ]
+        #     ),
+        #     UserRoleChoices.DESIGN_LEAD: Q(
+        #         role__in=[
+        #             UserRoleChoices.JR_DESIGNER,
+        #             UserRoleChoices.PHOTOGRAPHER_LEAD,
+        #             UserRoleChoices.JR_PHOTOGRAPHER,
+        #             UserRoleChoices.OTHER,
+        #         ]
+        #     ),
+        #     UserRoleChoices.PRODUCTION_LEAD: Q(
+        #         role__in=[
+        #             UserRoleChoices.JR_PRODUCTION,
+        #             UserRoleChoices.PHOTOGRAPHER_LEAD,
+        #             UserRoleChoices.JR_PHOTOGRAPHER,
+        #             UserRoleChoices.OTHER,
+        #         ]
+        #     ),
+        #     UserRoleChoices.PHOTOGRAPHER_LEAD: Q(
+        #         role__in=[
+        #             UserRoleChoices.JR_PHOTOGRAPHER,
+        #             UserRoleChoices.OTHER,
+        #         ]
+        #     ),
+        # }
+        # filters = Q(superior=value)
+        # if value:
+        #     if superior := User.objects.filter(id=value).only("id", "role").first():
+        #         if superior.role in role_subordinates_table:
+        #             filters = filters | role_subordinates_table.get(superior.role)
+        return queryset.filter(
+            role__in=[
+                UserRoleChoices.OWNER,
+                UserRoleChoices.PROJECT_MANAGER,
+                UserRoleChoices.PRODUCTION_LEAD,
+                UserRoleChoices.PHOTOGRAPHER_LEAD,
+                UserRoleChoices.DESIGN_LEAD,
+                UserRoleChoices.OTHER,
+                UserRoleChoices.JR_DESIGNER,
+                UserRoleChoices.JR_PRODUCTION,
+                UserRoleChoices.JR_PHOTOGRAPHER,
+                UserRoleChoices.WAREHOUSE,
+            ]
+        )  # Temporary simplification to exclude CLIENT role users only.
 
     def filter_production_roles_only(self, queryset, name, value):
         """
