@@ -17,7 +17,6 @@ class ShipmentStatusChoices(models.TextChoices):
     PENDING = "pending", "Pending"
     PLACED = "placed", "Placed"
     ACCEPTED = "accepted", "Accepted"
-    SHIPPED = "shipped", "Shipped"
     IN_TRANSIT = "in_transit", "In Transit"
     OUT_FOR_DELIVERY = "out_for_delivery", "Out for Delivery"
     DELIVERED = "delivered", "Delivered"

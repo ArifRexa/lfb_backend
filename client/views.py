@@ -150,6 +150,7 @@ class ShipmentViewSet(BaseModelViewSet):
     search_fields = [
         "id",
         "tracking_number",
+        "order",
     ]
 
     @decorators.action(
@@ -164,6 +165,8 @@ class ShipmentViewSet(BaseModelViewSet):
             status = body.get("status_description")
             status_description = body.get("status_detail_description")
 
-            shipments = Shipment.objects.filter(
-                tracking_number=tracking_number
-            ).update()
+            shipments = Shipment.objects.filter(tracking_number=tracking_number).update(
+                status=status,
+                status_description=status_description,
+            )
+        return Response({"detail": "Webhook processed"})

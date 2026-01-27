@@ -14,6 +14,7 @@ from client.constants import (
     OrderStatusChoices,
     ShipmentStatusChoices,
 )
+from client.integrations import shipstation
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
 from project.models import Task
@@ -130,14 +131,14 @@ class Order(ModelMixin):
     client = models.ForeignKey(
         CLIENT_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name="sale_orders",
+        related_name="customer_orders",
         null=True,
         help_text="if order has project, `client` is taken from project",
     )
     project = models.ForeignKey(
         "project.Project",
         on_delete=models.CASCADE,
-        related_name="sales_orders",
+        related_name="customer_orders",
         null=True,
         blank=True,
         help_text="Project this order is associated with",
@@ -167,7 +168,7 @@ class Order(ModelMixin):
     cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     staffs = models.ManyToManyField(
-        to=USER_MODEL, blank=True, related_name="assigned_sale_orders"
+        to=USER_MODEL, blank=True, related_name="assigned_customer_orders"
     )
 
     # AI processing metadata
@@ -187,7 +188,7 @@ class Order(ModelMixin):
         """,
     )
     code = models.BigIntegerField(
-        unique=True, editable=False, null=True, blank=True, help_text="SO ID"
+        unique=True, editable=False, null=True, blank=True, help_text="CO ID"
     )
 
     tagged_tasks = GenericRelation(
@@ -312,6 +313,13 @@ class OrderItem(ModelMixin):
 
 
 class Shipment(ModelMixin):
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
     tracking_number = models.CharField(
         max_length=255,
         unique=True,
@@ -352,11 +360,84 @@ class Shipment(ModelMixin):
         null=True,
         related_name="return_shipments",
     )
+    status_description = models.TextField(
+        blank=True,
+        default="",
+        help_text="Additional details about the current status of the shipment",
+    )
+
+    pending_at = models.DateTimeField(
+        auto_now_add=True,
+        editable=False,
+        null=True,
+        blank=True,
+    )
+    placed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the shipment was placed with the carrier/integration",
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True, editable=False)
+    in_transit_at = models.DateTimeField(null=True, blank=True, editable=False)
+    out_for_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
+    delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
+    returned_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    # ShipStation integration fields
+    is_shipstation_order = models.BooleanField(
+        default=False,
+        help_text="Whether this shipment has been placed with ShipStation",
+    )
+    shipstation_shipment_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="ShipStation's unique identifier for this shipment",
+    )
 
     def clean_client(self, value):
         if self.order:
             return self.order.client
         return value
+
+    def clean_status(self, value):
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
+
+    def on_status_placed(self):
+        if self.is_shipstation_order:
+            try:
+                # Format the shipment data for ShipStation
+                shipment_data = format_shipment_for_shipstation(self)
+
+                # Call the ShipStation API to create the shipment
+                response = create_shipstation_shipment(shipment_data)
+
+                if response:
+                    logger.info(
+                        f"Successfully placed shipment  {self.pk} with ShipStation"
+                    )
+                else:
+                    logger.error(
+                        f"Failed to place shipment  {self.pk} with ShipStation"
+                    )
+
+            except Exception as e:
+                logger.error(
+                    f"Error placing shipment {self.pk} with ShipStation: {str(e)}"
+                )
+
+    def save(self, *args, **kwargs) -> None:
+        super().save(*args, **kwargs)
+        if (
+            self.status != self._old_status
+            and not getattr(self, f"{self.status}_at", None)
+            and hasattr(self, f"on_status_{self.status}")
+        ):
+            # call the status change handler if the status was changed and not previously set
+            getattr(self, f"on_status_{self.status}")()
 
 
 class ShipmentItem(ModelMixin):
@@ -404,31 +485,3 @@ def add_task_on_order_update(
             instance, f"on_set_status_{instance.status}"
         ):
             getattr(instance, f"on_set_status_{instance.status}")()
-
-
-@receiver(post_save, sender=Shipment)
-def sync_shipment_with_shipstation(
-    sender: Any, instance: Shipment, created: bool, *args: Any, **kwargs: Any
-):
-    """
-    Signal to sync shipment with ShipStation API when a shipment is created.
-    """
-    if created:
-        try:
-            # Format the shipment data for ShipStation
-            shipment_data = format_shipment_for_shipstation(instance)
-
-            # Call the ShipStation API to create the shipment
-            response = create_shipstation_shipment(shipment_data)
-
-            if response:
-                logger.info(
-                    f"Successfully synced shipment {instance.id} with ShipStation"
-                )
-            else:
-                logger.error(f"Failed to sync shipment {instance.id} with ShipStation")
-
-        except Exception as e:
-            logger.error(
-                f"Error syncing shipment {instance.id} with ShipStation: {str(e)}"
-            )
