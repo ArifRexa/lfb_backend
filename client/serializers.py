@@ -79,6 +79,14 @@ class OrderSerializer(BaseModelSerializer):
         model = Order
         fields = "__all__"
 
+    def validate(self, attrs):
+        # Check if the associated project has been approved by LFB
+        project = attrs.get('project')
+        if project and project.status == 'pending':
+            from rest_framework.exceptions import ValidationError
+            raise ValidationError({"project": "The associated project has not been approved by LFB"})
+        return attrs
+
     def validate_items(self, data: list):
         grouped: dict[tuple, dict[str, Any]] = {}
         for entry in data:
