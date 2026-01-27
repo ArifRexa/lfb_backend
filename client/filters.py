@@ -51,7 +51,7 @@ class OrderItemFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = OrderItem
-        fields = ["is_order_completed"]
+        fields = ["is_order_completed", "order"]
 
 
 class ShipmentFilterSet(BaseModelFilterSet):

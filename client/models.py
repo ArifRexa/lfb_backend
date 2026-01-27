@@ -15,6 +15,7 @@ from client.constants import (
     ShipmentStatusChoices,
 )
 from client.integrations import shipstation
+from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
 from project.models import Task
@@ -444,10 +445,26 @@ class ShipmentItem(ModelMixin):
     shipment = models.ForeignKey(
         Shipment, on_delete=models.CASCADE, related_name="shipment_items"
     )
-    order_item = models.ForeignKey(
-        OrderItem, on_delete=models.CASCADE, related_name="shipment_items"
+    product = models.ForeignKey(
+        Product, on_delete=models.CASCADE, related_name="shipment_items"
+    )
+    color = models.CharField(max_length=255, blank=True, default="")
+    client_order_item = models.ForeignKey(
+        OrderItem,
+        on_delete=models.CASCADE,
+        related_name="shipment_items",
+        null=True,
+        blank=True,
     )
     quantity = models.PositiveIntegerField()
+    # unit_cost = models.DecimalField(
+    #     max_digits=20, decimal_places=2, null=True, blank=True
+    # )
+    # amount = models.GeneratedField(
+    #     expression=F("unit_cost") * F("quantity"),
+    #     output_field=models.DecimalField(max_digits=10, decimal_places=2),
+    #     db_persist=True,
+    # )
 
 
 @receiver(post_save, sender=Order)

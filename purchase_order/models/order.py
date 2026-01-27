@@ -1,8 +1,10 @@
 from decimal import Decimal
 from django.db.models import F, UniqueConstraint
+from django.utils import timezone
 from inventory.constants import MovementTypeChoices
 from typing import Any
 from inventory.models import Product
+from purchase_order.constants import OrderStatusChoices
 from purchase_order.models.vendor import VendorService
 from django.db import models
 from django.contrib.contenttypes.fields import GenericRelation
@@ -12,6 +14,13 @@ from user.constants import UserRoleChoices
 
 
 class Order(ModelMixin):
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
     project = models.ForeignKey(
         "project.Project",
         on_delete=models.CASCADE,
@@ -50,8 +59,35 @@ class Order(ModelMixin):
     code = models.BigIntegerField(
         unique=True, editable=True, null=True, blank=True, help_text="PO ID"
     )
-
     message_to_vendor = models.TextField(blank=True, default="")
+    is_blind_shipping = models.BooleanField(default=False)
+    status = models.CharField(
+        max_length=32,
+        choices=OrderStatusChoices.choices,
+        default=OrderStatusChoices.PENDING,
+    )
+    status_description = models.TextField(
+        blank=True,
+        default="",
+        help_text="Additional details about the current status of the shipment",
+    )
+    pending_at = models.DateTimeField(
+        auto_now_add=True,
+        editable=False,
+        null=True,
+        blank=True,
+    )
+    placed_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the shipment was placed with the carrier/integration",
+    )
+    accepted_at = models.DateTimeField(null=True, blank=True, editable=False)
+    in_transit_at = models.DateTimeField(null=True, blank=True, editable=False)
+    out_for_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
+    delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
+    returned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     assets = GenericRelation("library.Asset", related_query_name="purchase_order")
 
@@ -73,6 +109,14 @@ class Order(ModelMixin):
             if item.received_quantity < item.quantity:
                 return False
         return True
+
+    def clean_status(self, value):
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
+
+    def on_status_placed(self):
+        pass
 
 
 class OrderVendorService(ModelMixin):
