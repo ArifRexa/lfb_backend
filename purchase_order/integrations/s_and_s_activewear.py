@@ -5,7 +5,9 @@ from billing.services.invoice_aggregation import PurchaseOrder
 from user.models import Address
 
 __base_url = "https://api.ssactivewear.com"
-__client = httpx.Client(auth=(os.getenv("S&S_ACCOUNT_ID"), os.getenv("S&S_API_KEY")))
+__client = httpx.Client(
+    auth=(os.getenv("S_AND_S_ACCOUNT_ID"), os.getenv("S_AND_S_API_KEY"))
+)
 
 
 def execute(method, path, json={}):
