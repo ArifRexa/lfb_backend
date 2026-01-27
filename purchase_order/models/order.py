@@ -5,10 +5,10 @@ from inventory.constants import MovementTypeChoices
 from typing import Any
 from inventory.models import Product
 from purchase_order.constants import OrderStatusChoices
-from purchase_order.models.vendor import VendorService
+from purchase_order.models.vendor import Vendor, VendorService
 from django.db import models
 from django.contrib.contenttypes.fields import GenericRelation
-
+from pkgutil import resolve_name
 from app.utils.mixins.models import ModelMixin
 from user.constants import UserRoleChoices
 
@@ -52,15 +52,11 @@ class Order(ModelMixin):
         null=True,
         blank=True,
     )
-    mailing_address = models.TextField(default="", blank=True)
-    shipping_address = models.TextField(default="", blank=True)
-    ship_via = models.CharField(max_length=255, blank=True, default="")
-    vendor_account_number = models.CharField(max_length=255, blank=True, default="")
     code = models.BigIntegerField(
         unique=True, editable=True, null=True, blank=True, help_text="PO ID"
     )
     message_to_vendor = models.TextField(blank=True, default="")
-    is_blind_shipping = models.BooleanField(default=False)
+
     status = models.CharField(
         max_length=32,
         choices=OrderStatusChoices.choices,
@@ -89,6 +85,31 @@ class Order(ModelMixin):
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
+    ship_via = models.CharField(max_length=255, blank=True, default="")
+    tracking_number = models.CharField(max_length=255, blank=True, default="")
+    is_blind_shipping = models.BooleanField(default=False)
+    ship_to_address = models.ForeignKey(
+        "user.Address",
+        blank=True,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    billing_address = models.ForeignKey(
+        "user.Address",
+        blank=True,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+
+    integration_order_id = models.CharField(
+        max_length=128,
+        blank=True,
+        default="",
+        help_text="the order id from integration (think thread, sanmar, etc.) after the order is placed on the vendor",
+    )
+
     assets = GenericRelation("library.Asset", related_query_name="purchase_order")
 
     @classmethod
@@ -115,8 +136,21 @@ class Order(ModelMixin):
             setattr(self, f"{value}_at", timezone.now())
         return value
 
-    def on_status_placed(self):
-        pass
+    def on_status_placed(self, *args, **kwargs):
+        vendor: Vendor = self.vendor
+        if place_order_func := vendor.path_place_order:
+            func = resolve_name(place_order_func)
+            func(self)
+
+    def save(self, *args, **kwargs) -> None:
+        super().save(*args, **kwargs)
+        if (
+            self.status != self._old_status
+            and not getattr(self, f"{self.status}_at", None)
+            and hasattr(self, f"on_status_{self.status}")
+        ):
+            # call the status change handler if the status was changed and not previously set
+            getattr(self, f"on_status_{self.status}")()
 
 
 class OrderVendorService(ModelMixin):
