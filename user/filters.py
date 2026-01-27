@@ -1,7 +1,7 @@
 from user.constants import UserRoleChoices
 from django_filters import rest_framework as filters
 from app.utils.filters import BaseModelFilterSet
-from user.models import User
+from user.models import Address, User
 from django.db.models import Q
 
 
@@ -93,3 +93,14 @@ class UserFilterSet(BaseModelFilterSet):
         if value is True:
             return queryset.exclude(role=UserRoleChoices.CLIENT)
         return queryset
+
+
+class AddressFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = Address
+        fields = [
+            "user",
+            "is_billing_address",
+            "is_shipping_address",
+            "is_residential",
+        ]

@@ -7,12 +7,18 @@ from django.db.models import F, Q, Count, FloatField, Sum, Value
 from django.db.models.functions import Cast, ExtractSecond, JSONObject, Round
 from django.http import JsonResponse
 from django.utils.timezone import timedelta
+from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators, response, status
 from rest_framework.parsers import MultiPartParser
 
 
+from app.utils.filters import (
+    AudienceFilter,
+    ExtendedSearchFilter,
+    NullLastOrderingFilter,
+)
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
 from ai_agents.agents import generate_tasks_for_project
@@ -92,6 +98,13 @@ class ProjectViewSet(BaseModelViewSet):
         "list_mini": ProjectMiniSerializer,
         "upload_asana_project": UploadAsanaProjectSerializer,
     }
+    filter_backends = [
+        NullLastOrderingFilter,
+        AudienceFilter,
+        DjangoFilterBackend,
+        ExtendedSearchFilter,
+        AudienceFilter,
+    ]
 
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
         UserRoleChoices.CLIENT: "client",

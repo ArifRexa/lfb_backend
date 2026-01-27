@@ -17,7 +17,7 @@ class Vendor(NameModelMixin):
     mailing_address = models.TextField(default="", blank=True)
     account_number = models.CharField(max_length=255, default="", blank=True)
     vendor_type = models.CharField(
-        default="",
+        default=VendorTypeChoices.OTHER,
         choices=VendorTypeChoices.choices,
     )
 

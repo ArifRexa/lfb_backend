@@ -3,7 +3,7 @@ from django.db.models import F, Q
 from django_filters import rest_framework as filters
 
 from app.utils.filters import BaseModelFilterSet
-from client.models import BrandKit, Order, OrderItem
+from client.models import BrandKit, Order, OrderItem, Shipment
 from user.models import ClientUser
 
 User = get_user_model()
@@ -52,3 +52,9 @@ class OrderItemFilterSet(BaseModelFilterSet):
     class Meta:
         model = OrderItem
         fields = ["is_order_completed"]
+
+
+class ShipmentFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = Shipment
+        fields = ["tracking_number", "order", "client"]

@@ -21,7 +21,10 @@ from project.models.task import TaskTaggedObject
 from user.models import Address, User, UserRoleChoices
 
 # Import the ShipStation integration
-from client.integrations.shipstation import format_shipment_for_shipstation, create_shipstation_shipment
+from client.integrations.shipstation import (
+    format_shipment_for_shipstation,
+    create_shipstation_shipment,
+)
 
 CLIENT_USER_MODEL = "user.ClientUser"
 USER_MODEL = "user.User"
@@ -272,6 +275,11 @@ class OrderItem(ModelMixin):
         choices=OrderStatusChoices.choices,
         default=OrderStatusChoices.PENDING,
     )
+    status_description = models.TextField(
+        blank=True,
+        default="",
+        help_text="Additional details about the current status of the order item",
+    )
     unit_cost = models.DecimalField(
         blank=True,
         null=True,
@@ -400,11 +408,7 @@ def add_task_on_order_update(
 
 @receiver(post_save, sender=Shipment)
 def sync_shipment_with_shipstation(
-    sender : Any, 
-    instance : Shipment, 
-    created : bool, 
-    *args : Any, 
-    **kwargs : Any
+    sender: Any, instance: Shipment, created: bool, *args: Any, **kwargs: Any
 ):
     """
     Signal to sync shipment with ShipStation API when a shipment is created.
@@ -418,9 +422,13 @@ def sync_shipment_with_shipstation(
             response = create_shipstation_shipment(shipment_data)
 
             if response:
-                logger.info(f"Successfully synced shipment {instance.id} with ShipStation")
+                logger.info(
+                    f"Successfully synced shipment {instance.id} with ShipStation"
+                )
             else:
                 logger.error(f"Failed to sync shipment {instance.id} with ShipStation")
 
         except Exception as e:
-            logger.error(f"Error syncing shipment {instance.id} with ShipStation: {str(e)}")
+            logger.error(
+                f"Error syncing shipment {instance.id} with ShipStation: {str(e)}"
+            )

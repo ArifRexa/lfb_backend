@@ -207,13 +207,14 @@ class ClientProjectSerializer(ProjectSerializer):
     """
     Custom ProjectSerializer that includes task statistics for the client details endpoint
     """
+
     task_stats = serializers.SerializerMethodField()
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         # Remove the client field from representation since it's redundant in client details context
-        if 'client' in self.fields:
-            del self.fields['client']
+        if "client" in self.fields:
+            del self.fields["client"]
 
     def get_task_stats(self, obj):
         """
@@ -235,14 +236,24 @@ class ClientProjectSerializer(ProjectSerializer):
 
             # Specific status categories that might be of interest
             stats = {
-                'total_tasks': tasks.count(),
-                'top_level_tasks': top_level_tasks.count(),
-                'status_breakdown': status_counts,
-                'pending_tasks': top_level_tasks.filter(status=TaskStatusChoices.PENDING).count(),
-                'in_progress_tasks': top_level_tasks.filter(status=TaskStatusChoices.IN_PROGRESS).count(),
-                'awaiting_approval_tasks': top_level_tasks.filter(status=TaskStatusChoices.AWAITING_APPROVAL).count(),
-                'review_tasks': top_level_tasks.filter(status=TaskStatusChoices.REVIEW).count(),
-                'completed_tasks': top_level_tasks.filter(status=TaskStatusChoices.COMPLETED).count(),
+                "total_tasks": tasks.count(),
+                "top_level_tasks": top_level_tasks.count(),
+                "status_breakdown": status_counts,
+                "pending_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.PENDING
+                ).count(),
+                "in_progress_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.IN_PROGRESS
+                ).count(),
+                "awaiting_approval_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.AWAITING_APPROVAL
+                ).count(),
+                "review_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.REVIEW
+                ).count(),
+                "completed_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.COMPLETED
+                ).count(),
             }
 
             return stats
@@ -255,6 +266,7 @@ class ClientDetailsSerializer(serializers.Serializer):
     """
     Serializer for comprehensive client details including projects and task status counts
     """
+
     client_info = serializers.SerializerMethodField()
     brand_kit = serializers.SerializerMethodField()
     projects = serializers.SerializerMethodField()
@@ -273,27 +285,37 @@ class ClientDetailsSerializer(serializers.Serializer):
     def get_brand_kit(self, obj):
         try:
             brand_kits = obj.brand_kits.all()
-            return BrandKitPublicSerializer(brand_kits, many=True).data if brand_kits.exists() else []
+            return (
+                BrandKitPublicSerializer(brand_kits, many=True).data
+                if brand_kits.exists()
+                else []
+            )
         except Exception as e:
             print(f"Error serializing brand_kit: {e}")
             return []
 
     def get_projects(self, obj):
         try:
-            projects = Project.objects.filter(client=obj).select_related(
-                'client', 'delivery_method', 'work_type'
-            ).prefetch_related('proposal', 'merch_items')
+            projects = (
+                Project.objects.filter(client=obj)
+                .select_related("client", "delivery_method", "work_type")
+                .prefetch_related("proposal", "merch_items")
+            )
 
-            return ClientProjectSerializer(projects, many=True, context=self.context).data
+            return ClientProjectSerializer(
+                projects, many=True, context=self.context
+            ).data
         except Exception as e:
             print(f"Error serializing projects: {e}")
             return []
 
     def get_orders(self, obj):
         try:
-            orders = Order.objects.filter(client=obj).select_related(
-                "client"
-            ).prefetch_related("staffs", "items", "items__product")
+            orders = (
+                Order.objects.filter(client=obj)
+                .select_related("client")
+                .prefetch_related("staffs", "items", "items__product")
+            )
 
             return OrderSerializer(orders, many=True, context=self.context).data
         except Exception as e:
@@ -318,14 +340,24 @@ class ClientDetailsSerializer(serializers.Serializer):
 
             # Specific status categories that might be of interest
             summary = {
-                'total_tasks': tasks.count(),
-                'top_level_tasks': top_level_tasks.count(),
-                'status_breakdown': status_counts,
-                'pending_tasks': top_level_tasks.filter(status=TaskStatusChoices.PENDING).count(),
-                'in_progress_tasks': top_level_tasks.filter(status=TaskStatusChoices.IN_PROGRESS).count(),
-                'awaiting_approval_tasks': top_level_tasks.filter(status=TaskStatusChoices.AWAITING_APPROVAL).count(),
-                'review_tasks': top_level_tasks.filter(status=TaskStatusChoices.REVIEW).count(),
-                'completed_tasks': top_level_tasks.filter(status=TaskStatusChoices.COMPLETED).count(),
+                "total_tasks": tasks.count(),
+                "top_level_tasks": top_level_tasks.count(),
+                "status_breakdown": status_counts,
+                "pending_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.PENDING
+                ).count(),
+                "in_progress_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.IN_PROGRESS
+                ).count(),
+                "awaiting_approval_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.AWAITING_APPROVAL
+                ).count(),
+                "review_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.REVIEW
+                ).count(),
+                "completed_tasks": top_level_tasks.filter(
+                    status=TaskStatusChoices.COMPLETED
+                ).count(),
             }
 
             return summary
@@ -337,21 +369,23 @@ class ClientDetailsSerializer(serializers.Serializer):
 class ShipmentItemSerializer(BaseModelSerializer):
     class Meta:
         model = ShipmentItem
-        fields = "__all__"
+        exclude = ["shipment"]
 
 
 class ShipmentSerializer(BaseModelSerializer):
     shipment_items = ShipmentItemSerializer(many=True, required=False)
-    ship_from_address = AddressSerializer(required=False, allow_null=True)
-    ship_to_address = AddressSerializer(required=False, allow_null=True)
-    return_to_address = AddressSerializer(required=False, allow_null=True)
+    representor_serializers = {
+        "ship_from_address": AddressSerializer,
+        "ship_to_address": AddressSerializer,
+        "return_to_address": AddressSerializer,
+    }
 
     class Meta:
         model = Shipment
         fields = "__all__"
 
     def create(self, validated_data):
-        shipment_items_data = validated_data.pop('shipment_items', [])
+        shipment_items_data = validated_data.pop("shipment_items", [])
 
         # Create shipment directly
         shipment = Shipment.objects.create(**validated_data)
@@ -369,9 +403,7 @@ class ShipmentSerializer(BaseModelSerializer):
 
 class CreateShipmentRequestSerializer(serializers.Serializer):
     validate_address = serializers.ChoiceField(
-        choices=['validation', 'no_validation'],
-        default='no_validation',
-        required=False
+        choices=["validation", "no_validation"], default="no_validation", required=False
     )
     external_shipment_id = serializers.CharField(max_length=255, required=False)
     carrier_id = serializers.CharField(max_length=255, required=False)
@@ -382,14 +414,11 @@ class CreateShipmentRequestSerializer(serializers.Serializer):
     is_gift = serializers.BooleanField(default=False, required=False)
     zone = serializers.IntegerField(required=False)
     display_scheme = serializers.ChoiceField(
-        choices=['paperless', 'traditional'],
-        default='paperless',
-        required=False
+        choices=["paperless", "traditional"], default="paperless", required=False
     )
     assigned_user = serializers.UUIDField(required=False)
     shipment_status = serializers.ChoiceField(
-        choices=[choice[0] for choice in ShipmentStatusChoices.choices],
-        required=False
+        choices=[choice[0] for choice in ShipmentStatusChoices.choices], required=False
     )
     amount_paid = serializers.DictField(child=serializers.CharField(), required=False)
     shipping_paid = serializers.DictField(child=serializers.CharField(), required=False)

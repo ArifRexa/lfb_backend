@@ -1,9 +1,9 @@
 from typing import Callable
-from rest_framework.filters import SearchFilter as SearchFilter_
+from rest_framework.filters import OrderingFilter, SearchFilter as SearchFilter_
 from django_filters import rest_framework as dj_filters
 from app.utils.mixins.models import NameModelMixin
 from rest_framework.filters import BaseFilterBackend
-from django.db.models import Q
+from django.db.models import F, Q
 from functools import reduce
 import operator
 
@@ -92,3 +92,23 @@ class ExtendedSearchFilter(SearchFilter):
 
         # Combine results with OR so you include matches from extra fields
         return (queryset | view.queryset.filter(or_filter)).distinct()
+
+
+class NullLastOrderingFilter(OrderingFilter):
+    """
+    Custom OrderingFilter that places null values at the end of the ordering.
+    """
+
+    def filter_queryset(self, request, queryset, view):
+        ordering = self.get_ordering(request, queryset, view)
+        if not ordering:
+            return queryset
+
+        fields = []
+        for field in ordering:
+            if field.startswith("-"):
+                fields.append(F(field[1:]).desc(nulls_last=True))
+            else:
+                fields.append(F(field).asc(nulls_last=True))
+
+        return queryset.order_by(*fields)

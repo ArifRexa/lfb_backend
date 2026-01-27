@@ -1,8 +1,15 @@
 from ast import alias
 from django.utils import timezone
 from django.utils.timezone import timedelta
+from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
-from app.utils.filters import AudienceFilter
+
+from app.utils.filters import (
+    AudienceFilter,
+    NullLastOrderingFilter,
+    SearchFilter,
+    ExtendedSearchFilter,
+)
 from app.utils.pagination import DummyPagination
 from django.db.models import F, Q, Case, Count, Sum, Value
 from rest_framework import decorators, response, status
@@ -124,6 +131,13 @@ class TaskViewSet(BaseModelViewSet):
     )
     serializer_class = TaskSerializer
     filterset_class = TaskFilterSet
+    filter_backends = [
+        NullLastOrderingFilter,
+        AudienceFilter,
+        DjangoFilterBackend,
+        ExtendedSearchFilter,
+        AudienceFilter,
+    ]
     action_serializers = {
         "assign_user": TaskAssignmentSerializer,
         "update_status": TaskUpdateStatusSerializer,
