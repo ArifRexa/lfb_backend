@@ -17,4 +17,5 @@ router.register(r"orders", OrderViewSet)
 router.register(r"order-items", OrderItemViewSet)
 router.register(r"action-required-tasks", ActionRequiredTaskViewSet)
 router.register(r"shipments", ShipmentViewSet)
+router.register(r"clients", ClientDetailsViewSet, basename="client-details")
 urlpatterns = router.urls
