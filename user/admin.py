@@ -1,9 +1,12 @@
 from django.contrib import admin, messages
-from .models import ClientUser, User
+from .models import Address, ClientUser, User
 from django.contrib.auth.admin import UserAdmin as _UserAdmin
 from django.utils.translation import gettext_lazy as _
 from django.core.exceptions import ValidationError
 from inventory.models import Product
+
+
+admin.site.register([Address])
 
 
 class SubordinatesInline(admin.TabularInline):

@@ -144,6 +144,11 @@ class ProductViewSet(BaseModelViewSet):
         )
         return response.Response(data)
 
+    @decorators.action(methods=["get"], detail=False, url_path="load-product-from-url")
+    def load_product_data_from_url(self, request, *args, **kwargs):
+        "returns product data from url"
+        return response.Response()
+
 
 class InventoryLocationViewSet(BaseModelViewSet):
     serializer_class = InventoryLocationSerializer
