@@ -96,6 +96,18 @@ class UserFilterSet(BaseModelFilterSet):
 
 
 class AddressFilterSet(BaseModelFilterSet):
+    user = filters.CharFilter(method="filter_user")
+
+    def filter_user(self, queryset, name, value):
+        if value is None:
+            return queryset
+        value = value.strip()
+        if not value:
+            return queryset
+        if value.lower() in {"null", "none"}:
+            return queryset.filter(user__isnull=True)
+        return queryset.filter(user=value)
+
     class Meta:
         model = Address
         fields = [

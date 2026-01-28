@@ -197,6 +197,20 @@ class Order(ModelMixin):
         content_type_field="content_type",
         object_id_field="object_id",
     )
+    ship_to_address = models.ForeignKey(
+        "user.Address",
+        blank=True,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
+    billing_address = models.ForeignKey(
+        "user.Address",
+        blank=True,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+    )
 
     def generate_code(self) -> int:
         latest_code = (

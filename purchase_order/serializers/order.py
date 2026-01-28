@@ -60,6 +60,15 @@ class OrderSerializer(BaseModelSerializer):
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
+    readonly_fields = [
+        "pending_at",
+        "placed_at",
+        "accepted_at",
+        "in_transit_at",
+        "out_for_delivery_at",
+        "delivered_at",
+        "returned_at",
+    ]
 
     class Meta:
         model = Order

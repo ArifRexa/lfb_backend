@@ -41,7 +41,14 @@ class ProductFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = Product
-        fields = ["client", "is_low_stock", "is_global", "supplier"]
+        fields = [
+            "client",
+            "is_low_stock",
+            "is_global",
+            "supplier",
+            "brand",
+            "category",
+        ]
 
 
 class InventoryLocationFilterSet(BaseModelFilterSet):

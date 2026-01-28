@@ -148,13 +148,13 @@ class Order(ModelMixin):
             func(self)
 
     def save(self, *args, **kwargs) -> None:
+        status_at_was_set = getattr(self, f"{self.status}_at") is not None
         super().save(*args, **kwargs)
         if (
             self.status != self._old_status
-            and not getattr(self, f"{self.status}_at", None)
+            and not status_at_was_set
             and hasattr(self, f"on_status_{self.status}")
         ):
-            # call the status change handler if the status was changed and not previously set
             getattr(self, f"on_status_{self.status}")()
 
 
