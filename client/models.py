@@ -271,6 +271,7 @@ class OrderItem(ModelMixin):
         help_text="rate the customer pays per unit",
     )
     quantity = models.PositiveIntegerField()
+    delivered_quantity = models.PositiveIntegerField(default=0, blank=True)
     color = models.CharField(max_length=255, blank=True, default="")
     status = models.CharField(
         max_length=32,

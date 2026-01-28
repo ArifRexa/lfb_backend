@@ -21,6 +21,19 @@ class Vendor(NameModelMixin):
         choices=VendorTypeChoices.choices,
     )
 
+    path_place_order = models.CharField(
+        max_length=512,
+        default="",
+        blank=True,
+        help_text="integration `place order` function path. i.e. for s&s: 'purchase_order.integrations.s_and_s_activewear:place_order'",
+    )
+    path_cancel_order = models.CharField(
+        max_length=512,
+        default="",
+        blank=True,
+        help_text="integration `cancel order` function path. i.e. for s&s: 'purchase_order.integrations.s_and_s_activewear:cancel_order'",
+    )
+
 
 class VendorService(NameModelMixin):
     vendor = models.ForeignKey(
