@@ -86,7 +86,12 @@ class Order(ModelMixin):
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     ship_via = models.CharField(max_length=255, blank=True, default="")
-    tracking_number = models.CharField(max_length=255, blank=True, default="")
+    tracking_number = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Shipping tracking number. i.e. UPS/Fedex tracking number",
+    )
     is_blind_shipping = models.BooleanField(default=False)
     ship_to_address = models.ForeignKey(
         "user.Address",
