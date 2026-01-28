@@ -28,6 +28,8 @@ from user.models import ClientUser
 from django.contrib.auth.hashers import make_password
 from user.constants import UserRoleChoices
 import pandas as pd
+from django.utils.safestring import mark_safe
+import html
 
 logger = logging.getLogger(__name__)
 
@@ -435,6 +437,12 @@ def create_with_custom_timestamp(
         setattr(updated_at_original_field, "auto_now", original_auto_now)
 
 
+def text_to_html_safe(text: str) -> str:
+    if text is None:
+        return ""
+    return mark_safe(html.escape(text).replace("\n", "<br>"))
+
+
 def to_current_tz(value):
     if value is None or pd.isna(value):
         return None
@@ -467,7 +475,9 @@ def create_tasks(df, status_col="Stage", project=None):
         updated_at = to_current_tz(i.get("Last Modified"))
         completed_at = to_current_tz(i.get("Completed At"))
         due_at = to_current_tz(i.get("Due Date"))
-        description = i.get("Notes") if isinstance(i.get("Notes"), str) else ""
+        description = (
+            text_to_html_safe(i.get("Notes")) if isinstance(i.get("Notes"), str) else ""
+        )
         status = (
             EXCEL_STATUS_TO_TASK_STATUS.get(
                 i.get(status_col).lower(), TaskStatusChoices.PENDING

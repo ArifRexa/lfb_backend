@@ -1,11 +1,10 @@
 import tempfile
 import traceback
 from pathlib import Path
-
-from django.db.migrations import serializer
 from django.db.models import F, Q, Count, FloatField, Sum, Value
 from django.db.models.functions import Cast, ExtractSecond, JSONObject, Round
 from django.http import JsonResponse
+
 from django.utils.timezone import timedelta
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
@@ -503,7 +502,9 @@ class ProjectViewSet(BaseModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return response.Response(status=status.HTTP_201_CREATED)
+        return response.Response(
+            status=status.HTTP_201_CREATED, data={"message": "Success"}
+        )
 
 
 class ProjectProposalViewSet(BaseModelViewSet):
