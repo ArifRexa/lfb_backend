@@ -35,6 +35,10 @@ from inventory.integration.shopify import (
     fetch_product_for_inventory_item,
     sync_product_with_variants,
 )
+from urllib3 import util
+from purchase_order.integrations.s_and_s_activewear import (
+    get_product_info_from_url as get_sns_product_info_from_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -144,10 +148,25 @@ class ProductViewSet(BaseModelViewSet):
         )
         return response.Response(data)
 
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="product_url",
+                description="store front product url",
+                required=True,
+                type=OpenApiTypes.URI,
+                location=OpenApiParameter.QUERY,
+            )
+        ]
+    )
     @decorators.action(methods=["get"], detail=False, url_path="load-product-from-url")
     def load_product_data_from_url(self, request, *args, **kwargs):
-        "returns product data from url"
-        return response.Response()
+        url = request.query_params.get("product_url")
+        host = util.parse_url(url).host or ""
+        data = {}
+        if "ssactivewear.com" in host:
+            data = get_sns_product_info_from_url(url)
+        return response.Response(data)
 
 
 class InventoryLocationViewSet(BaseModelViewSet):

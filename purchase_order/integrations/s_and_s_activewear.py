@@ -1,8 +1,9 @@
 import os
 import httpx
-
+from urllib.parse import urlparse
 from billing.services.invoice_aggregation import PurchaseOrder
 from user.models import Address
+import pandas as pd
 
 __base_url = "https://api.ssactivewear.com"
 __client = httpx.Client(
@@ -10,9 +11,12 @@ __client = httpx.Client(
 )
 
 
-def execute(method, path, json={}):
-    a = __client.build_request(method=method, url=__base_url + path, json=json)
-    response = __client.send(a)
+def __execute(method, path, params={}, json={}):
+    request = __client.build_request(
+        method=method, url=__base_url + path, params=params, json=json
+    )
+    response = __client.send(request=request)
+    response.raise_for_status()
     return response.json()
 
 
@@ -46,4 +50,64 @@ def place_order(po: PurchaseOrder, customer_name: str = "", attn: str = ""):
             ],
         },
     )
-    return execute(method="post", path="/v2/orders/", json=data)
+    return __execute(method="post", path="/v2/orders/", json=data)
+
+
+def get_styles(style_id=""):
+    response = __execute(
+        method="get",
+        path=f"/v2/styles/{style_id}",
+        params={"fields": ["title", "styleName", "baseCategory"]},
+    )
+    return (
+        response[0] if (style_id and response) else response
+    )  # if style_id is provided, return the first one else full style response
+
+
+def fetch_product_details(product_url):
+    path = urlparse(product_url).path  # "/p/allpro/41sp0"
+    segments = [seg for seg in path.split("/") if seg]
+    style_param = " ".join(
+        [s.replace("_", " ") for s in segments[-2:]]
+    )  # converting `berne_apparel` into `berne apparel`
+    response = __execute("get", path="/v2/products/", params={"style": style_param})
+    return response
+
+
+def get_product_info_from_url(product_url):
+    product = {}
+    styles = {}
+    group_by_fields = ["styleID", "baseCategoryID", "brandName"]
+
+    df = pd.DataFrame(fetch_product_details(product_url))
+    df.sort_values(group_by_fields, inplace=True)
+
+    for key, groups in df.groupby(by=group_by_fields):
+        style_id = str(key[0])
+        category_id = str(key[1])
+        brand_name = str(key[2])
+        if style_id not in styles:
+            styles[style_id] = get_styles(style_id)
+        style = styles[style_id]
+        title = f"{style.get('title')} - {style.get('styleName')}"
+
+        product["name"] = title
+        product["brand"] = brand_name
+        product["category"] = style.get("baseCategory")
+
+        variants = []
+        for item in groups.to_dict(orient="records"):
+            variants.append(
+                {
+                    "sku": item.get("sku"),
+                    "colors": set([item.get("colorName")])
+                    if item.get("colorName")
+                    else set(),
+                    "name": item.get("sizeName"),
+                    "unit_cost": item.get("casePrice"),
+                    "unit_price": item.get("customerPrice"),
+                }
+            )
+        product["variants"] = variants
+        break  # only keeping the first
+    return product

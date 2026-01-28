@@ -238,6 +238,7 @@ class Product(ModelMixin):
         blank=True,
         null=True,
     )
+    storefront_url = models.URLField(blank=True, null=True)
 
     objects: ProductModelManager = ProductModelManager()
 
