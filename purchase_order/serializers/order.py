@@ -8,6 +8,7 @@ from project.serializers.project import (
 from inventory.models import StockMovement
 from user.models import User
 from user.serializers import MiniUserSerializer
+from user.serializers.address import AddressSerializer
 from typing import Any, Iterable
 from app.utils.serializers import BaseModelSerializer
 from purchase_order.models import Order, OrderItem, OrderVendorService
@@ -56,6 +57,8 @@ class OrderSerializer(BaseModelSerializer):
         "project": OnlyProjectDetailsMiniSerializer,
         "vendor": VendorSerializer,
         "client": MiniUserSerializer,
+        "ship_to_address": AddressSerializer,
+        "billing_address": AddressSerializer,
     }
 
     class Meta:
