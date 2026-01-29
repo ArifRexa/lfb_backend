@@ -1,4 +1,4 @@
-from django.db.models import Q
+from django.db.models import Q, DurationField, ExpressionWrapper, F, DurationField, Case, When, Value, IntegerField
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
 from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
@@ -9,6 +9,8 @@ from project.models.catalog import (
     WorkType,
 )
 from user.models import UserRoleChoices
+from django.db.models import ExpressionWrapper, F
+from django.db.models.functions import Now
 
 
 class ProjectFilterSet(BaseModelFilterSet):
@@ -24,6 +26,7 @@ class TaskFilterSet(BaseModelFilterSet):
     )
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
     client = filters.NumberFilter(field_name="project__client")
+    sort_by_soonest_due = filters.BooleanFilter(method="filter_sort_by_soonest_due")
 
     def filter_eligible_for_dependency(self, queryset, name, value):
         """
@@ -54,6 +57,63 @@ class TaskFilterSet(BaseModelFilterSet):
                 # TODO: FILTER FOR OTHER ROLES
             }
             return queryset.filter(role_based_filters.get(role, Q()))
+    
+    # def filter_sort_by_soonest_due(self, queryset, name, value):
+    #     """
+    #     Sort tasks by how long they have been pending (oldest first)
+    #     """
+    #     if value:
+    #         return (
+    #             queryset
+    #             .filter(due_at__isnull=False)
+    #             .annotate(
+    #                 pending_duration=ExpressionWrapper(
+    #                     F("due_at") - Now(),
+    #                     output_field=DurationField()
+    #                 )
+    #             )
+    #             .order_by("pending_duration")  # longest pending first
+    #         )
+
+    #     return queryset
+
+    def filter_sort_by_soonest_due(self, queryset, name, value):
+        """
+        Order tasks as:
+        1. Upcoming due dates (soonest first)
+        2. due_at = NULL
+        3. Past / overdue tasks
+        """
+        if not value:
+            return queryset
+
+        return (
+            queryset
+            .annotate(
+                time_from_now=ExpressionWrapper(
+                    F("due_at") - Now(),
+                    output_field=DurationField()
+                ),
+
+                due_bucket=Case(
+                    # Future & today
+                    When(due_at__gte=Now(), then=Value(1)),
+
+                    # Null due date
+                    When(due_at__isnull=True, then=Value(2)),
+
+                    # Past / overdue
+                    When(due_at__lt=Now(), then=Value(3)),
+
+                    output_field=IntegerField()
+                )
+            )
+            .order_by(
+                "due_bucket",
+                "time_from_now"
+            )
+        )
+
 
     class Meta:
         model = Task
