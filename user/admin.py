@@ -1,4 +1,5 @@
 from django.contrib import admin, messages
+from django.contrib.auth.forms import UserChangeForm, UserCreationForm
 from .models import Address, ClientUser, User
 from django.contrib.auth.admin import UserAdmin as _UserAdmin
 from django.utils.translation import gettext_lazy as _
@@ -7,6 +8,30 @@ from inventory.models import Product
 
 
 admin.site.register([Address])
+
+
+class AdminUserCreationForm(UserCreationForm):
+    class Meta(UserCreationForm.Meta):
+        model = User
+        fields = ("email", "username", "name")
+
+
+class AdminUserChangeForm(UserChangeForm):
+    class Meta(UserChangeForm.Meta):
+        model = User
+        fields = (
+            "email",
+            "username",
+            "name",
+            "image",
+            "dob",
+            "phone",
+            "role",
+            "superior",
+            "is_active",
+            "groups",
+            "user_permissions",
+        )
 
 
 class SubordinatesInline(admin.TabularInline):
@@ -20,6 +45,8 @@ class SubordinatesInline(admin.TabularInline):
 
 @admin.register(User)
 class UserAdmin(_UserAdmin):
+    add_form = AdminUserCreationForm
+    form = AdminUserChangeForm
     list_filter = ["role"]
     fieldsets = (
         (None, {"fields": ("username", "password")}),
@@ -45,6 +72,15 @@ class UserAdmin(_UserAdmin):
     autocomplete_fields = ["superior"]
     list_display = ["id", "name", "phone", "email"]
     inlines = [SubordinatesInline]
+    add_fieldsets = (
+        (
+            None,
+            {
+                "classes": ("wide",),
+                "fields": ("email", "username", "name", "password1", "password2"),
+            },
+        ),
+    )
 
 
 @admin.register(ClientUser)
