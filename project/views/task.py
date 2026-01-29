@@ -6,7 +6,7 @@ from drf_spectacular.types import OpenApiTypes
 
 from app.utils.filters import (
     AudienceFilter,
-    NullLastOrderingFilter,
+    ProximityOrderingFilter,
     SearchFilter,
     ExtendedSearchFilter,
 )
@@ -59,7 +59,7 @@ def filter_jr_tasks(user):
 
 
 role_audience_lookups = {
-    UserRoleChoices.OWNER: lambda user: Q(),
+    UserRoleChoices.OWNER: lambda user: lambda user: Q(),
     UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
     | Q(assigned_by=user)
     | Q(assignee__isnull=True)
@@ -70,6 +70,7 @@ role_audience_lookups = {
     UserRoleChoices.JR_DESIGNER: filter_jr_tasks,
     UserRoleChoices.JR_PRODUCTION: filter_jr_tasks,
     UserRoleChoices.JR_PHOTOGRAPHER: filter_jr_tasks,
+    UserRoleChoices.WAREHOUSE: filter_jr_tasks,
     UserRoleChoices.OTHER: filter_jr_tasks,
 }
 
@@ -132,11 +133,11 @@ class TaskViewSet(BaseModelViewSet):
     serializer_class = TaskSerializer
     filterset_class = TaskFilterSet
     filter_backends = [
-        NullLastOrderingFilter,
         AudienceFilter,
         DjangoFilterBackend,
         ExtendedSearchFilter,
         AudienceFilter,
+        ProximityOrderingFilter,
     ]
     action_serializers = {
         "assign_user": TaskAssignmentSerializer,

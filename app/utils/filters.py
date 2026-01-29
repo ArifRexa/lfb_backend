@@ -3,7 +3,19 @@ from rest_framework.filters import OrderingFilter, SearchFilter as SearchFilter_
 from django_filters import rest_framework as dj_filters
 from app.utils.mixins.models import NameModelMixin
 from rest_framework.filters import BaseFilterBackend
-from django.db.models import F, Q
+from django.db.models import (
+    Case,
+    DateField,
+    DateTimeField,
+    DurationField,
+    ExpressionWrapper,
+    F,
+    IntegerField,
+    Q,
+    Value,
+    When,
+)
+from django.db.models.functions import Abs, Extract, Now
 from functools import reduce
 import operator
 
@@ -94,10 +106,23 @@ class ExtendedSearchFilter(SearchFilter):
         return (queryset | view.queryset.filter(or_filter)).distinct()
 
 
-class NullLastOrderingFilter(OrderingFilter):
+class ProximityOrderingFilter(OrderingFilter):
     """
-    Custom OrderingFilter that places null values at the end of the ordering.
+    OrderingFilter with nulls-last behavior and "=" support for date proximity.
     """
+
+    def remove_invalid_fields(self, queryset, fields, view, request):
+        valid_fields = [
+            item[0]
+            for item in self.get_valid_fields(queryset, view, {"request": request})
+        ]
+
+        def term_valid(term):
+            if term.startswith("-") or term.startswith("="):
+                term = term[1:]
+            return term in valid_fields
+
+        return [term for term in fields if term_valid(term)]
 
     def filter_queryset(self, request, queryset, view):
         ordering = self.get_ordering(request, queryset, view)
@@ -106,6 +131,24 @@ class NullLastOrderingFilter(OrderingFilter):
 
         fields = []
         for field in ordering:
+            if field.startswith("="):
+                print(field)
+                field_name = field[1:]
+                if field_name.startswith("-"):
+                    field_name = field_name[1:]
+
+                model_field = queryset.model._meta.get_field(field_name)
+                if isinstance(model_field, (DateField, DateTimeField)):
+                    time_from_now = ExpressionWrapper(
+                        F(field_name) - Now(), output_field=DurationField()
+                    )
+                    queryset = queryset.annotate(
+                        _time_from_now=time_from_now,
+                        _seconds_from_now=Abs(Extract(time_from_now, "epoch")),
+                    )
+                    fields.append(F("_seconds_from_now").asc(nulls_last=True))
+                    continue
+
             if field.startswith("-"):
                 fields.append(F(field[1:]).desc(nulls_last=True))
             else:

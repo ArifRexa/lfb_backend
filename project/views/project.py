@@ -16,7 +16,7 @@ from rest_framework.parsers import MultiPartParser
 from app.utils.filters import (
     AudienceFilter,
     ExtendedSearchFilter,
-    NullLastOrderingFilter,
+    ProximityOrderingFilter,
 )
 from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
@@ -98,7 +98,7 @@ class ProjectViewSet(BaseModelViewSet):
         "upload_asana_project": UploadAsanaProjectSerializer,
     }
     filter_backends = [
-        NullLastOrderingFilter,
+        ProximityOrderingFilter,
         AudienceFilter,
         DjangoFilterBackend,
         ExtendedSearchFilter,

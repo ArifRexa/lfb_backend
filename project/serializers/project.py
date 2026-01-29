@@ -164,10 +164,15 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
             ],
             UserRoleChoices.OWNER: [
                 ProjectStatusChoices.PENDING,
+                ProjectStatusChoices.IN_PROGRESS,
                 ProjectStatusChoices.ON_HOLD,
                 ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.REVIEW,
+                ProjectStatusChoices.COMPLETED,
                 ProjectStatusChoices.CANCELLED,
                 ProjectStatusChoices.ARCHIVED,
+                ProjectStatusChoices.REVISION,
+                ProjectStatusChoices.APPROVED,
             ],
             UserRoleChoices.PROJECT_MANAGER: [
                 ProjectStatusChoices.IN_PROGRESS,
