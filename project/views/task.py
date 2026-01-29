@@ -59,7 +59,7 @@ def filter_jr_tasks(user):
 
 
 role_audience_lookups = {
-    UserRoleChoices.OWNER: lambda user: lambda user: Q(),
+    UserRoleChoices.OWNER: lambda user: Q(),
     UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
     | Q(assigned_by=user)
     | Q(assignee__isnull=True)
