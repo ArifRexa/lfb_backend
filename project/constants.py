@@ -261,8 +261,15 @@ class TaskStatusChoices(models.TextChoices):
                 ],
             },
             "default": {
-                "task": [],
+                "task": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
+                    TaskStatusChoices.IN_PROGRESS,
+                    TaskStatusChoices.SUBMITTED,
+                ],
                 "subtask": [
+                    TaskStatusChoices.PENDING,
+                    TaskStatusChoices.PAUSED,
                     TaskStatusChoices.IN_PROGRESS,
                     TaskStatusChoices.SUBMITTED,
                 ],
