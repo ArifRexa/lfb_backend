@@ -2,6 +2,7 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from billing.models import Bill, BillVendorInvoice
 from user.serializers import UserBasicInfoSerializer
+from user.serializers.address import AddressSerializer
 from typing import List
 
 
@@ -9,6 +10,8 @@ class BillSerializer(BaseModelSerializer):
     """Full Bill serializer with all fields."""
 
     client_details = UserBasicInfoSerializer(source="client", read_only=True)
+    ship_to_address_details = AddressSerializer(source="ship_to_address", read_only=True)
+    billing_address_details = AddressSerializer(source="billing_address", read_only=True)
     purchase_orders_details = serializers.SerializerMethodField(read_only=True)
 
     def get_purchase_orders_details(self, obj):
@@ -61,6 +64,8 @@ class BillListSerializer(BaseModelSerializer):
     order_code = serializers.IntegerField(source="order.code", read_only=True)
     purchase_order_codes = serializers.SerializerMethodField(read_only=True)
     purchase_orders_details = serializers.SerializerMethodField(read_only=True)
+    ship_to_address_details = AddressSerializer(source="ship_to_address", read_only=True)
+    billing_address_details = AddressSerializer(source="billing_address", read_only=True)
 
     def get_purchase_order_codes(self, obj):
         """Get list of purchase order codes."""
@@ -92,6 +97,10 @@ class BillListSerializer(BaseModelSerializer):
             "purchase_orders",
             "purchase_order_codes",
             "purchase_orders_details",
+            "ship_to_address",
+            "ship_to_address_details",
+            "billing_address",
+            "billing_address_details",
             "total_amount",
             "status",
             "bill_date",
@@ -110,6 +119,8 @@ class BillCreateSerializer(BaseModelSerializer):
             "project",
             "order",
             "purchase_orders",
+            "ship_to_address",
+            "billing_address",
             "line_items",
             "subtotal",
             "tax_type",
@@ -134,6 +145,8 @@ class BillUpdateSerializer(BaseModelSerializer):
         model = Bill
         fields = [
             "purchase_orders",
+            "ship_to_address",
+            "billing_address",
             "line_items",
             "subtotal",
             "tax_type",

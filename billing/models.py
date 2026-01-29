@@ -66,6 +66,24 @@ class Bill(ModelMixin):
         help_text="Optional: Project this bill is for"
     )
 
+    # Address fields
+    ship_to_address = models.ForeignKey(
+        "user.Address",
+        blank=True,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Shipping address for this bill"
+    )
+    billing_address = models.ForeignKey(
+        "user.Address",
+        blank=True,
+        null=True,
+        on_delete=models.SET_NULL,
+        related_name="+",
+        help_text="Billing address for this bill"
+    )
+
     # Bill identification
     code = models.CharField(
         max_length=24,
