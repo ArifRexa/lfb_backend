@@ -380,6 +380,8 @@ class ShipmentSerializer(BaseModelSerializer):
         "ship_from_address": AddressSerializer,
         "ship_to_address": AddressSerializer,
         "return_to_address": AddressSerializer,
+        "order": OrderMiniSerializer,
+        "client": UserBasicInfoSerializer
     }
 
     class Meta:
