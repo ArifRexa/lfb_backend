@@ -46,6 +46,9 @@ class TaskArchiveManager(ModelManager):
 
 
 class Timer(models.Model):
+    is_timer_billable = models.BooleanField(
+        default=False, help_text="whether the task is billable"
+    )
     timer_started_at = models.DateTimeField(null=True, blank=True)
     timer_elapsed = models.DurationField(default=timedelta)
     is_timer_running = models.BooleanField(default=False)
@@ -102,7 +105,7 @@ class Task(ModelMixin, Timer):
         null=True,
         blank=True,
     )
-    name = models.CharField(max_length=255)
+    name = models.CharField(max_length=255, db_index=True)
     description = models.TextField(blank=True, default="")
 
     # Hierarchy (optional): allow sub‑tasks
@@ -133,6 +136,7 @@ class Task(ModelMixin, Timer):
         null=True,
         related_name="assigned_tasks",
         help_text="Task assigned to",
+        db_index=True,
     )
     assigned_by = models.ForeignKey(
         USER_MODEL,

@@ -448,27 +448,30 @@ class ProjectViewSet(BaseModelViewSet):
         ],
     )
     @decorators.action(methods=["get"], detail=False, url_path="time-tracking")
-    def list_timer(self, request, *args, **kwargs):
+    def get_total_billable_timer(self, request, *args, **kwargs):
         qs = self.filter_queryset(
             Project.objects.alias(
                 total_tasks_elapsed_time=ExtractSecond(
                     Sum(
                         "tasks__timer_elapsed",
-                        filter=Q(tasks__is_timer_running=False),
+                        filter=Q(tasks__is_timer_running=False)
+                        & Q(tasks__is_timer_billable=True),
                         default=timedelta(0),
                     )
                 ),
                 total_subtask_elapsed_time=ExtractSecond(
                     Sum(
                         "tasks__subtasks__timer_elapsed",
-                        filter=Q(tasks__subtasks__is_timer_running=False),
+                        filter=Q(tasks__subtasks__is_timer_running=False)
+                        & Q(tasks__is_timer_billable=True),
                         default=timedelta(0),
                     )
                 ),
                 total_revision_elapsed_time=ExtractSecond(
                     Sum(
                         "tasks__revisions__timer_elapsed",
-                        filter=Q(tasks__revisions__is_timer_running=False),
+                        filter=Q(tasks__revisions__is_timer_running=False)
+                        & Q(tasks__is_timer_billable=True),
                         default=timedelta(0),
                     )
                 ),
