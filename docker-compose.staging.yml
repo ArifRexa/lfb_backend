@@ -1,5 +1,7 @@
+name: lfb_staging
+
 services:
-  redis:
+  redis_staging:
     image: redis:8-alpine
     container_name: lfb_staging_redis
     restart: unless-stopped
@@ -13,7 +15,7 @@ services:
     networks:
       - lfb_staging_network
 
-  meilisearch:
+  meilisearch_staging:
     image: getmeili/meilisearch:latest
     container_name: lfb_staging_meilisearch
     restart: unless-stopped
@@ -45,16 +47,17 @@ services:
       - ./staticfiles:/app/staticfiles
       - ./mediafiles:/app/mediafiles
     depends_on:
-      redis:
+      redis_staging:
         condition: service_healthy
-      meilisearch:
+      meilisearch_staging:
         condition: service_started
     env_file:
       - .env
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CHANNEL_REDIS_HOST: redis
-      MEILISEARCH_URL: http://meilisearch:7700
+      CELERY_BROKER_URL: redis://redis_staging:6379/1
+      CHANNEL_REDIS_HOST: redis_staging
+      CHANNEL_REDIS_DB: 1
+      MEILISEARCH_URL: http://meilisearch_staging:7700
     ports:
       - "8075:8000"
     healthcheck:
@@ -79,16 +82,17 @@ services:
       - ./mediafiles:/app/mediafiles
       - ./staticfiles:/app/staticfiles
     depends_on:
-      redis:
+      redis_staging:
         condition: service_healthy
       api:
         condition: service_started
     env_file:
       - .env
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CHANNEL_REDIS_HOST: redis
-      MEILISEARCH_URL: http://meilisearch:7700
+      CELERY_BROKER_URL: redis://redis_staging:6379/1
+      CHANNEL_REDIS_HOST: redis_staging
+      CHANNEL_REDIS_DB: 1
+      MEILISEARCH_URL: http://meilisearch_staging:7700
     networks:
       - lfb_staging_network
 
@@ -100,16 +104,17 @@ services:
     volumes:
       - .:/app
     depends_on:
-      redis:
+      redis_staging:
         condition: service_healthy
       api:
         condition: service_started
     env_file:
       - .env
     environment:
-      CELERY_BROKER_URL: redis://redis:6379/0
-      CHANNEL_REDIS_HOST: redis
-      MEILISEARCH_URL: http://meilisearch:7700
+      CELERY_BROKER_URL: redis://redis_staging:6379/1
+      CHANNEL_REDIS_HOST: redis_staging
+      CHANNEL_REDIS_DB: 1
+      MEILISEARCH_URL: http://meilisearch_staging:7700
     networks:
       - lfb_staging_network
 
