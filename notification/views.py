@@ -5,12 +5,14 @@ from app.utils.pagination import StandardLimitOffsetPagination
 from app.utils.views import BaseModelViewSet
 from notification.models import Notification, NotificationRecipient
 from notification.serializers import NotificationSerializer
+from notification.filters import NotificationFilterSet
 
 
 class NotificationViewSet(BaseModelViewSet):
     queryset = Notification.objects.all().order_by("-created_at")
     serializer_class = NotificationSerializer
     pagination_class = StandardLimitOffsetPagination
+    filterset_class = NotificationFilterSet
 
     def get_queryset(self):
         return super().get_queryset().filter(recipients=self.request.user)
@@ -28,8 +30,9 @@ class NotificationViewSet(BaseModelViewSet):
         """
         Mark all notifications for the current user as read.
         """
-        notification: Notification = self.get_object()
-        notification.mark_all_as_read(request.user)
+        # notification: Notification = self.get_object()
+        # notification.mark_all_as_read(request.user)
+        Notification.mark_all_as_read(request.user)
         return response.Response(
             {"message": "Notifications marked as read"}, status=status.HTTP_200_OK
         )
