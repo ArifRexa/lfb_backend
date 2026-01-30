@@ -74,6 +74,10 @@ class Timer(models.Model):
         return int(self.timer_elapsed.total_seconds() // 60)
 
 
+
+class Section(NameModelMixin):
+    pass
+
 class Task(ModelMixin, Timer):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""
 
@@ -104,6 +108,13 @@ class Task(ModelMixin, Timer):
     )
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
+    section = models.ForeignKey(
+        Section,
+        on_delete=models.SET_NULL,
+        related_name="section",
+        null=True,
+        blank=True,
+    )
 
     # Hierarchy (optional): allow sub‑tasks
     parent = models.ForeignKey(

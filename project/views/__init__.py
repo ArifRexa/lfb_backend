@@ -11,6 +11,7 @@ from .project import (
     ArchivedProjectViewSet,
 )
 from .task import TaskViewSet, ArchivedTaskViewSet
+from .section import SectionViewSet
 
 __all__ = [
     # Catalog viewsets
@@ -22,8 +23,10 @@ __all__ = [
     "MerchandiseOrderViewSet",
     "ProjectProposalViewSet",
     "ProjectViewSet",
+    "ArchivedProjectViewSet",
     # Task viewsets
     "TaskViewSet",
     "ArchivedTaskViewSet",
-    "ArchivedProjectViewSet",
+    # Section viewsets
+    "SectionViewSet",
 ]

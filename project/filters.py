@@ -18,6 +18,7 @@ from project.models.catalog import (
     MerchItem,
     WorkType,
 )
+from project.models.task import Section
 from user.models import UserRoleChoices
 from django.db.models import ExpressionWrapper, F
 from django.db.models.functions import Now
@@ -76,6 +77,7 @@ class TaskFilterSet(BaseModelFilterSet):
             "action_required",
             "client",
             "assigned_by",
+            "section",
         ]
 
 
@@ -135,3 +137,9 @@ class WorkTypeFilterSet(BaseModelFilterSet):
     class Meta:
         model = WorkType
         fields = ["category"]
+
+
+class SectionFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = Section
+        fields = ["name"]

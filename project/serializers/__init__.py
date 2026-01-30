@@ -18,6 +18,10 @@ from .task import (
     TaskSerializer,
     TaskUpdateStatusSerializer,
 )
+from .section import (
+    SectionSerializer,
+    SectionMiniSerializer,
+)
 
 __all__ = [
     # Catalog serializers
@@ -46,4 +50,7 @@ __all__ = [
     "TaskRevisionSerializer",
     "TaskSerializer",
     "TaskUpdateStatusSerializer",
+    # Section serializers
+    "SectionSerializer",
+    "SectionMiniSerializer",
 ]

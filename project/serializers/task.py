@@ -13,6 +13,7 @@ from project.models.task import TaskStatusTracking, TaskTaggedObject
 from project.permissions import has_task_status_change_permission
 from project.serializers.project import ProjectMiniSerializer
 
+from project.serializers.section import SectionSerializer
 from user.serializers import UserBasicInfoSerializer
 from user.constants import UserRoleChoices
 
@@ -75,6 +76,7 @@ class TaskSerializer(BaseModelSerializer):
         "revisions": TaskRevisionSerializer,
         "depends_on": TaskMiniSerializer,
         "parent": TaskMiniSerializer,
+        "section": SectionSerializer,
     }
     count_subtasks = serializers.IntegerField(read_only=True)
     count_completed_subtasks = serializers.IntegerField(read_only=True)
