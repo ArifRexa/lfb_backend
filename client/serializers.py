@@ -369,6 +369,7 @@ class ClientDetailsSerializer(serializers.Serializer):
 
 
 class ShipmentItemSerializer(BaseModelSerializer):
+    representor_serializers = {"product": MiniProductSerializer}
     class Meta:
         model = ShipmentItem
         exclude = ["shipment"]
