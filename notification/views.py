@@ -28,8 +28,7 @@ class NotificationViewSet(BaseModelViewSet):
         """
         Mark all notifications for the current user as read.
         """
-        notification: Notification = self.get_object()
-        notification.mark_all_as_read(request.user)
+        Notification.mark_all_as_read(request.user)
         return response.Response(
             {"message": "Notifications marked as read"}, status=status.HTTP_200_OK
         )
