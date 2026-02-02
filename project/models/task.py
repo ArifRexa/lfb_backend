@@ -76,7 +76,21 @@ class Timer(models.Model):
 
 
 class Section(NameModelMixin):
-    pass
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="sections",
+        null=True,
+        blank=True,
+    )
+    priority = models.PositiveSmallIntegerField(
+        default=3, help_text="1=highest, 5=lowest", null=True, blank=True
+    )   
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["project"]),
+        ]
 
 class Task(ModelMixin, Timer):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""

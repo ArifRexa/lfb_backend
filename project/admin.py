@@ -80,7 +80,13 @@ class SubTaskInline(admin.TabularInline):
 
 @admin.register(Section)
 class SectionAdmin(admin.ModelAdmin):
-    pass
+    list_display = ("name", "project", "priority")
+    autocomplete_fields = ["project"]
+    readonly_fields = ["created_at", "updated_at"]
+    list_filter = ("name", "project", "priority")
+    search_fields = ("name", "project__name")
+    
+
 
 
 class TaskAssetInline(admin.TabularInline):
