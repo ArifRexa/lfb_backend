@@ -17,11 +17,14 @@ class NotificationViewSet(BaseModelViewSet):
         user = self.request.user
 
         return (
-            Notification.objects
-            .filter(notification_recipients__user=user)
+            Notification.objects.filter(notification_recipients__user=user)
             .annotate(
                 is_read=Case(
-                    When(notification_recipients__read_at__isnull=False, then=True),
+                    When(
+                        Q(notification_recipients__read_at__isnull=False)
+                        & Q(notification_recipients__user=user),
+                        then=True,
+                    ),
                     default=False,
                     output_field=BooleanField(),
                 )
