@@ -155,6 +155,7 @@ class TaskViewSet(BaseModelViewSet):
         "name",
         "created_at",
         "due_at",
+        "priority",
     ]
     # audience_lookups = role_audience_lookups
 

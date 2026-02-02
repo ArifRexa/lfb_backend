@@ -12,6 +12,7 @@ from project.views import (
     TaskViewSet,
     ArchivedTaskViewSet,
     WorkTypeViewSet,
+    SectionViewSet,
 )
 
 from project.views.catalog import DeliveryMethodViewSet
@@ -32,6 +33,7 @@ router.register(
 router.register(
     "project-proposals", ProjectProposalViewSet, basename="project-proposal"
 )
+router.register("sections", SectionViewSet, basename="section")
 router.register("catalog/work-types", WorkTypeViewSet, basename="work-type")
 router.register("catalog/merch-items", MerchItemViewSet, basename="merch-item")
 router.register(

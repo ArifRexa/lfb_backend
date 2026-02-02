@@ -5,12 +5,14 @@ from app.utils.pagination import StandardLimitOffsetPagination
 from app.utils.views import BaseModelViewSet
 from notification.models import Notification, NotificationRecipient
 from notification.serializers import NotificationSerializer
+from notification.filters import NotificationFilterSet
 
 
 class NotificationViewSet(BaseModelViewSet):
     queryset = Notification.objects.all().order_by("-created_at")
     serializer_class = NotificationSerializer
     pagination_class = StandardLimitOffsetPagination
+    filterset_class = NotificationFilterSet
 
     def get_queryset(self):
         return super().get_queryset().filter(recipients=self.request.user)

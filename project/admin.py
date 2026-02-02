@@ -22,7 +22,7 @@ from project.models import (
 )
 from project.models import SubTask
 from project.models.catalog import DeliveryMethod, MerchItemBrandSuggestion
-from project.models.task import TaskStatusTracking, TaskTaggedObject
+from project.models.task import Section, TaskStatusTracking, TaskTaggedObject
 
 admin.site.register(
     [
@@ -76,6 +76,17 @@ class SubTaskInline(admin.TabularInline):
         """Optimize queryset"""
         qs = super().get_queryset(request)
         return qs.select_related("assignee", "parent")
+
+
+@admin.register(Section)
+class SectionAdmin(admin.ModelAdmin):
+    list_display = ("name", "project", "priority")
+    autocomplete_fields = ["project"]
+    readonly_fields = ["created_at", "updated_at"]
+    list_filter = ("name", "project", "priority")
+    search_fields = ("name", "project__name")
+    
+
 
 
 class TaskAssetInline(admin.TabularInline):
@@ -247,7 +258,7 @@ class TaskAdmin(admin.ModelAdmin):
     inlines = [TaskAssetInline, TaskTaggedObjectInline]
 
     fieldsets = (
-        ("Basic Information", {"fields": ("name", "description", "project", "parent")}),
+        ("Basic Information", {"fields": ("name", "description", "section","project", "parent")}),
         ("Assignment", {"fields": ("assignee", "assigned_by", "priority", "status")}),
         (
             "Dependencies",
