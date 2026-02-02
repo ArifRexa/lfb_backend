@@ -16,6 +16,7 @@ class NotificationTypeChoices(TextChoices):
     TASK_ASSIGNED = "task_assigned", "Task Assigned"
     LOW_STOCK_ALERT = "low_stock_alert", "Low Stock Alert"
     AI_SALES_ORDER_CREATED = "ai_sales_order_created", "AI Sales Order Created"
+    USER_MENTIONED = "user_mentioned", "User Mentioned"
     OTHER = "other", "Other"
 
     @classmethod
@@ -33,6 +34,10 @@ class NotificationTypeChoices(TextChoices):
                 Template(
                     "Current stock ({{current_quantity}}) is below the alert threshold {{threshold}}."
                 ),
+            ),
+            NotificationTypeChoices.USER_MENTIONED: (
+                Template("You were mentioned in a comment"),
+                Template("{{comment_author}} mentioned you in a comment on {{content_type}}: {{content_title}}"),
             ),
         }
         if notification_type:
