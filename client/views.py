@@ -126,7 +126,7 @@ class ShipmentViewSet(BaseModelViewSet):
     serializer_class = ShipmentSerializer
     queryset = Shipment.objects.select_related(
         "ship_from_address", "ship_to_address", "return_to_address"
-    ).all()
+    ).prefetch_related().all()
     search_fields = [
         "id",
         "tracking_number",

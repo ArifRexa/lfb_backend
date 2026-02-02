@@ -458,7 +458,7 @@ class Shipment(ModelMixin):
 
 class ShipmentItem(ModelMixin):
     shipment = models.ForeignKey(
-        Shipment, on_delete=models.CASCADE, related_name="shipment_items"
+        Shipment, on_delete=models.CASCADE, related_name="items"
     )
     product = models.ForeignKey(
         Product, on_delete=models.CASCADE, related_name="shipment_items"
