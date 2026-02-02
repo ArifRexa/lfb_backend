@@ -15,6 +15,11 @@ class TaxTypeChoices(TextChoices):
     AMOUNT = "amount", "Amount"
 
 
+class DiscountTypeChoices(TextChoices):
+    PERCENTAGE = "percentage", "Percentage"
+    AMOUNT = "amount", "Amount"
+
+
 class BillSourceChoices(TextChoices):
     MANUAL = "manual", "Manual"
     EMAIL = "email", "Email (Auto-generated)"
