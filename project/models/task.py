@@ -128,7 +128,7 @@ class Task(ModelMixin, Timer):
     section = models.ForeignKey(
         Section,
         on_delete=models.SET_NULL,
-        related_name="section",
+        related_name="tasks",
         null=True,
         blank=True,
     )
