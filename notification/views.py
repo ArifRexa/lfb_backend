@@ -1,6 +1,6 @@
 from django.shortcuts import render
 from rest_framework import decorators, response, status
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, OuterRef, Q, Case, When, BooleanField
 from app.utils.pagination import StandardLimitOffsetPagination
 from app.utils.views import BaseModelViewSet
 from notification.models import Notification, NotificationRecipient
@@ -18,17 +18,17 @@ class NotificationViewSet(BaseModelViewSet):
 
         return (
             Notification.objects
-            .filter(recipients=user)
+            .filter(notification_recipients__user=user)
             .annotate(
-                is_read=Exists(
-                    NotificationRecipient.objects.filter(
-                        notification=OuterRef("pk"),
-                        user=user,
-                        read_at__isnull=False,
-                    )
+                is_read=Case(
+                    When(notification_recipients__read_at__isnull=False, then=True),
+                    default=False,
+                    output_field=BooleanField(),
                 )
             )
+            .select_related("content_type")
             .order_by("-created_at")
+            .distinct()
         )
 
     @decorators.action(methods=["post"], detail=True, url_path="mark-as-read")
