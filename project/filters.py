@@ -38,6 +38,9 @@ class TaskFilterSet(BaseModelFilterSet):
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
     client = filters.NumberFilter(field_name="project__client")
     due_at = filters.DateFilter(field_name="due_at", lookup_expr="date")
+    due_at_week = filters.NumberFilter(field_name="due_at", lookup_expr="week")
+    due_at_month = filters.NumberFilter(field_name="due_at", lookup_expr="month")
+    due_at_year = filters.NumberFilter(field_name="due_at", lookup_expr="year")
 
     def filter_eligible_for_dependency(self, queryset, name, value):
         """
