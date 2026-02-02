@@ -1,6 +1,6 @@
 from django.shortcuts import render
 from rest_framework import decorators, response, status
-
+from django.db.models import Exists, OuterRef
 from app.utils.pagination import StandardLimitOffsetPagination
 from app.utils.views import BaseModelViewSet
 from notification.models import Notification, NotificationRecipient
@@ -9,13 +9,27 @@ from notification.filters import NotificationFilterSet
 
 
 class NotificationViewSet(BaseModelViewSet):
-    queryset = Notification.objects.all().order_by("-created_at")
     serializer_class = NotificationSerializer
     pagination_class = StandardLimitOffsetPagination
     filterset_class = NotificationFilterSet
 
     def get_queryset(self):
-        return super().get_queryset().filter(recipients=self.request.user)
+        user = self.request.user
+
+        return (
+            Notification.objects
+            .filter(recipients=user)
+            .annotate(
+                is_read=Exists(
+                    NotificationRecipient.objects.filter(
+                        notification=OuterRef("pk"),
+                        user=user,
+                        read_at__isnull=False,
+                    )
+                )
+            )
+            .order_by("-created_at")
+        )
 
     @decorators.action(methods=["post"], detail=True, url_path="mark-as-read")
     def mark_as_read(self, request, pk=None):
