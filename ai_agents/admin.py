@@ -5,7 +5,14 @@ Admin interface for viewing and managing chat sessions.
 """
 
 from django.contrib import admin
-from ai_agents.models import ChatSession, ChatMessage, ChatSessionEvent
+from ai_agents.models import (
+    ChatSession,
+    ChatMessage,
+    ChatSessionEvent,
+    BusinessSession,
+    BusinessMessage,
+    BusinessOperation,
+)
 
 
 @admin.register(ChatSession)
@@ -107,3 +114,76 @@ class ChatSessionEventAdmin(admin.ModelAdmin):
             "classes": ("collapse",)
         }),
     )
+
+
+# =============================================================================
+# Business Assistant Admin
+# =============================================================================
+
+
+@admin.register(BusinessSession)
+class BusinessSessionAdmin(admin.ModelAdmin):
+    list_display = [
+        "session_id_short",
+        "user",
+        "status",
+        "current_agent",
+        "message_count",
+        "started_at",
+        "last_activity_at",
+    ]
+    list_filter = ["status", "current_agent", "created_at"]
+    search_fields = ["session_id", "user__username", "user__email"]
+    readonly_fields = ["session_id", "started_at", "last_activity_at", "created_at", "updated_at"]
+    raw_id_fields = ["user"]
+
+    def session_id_short(self, obj):
+        return obj.session_id[:12] + "..."
+    session_id_short.short_description = "Session ID"
+
+
+@admin.register(BusinessMessage)
+class BusinessMessageAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "session_short",
+        "role",
+        "agent_name",
+        "sequence_number",
+        "content_preview",
+        "timestamp",
+    ]
+    list_filter = ["role", "agent_name", "created_at"]
+    search_fields = ["session__session_id", "content"]
+    readonly_fields = ["timestamp", "created_at", "updated_at"]
+    raw_id_fields = ["session"]
+
+    def session_short(self, obj):
+        return obj.session.session_id[:8] + "..."
+    session_short.short_description = "Session"
+
+    def content_preview(self, obj):
+        return obj.content[:80] + "..." if len(obj.content) > 80 else obj.content
+    content_preview.short_description = "Content"
+
+
+@admin.register(BusinessOperation)
+class BusinessOperationAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "session_short",
+        "operation_type",
+        "agent_name",
+        "tool_name",
+        "success",
+        "approval_status",
+        "started_at",
+    ]
+    list_filter = ["operation_type", "success", "approval_status", "agent_name"]
+    search_fields = ["session__session_id", "tool_name", "agent_name"]
+    readonly_fields = ["started_at", "completed_at", "created_at", "updated_at"]
+    raw_id_fields = ["session", "approved_by"]
+
+    def session_short(self, obj):
+        return obj.session.session_id[:8] + "..."
+    session_short.short_description = "Session"

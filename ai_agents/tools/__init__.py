@@ -6,6 +6,7 @@ These tools provide agents with capabilities to interact with the Django applica
 - API calls to external services (Slack, etc.)
 - Data retrieval and analysis
 - Document and file analysis (images, PDFs, text, fonts)
+- Project and task management (search, stats, queries)
 """
 from .project_tools import (
     GetActiveProjectsTool,
@@ -48,6 +49,19 @@ from .product_order_tools import (
     CreateSalesOrderTool as CreateSalesOrderToolV2,
     AddOrderItemTool as AddOrderItemToolV2,
 )
+from .project_management_tools import (
+    # Project search & query tools
+    SearchProjectsTool,
+    GetProjectByCodeTool,
+    GetProjectStatsTool,
+    GetClientProjectsTool,
+    # Task search & query tools
+    SearchTasksTool,
+    GetTasksByProjectTool,
+    GetTaskStatsTool,
+    GetPendingTasksTool,
+    GetOverdueTasksTool,
+)
 
 __all__ = [
     # Project tools
@@ -83,4 +97,14 @@ __all__ = [
     'CreateProductTool',
     'CreateSalesOrderToolV2',
     'AddOrderItemToolV2',
+    # Project Management tools (search, stats, queries)
+    'SearchProjectsTool',
+    'GetProjectByCodeTool',
+    'GetProjectStatsTool',
+    'GetClientProjectsTool',
+    'SearchTasksTool',
+    'GetTasksByProjectTool',
+    'GetTaskStatsTool',
+    'GetPendingTasksTool',
+    'GetOverdueTasksTool',
 ]
