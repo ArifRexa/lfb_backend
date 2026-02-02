@@ -187,12 +187,23 @@ class Product(ModelMixin):
     )
     name = models.CharField(
         max_length=512,
+        db_index=True,
     )
     parent = models.ForeignKey(
-        "self", blank=True, null=True, on_delete=models.CASCADE, related_name="variants"
+        "self",
+        blank=True,
+        null=True,
+        on_delete=models.CASCADE,
+        related_name="variants",
+        db_index=True,
     )
     image = models.ImageField(upload_to="inventory/products", null=True, blank=True)
-    sku = models.CharField(max_length=512, default="", blank=True)
+    sku = models.CharField(
+        max_length=512,
+        default="",
+        blank=True,
+        db_index=True,
+    )
     # quantity = models.PositiveIntegerField(default=0, editable=False)
     alert_on_quantity = models.PositiveIntegerField(
         null=True,
@@ -219,7 +230,12 @@ class Product(ModelMixin):
         default=dict,
         help_text="Schema: {id, last_sync_at, inventory_item_id}",
     )
-    brand = models.CharField(max_length=255, blank=True, default="")
+    brand = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        db_index=True,
+    )
     colors = ArrayField(
         base_field=models.CharField(max_length=255), blank=True, default=list
     )

@@ -50,7 +50,7 @@ class TaskStatusChoices(models.TextChoices):
     PENDING = "pending", "Pending"  # approved but not yet started
     IN_PROGRESS = "in_progress", "In Progress"  # work is actively being done
     BLOCKED = "blocked", "Blocked"  # halted due to dependency or issue
-    PAUSED = "paused", "Paused"  # temporarily paused by PM or assignee
+    PAUSED = "paused", "On Hold"  # temporarily paused by PM or assignee
 
     # --- Submission & Review ---
     SUBMITTED = "submitted", "Submitted"  # completed by assignee, pending review
