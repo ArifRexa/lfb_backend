@@ -6,7 +6,7 @@ from django.utils import timezone
 import re
 
 from app.utils.mixins.models import ModelMixin
-from billing.constants import BillStatusChoices, TaxTypeChoices, BillSourceChoices
+from billing.constants import BillStatusChoices, TaxTypeChoices, DiscountTypeChoices, BillSourceChoices
 from user.constants import UserRoleChoices
 
 
@@ -125,18 +125,40 @@ class Bill(ModelMixin):
         help_text="Type of tax calculation (percentage or fixed amount)"
     )
 
-    tax_rate = models.DecimalField(
+    tax_value = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Tax rate (percentage if tax_type is percentage, fixed amount if tax_type is amount)"
+        help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)"
     )
 
-    tax_amount = models.DecimalField(
+    tax_total = models.DecimalField(
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
         help_text="Calculated tax amount"
+    )
+
+    # Discount details
+    discount_type = models.CharField(
+        max_length=16,
+        choices=DiscountTypeChoices.choices,
+        default=DiscountTypeChoices.PERCENTAGE,
+        help_text="Type of discount calculation (percentage or fixed amount)"
+    )
+
+    discount_value = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)"
+    )
+
+    discount_total = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Calculated discount amount"
     )
 
     # Total amount
@@ -144,7 +166,7 @@ class Bill(ModelMixin):
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Total amount (subtotal + tax)"
+        help_text="Total amount (subtotal - discount + tax)"
     )
 
     # Bill dates

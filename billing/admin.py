@@ -139,7 +139,8 @@ class BillAdmin(admin.ModelAdmin):
     readonly_fields = (
         "code",
         "subtotal",
-        "tax_amount",
+        "tax_total",
+        "discount_total",
         "total_amount",
         "bill_date",
         "draft_at",
@@ -169,9 +170,12 @@ class BillAdmin(admin.ModelAdmin):
         ("Financial Details", {
             "fields": (
                 "subtotal",
-                "tax_rate",
+                "discount_type",
+                "discount_value",
+                "discount_total",
                 "tax_type",
-                "tax_amount",
+                "tax_value",
+                "tax_total",
                 "total_amount",
             )
         }),
