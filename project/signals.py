@@ -4,7 +4,8 @@ from django.template import Context, Template
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.constants import ProjectStatusChoices, TaskStatusChoices
-from project.models import Project, ProjectStatusTracking, Task, TaskStatusTracking
+from project.models import Project, ProjectStatusTracking, Task, TaskStatusTracking, TaskComment
+from project.utils import extract_mentions
 from django.utils import timezone
 from django.dispatch import receiver
 from rest_framework.exceptions import ValidationError
@@ -173,3 +174,39 @@ def notify_on_task_update(sender, instance: Task, created: bool, **kwargs):
             recipients=[instance.assignee],
             context=Context({"name": instance.assignee.name}),
         )
+
+
+@receiver(post_save, sender=TaskComment)
+def notify_on_mention(sender, instance, created, **kwargs):
+    """
+    Create notifications when users are mentioned in comments.
+    This signal triggers every time a TaskComment is saved.
+    """
+    if not created:
+        return
+
+    try:
+        mentions = extract_mentions(instance.comment)
+        if not mentions:
+            return
+
+        mentioned_user_ids = [mention['id'] for mention in mentions]
+        mentioned_users = User.objects.filter(id__in=mentioned_user_ids)
+
+        task = instance.task
+
+        for user in mentioned_users:
+            user_mention = next((m for m in mentions if m['id'] == user.id), None)
+            if user_mention:
+                title = f"You were mentioned in a comment on task: {task.name[:50]}{'...' if len(task.name) > 50 else ''}"
+                message = f"{instance.created_by.name} mentioned you in a comment on task: {task.name}"
+
+                notification = Notification.objects.create(
+                    title=title,
+                    message=message,
+                    content_object=instance,  # Link to the comment that contains the mention
+                    notification_type=NotificationTypeChoices.USER_MENTIONED,
+                )
+                notification.recipients.set([user])
+    except Exception as e:
+        pass
