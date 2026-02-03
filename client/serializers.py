@@ -415,7 +415,7 @@ class ShipmentSerializer(BaseModelSerializer):
         instance.save()
 
         # handle nested items
-        if items_data is not None:
+        if items_data is not None and instance.status == ShipmentStatusChoices.PENDING:
             instance.items.all().delete()
             ShipmentItem.objects.bulk_create(
                 [
