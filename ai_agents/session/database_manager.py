@@ -187,20 +187,25 @@ class DatabaseSessionManager:
             )
 
     def _db_message_to_langchain(self, db_msg: ChatMessage) -> BaseMessage | None:
-        """Convert database ChatMessage to LangChain message object."""
+        """
+        Convert database ChatMessage to LangChain message object.
+
+        Note: Tool messages are NOT loaded because they would be orphaned
+        (no matching tool_calls in the current conversation context).
+        Similarly, AIMessages with tool_calls are converted without tool_calls
+        since the tool execution context is not preserved across sessions.
+        """
         if db_msg.role == "user":
             return HumanMessage(content=db_msg.content)
         elif db_msg.role == "assistant":
-            # Reconstruct AIMessage with tool calls if present
-            if db_msg.tool_calls:
-                return AIMessage(content=db_msg.content, tool_calls=db_msg.tool_calls)
+            # Don't restore tool_calls from previous sessions - they would be orphaned
+            # Just keep the content which is the final response
             return AIMessage(content=db_msg.content)
         elif db_msg.role == "system":
             return SystemMessage(content=db_msg.content)
         elif db_msg.role == "tool":
-            # Reconstruct ToolMessage
-            if db_msg.tool_call_id:
-                return ToolMessage(content=db_msg.content, tool_call_id=db_msg.tool_call_id)
+            # Skip tool messages - they're not useful from previous sessions
+            return None
         return None
 
     def _save_langchain_message(self, session: ChatSession, message: BaseMessage, sequence_number: int) -> None:

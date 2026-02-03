@@ -21,23 +21,30 @@ from langchain_core.messages import (
     AIMessage,
     SystemMessage,
     BaseMessage,
+    ToolMessage,
 )
 from langchain.tools import BaseTool
 from langgraph.graph import StateGraph, END, MessagesState
 from langgraph.prebuilt import ToolNode
 
 from ai_agents.tools import (
+    # Project query tools
     SearchProjectsTool,
     GetProjectByCodeTool,
     GetProjectStatsTool,
     GetClientProjectsTool,
     GetProjectDetailsTool,
+    # Task query tools
     SearchTasksTool,
     GetTasksByProjectTool,
     GetTaskStatsTool,
     GetPendingTasksTool,
     GetOverdueTasksTool,
     GetTaskDetailsTool,
+    # Task management tools (create/update)
+    CreateTaskTool,
+    UpdateTaskTool,
+    UpdateTaskStatusTool,
 )
 
 
@@ -49,14 +56,14 @@ AGENT_REGISTRY = {
     "project": {
         "name": "project",
         "class": "ai_agents.agents.professional_project_manager.ProfessionalProjectManagerAgent",
-        "description": "Create new project requests",
-        "keywords": ["project", "request", "create", "new order", "need", "want"],
+        "description": "Create new project requests through conversation",
+        "keywords": ["new project", "create project", "start project", "new order"],
     },
     "task_generator": {
         "name": "task_generator",
         "class": "ai_agents.agents.project_task_generator_agent.ProjectTaskGeneratorAgent",
-        "description": "Generate task breakdown for a project",
-        "keywords": ["task", "tasks", "breakdown", "generate tasks", "subtask"],
+        "description": "Generate BULK task breakdown for a project (analyzes project and creates multiple tasks)",
+        "keywords": ["generate tasks", "bulk tasks", "task breakdown", "break down project", "create all tasks"],
     },
     # Future agents - just add here:
     # "order": {...},
@@ -120,19 +127,25 @@ class SupervisorAgent:
         )
 
     def _get_tools(self) -> list[BaseTool]:
-        """Return tools for project and task queries."""
+        """Return tools for project/task queries and task management."""
         return [
+            # Project query tools
             SearchProjectsTool(),
             GetProjectByCodeTool(),
             GetProjectStatsTool(),
             GetClientProjectsTool(),
             GetProjectDetailsTool(),
+            # Task query tools
             SearchTasksTool(),
             GetTasksByProjectTool(),
             GetTaskStatsTool(),
             GetPendingTasksTool(),
             GetOverdueTasksTool(),
             GetTaskDetailsTool(),
+            # Task management tools (create/update individual tasks)
+            CreateTaskTool(),
+            UpdateTaskTool(),
+            UpdateTaskStatusTool(),
         ]
 
     def _get_system_prompt(self) -> str:
@@ -149,18 +162,22 @@ Today is {today}.
 
 Your role is to:
 1. Understand what the user needs
-2. Route them to the right specialized agent OR help them directly using tools
+2. Help them directly using tools OR route them to specialized agents
 3. Be friendly and professional
 
 Available specialized agents:
 {agent_list}
 
-**AVAILABLE TOOLS for answering project/task questions:**
+**AVAILABLE TOOLS:**
+
+**Project Query Tools:**
 - search_projects: Find projects by name, code, or client
 - get_project_by_code: Get project details by code (e.g., "C001")
 - get_project_stats: Get overall project statistics
 - get_client_projects: Get all projects for a specific client
 - get_project_details: Get full details of a project by ID
+
+**Task Query Tools:**
 - search_tasks: Find tasks by name or project
 - get_tasks_by_project: Get all tasks for a specific project
 - get_task_stats: Get task statistics
@@ -168,24 +185,53 @@ Available specialized agents:
 - get_overdue_tasks: Get overdue tasks
 - get_task_details: Get full details of a specific task
 
-ROUTING RULES:
-- If user wants to CREATE a new project/order/request → route to "project" agent
-- If user asks to GENERATE TASKS for an existing project → route to "task_generator" agent
-- If user asks about existing projects or tasks (status, details, search) → USE TOOLS to answer
-- For general questions, greetings → respond directly
+**Task Management Tools (CREATE/UPDATE individual tasks):**
+- create_task: Create a new task or subtask for a project
+  - Required: project_id, name
+  - Optional: description (HTML), priority (1-5), due_at, parent_task_id (for subtasks), depends_on_task_id, role (for auto-assignment)
+- update_task: Update task details (name, description, priority, due_at)
+- update_task_status: Change task status (awaiting_approval, pending, in_progress, completed, etc.)
 
-RESPONSE FORMAT:
+**WHEN TO USE TOOLS vs ROUTE TO AGENTS:**
+
+1. **Single task creation/update** → USE TOOLS DIRECTLY
+   - "Add a subtask to task 123" → use create_task with parent_task_id
+   - "Update task 456's description" → use update_task
+   - "Mark task 789 as completed" → use update_task_status
+   - "Create a task called X for project Y" → use create_task
+
+2. **BULK task generation for a project** → Route to "task_generator" agent
+   - "Generate all tasks for this project" → [ROUTE:task_generator]
+   - "Break down the project into tasks" → [ROUTE:task_generator]
+   - "Create task breakdown for project" → [ROUTE:task_generator]
+
+3. **CREATE NEW PROJECT** → Route to "project" agent
+   - "I want to create a new project" → [ROUTE:project]
+   - "Start a new order" → [ROUTE:project]
+
+4. **QUERY/SEARCH existing data** → USE TOOLS
+   - "What's the status of project X?" → use search_projects
+   - "Show me tasks for project Y" → use get_tasks_by_project
+
+5. **General conversation** → respond directly
+
+**CREATING TASKS - IMPORTANT WORKFLOW:**
+When user asks to create a task or subtask:
+1. First, find the project using search_projects or get_project_by_code
+2. If creating a subtask, find the parent task using search_tasks or get_task_details
+3. Then call create_task with the required parameters:
+   - project_id: The project's ID (REQUIRED)
+   - name: Task name (REQUIRED)
+   - description: Detailed description in HTML (e.g., "<p>Task details here</p>")
+   - parent_task_id: ID of parent task (if creating a subtask)
+   - priority: 1 (highest) to 5 (lowest), default 3
+   - due_at: "YYYY-MM-DD HH:MM:SS" format
+   - role: "Designer", "Project Manager", "Production Lead" for auto-assignment
+
+**RESPONSE FORMAT:**
 - If routing to an agent, respond with ONLY: [ROUTE:agent_name]
-  Example: [ROUTE:project]
-- If using tools for queries, call the appropriate tool and summarize results helpfully
-- If handling directly, just respond naturally
-
-**IMPORTANT**: When user asks about a specific project or task, USE THE TOOLS to look it up!
-Examples:
-- "What's the status of project X?" → use search_projects or get_project_by_code
-- "Show me tasks for project Y" → use get_tasks_by_project
-- "What projects are running?" → use get_project_stats or search_projects
-- "Find tasks that are overdue" → use get_overdue_tasks
+- If using tools, call them and summarize results helpfully
+- If handling directly, respond naturally
 
 Keep responses concise and helpful."""
 
@@ -220,6 +266,75 @@ Keep responses concise and helpful."""
 
         return workflow.compile()
 
+    def _sanitize_messages(self, messages: list) -> list:
+        """
+        Sanitize message history to ensure valid OpenAI format.
+
+        OpenAI requires that every ToolMessage must immediately follow an AIMessage
+        with tool_calls. This function removes orphaned tool messages and ensures
+        proper message ordering.
+
+        Strategy:
+        1. First pass: identify valid tool_call_id to AIMessage mapping
+        2. Second pass: keep only valid messages (non-orphaned tool messages)
+        """
+        if not messages:
+            return []
+
+        # First pass: build map of tool_call_id -> AIMessage index
+        # to know which tool messages are valid
+        valid_tool_call_ids = {}
+        for i, msg in enumerate(messages):
+            if isinstance(msg, AIMessage) and hasattr(msg, "tool_calls") and msg.tool_calls:
+                for tc in msg.tool_calls:
+                    tc_id = tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", None)
+                    if tc_id:
+                        valid_tool_call_ids[tc_id] = i
+
+        # Second pass: filter messages, keeping valid ones in order
+        sanitized = []
+        last_ai_with_tools_idx = -1
+
+        for i, msg in enumerate(messages):
+            if isinstance(msg, SystemMessage):
+                sanitized.append(msg)
+            elif isinstance(msg, HumanMessage):
+                sanitized.append(msg)
+                last_ai_with_tools_idx = -1  # Reset tool context on new user turn
+            elif isinstance(msg, AIMessage):
+                sanitized.append(msg)
+                if hasattr(msg, "tool_calls") and msg.tool_calls:
+                    last_ai_with_tools_idx = len(sanitized) - 1
+            elif isinstance(msg, ToolMessage):
+                # Only include if:
+                # 1. It has a tool_call_id
+                # 2. That ID is in our valid_tool_call_ids map
+                # 3. The corresponding AIMessage is already in sanitized
+                tool_call_id = getattr(msg, "tool_call_id", None)
+                if tool_call_id and tool_call_id in valid_tool_call_ids:
+                    # Check if the corresponding AI message is in sanitized
+                    ai_idx = valid_tool_call_ids[tool_call_id]
+                    # Find if this AI message is in our sanitized list
+                    ai_msg_in_sanitized = False
+                    for s_msg in sanitized:
+                        if isinstance(s_msg, AIMessage) and hasattr(s_msg, "tool_calls"):
+                            for tc in (s_msg.tool_calls or []):
+                                tc_id = tc.get("id") if isinstance(tc, dict) else getattr(tc, "id", None)
+                                if tc_id == tool_call_id:
+                                    ai_msg_in_sanitized = True
+                                    break
+                        if ai_msg_in_sanitized:
+                            break
+
+                    if ai_msg_in_sanitized:
+                        sanitized.append(msg)
+                # Skip orphaned tool messages (no log to reduce noise)
+            else:
+                # Keep other message types
+                sanitized.append(msg)
+
+        return sanitized
+
     def _supervisor_node(self, state: SupervisorState) -> dict:
         """Supervisor decides: route, use tools, or respond directly."""
         messages = list(state["messages"])
@@ -238,6 +353,13 @@ Keep responses concise and helpful."""
             else:
                 messages = recent_messages
 
+        # Sanitize messages to ensure valid format (tool messages follow tool_calls)
+        messages = self._sanitize_messages(messages)
+
+        # Debug: Log message types for troubleshooting
+        msg_types = [type(m).__name__ for m in messages]
+        print(f"📧 [supervisor] Message types before LLM call: {msg_types}")
+
         # Bind tools to LLM
         llm_with_tools = self.llm.bind_tools(self.tools)
         response = llm_with_tools.invoke(messages)
@@ -246,10 +368,19 @@ Keep responses concise and helpful."""
         content = response.content if hasattr(response, "content") else ""
         route_to = self._extract_route(content)
 
-        return {
+        # Build return dict
+        result = {
             "messages": [response],
             "current_agent": route_to or "supervisor",
         }
+
+        # If we made tool calls, check if we found a project and store it in context
+        # This helps with subsequent requests like "generate tasks for this project"
+        if hasattr(response, "tool_calls") and response.tool_calls:
+            # We'll extract project info after tools execute (in next iteration)
+            pass
+
+        return result
 
     def _extract_route(self, content: str) -> str | None:
         """Extract agent name from [ROUTE:xxx] pattern."""
@@ -267,15 +398,16 @@ Keep responses concise and helpful."""
         messages = state.get("messages", [])
         current = state.get("current_agent", "supervisor")
 
-        # Check if the last message has tool calls
+        # PRIORITY 1: Check if routing to sub-agent (takes precedence over tool calls)
+        # This prevents the loop where LLM keeps calling query tools instead of routing
+        if current != "supervisor" and current in AGENT_REGISTRY:
+            return "sub_agent"
+
+        # PRIORITY 2: Check if the last message has tool calls
         if messages:
             last_message = messages[-1]
             if hasattr(last_message, "tool_calls") and last_message.tool_calls:
                 return "tools"
-
-        # Check if routing to sub-agent
-        if current != "supervisor" and current in AGENT_REGISTRY:
-            return "sub_agent"
 
         return "end"
 
@@ -329,11 +461,113 @@ Keep responses concise and helpful."""
         }
 
         # Process through sub-agent
+        # Different agents have different interfaces:
+        # - project agent: process_message(user_message, state) -> dict with messages
+        # - task_generator agent: run(project_id=...) -> dict with output
         try:
-            result = agent.process_message(user_message, agent_state)
-            response_messages = result.get("messages", [])
+            if hasattr(agent, "process_message"):
+                # Conversational agent (like project manager)
+                result = agent.process_message(user_message, agent_state)
+                response_messages = result.get("messages", [])
+            else:
+                # Task-based agent (like task generator)
+                # Extract project_id from multiple sources in priority order
+                project_id = agent_context.get("project_id")
+                project_name = None
 
-            # Get the last AI message as response
+                # Priority 1: Check agent_context (set by previous interactions)
+                if project_id:
+                    print(f"🎯 [supervisor] Using project_id from context: {project_id}")
+
+                # Priority 2: Look for project info in recent tool message results
+                if not project_id:
+                    for msg in reversed(state["messages"]):
+                        if isinstance(msg, ToolMessage):
+                            content = msg.content if hasattr(msg, "content") else ""
+                            # Try to parse JSON from tool result
+                            try:
+                                import json
+                                if isinstance(content, str) and content.strip().startswith("{"):
+                                    data = json.loads(content)
+                                    # Check for project data in tool result
+                                    if "projects" in data and data["projects"]:
+                                        project_id = data["projects"][0].get("id")
+                                        project_name = data["projects"][0].get("name")
+                                        print(f"🎯 [supervisor] Found project from tool result: {project_name} (ID: {project_id})")
+                                        break
+                                    elif "id" in data and "name" in data:
+                                        project_id = data.get("id")
+                                        project_name = data.get("name")
+                                        print(f"🎯 [supervisor] Found project from tool result: {project_name} (ID: {project_id})")
+                                        break
+                            except (json.JSONDecodeError, TypeError):
+                                pass
+
+                # Priority 3: Search for project mentioned in conversation
+                if not project_id:
+                    from ai_agents.tools import SearchProjectsTool
+                    search_tool = SearchProjectsTool()
+
+                    # Extract project name from user message or history
+                    # Look for patterns like "T-shirt order" or project mentions
+                    search_terms = []
+
+                    # Check user message
+                    if user_message:
+                        search_terms.append(user_message)
+
+                    # Check recent messages for project references
+                    for msg in reversed(history_messages[-10:]):  # Last 10 messages
+                        content = msg.content if hasattr(msg, "content") else ""
+                        # Look for project mentions
+                        if any(kw in content.lower() for kw in ["project", "t-shirt", "order", "merchandise"]):
+                            search_terms.append(content)
+
+                    # Try searching with each term
+                    for search_term in search_terms[:3]:  # Try first 3 terms
+                        # Extract meaningful search text (remove common words)
+                        clean_term = search_term.replace("create", "").replace("tasks", "").replace("generate", "").strip()[:100]
+                        if len(clean_term) > 3:
+                            print(f"🔍 [supervisor] Searching for project: {clean_term[:50]}...")
+                            search_results = search_tool._run(clean_term)
+                            if search_results and isinstance(search_results, dict):
+                                projects = search_results.get("projects", [])
+                                if projects:
+                                    project_id = projects[0].get("id")
+                                    project_name = projects[0].get("name")
+                                    print(f"🎯 [supervisor] Found project: {project_name} (ID: {project_id})")
+                                    break
+
+                if not project_id:
+                    return {
+                        "messages": [AIMessage(content="I couldn't identify which project you're referring to. Could you please specify the project name or code?\n\nFor example:\n- \"Generate tasks for project T-shirt Order\"\n- \"Create tasks for project C001\"")],
+                        "current_agent": "supervisor",
+                    }
+
+                # Run the task-based agent
+                print(f"🚀 [supervisor] Invoking task_generator for project {project_id}...")
+                result = agent.run(project_id=project_id)
+
+                # Convert result to messages format
+                if result.get("success"):
+                    output = result.get("output", "Tasks have been created successfully.")
+                    metrics = result.get("metrics", {})
+                    tasks_created = metrics.get("tasks_created", 0)
+                    response_content = f"{output}\n\n✅ Created {tasks_created} tasks for the project."
+                else:
+                    response_content = f"I encountered an issue while creating tasks: {result.get('error', 'Unknown error')}"
+
+                return {
+                    "messages": [AIMessage(content=response_content)],
+                    "current_agent": agent_name,
+                    "agent_context": {
+                        "agent": agent_name,
+                        "project_id": project_id,
+                        "tasks_created": result.get("metrics", {}).get("tasks_created", 0),
+                    },
+                }
+
+            # Get the last AI message as response (for process_message agents)
             response_content = ""
             for msg in reversed(response_messages):
                 if isinstance(msg, AIMessage):
@@ -409,7 +643,7 @@ Keep responses concise and helpful."""
 
         result = self.graph.invoke(
             state,
-            config={"recursion_limit": 10},  # Prevent infinite loops
+            config={"recursion_limit": 25},  # Allow more tool calls for complex queries
         )
 
         return result
@@ -424,10 +658,13 @@ Keep responses concise and helpful."""
             "- Project details - Get status and information about any project\n"
             "- Project stats - View overall project statistics\n\n"
             "**Task Management:**\n"
-            "- Generate tasks - Break down a project into tasks\n"
+            "- Create task - Add a new task to any project\n"
+            "- Create subtask - Add a subtask under an existing task\n"
+            "- Update task - Modify task details, description, or priority\n"
+            "- Update task status - Mark tasks as in_progress, completed, etc.\n"
+            "- Generate tasks - Bulk create tasks for a project (task breakdown)\n"
             "- Search tasks - Find tasks by project or name\n"
-            "- Task status - View pending, overdue, or blocked tasks\n"
-            "- Task details - Get information about specific tasks\n\n"
+            "- Task status - View pending, overdue, or blocked tasks\n\n"
             "What would you like to do?"
         )
 

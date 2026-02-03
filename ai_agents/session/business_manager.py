@@ -228,24 +228,31 @@ class BusinessSessionManager:
     # -------------------------------------------------------------------------
 
     def _to_langchain_message(self, db_msg: BusinessMessage) -> BaseMessage | None:
-        """Convert database message to LangChain message."""
+        """
+        Convert database message to LangChain message.
+
+        Note: Tool messages are NOT loaded from database because they would be
+        orphaned (no matching tool_calls in the current conversation context).
+        Tool calls need to be re-executed within the current agent turn.
+
+        Similarly, AIMessages with tool_calls are converted to regular AIMessages
+        without tool_calls, since the tool execution context is not preserved.
+        """
         if db_msg.role == BusinessMessage.Role.USER:
             return HumanMessage(content=db_msg.content)
 
         elif db_msg.role == BusinessMessage.Role.ASSISTANT:
-            if db_msg.tool_calls:
-                return AIMessage(content=db_msg.content, tool_calls=db_msg.tool_calls)
+            # Don't restore tool_calls from previous sessions - they would be orphaned
+            # Just keep the content which is the final response
             return AIMessage(content=db_msg.content)
 
         elif db_msg.role == BusinessMessage.Role.SYSTEM:
             return SystemMessage(content=db_msg.content)
 
         elif db_msg.role == BusinessMessage.Role.TOOL:
-            if db_msg.tool_call_id:
-                return ToolMessage(
-                    content=db_msg.content,
-                    tool_call_id=db_msg.tool_call_id,
-                )
+            # Skip tool messages - they're not useful from previous sessions
+            # The tool would need to be called again within the current turn
+            return None
 
         return None
 

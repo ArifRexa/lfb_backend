@@ -3,6 +3,14 @@ Business Assistant Consumer
 
 WebSocket consumer for the multi-agent business automation assistant.
 Handles routing, status streaming, HITL approvals, and message persistence.
+
+Key Features:
+- Multi-agent routing via SupervisorAgent
+- Real-time status streaming (thinking, routing, complete)
+- Human-in-the-Loop (HITL) approval workflow
+- Message persistence to database
+- Role-based access control
+- Stop/cancel functionality
 """
 
 import json
@@ -16,6 +24,21 @@ from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.agents.supervisor_agent import SupervisorAgent
 from ai_agents.models import BusinessOperation
 from ai_agents.hitl import HITLManager
+from ai_agents.tools import (
+    # Task tools
+    CreateTaskTool,
+    UpdateTaskTool,
+    UpdateTaskStatusTool,
+    GetTaskDetailsTool,
+    # Order tools
+    CreateSalesOrderTool,
+    AddOrderItemTool,
+    # Product tools
+    SearchProductsTool,
+    # Project tools
+    GetProjectDetailsTool,
+    SearchProjectsTool,
+)
 
 
 # Roles allowed to use the business assistant
@@ -25,6 +48,23 @@ ALLOWED_ROLES = [
     UserRoleChoices.OWNER,
     UserRoleChoices.PROJECT_MANAGER,
 ]
+
+# Tool registry for executing approved tools
+# These are tools that can be executed after HITL approval
+TOOL_REGISTRY = {
+    # Task management
+    "create_task": CreateTaskTool,
+    "update_task": UpdateTaskTool,
+    "update_task_status": UpdateTaskStatusTool,
+    "get_task_details": GetTaskDetailsTool,
+    # Order management
+    "create_sales_order": CreateSalesOrderTool,
+    "add_order_item": AddOrderItemTool,
+    # Product/Project queries
+    "search_products": SearchProductsTool,
+    "get_project_details": GetProjectDetailsTool,
+    "search_projects": SearchProjectsTool,
+}
 
 
 class BusinessAssistantConsumer(AsyncWebsocketConsumer):
@@ -46,8 +86,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         self.agent: SupervisorAgent | None = None
         self.hitl_manager: HITLManager | None = None
         self.user = None
-        self._cancelled: bool = False  # Flag for stop/cancel functionality
-        self._processing: bool = False  # Track if currently processing
+        self._cancelled: bool = False
+        self._processing: bool = False
 
     # -------------------------------------------------------------------------
     # Connection Lifecycle
@@ -150,7 +190,6 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
     async def _handle_message(self, user_message: str):
         """Process user message through agent."""
-        # Reset cancellation flag and set processing
         self._cancelled = False
         self._processing = True
 
@@ -164,7 +203,6 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 content=user_message,
             )
 
-            # Check if cancelled before proceeding
             if self._cancelled:
                 return
 
@@ -176,16 +214,16 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             if current_agent != "supervisor":
                 await self._send_status("routing", agent=current_agent)
 
-            # Check if cancelled before agent processing
             if self._cancelled:
                 return
 
             # Process through agent
+            print(f"🚀 [consumer] Processing message: {user_message[:50]}...")
             result = await sync_to_async(self.agent.process_message)(
                 user_message, state
             )
+            print(f"✅ [consumer] Agent returned result")
 
-            # Check if cancelled after processing
             if self._cancelled:
                 return
 
@@ -200,6 +238,13 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 agent_name=agent_used,
             )
 
+            # Update agent context if present
+            agent_context = result.get("agent_context", {})
+            if agent_context:
+                await sync_to_async(self.session_manager.update_metadata)(
+                    agent_context=agent_context
+                )
+
             # Update current agent if changed
             if agent_used != current_agent:
                 await sync_to_async(self.session_manager.update_current_agent)(
@@ -213,7 +258,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             await self._send_status("complete")
 
         except Exception as e:
-            if not self._cancelled:  # Don't show error if user cancelled
+            if not self._cancelled:
                 traceback.print_exc()
                 await self._send_error(f"Error processing message: {str(e)}")
                 await self._send_status("error")
@@ -236,7 +281,15 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
     async def _load_state(self) -> dict:
         """Load state from database."""
-        return await sync_to_async(self.session_manager.load_state)(self.user)
+        state = await sync_to_async(self.session_manager.load_state)(self.user)
+
+        # Also load agent_context from session metadata
+        if self.session_manager.session:
+            metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+            if metadata and "agent_context" in metadata:
+                state["agent_context"] = metadata["agent_context"]
+
+        return state
 
     async def _has_permission(self) -> bool:
         """Check if user has permission to use assistant."""
@@ -286,16 +339,24 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
     async def _send_message_history(self, messages: list):
         """Send message history for reconnection."""
-        await self.send(json.dumps({
-            "type": "history",
-            "messages": [
-                {
-                    "role": "user" if hasattr(m, "type") and m.type == "human" else "assistant",
-                    "content": m.content if hasattr(m, "content") else str(m),
-                }
-                for m in messages
-            ],
-        }))
+        history = []
+        for m in messages:
+            role = "assistant"
+            if hasattr(m, "type"):
+                if m.type == "human":
+                    role = "user"
+                elif m.type == "system":
+                    continue  # Skip system messages
+
+            content = m.content if hasattr(m, "content") else str(m)
+            if content:  # Only include non-empty messages
+                history.append({"role": role, "content": content})
+
+        if history:
+            await self.send(json.dumps({
+                "type": "history",
+                "messages": history,
+            }))
 
     # -------------------------------------------------------------------------
     # Human-in-the-Loop (HITL) Approval Handling
@@ -367,41 +428,87 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         await self._send_status("complete")
 
     async def _execute_approved_tool(self, pending):
-        """Execute a tool after user approval."""
+        """
+        Execute a tool after user approval.
+
+        This actually executes the tool and returns the result.
+        """
+        tool_name = pending.tool_name
+        tool_args = pending.tool_args
+
         try:
-            # Import and execute the tool
-            # This is a simplified version - in real implementation,
-            # you'd route back to the agent that requested the tool
-            tool_name = pending.tool_name
-            tool_args = pending.tool_args
+            # Get the tool class from registry
+            tool_class = TOOL_REGISTRY.get(tool_name)
 
-            # For now, send confirmation that it would be executed
-            # Full implementation would call the actual tool here
-            await self._send_response(
-                f"Executing {pending.summary}...\n\n"
-                f"Operation completed successfully.",
-                agent="system",
-            )
+            if not tool_class:
+                # Try to find tool by normalized name
+                normalized_name = tool_name.lower().replace("tool", "").replace("_", "")
+                for registered_name, cls in TOOL_REGISTRY.items():
+                    if registered_name.replace("_", "") == normalized_name:
+                        tool_class = cls
+                        break
 
-            # Log successful execution
+            if tool_class:
+                # Instantiate and execute the tool
+                tool_instance = tool_class()
+
+                # Execute synchronously wrapped in async
+                result = await sync_to_async(tool_instance._run)(**tool_args)
+
+                # Format success response
+                if isinstance(result, dict):
+                    if result.get("success"):
+                        response = f"✅ {pending.summary} completed successfully."
+                        if result.get("task_id"):
+                            response += f"\nTask ID: {result['task_id']}"
+                        if result.get("order_id"):
+                            response += f"\nOrder ID: {result['order_id']}"
+                    else:
+                        response = f"❌ {pending.summary} failed: {result.get('error', 'Unknown error')}"
+                else:
+                    response = f"✅ {pending.summary} completed.\nResult: {result}"
+
+                await self._send_response(response, agent="system")
+
+                # Log successful execution
+                await sync_to_async(self.session_manager.log_operation)(
+                    operation_type=BusinessOperation.OperationType.TOOL_CALL,
+                    agent_name="system",
+                    tool_name=tool_name,
+                    tool_input=tool_args,
+                    tool_output=result if isinstance(result, dict) else {"result": str(result)},
+                    success=True,
+                )
+            else:
+                # Tool not found in registry
+                await self._send_response(
+                    f"⚠️ Tool '{tool_name}' not found in registry. "
+                    f"Available tools: {list(TOOL_REGISTRY.keys())}",
+                    agent="system",
+                )
+
+                await sync_to_async(self.session_manager.log_operation)(
+                    operation_type=BusinessOperation.OperationType.TOOL_CALL,
+                    agent_name="system",
+                    tool_name=tool_name,
+                    tool_input=tool_args,
+                    success=False,
+                    error_message=f"Tool not found: {tool_name}",
+                )
+
+        except Exception as e:
+            error_msg = str(e)
+            traceback.print_exc()
+
+            await self._send_error(f"Failed to execute {pending.summary}: {error_msg}")
+
             await sync_to_async(self.session_manager.log_operation)(
                 operation_type=BusinessOperation.OperationType.TOOL_CALL,
                 agent_name="system",
                 tool_name=tool_name,
                 tool_input=tool_args,
-                tool_output={"status": "completed"},
-                success=True,
-            )
-
-        except Exception as e:
-            await self._send_error(f"Failed to execute: {str(e)}")
-            await sync_to_async(self.session_manager.log_operation)(
-                operation_type=BusinessOperation.OperationType.TOOL_CALL,
-                agent_name="system",
-                tool_name=pending.tool_name,
-                tool_input=pending.tool_args,
                 success=False,
-                error_message=str(e),
+                error_message=error_msg,
             )
 
     async def _send_approval_request(
@@ -456,8 +563,6 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             "type": "stop",
             "reason": "optional reason"
         }
-
-        This allows users to interrupt AI execution at any point.
         """
         reason = data.get("reason", "User requested stop")
 
@@ -490,11 +595,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         self._processing = False
 
     def is_cancelled(self) -> bool:
-        """
-        Check if execution should be cancelled.
-
-        Agents can call this to check if they should stop processing.
-        """
+        """Check if execution should be cancelled."""
         return self._cancelled
 
     def is_processing(self) -> bool:
