@@ -42,6 +42,27 @@ class TaskFilterSet(BaseModelFilterSet):
     due_at_month = filters.NumberFilter(field_name="due_at", lookup_expr="month")
     due_at_year = filters.NumberFilter(field_name="due_at", lookup_expr="year")
 
+    has_parent = filters.BooleanFilter(
+        method="filter_has_parent",
+    )
+    has_parent_version = filters.BooleanFilter(
+        method="filter_has_parent",
+    )
+
+    def filter_has_parent(self, queryset, name, value):
+        if value is True:
+            return queryset.filter(parent__isnull=False)
+        if value is False:
+            return queryset.filter(parent__isnull=True)
+        return queryset
+
+    def filter_has_parent_version(self, queryset, name, value):
+        if value is True:
+            return queryset.filter(parent_version__isnull=False)
+        if value is False:
+            return queryset.filter(parent_version__isnull=True)
+        return queryset
+
     def filter_eligible_for_dependency(self, queryset, name, value):
         """
         returns the tasks where the parent can not be referenced for a given id

@@ -189,22 +189,6 @@ class TaskViewSet(BaseModelViewSet):
         )
         return qs
 
-    def list(
-        self,
-        request,
-        *args,
-        **kwargs,
-    ) -> response.Response:
-        qs = self.get_queryset()
-        qs = AudienceFilter().filter_queryset(
-            request=self.request,
-            queryset=qs.filter(parent__isnull=True, parent_version__isnull=True),
-            view=self,
-            audience_lookups=role_audience_lookups,
-        )
-        page = self.paginate_queryset(self.filter_queryset(qs))
-        return self.get_paginated_response(self.get_serializer(page, many=True).data)
-
     @extend_schema(
         parameters=[
             OpenApiParameter(
