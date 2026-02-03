@@ -52,13 +52,13 @@ class TaskFilterSet(BaseModelFilterSet):
     def filter_has_parent(self, queryset, name, value):
         "if true: hide the subtasks else show all. this is basically `hide subtasks`"
         if value:
-            return queryset.filter(parent__isnull=False)
+            return queryset.filter(parent__isnull=True)
         return queryset
 
     def filter_has_parent_version(self, queryset, name, value):
         "if true: hide the revisions else show all. this is basically `hide revisions`"
         if value:
-            return queryset.filter(parent_version__isnull=False)
+            return queryset.filter(parent_version__isnull=True)
         return queryset
 
     def filter_eligible_for_dependency(self, queryset, name, value):
