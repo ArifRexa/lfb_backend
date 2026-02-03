@@ -405,6 +405,26 @@ class ShipmentSerializer(BaseModelSerializer):
             ShipmentItem.objects.bulk_create(items)
 
         return shipment
+    
+    def update(self, instance, validated_data):
+        items_data = validated_data.pop("items", None)
+
+        # update shipment fields
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        # handle nested items
+        if items_data is not None:
+            instance.items.all().delete()
+            ShipmentItem.objects.bulk_create(
+                [
+                    ShipmentItem(shipment=instance, **item)
+                    for item in items_data
+                ]
+            )
+
+        return instance
 
 
 # class CreateShipmentRequestSerializer(serializers.Serializer):
