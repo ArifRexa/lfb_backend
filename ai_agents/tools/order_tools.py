@@ -1,13 +1,23 @@
 """
 LangChain tools for sales order management.
+
+Provides tools for:
+- Creating orders and adding items
+- Searching orders by code, client, status
+- Getting order details
+- Updating order status
 """
 from typing import Any, Dict, List, Optional, Type
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
 from asgiref.sync import sync_to_async
+from django.db.models import Q, Count, Sum
+from django.utils import timezone
+
 from client.models import Order, OrderItem
 from client.constants import OrderStatusChoices
-from user.models import ClientUser
+from user.models import ClientUser, User
+from user.constants import UserRoleChoices
 from project.models import Project
 from integration.models import GmailEmail
 from inventory.models import Product
@@ -318,3 +328,337 @@ class AddOrderItemTool(BaseTool):
             return {'error': f'Product with ID {product_id} not found'}
         except Exception as e:
             return {'error': f'Failed to add item: {str(e)}'}
+
+
+# =============================================================================
+# ORDER SEARCH & QUERY TOOLS
+# =============================================================================
+
+
+class SearchOrdersInput(BaseModel):
+    """Input schema for SearchOrdersTool."""
+
+    query: str = Field(
+        description="Search query - can be order code, client name, or project name"
+    )
+    status_filter: Optional[str] = Field(
+        default=None,
+        description="Filter by status: pending, confirmed, in_progress, in_delivery, delivered, billed, paid, cancelled"
+    )
+    limit: int = Field(default=10, description="Maximum results (default 10)")
+
+
+class SearchOrdersTool(BaseTool):
+    """
+    Search for orders by code, client name, or project name.
+    Use this to find specific orders.
+    """
+
+    name: str = "search_orders"
+    description: str = """
+    Search for orders by order code, client name, or project name.
+    Returns a concise list of matching orders (max 10-20).
+    """
+    args_schema: Type[BaseModel] = SearchOrdersInput
+
+    def _run(
+        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+    ) -> Dict[str, Any]:
+        return self._search_orders_sync(query, status_filter, min(limit, 20))
+
+    async def _arun(
+        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._search_orders_sync)(
+            query, status_filter, min(limit, 20)
+        )
+
+    def _search_orders_sync(
+        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+    ) -> Dict[str, Any]:
+        """Execute order search."""
+        queryset = Order.objects.select_related("client", "project")
+
+        # Build search query
+        search_q = Q(client__name__icontains=query) | Q(project__name__icontains=query)
+
+        # Try to match order code (numeric)
+        if query.isdigit():
+            search_q |= Q(code=int(query))
+
+        queryset = queryset.filter(search_q)
+
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+
+        total = queryset.count()
+
+        orders = []
+        for order in queryset.order_by("-created_at")[:limit]:
+            orders.append({
+                "id": order.id,
+                "code": order.code,
+                "status": order.status,
+                "client": order.client.name if order.client else None,
+                "project": order.project.name[:30] if order.project else None,
+                "item_count": order.items.count(),
+                "created_at": str(order.created_at.date()),
+            })
+
+        if not orders:
+            return {"message": f"No orders found matching '{query}'", "count": 0}
+
+        return {
+            "query": query,
+            "total_matches": total,
+            "showing": len(orders),
+            "orders": orders,
+        }
+
+
+class GetOrderDetailsInput(BaseModel):
+    """Input schema for GetOrderDetailsTool."""
+
+    order_identifier: str = Field(
+        description="Order ID or order code to look up"
+    )
+
+
+class GetOrderDetailsTool(BaseTool):
+    """
+    Get detailed information about a specific order including all items.
+    Use this when user asks about a specific order.
+    """
+
+    name: str = "get_order_details"
+    description: str = """
+    Get full details of a specific order by ID or code.
+    Returns: Order info, all items, shipping info, and status history.
+    """
+    args_schema: Type[BaseModel] = GetOrderDetailsInput
+
+    def _run(self, order_identifier: str) -> Dict[str, Any]:
+        return self._get_order_sync(order_identifier)
+
+    async def _arun(self, order_identifier: str) -> Dict[str, Any]:
+        return await sync_to_async(self._get_order_sync)(order_identifier)
+
+    def _get_order_sync(self, order_identifier: str) -> Dict[str, Any]:
+        """Execute order lookup."""
+        order = None
+
+        # Try as ID first
+        if order_identifier.isdigit():
+            order = Order.objects.filter(
+                Q(id=int(order_identifier)) | Q(code=int(order_identifier))
+            ).select_related("client", "project", "ship_to_address").first()
+
+        if not order:
+            return {"error": f"Order not found with identifier: {order_identifier}"}
+
+        # Get order items
+        items = []
+        for item in order.items.select_related("product"):
+            items.append({
+                "id": item.id,
+                "product_id": item.product_id,
+                "product_name": item.product.name if item.product else "Unknown",
+                "quantity": item.quantity,
+                "delivered_quantity": item.delivered_quantity,
+                "unit_price": float(item.unit_price) if item.unit_price else None,
+                "color": item.color or None,
+                "status": item.status,
+            })
+
+        # Get shipping address
+        ship_to = None
+        if order.ship_to_address:
+            addr = order.ship_to_address
+            ship_to = {
+                "name": addr.name,
+                "address_line1": addr.address_line1,
+                "address_line2": addr.address_line2 or None,
+                "city": addr.city,
+                "state": addr.state,
+                "postal_code": addr.postal_code,
+            }
+
+        # Status timestamps
+        status_history = {}
+        for status_field in ["pending", "confirmed", "in_progress", "in_delivery", "delivered", "billed", "paid", "cancelled"]:
+            timestamp = getattr(order, f"{status_field}_at", None)
+            if timestamp:
+                status_history[status_field] = str(timestamp)
+
+        return {
+            "id": order.id,
+            "code": order.code,
+            "status": order.status,
+            "client": {
+                "id": order.client.id,
+                "name": order.client.name,
+            } if order.client else None,
+            "project": {
+                "id": order.project.id,
+                "name": order.project.name,
+                "code": order.project.code,
+            } if order.project else None,
+            "items": items,
+            "item_count": len(items),
+            "ship_to": ship_to,
+            "is_ai_generated": order.is_ai_generated,
+            "ai_notes": order.ai_processing_notes if order.is_ai_generated else None,
+            "status_history": status_history,
+            "created_at": str(order.created_at),
+        }
+
+
+class UpdateOrderStatusInput(BaseModel):
+    """Input schema for UpdateOrderStatusTool."""
+
+    order_id: int = Field(description="ID of the order to update")
+    new_status: str = Field(
+        description="New status: pending, confirmed, in_progress, in_delivery, delivered, billed, paid, cancelled"
+    )
+    notes: Optional[str] = Field(
+        default=None,
+        description="Optional notes about the status change"
+    )
+
+
+class UpdateOrderStatusTool(BaseTool):
+    """
+    Update the status of an order.
+    Use this when user wants to change order status (confirm, mark delivered, etc.)
+    """
+
+    name: str = "update_order_status"
+    description: str = """
+    Update order status. Valid statuses:
+    - pending: Initial state, awaiting confirmation
+    - confirmed: Order confirmed by PM
+    - in_progress: Being processed/produced
+    - in_delivery: Shipped, in transit
+    - delivered: Received by customer
+    - billed: Invoice generated
+    - paid: Payment received
+    - cancelled: Order cancelled
+
+    Returns: Updated order details.
+    """
+    args_schema: Type[BaseModel] = UpdateOrderStatusInput
+
+    def _run(
+        self,
+        order_id: int,
+        new_status: str,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._update_status_sync(order_id, new_status, notes)
+
+    async def _arun(
+        self,
+        order_id: int,
+        new_status: str,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._update_status_sync)(order_id, new_status, notes)
+
+    def _update_status_sync(
+        self,
+        order_id: int,
+        new_status: str,
+        notes: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Execute status update."""
+        # Validate status
+        valid_statuses = [s[0] for s in OrderStatusChoices.choices]
+        if new_status not in valid_statuses:
+            return {
+                "error": f"Invalid status: {new_status}. Valid: {valid_statuses}"
+            }
+
+        try:
+            order = Order.objects.select_related("client", "project").get(id=order_id)
+        except Order.DoesNotExist:
+            return {"error": f"Order with ID {order_id} not found"}
+
+        old_status = order.status
+        order.status = new_status
+        order.save()
+
+        return {
+            "success": True,
+            "order_id": order.id,
+            "order_code": order.code,
+            "old_status": old_status,
+            "new_status": new_status,
+            "client": order.client.name if order.client else None,
+            "message": f"Order #{order.code} status updated: {old_status} → {new_status}",
+        }
+
+
+class GetOrderStatsInput(BaseModel):
+    """Input schema for GetOrderStatsTool."""
+
+    client_id: Optional[int] = Field(
+        default=None, description="Optional client ID to filter stats"
+    )
+
+
+class GetOrderStatsTool(BaseTool):
+    """
+    Get order statistics and analytics.
+    Use this to provide order overview and metrics.
+    """
+
+    name: str = "get_order_stats"
+    description: str = """
+    Get order statistics - total counts, status breakdown, recent activity.
+    Can filter by client_id. Returns concise summary.
+    """
+    args_schema: Type[BaseModel] = GetOrderStatsInput
+
+    def _run(self, client_id: Optional[int] = None) -> Dict[str, Any]:
+        return self._get_stats_sync(client_id)
+
+    async def _arun(self, client_id: Optional[int] = None) -> Dict[str, Any]:
+        return await sync_to_async(self._get_stats_sync)(client_id)
+
+    def _get_stats_sync(self, client_id: Optional[int] = None) -> Dict[str, Any]:
+        """Execute stats gathering."""
+        from datetime import timedelta
+
+        queryset = Order.objects.all()
+
+        if client_id:
+            queryset = queryset.filter(client_id=client_id)
+
+        # Status counts
+        status_counts = {}
+        for status, label in OrderStatusChoices.choices:
+            count = queryset.filter(status=status).count()
+            if count > 0:
+                status_counts[status] = count
+
+        # Key metrics
+        total = queryset.count()
+        cutoff = timezone.now() - timedelta(days=30)
+
+        result = {
+            "total_orders": total,
+            "by_status": status_counts,
+            "pending_review": queryset.filter(status="pending").count(),
+            "in_progress": queryset.filter(status="in_progress").count(),
+            "new_last_30_days": queryset.filter(created_at__gte=cutoff).count(),
+            "ai_generated": queryset.filter(is_ai_generated=True).count(),
+        }
+
+        if client_id:
+            try:
+                client = User.objects.get(id=client_id)
+                result["client"] = {"id": client.id, "name": client.name}
+            except User.DoesNotExist:
+                pass
+
+        return result

@@ -42,6 +42,17 @@ from .inventory_tools import (
 from .order_tools import (
     CreateSalesOrderTool,
     AddOrderItemTool,
+    SearchOrdersTool,
+    GetOrderDetailsTool,
+    UpdateOrderStatusTool,
+    GetOrderStatsTool,
+)
+from .client_tools import (
+    SearchClientsTool,
+    GetClientDetailsTool,
+    UpdateClientTool,
+    GetClientOrdersTool,
+    GetClientStatsTool,
 )
 from .product_order_tools import (
     SearchProductTool,
@@ -92,6 +103,16 @@ __all__ = [
     # Order tools
     'CreateSalesOrderTool',
     'AddOrderItemTool',
+    'SearchOrdersTool',
+    'GetOrderDetailsTool',
+    'UpdateOrderStatusTool',
+    'GetOrderStatsTool',
+    # Client tools
+    'SearchClientsTool',
+    'GetClientDetailsTool',
+    'UpdateClientTool',
+    'GetClientOrdersTool',
+    'GetClientStatsTool',
     # Product Order tools (for project-to-order generation)
     'SearchProductTool',
     'CreateProductTool',

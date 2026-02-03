@@ -45,6 +45,19 @@ from ai_agents.tools import (
     CreateTaskTool,
     UpdateTaskTool,
     UpdateTaskStatusTool,
+    # Client management tools
+    SearchClientsTool,
+    GetClientDetailsTool,
+    UpdateClientTool,
+    GetClientOrdersTool,
+    GetClientStatsTool,
+    # Order management tools
+    SearchOrdersTool,
+    GetOrderDetailsTool,
+    UpdateOrderStatusTool,
+    GetOrderStatsTool,
+    CreateSalesOrderTool,
+    AddOrderItemTool,
 )
 
 
@@ -127,7 +140,7 @@ class SupervisorAgent:
         )
 
     def _get_tools(self) -> list[BaseTool]:
-        """Return tools for project/task queries and task management."""
+        """Return tools for project/task/client/order queries and management."""
         return [
             # Project query tools
             SearchProjectsTool(),
@@ -146,6 +159,19 @@ class SupervisorAgent:
             CreateTaskTool(),
             UpdateTaskTool(),
             UpdateTaskStatusTool(),
+            # Client management tools
+            SearchClientsTool(),
+            GetClientDetailsTool(),
+            UpdateClientTool(),
+            GetClientOrdersTool(),
+            GetClientStatsTool(),
+            # Order management tools
+            SearchOrdersTool(),
+            GetOrderDetailsTool(),
+            UpdateOrderStatusTool(),
+            GetOrderStatsTool(),
+            CreateSalesOrderTool(),
+            AddOrderItemTool(),
         ]
 
     def _get_system_prompt(self) -> str:
@@ -192,6 +218,21 @@ Available specialized agents:
 - update_task: Update task details (name, description, priority, due_at)
 - update_task_status: Change task status (awaiting_approval, pending, in_progress, completed, etc.)
 
+**Client Management Tools:**
+- search_clients: Find clients by name, email, phone, or company name
+- get_client_details: Get full client info by ID, email, code, or name (excludes password)
+- update_client: Update client info (name, phone, address, company, website) - CANNOT update email/password
+- get_client_orders: Get all orders for a specific client
+- get_client_stats: Get overall client statistics
+
+**Order Management Tools:**
+- search_orders: Find orders by code, client name, or project name
+- get_order_details: Get full order details with all items
+- update_order_status: Change order status (pending → confirmed → in_progress → delivered → paid, etc.)
+- get_order_stats: Get order statistics and metrics
+- create_sales_order: Create a new order for a client (requires client_id)
+- add_order_item: Add a product to an existing order
+
 **WHEN TO USE TOOLS vs ROUTE TO AGENTS:**
 
 1. **Single task creation/update** → USE TOOLS DIRECTLY
@@ -213,7 +254,21 @@ Available specialized agents:
    - "What's the status of project X?" → use search_projects
    - "Show me tasks for project Y" → use get_tasks_by_project
 
-5. **General conversation** → respond directly
+5. **CLIENT queries and updates** → USE TOOLS DIRECTLY
+   - "Find client John" → use search_clients
+   - "Show me client ABC Company details" → use get_client_details
+   - "Update client phone number" → use update_client
+   - "What orders does client X have?" → use get_client_orders
+   - "How many clients do we have?" → use get_client_stats
+
+6. **ORDER queries and updates** → USE TOOLS DIRECTLY
+   - "Find order 12345" → use search_orders or get_order_details
+   - "Show me order details" → use get_order_details
+   - "Mark order as delivered" → use update_order_status
+   - "Create an order for client X" → use create_sales_order then add_order_item
+   - "Order statistics" → use get_order_stats
+
+7. **General conversation** → respond directly
 
 **CREATING TASKS - IMPORTANT WORKFLOW:**
 When user asks to create a task or subtask:
@@ -665,6 +720,17 @@ Keep responses concise and helpful."""
             "- Generate tasks - Bulk create tasks for a project (task breakdown)\n"
             "- Search tasks - Find tasks by project or name\n"
             "- Task status - View pending, overdue, or blocked tasks\n\n"
+            "**Client Management:**\n"
+            "- Search clients - Find clients by name, email, or company\n"
+            "- Client details - View client info, projects, and orders\n"
+            "- Update client - Change name, phone, address, company info\n"
+            "- Client stats - Overview of all clients\n\n"
+            "**Order Management:**\n"
+            "- Search orders - Find orders by code, client, or project\n"
+            "- Order details - View order items and status\n"
+            "- Update order status - Mark orders as confirmed, delivered, paid, etc.\n"
+            "- Create order - Start a new order for a client\n"
+            "- Order stats - View order metrics and analytics\n\n"
             "What would you like to do?"
         )
 

@@ -33,11 +33,19 @@ from ai_agents.tools import (
     # Order tools
     CreateSalesOrderTool,
     AddOrderItemTool,
+    SearchOrdersTool,
+    GetOrderDetailsTool,
+    UpdateOrderStatusTool,
     # Product tools
     SearchProductsTool,
     # Project tools
     GetProjectDetailsTool,
     SearchProjectsTool,
+    # Client tools
+    SearchClientsTool,
+    GetClientDetailsTool,
+    UpdateClientTool,
+    GetClientOrdersTool,
 )
 
 
@@ -60,10 +68,18 @@ TOOL_REGISTRY = {
     # Order management
     "create_sales_order": CreateSalesOrderTool,
     "add_order_item": AddOrderItemTool,
+    "search_orders": SearchOrdersTool,
+    "get_order_details": GetOrderDetailsTool,
+    "update_order_status": UpdateOrderStatusTool,
     # Product/Project queries
     "search_products": SearchProductsTool,
     "get_project_details": GetProjectDetailsTool,
     "search_projects": SearchProjectsTool,
+    # Client management
+    "search_clients": SearchClientsTool,
+    "get_client_details": GetClientDetailsTool,
+    "update_client": UpdateClientTool,
+    "get_client_orders": GetClientOrdersTool,
 }
 
 
