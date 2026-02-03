@@ -8,13 +8,16 @@ from rest_framework import decorators, response, status
 from drf_spectacular.utils import extend_schema, OpenApiParameter
 
 from app.utils.views import BaseModelViewSet
-from ai_agents.models import ChatSession, ChatMessage
+from ai_agents.models import ChatSession, ChatMessage, BusinessSession, BusinessMessage
 from ai_agents.serializers import (
     ChatSessionListSerializer,
     ChatSessionDetailSerializer,
     ChatMessageSerializer,
+    BusinessSessionListSerializer,
+    BusinessSessionDetailSerializer,
+    BusinessMessageSerializer,
 )
-from ai_agents.filters import ChatSessionFilterSet
+from ai_agents.filters import ChatSessionFilterSet, BusinessSessionFilterSet
 from user.constants import UserRoleChoices
 
 
@@ -181,3 +184,70 @@ class ChatSessionViewSet(BaseModelViewSet):
         }
 
         return response.Response(stats)
+
+
+# =============================================================================
+# Business Session Views
+# =============================================================================
+
+# Roles allowed to use the business assistant
+BUSINESS_ASSISTANT_ROLES = [
+    UserRoleChoices.SUPER_ADMIN,
+    UserRoleChoices.ADMIN,
+    UserRoleChoices.OWNER,
+    UserRoleChoices.PROJECT_MANAGER,
+]
+
+
+class BusinessSessionViewSet(BaseModelViewSet):
+    """
+    ViewSet for business assistant sessions.
+
+    Users can view their own sessions.
+    Managers can view all sessions.
+    """
+
+    queryset = BusinessSession.objects.all().select_related(
+        "user"
+    ).prefetch_related("messages", "operations")
+
+    serializer_class = BusinessSessionListSerializer
+    filterset_class = BusinessSessionFilterSet
+    search_fields = ["session_id", "user__name", "user__email"]
+    ordering = ["-last_activity_at"]
+
+    action_serializers = {
+        "retrieve": BusinessSessionDetailSerializer,
+    }
+
+    def get_queryset(self):
+        """Filter sessions based on user role."""
+        user = self.request.user
+
+        # Managers can see all sessions
+        if user.role in [UserRoleChoices.OWNER, UserRoleChoices.PROJECT_MANAGER]:
+            return super().get_queryset()
+
+        # Regular users can only see their own sessions
+        return super().get_queryset().filter(user=user)
+
+    @extend_schema(
+        summary="Get messages for a business session",
+        description="Retrieve all messages for a specific business session",
+        responses={200: BusinessMessageSerializer(many=True)}
+    )
+    @decorators.action(detail=True, methods=["get"], url_path="messages")
+    def messages(self, request, pk=None):
+        """Get all messages for a specific business session."""
+        try:
+            session = self.get_object()
+            messages = BusinessMessage.objects.filter(
+                session=session
+            ).order_by("sequence_number")
+            serializer = BusinessMessageSerializer(messages, many=True)
+            return response.Response(serializer.data)
+        except BusinessSession.DoesNotExist:
+            return response.Response(
+                {"error": "Business session not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )

@@ -30,6 +30,7 @@ class BaseAgent(ABC):
     default_model: str = "gpt-4o"
     default_temperature: float = 0.1
     default_max_tokens: int = 4000
+    default_recursion_limit: int = 50  # High enough for multi-task creation
 
     def __init__(
         self, model_name: str = None, temperature: float = None, max_tokens: int = None
@@ -150,10 +151,11 @@ class BaseAgent(ABC):
             print(f"✅ [{self.agent_name}] Agent graph created successfully")
 
             # Execute agent - invoke returns a dictionary with 'messages' key
-            print(f"🚀 [{self.agent_name}] Invoking agent...")
-            result = agent.invoke({
-                "messages": [{"role": "user", "content": user_prompt}]
-            })
+            print(f"🚀 [{self.agent_name}] Invoking agent with recursion_limit={self.default_recursion_limit}...")
+            result = agent.invoke(
+                {"messages": [{"role": "user", "content": user_prompt}]},
+                config={"recursion_limit": self.default_recursion_limit},
+            )
             print(f"✅ [{self.agent_name}] Agent completed")
 
             # Extract the final message content

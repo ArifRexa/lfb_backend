@@ -5,7 +5,7 @@ Filterset for chat sessions.
 """
 from django_filters import rest_framework as filters
 from app.utils.filters import BaseModelFilterSet
-from ai_agents.models import ChatSession
+from ai_agents.models import ChatSession, BusinessSession
 
 
 class ChatSessionFilterSet(BaseModelFilterSet):
@@ -51,6 +51,50 @@ class ChatSessionFilterSet(BaseModelFilterSet):
             "project_created",
             "conversation_complete",
             "agent_type",
+            "started_after",
+            "started_before",
+        ]
+
+
+class BusinessSessionFilterSet(BaseModelFilterSet):
+    """Filter for BusinessSession model."""
+
+    # Filter by user
+    user = filters.NumberFilter(field_name="user__id", label="User ID")
+    user_email = filters.CharFilter(
+        field_name="user__email", lookup_expr="icontains", label="User Email"
+    )
+    user_name = filters.CharFilter(
+        field_name="user__name", lookup_expr="icontains", label="User Name"
+    )
+
+    # Filter by status
+    status = filters.ChoiceFilter(
+        choices=BusinessSession.Status.choices,
+        label="Session Status"
+    )
+
+    # Filter by current agent
+    current_agent = filters.CharFilter(
+        field_name="current_agent", lookup_expr="icontains", label="Current Agent"
+    )
+
+    # Date range filters
+    started_after = filters.DateTimeFilter(
+        field_name="started_at", lookup_expr="gte", label="Started After"
+    )
+    started_before = filters.DateTimeFilter(
+        field_name="started_at", lookup_expr="lte", label="Started Before"
+    )
+
+    class Meta:
+        model = BusinessSession
+        fields = [
+            "user",
+            "user_email",
+            "user_name",
+            "status",
+            "current_agent",
             "started_after",
             "started_before",
         ]

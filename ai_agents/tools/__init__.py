@@ -6,6 +6,7 @@ These tools provide agents with capabilities to interact with the Django applica
 - API calls to external services (Slack, etc.)
 - Data retrieval and analysis
 - Document and file analysis (images, PDFs, text, fonts)
+- Project and task management (search, stats, queries)
 """
 from .project_tools import (
     GetActiveProjectsTool,
@@ -41,12 +42,36 @@ from .inventory_tools import (
 from .order_tools import (
     CreateSalesOrderTool,
     AddOrderItemTool,
+    SearchOrdersTool,
+    GetOrderDetailsTool,
+    UpdateOrderStatusTool,
+    GetOrderStatsTool,
+)
+from .client_tools import (
+    SearchClientsTool,
+    GetClientDetailsTool,
+    UpdateClientTool,
+    GetClientOrdersTool,
+    GetClientStatsTool,
 )
 from .product_order_tools import (
     SearchProductTool,
     CreateProductTool,
     CreateSalesOrderTool as CreateSalesOrderToolV2,
     AddOrderItemTool as AddOrderItemToolV2,
+)
+from .project_management_tools import (
+    # Project search & query tools
+    SearchProjectsTool,
+    GetProjectByCodeTool,
+    GetProjectStatsTool,
+    GetClientProjectsTool,
+    # Task search & query tools
+    SearchTasksTool,
+    GetTasksByProjectTool,
+    GetTaskStatsTool,
+    GetPendingTasksTool,
+    GetOverdueTasksTool,
 )
 
 __all__ = [
@@ -78,9 +103,29 @@ __all__ = [
     # Order tools
     'CreateSalesOrderTool',
     'AddOrderItemTool',
+    'SearchOrdersTool',
+    'GetOrderDetailsTool',
+    'UpdateOrderStatusTool',
+    'GetOrderStatsTool',
+    # Client tools
+    'SearchClientsTool',
+    'GetClientDetailsTool',
+    'UpdateClientTool',
+    'GetClientOrdersTool',
+    'GetClientStatsTool',
     # Product Order tools (for project-to-order generation)
     'SearchProductTool',
     'CreateProductTool',
     'CreateSalesOrderToolV2',
     'AddOrderItemToolV2',
+    # Project Management tools (search, stats, queries)
+    'SearchProjectsTool',
+    'GetProjectByCodeTool',
+    'GetProjectStatsTool',
+    'GetClientProjectsTool',
+    'SearchTasksTool',
+    'GetTasksByProjectTool',
+    'GetTaskStatsTool',
+    'GetPendingTasksTool',
+    'GetOverdueTasksTool',
 ]

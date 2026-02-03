@@ -238,3 +238,185 @@ class ChatSessionEvent(ModelMixin):
 
     def __str__(self):
         return f"{self.event_type} at {self.timestamp}"
+
+
+# =============================================================================
+# Business Assistant Models (Multi-Agent Automation)
+# =============================================================================
+
+
+class BusinessSession(ModelMixin):
+    """
+    Session for the business automation assistant.
+
+    Tracks multi-agent conversations with support for agent handoffs,
+    status streaming, and operation auditing.
+    """
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "Active"
+        COMPLETED = "completed", "Completed"
+        ABANDONED = "abandoned", "Abandoned"
+        ERROR = "error", "Error"
+
+    session_id = models.CharField(
+        max_length=255,
+        unique=True,
+        db_index=True,
+    )
+
+    user = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="business_sessions",
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.ACTIVE,
+    )
+
+    # Track which agent is currently active
+    current_agent = models.CharField(
+        max_length=100,
+        default="supervisor",
+    )
+
+    message_count = models.PositiveIntegerField(default=0)
+
+    started_at = models.DateTimeField(auto_now_add=True)
+    last_activity_at = models.DateTimeField(auto_now=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    # Flexible metadata for state, context, etc.
+    metadata = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["user", "-created_at"]),
+            models.Index(fields=["status", "-created_at"]),
+        ]
+
+    def __str__(self):
+        return f"BusinessSession {self.session_id[:8]}..."
+
+
+class BusinessMessage(ModelMixin):
+    """
+    Message in a business assistant conversation.
+
+    Tracks which agent generated the message for multi-agent support.
+    """
+
+    class Role(models.TextChoices):
+        USER = "user", "User"
+        ASSISTANT = "assistant", "Assistant"
+        SYSTEM = "system", "System"
+        TOOL = "tool", "Tool"
+
+    session = models.ForeignKey(
+        BusinessSession,
+        on_delete=models.CASCADE,
+        related_name="messages",
+    )
+
+    role = models.CharField(max_length=20, choices=Role.choices)
+    content = models.TextField(blank=True, default="")
+
+    # Which agent generated this message (for multi-agent tracking)
+    agent_name = models.CharField(max_length=100, blank=True, null=True)
+
+    # Tool call tracking
+    tool_calls = models.JSONField(default=list, blank=True)
+    tool_call_id = models.CharField(max_length=255, blank=True, null=True)
+
+    sequence_number = models.PositiveIntegerField()
+    metadata = models.JSONField(default=dict, blank=True)
+    timestamp = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["session", "sequence_number"]
+        indexes = [
+            models.Index(fields=["session", "sequence_number"]),
+            models.Index(fields=["agent_name", "-timestamp"]),
+        ]
+
+    def __str__(self):
+        preview = self.content[:40] + "..." if len(self.content) > 40 else self.content
+        return f"[{self.agent_name or 'system'}] {self.role}: {preview}"
+
+
+class BusinessOperation(ModelMixin):
+    """
+    Audit log for operations performed by agents.
+
+    Captures tool calls, agent handoffs, and approval requests
+    for audit trail, debugging, and potential redo capability.
+    """
+
+    class OperationType(models.TextChoices):
+        TOOL_CALL = "tool_call", "Tool Call"
+        AGENT_HANDOFF = "agent_handoff", "Agent Handoff"
+        APPROVAL_REQUEST = "approval_request", "Approval Request"
+        APPROVAL_RESPONSE = "approval_response", "Approval Response"
+
+    class ApprovalStatus(models.TextChoices):
+        NOT_REQUIRED = "not_required", "Not Required"
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    session = models.ForeignKey(
+        BusinessSession,
+        on_delete=models.CASCADE,
+        related_name="operations",
+    )
+
+    operation_type = models.CharField(
+        max_length=30,
+        choices=OperationType.choices,
+    )
+
+    agent_name = models.CharField(max_length=100)
+
+    # Tool execution details
+    tool_name = models.CharField(max_length=100, blank=True, null=True)
+    tool_input = models.JSONField(default=dict, blank=True)
+    tool_output = models.JSONField(default=dict, blank=True)
+
+    # Human-in-the-loop approval
+    approval_status = models.CharField(
+        max_length=20,
+        choices=ApprovalStatus.choices,
+        default=ApprovalStatus.NOT_REQUIRED,
+    )
+    approved_by = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+
+    # Timing
+    started_at = models.DateTimeField(auto_now_add=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    duration_ms = models.PositiveIntegerField(null=True, blank=True)
+
+    # Result
+    success = models.BooleanField(default=True)
+    error_message = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["session", "-started_at"]
+        indexes = [
+            models.Index(fields=["session", "-started_at"]),
+            models.Index(fields=["tool_name", "-started_at"]),
+            models.Index(fields=["approval_status"]),
+        ]
+
+    def __str__(self):
+        name = self.tool_name or self.agent_name
+        return f"{self.operation_type}: {name}"
