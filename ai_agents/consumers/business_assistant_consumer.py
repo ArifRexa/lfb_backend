@@ -46,6 +46,21 @@ ALLOWED_ROLES = [
 # Maximum iterations of the consumer tool loop to prevent infinite cycles
 MAX_TOOL_LOOP_ITERATIONS = 10
 
+# Keywords that indicate user wants to create a new project (should route immediately)
+PROJECT_CREATION_KEYWORDS = [
+    "create a new project",
+    "new project",
+    "create project",
+    "start a project",
+    "start new project",
+    "i want to create a project",
+    "i want to order",
+    "place an order",
+    "start a new order",
+    "new order",
+    "create an order",
+]
+
 
 class BusinessAssistantConsumer(AsyncWebsocketConsumer):
     """
@@ -226,6 +241,22 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             traceback.print_exc()
             await self._send_error(str(e))
 
+    def _is_project_creation_intent(self, message: str) -> bool:
+        """
+        Detect if the user message indicates intent to create a new project.
+
+        This is a safeguard to ensure project creation requests route directly
+        to the project agent without the supervisor calling query tools first.
+        """
+        message_lower = message.lower().strip()
+
+        # Check against known project creation keywords
+        for keyword in PROJECT_CREATION_KEYWORDS:
+            if keyword in message_lower:
+                return True
+
+        return False
+
     def _extract_content(self, data: dict, message_type: str) -> str:
         """Extract message content based on type."""
         if message_type == "message":
@@ -295,10 +326,30 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
             # Check which agent is active
             current_agent = state.get("current_agent", "supervisor")
-            if current_agent != "supervisor":
-                await self._send_status("routing", agent=current_agent)
 
             if self._cancelled:
+                return
+
+            # If a sub-agent is active (not supervisor), continue routing to it
+            # This maintains conversation continuity with the sub-agent
+            if current_agent != "supervisor":
+                print(f"[consumer] Continuing conversation with active agent: {current_agent}")
+                # Status is sent inside _handle_route, no need to send here
+                await self._handle_route({
+                    "route_to": current_agent,
+                    "state": state,
+                })
+                return
+
+            # Check for project creation intent - short-circuit to routing
+            # This prevents the LLM from calling tools before routing
+            if self._is_project_creation_intent(user_message):
+                print(f"[consumer] Detected project creation intent - forcing route to project agent")
+                # State already has the user message (loaded after save_message above)
+                await self._handle_route({
+                    "route_to": "project",
+                    "state": state,
+                })
                 return
 
             # Get LLM's first decision
@@ -684,42 +735,100 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
     # -------------------------------------------------------------------------
 
     async def _handle_route(self, decision: dict):
-        """Handle routing to a sub-agent."""
+        """
+        Handle routing to a sub-agent.
+
+        Directly calls the sub-agent instead of going through supervisor graph.
+        This ensures the sub-agent maintains its conversation state properly.
+        """
         route_to = decision["route_to"]
         state = decision["state"]
 
         await self._send_status("routing", agent=route_to)
 
-        # Process through the full graph for sub-agent routing
-        # (Sub-agents use process_message which runs the full LangGraph)
-        result = await sync_to_async(self.agent.process_message)(
-            # Get the last user message from state
-            self._get_last_user_message(state),
-            state,
-        )
+        # Get sub-agent directly instead of going through supervisor
+        sub_agent = await sync_to_async(self.agent._get_sub_agent)(route_to)
+        if not sub_agent:
+            await self._send_error(f"Agent '{route_to}' not available")
+            await self._send_status("error")
+            return
 
+        # Get the user message
+        user_message = self._get_last_user_message(state)
+
+        # Build agent state for sub-agent
+        # Include conversation history for continuity
+        agent_context = state.get("agent_context", {})
+        agent_state = {
+            "messages": state.get("messages", []),
+            "user_id": state.get("user_id"),
+            "user_name": state.get("user_name"),
+            "conversation_complete": agent_context.get("conversation_complete", False),
+            "project_created": agent_context.get("project_created", False),
+            "project_id": agent_context.get("project_id"),
+            "project_code": agent_context.get("project_code"),
+        }
+
+        # Call sub-agent directly
+        if hasattr(sub_agent, "process_message"):
+            result = await sync_to_async(sub_agent.process_message)(
+                user_message, agent_state
+            )
+        else:
+            # Task-based agents have different interface
+            result = await sync_to_async(self.agent.process_message)(
+                user_message, state
+            )
+
+        # Extract response from result
         response_content = self._extract_response(result)
-        agent_used = result.get("current_agent", "supervisor")
 
-        # Save and send
+        # Save response (save the full content for history)
         await sync_to_async(self.session_manager.save_message)(
             role="assistant",
             content=response_content,
-            agent_name=agent_used,
+            agent_name=route_to,
         )
 
-        agent_context = result.get("agent_context", {})
-        if agent_context:
-            await sync_to_async(self.session_manager.update_metadata)(
-                agent_context=agent_context
-            )
+        # Update agent context
+        new_agent_context = {
+            "agent": route_to,
+            "conversation_complete": result.get("conversation_complete", False),
+            "project_created": result.get("project_created", False),
+            "project_id": result.get("project_id"),
+            "project_code": result.get("project_code"),
+        }
+        await sync_to_async(self.session_manager.update_metadata)(
+            agent_context=new_agent_context
+        )
 
-        if agent_used != state.get("current_agent", "supervisor"):
-            await sync_to_async(self.session_manager.update_current_agent)(
-                agent_used
-            )
+        # Check if sub-agent conversation is complete
+        # If so, reset current_agent to supervisor
+        if result.get("conversation_complete") or result.get("project_created"):
+            print(f"[consumer] Sub-agent '{route_to}' conversation complete - returning to supervisor")
+            await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+        else:
+            # Keep routing to this agent for next message
+            await sync_to_async(self.session_manager.update_current_agent)(route_to)
 
-        await self._send_response(response_content, agent=agent_used)
+        # Parse for interactive UI elements (choice, multi_select, form, confirmation)
+        cleaned_text, interactive_data = self._parse_interactive_message(response_content)
+
+        if interactive_data:
+            # Include text_before in the interactive data (same as professional_chatbot_consumer)
+            if cleaned_text:
+                interactive_data['text_before'] = cleaned_text
+
+            # Send interactive message with text_before included
+            await self.send(json.dumps({
+                "type": "interactive",
+                "data": interactive_data,
+            }))
+            print(f"📊 Sent interactive message: {interactive_data.get('type')} (text: {len(cleaned_text) if cleaned_text else 0} chars)")
+        else:
+            # No interactive UI, send as regular message
+            await self._send_response(response_content, agent=route_to)
+
         await self._send_status("complete")
 
     def _get_last_user_message(self, state: dict) -> str:
@@ -742,14 +851,31 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         if not content:
             content = "I'm not sure how to respond to that."
 
-        # Save to database
+        # Save to database (save full content for history)
         await sync_to_async(self.session_manager.save_message)(
             role="assistant",
             content=content,
             agent_name="supervisor",
         )
 
-        await self._send_response(content, agent="supervisor")
+        # Parse for interactive UI elements
+        cleaned_text, interactive_data = self._parse_interactive_message(content)
+
+        if interactive_data:
+            # Include text_before in the interactive data (same as professional_chatbot_consumer)
+            if cleaned_text:
+                interactive_data['text_before'] = cleaned_text
+
+            # Send interactive message with text_before included
+            await self.send(json.dumps({
+                "type": "interactive",
+                "data": interactive_data,
+            }))
+            print(f"📊 Sent interactive message: {interactive_data.get('type')} (text: {len(cleaned_text) if cleaned_text else 0} chars)")
+        else:
+            # No interactive UI, send as regular message
+            await self._send_response(content, agent="supervisor")
+
         await self._send_status("complete")
 
     def _extract_response(self, result: dict) -> str:
@@ -761,6 +887,58 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             if hasattr(msg, "content"):
                 return msg.content
         return "I'm not sure how to respond to that."
+
+    def _parse_interactive_message(self, content: str) -> tuple[str, dict | None]:
+        """
+        Parse agent response for interactive UI structures.
+
+        Returns:
+            (cleaned_text, interactive_message_dict or None)
+
+        The agent can include JSON blocks like:
+        ```json
+        {
+          "type": "choice",
+          "message": "Which decoration method?",
+          "options": [...]
+        }
+        ```
+        """
+        import re
+
+        # Look for JSON code blocks in the content
+        # More flexible pattern to handle various newline/whitespace combinations
+        json_block_pattern = r'```json\s*\n(.*?)\n\s*```'
+        matches = re.findall(json_block_pattern, content, re.DOTALL)
+
+        if matches:
+            try:
+                # Try to parse the first JSON block
+                interactive_data = json.loads(matches[0])
+
+                # Validate it's an interactive message type
+                if interactive_data.get("type") in ["choice", "multi_select", "form", "confirmation"]:
+                    # Remove the ENTIRE JSON block including backticks from content
+                    cleaned_content = re.sub(json_block_pattern, '', content, count=1, flags=re.DOTALL)
+
+                    # Remove common trailing prompts that come after JSON blocks
+                    cleaned_content = re.sub(
+                        r'\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$',
+                        '',
+                        cleaned_content,
+                        flags=re.IGNORECASE
+                    )
+
+                    cleaned_content = cleaned_content.strip()
+
+                    print(f"✂️ Parsed interactive UI: {interactive_data.get('type')} (text: {len(cleaned_content)} chars)")
+                    return cleaned_content, interactive_data
+
+            except Exception as e:
+                print(f"⚠️ Failed to parse interactive message JSON: {e}")
+                traceback.print_exc()
+
+        return content, None
 
     # -------------------------------------------------------------------------
     # State Management

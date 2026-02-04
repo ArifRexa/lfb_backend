@@ -286,24 +286,33 @@ class BusinessSessionViewSet(BaseModelViewSet):
 
     @extend_schema(
         summary="Get messages for a business session",
-        description="Retrieve all messages for a specific business session",
+        description="Retrieve all messages for a specific business session using pk or session_id",
         responses={200: BusinessMessageSerializer(many=True)}
     )
     @decorators.action(detail=True, methods=["get"], url_path="messages")
     def messages(self, request, pk=None):
-        """Get all messages for a specific business session."""
+        """
+        Get all messages for a specific business session.
+        Accepts either pk (integer) or session_id (UUID string).
+        """
+        # Check if pk is numeric (database pk) or session_id string
         try:
+            int(pk)
             session = self.get_object()
-            messages = BusinessMessage.objects.filter(
-                session=session
-            ).order_by("sequence_number")
-            serializer = BusinessMessageSerializer(messages, many=True)
-            return response.Response(serializer.data)
-        except BusinessSession.DoesNotExist:
-            return response.Response(
-                {"error": "Business session not found"},
-                status=status.HTTP_404_NOT_FOUND
-            )
+        except (ValueError, TypeError):
+            # pk is not numeric, treat as session_id
+            session = self.get_queryset().filter(session_id=pk).first()
+            if not session:
+                return response.Response(
+                    {"error": "Business session not found"},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+        messages = BusinessMessage.objects.filter(
+            session=session
+        ).order_by("sequence_number")
+        serializer = BusinessMessageSerializer(messages, many=True)
+        return response.Response(serializer.data)
 
     @extend_schema(
         summary="List deleted sessions",
