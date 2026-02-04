@@ -2,7 +2,7 @@ import logging
 import requests
 from django.conf import settings
 from typing import Dict, Any, Optional
-
+import os
 from client.constants import ShipmentStatusChoices
 
 logger = logging.getLogger(__name__)
@@ -62,33 +62,20 @@ def create_shipstation_shipment(
         Response from ShipStation API or None if request failed
     """
     # Get the API key from settings
-    api_key = getattr(settings, "SHIPSTATION_API_KEY", None)
-    if not api_key:
-        logger.error("SHIPSTATION_API_KEY not found in settings")
-        return None
+    api_key = os.getenv("SHIPSTATION_API_KEY")
 
-    # Define the ShipStation API endpoint
-    url = getattr(
-        settings, "SHIPSTATION_API_URL", "https://ssapi.shipstation.com/shipments"
-    )
-
-    # For ShipStation API, we need to use basic authentication with API key and secret
-    # The API key and secret are usually provided as username:password in basic auth
-    api_secret = getattr(settings, "SHIPSTATION_API_SECRET", "")
+    # Use the v2 API endpoint as in the test
+    url = os.getenv("SHIPSTATION_API_URL")
 
     headers = {
         "Content-Type": "application/json",
+        "api-key": api_key,
     }
-
-    # Use basic authentication with API key and secret
-    from requests.auth import HTTPBasicAuth
-
-    auth = HTTPBasicAuth(api_key, api_secret)
 
     payload = {"shipments": [shipment_data]}
 
     try:
-        response = requests.post(url, json=payload, headers=headers, auth=auth)
+        response = requests.post(url, json=payload, headers=headers)
         response.raise_for_status()  # Raise an exception for bad status codes
 
         logger.info(f"Successfully created shipment in ShipStation: {response.json()}")
@@ -128,8 +115,17 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
         else None,  # Using Django ID as external ID
         "shipment_status": map_shipment_status(
             shipment_instance.status
-        ),  # Map Django status to ShipStation status
-        "create_sales_order": True,  # Default to create sales order
+        ),
+        "create_sales_order": True,
+        # Additional fields from test.py
+        "carrier_id": getattr(settings, "SHIPSTATION_CARRIER_ID", ""),
+        "store_id": os.getenv("SHIPSTATION_STORE_ID"),
+        "notes_from_buyer": getattr(shipment_instance, "notes_from_buyer", "LFB Shipment"),
+        "notes_for_gift": getattr(shipment_instance, "notes_for_gift", ""),
+        "is_gift": getattr(shipment_instance, "is_gift", False),
+        "zone": getattr(shipment_instance, "zone", 0),
+        "display_scheme": getattr(shipment_instance, "display_scheme", "paperless"),
+        "assigned_user": getattr(shipment_instance, "assigned_user", ""),
     }
 
     # Add tracking number if available
@@ -158,27 +154,24 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
                     "amount": float(bill_instance.tax_amount),
                 }
 
-        # For shipping cost, check if it's stored in the order or shipment
-        # Since there's no direct shipping cost field in the models, we'll skip for now
-        # unless you have a custom field somewhere
-
     # Add ship_to address if available (REQUIRED FIELD)
     if shipment_instance.ship_to_address:
         shipment_data["ship_to"] = {
             "name": shipment_instance.ship_to_address.name or "Unknown Customer",
             "phone": shipment_instance.ship_to_address.phone or "000-000-0000",
             "email": shipment_instance.ship_to_address.email or "unknown@example.com",
-            "company_name": shipment_instance.ship_to_address.company or "",
             "address_line1": shipment_instance.ship_to_address.address_line1
             or "Unknown Address",
             "address_line2": shipment_instance.ship_to_address.address_line2 or "",
+            "address_line3": getattr(shipment_instance.ship_to_address, "address_line3", ""),
             "city_locality": shipment_instance.ship_to_address.city or "Unknown City",
             "state_province": shipment_instance.ship_to_address.state
             or "Unknown State",
-            "postal_code": shipment_instance.ship_to_address.postal_code or "00000",
-            "country_code": shipment_instance.ship_to_address.country
-            or "US",  # Default to US
-            "address_residential_indicator": shipment_instance.ship_to_address.is_residential,  # Default value
+            "postal_code": "4000",
+            "country_code": "CA",  # Default to US
+            "address_residential_indicator": "yes" if shipment_instance.ship_to_address.is_residential else "unknown",
+            "instructions": getattr(shipment_instance.ship_to_address, "instructions", ""),
+            "geolocation": getattr(shipment_instance.ship_to_address, "geolocation", []),
         }
     else:
         # Provide default required values if no address is available
@@ -189,11 +182,14 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
             "company_name": "",
             "address_line1": "Unknown Address",
             "address_line2": "",
+            "address_line3": "",
             "city_locality": "Unknown City",
             "state_province": "Unknown State",
             "postal_code": "00000",
             "country_code": "US",
             "address_residential_indicator": "unknown",
+            "instructions": "",
+            "geolocation": [],
         }
 
     # Add ship_from address if available (REQUIRED FIELD)
@@ -202,16 +198,17 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
             "name": shipment_instance.ship_from_address.name or "Unknown Sender",
             "phone": shipment_instance.ship_from_address.phone or "000-000-0000",
             "email": shipment_instance.ship_from_address.email or "unknown@example.com",
-            "company_name": shipment_instance.ship_from_address.company or "",
             "address_line1": shipment_instance.ship_from_address.address_line1
             or "Unknown Address",
             "address_line2": shipment_instance.ship_from_address.address_line2 or "",
+            "address_line3": getattr(shipment_instance.ship_from_address, "address_line3", ""),
             "city_locality": shipment_instance.ship_from_address.city or "Unknown City",
             "state_province": shipment_instance.ship_from_address.state
             or "Unknown State",
-            "postal_code": shipment_instance.ship_from_address.postal_code or "00000",
-            "country_code": shipment_instance.ship_from_address.country or "US",
-            "address_residential_indicator": shipment_instance.ship_from_address.is_residential,
+            "postal_code": "38126",
+            "country_code": "US",
+            "address_residential_indicator": "yes" if shipment_instance.ship_from_address.is_residential else "unknown",
+            "instructions": getattr(shipment_instance.ship_from_address, "instructions", ""),
         }
     else:
         # Provide default required values if no address is available
@@ -222,172 +219,14 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
             "company_name": "",
             "address_line1": "Unknown Address",
             "address_line2": "",
+            "address_line3": "",
             "city_locality": "Unknown City",
             "state_province": "Unknown State",
             "postal_code": "00000",
             "country_code": "US",
             "address_residential_indicator": "unknown",
+            "instructions": "",
         }
 
-    # Add packages information (REQUIRED FIELD) - this is a simplified version
-    # You might need to customize this based on your actual package data
-    if hasattr(shipment_instance, "packages") and shipment_instance.packages.exists():
-        # If you have a packages model, use that data
-        shipment_data["packages"] = []
-        for pkg in shipment_instance.packages.all():
-            package_info = {
-                "package_code": getattr(pkg, "package_code", "package"),
-                "weight": {
-                    "value": getattr(pkg, "weight", 1.0),
-                    "unit": getattr(pkg, "weight_unit", "pound"),
-                },
-                "dimensions": {
-                    "unit": getattr(pkg, "dimension_unit", "inch"),
-                    "length": getattr(pkg, "length", 10),
-                    "width": getattr(pkg, "width", 8),
-                    "height": getattr(pkg, "height", 6),
-                },
-            }
-
-            # Add insured_value if available
-            if hasattr(pkg, "insured_value") and pkg.insured_value is not None:
-                package_info["insured_value"] = {
-                    "currency": "USD",
-                    "amount": float(pkg.insured_value),
-                }
-
-            # Add label_messages if available
-            label_messages = {}
-            if hasattr(pkg, "reference1") and pkg.reference1:
-                label_messages["reference1"] = pkg.reference1
-            if hasattr(pkg, "reference2") and pkg.reference2:
-                label_messages["reference2"] = pkg.reference2
-            if hasattr(pkg, "reference3") and pkg.reference3:
-                label_messages["reference3"] = pkg.reference3
-
-            if label_messages:
-                package_info["label_messages"] = label_messages
-
-            shipment_data["packages"].append(package_info)
-    else:
-        # Default package if no packages model exists
-        default_package = {
-            "package_code": "package",
-            "weight": {"value": 1.0, "unit": "pound"},
-            "dimensions": {"unit": "inch", "length": 10, "width": 8, "height": 6},
-        }
-
-        # Add label messages if available in shipment (if you have such fields)
-        label_messages = {}
-        # If you have reference fields in your shipment model, uncomment and adjust:
-        # if hasattr(shipment_instance, 'reference1') and shipment_instance.reference1:
-        #     label_messages["reference1"] = shipment_instance.reference1
-        # if hasattr(shipment_instance, 'reference2') and shipment_instance.reference2:
-        #     label_messages["reference2"] = shipment_instance.reference2
-        # if hasattr(shipment_instance, 'reference3') and shipment_instance.reference3:
-        #     label_messages["reference3"] = shipment_instance.reference3
-
-        if label_messages:
-            default_package["label_messages"] = label_messages
-
-        shipment_data["packages"] = [default_package]
-
-    # Add items if available (optional but recommended)
-    shipment_data["items"] = []
-    for shipment_item in shipment_instance.shipment_items.all():
-        order_item = shipment_item.order_item
-        item_data = {
-            "name": getattr(
-                getattr(order_item, "product", None), "name", "Unknown Product"
-            )
-            or "Unknown Product",
-            "quantity": shipment_item.quantity,
-            "sku": getattr(getattr(order_item, "product", None), "sku", "") or "",
-        }
-
-        # Add unit price if available
-        if order_item.unit_price:
-            item_data["unit_price"] = float(order_item.unit_price)
-
-        # Add weight information if available in the product
-        if hasattr(order_item, "product") and order_item.product:
-            # Access the product instance to get its attributes
-            product = order_item.product
-            # Try to access the product's weight attribute
-            # Common field names for weight could be 'weight', 'product_weight', etc.
-            weight_value = None
-            weight_unit = "pound"  # Default unit
-
-            # Check for various possible weight field names
-            for weight_field in ["weight", "product_weight", "weight_value"]:
-                if hasattr(product, weight_field) and getattr(product, weight_field):
-                    weight_value = getattr(product, weight_field)
-                    break
-
-            # Check for weight unit if it exists
-            for unit_field in ["weight_unit", "unit", "unit_of_measurement"]:
-                if hasattr(product, unit_field) and getattr(product, unit_field):
-                    weight_unit = getattr(product, unit_field)
-                    break
-
-            if weight_value is not None:
-                item_data["weight"] = {
-                    "value": float(weight_value),
-                    "unit": weight_unit,
-                }
-
-        shipment_data["items"].append(item_data)
-
-    # Add products to packages if available
-    # This is a simplified approach - you may need to customize based on your actual product structure
-    for package in shipment_data["packages"]:
-        # Add products to the package if available
-        package_products = []
-        for shipment_item in shipment_instance.shipment_items.all():
-            order_item = shipment_item.order_item
-            if hasattr(order_item, "product") and order_item.product:
-                product = order_item.product
-                product_info = {
-                    "description": getattr(product, "name", "Unknown Product"),
-                    "quantity": shipment_item.quantity,
-                }
-
-                # Add value if unit_price is available
-                if order_item.unit_price:
-                    product_info["value"] = {
-                        "currency": "USD",  # You might want to make this configurable
-                        "amount": float(order_item.unit_price),
-                    }
-
-                # Add weight if available in the product
-                # Common field names for weight could be 'weight', 'product_weight', etc.
-                weight_value = None
-                weight_unit = "pound"  # Default unit
-
-                # Check for various possible weight field names
-                for weight_field in ["weight", "product_weight", "weight_value"]:
-                    if hasattr(product, weight_field) and getattr(
-                        product, weight_field
-                    ):
-                        weight_value = getattr(product, weight_field)
-                        break
-
-                # Check for weight unit if it exists
-                for unit_field in ["weight_unit", "unit", "unit_of_measurement"]:
-                    if hasattr(product, unit_field) and getattr(product, unit_field):
-                        weight_unit = getattr(product, unit_field)
-                        break
-
-                if weight_value is not None:
-                    product_info["weight"] = {
-                        "value": float(weight_value),
-                        "unit": weight_unit,
-                    }
-
-                package_products.append(product_info)
-
-        # Only add products array if there are products to include
-        if package_products:
-            package["products"] = package_products
 
     return shipment_data

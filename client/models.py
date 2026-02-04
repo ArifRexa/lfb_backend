@@ -417,43 +417,84 @@ class Shipment(ModelMixin):
             return self.order.client
         return value
 
-    def clean_status(self, value):
-        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
-            setattr(self, f"{value}_at", timezone.now())
-        return value
+    # def clean_status(self, value):
+    #     if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+    #         setattr(self, f"{value}_at", timezone.now())
+    #     return value
+
 
     def on_status_placed(self):
-        if self.is_shipstation_order:
-            try:
-                # Format the shipment data for ShipStation
-                shipment_data = format_shipment_for_shipstation(self)
+        # Log that the status has changed to placed
+        print("*"*100)
+        logger.info(f"Shipment {self.pk} status changed to placed. Initiating ShipStation integration...")
 
-                # Call the ShipStation API to create the shipment
-                response = create_shipstation_shipment(shipment_data)
+        # Set the flag to indicate this shipment is handled by ShipStation
+        if not self.is_shipstation_order:
+            self.is_shipstation_order = True
+            # Use update() to bypass save() and avoid triggering status hooks
+            Shipment.objects.filter(pk=self.pk).update(is_shipstation_order=True)
+            # Update the instance attribute to reflect the change
+            # (already set above, but keeping for clarity)
 
-                if response:
-                    logger.info(
-                        f"Successfully placed shipment  {self.pk} with ShipStation"
-                    )
-                else:
-                    logger.error(
-                        f"Failed to place shipment  {self.pk} with ShipStation"
-                    )
+        try:
+            # Format the shipment data for ShipStation
+            shipment_data = format_shipment_for_shipstation(self)
 
-            except Exception as e:
+            # Print the request body before sending to API
+            import json
+            logger.info(f"Sending shipment data to ShipStation API for shipment {self.pk}:")
+            logger.info(json.dumps({"shipments": [shipment_data]}, indent=2))
+
+            # Call the ShipStation API to create the shipment
+            response = create_shipstation_shipment(shipment_data)
+
+            if response:
+                # Store the ShipStation shipment ID if available in response
+                if isinstance(response, dict) and 'shipments' in response:
+                    shipstation_shipment = response['shipments'][0] if response['shipments'] else None
+                    if shipstation_shipment and 'shipment_id' in shipstation_shipment:
+                        # Use update() to bypass save() and avoid triggering status hooks
+                        Shipment.objects.filter(pk=self.pk).update(
+                            shipstation_shipment_id=shipstation_shipment['shipment_id']
+                        )
+                        self.shipstation_shipment_id = shipstation_shipment['shipment_id']
+
+                # Print the success response
+                logger.info(f"Success response from ShipStation API for shipment {self.pk}:")
+                logger.info(json.dumps(response, indent=2))
+                logger.info(
+                    f"Successfully placed shipment {self.pk} with ShipStation, ID: {self.shipstation_shipment_id}"
+                )
+            else:
                 logger.error(
-                    f"Error placing shipment {self.pk} with ShipStation: {str(e)}"
+                    f"Failed to place shipment {self.pk} with ShipStation"
                 )
 
-    def save(self, *args, **kwargs) -> None:
+        except Exception as e:
+            logger.error(
+                f"Error placing shipment {self.pk} with ShipStation: {str(e)}"
+            )
+
+
+    def save(self, *args, **kwargs):
+        status_changed = self.pk and self.status != self._old_status
+
         super().save(*args, **kwargs)
-        if (
-            self.status != self._old_status
-            and not getattr(self, f"{self.status}_at", None)
-            and hasattr(self, f"on_status_{self.status}")
-        ):
-            # call the status change handler if the status was changed and not previously set
-            getattr(self, f"on_status_{self.status}")()
+
+        if status_changed:
+            # set timestamp if missing
+            ts_field = f"{self.status}_at"
+            if hasattr(self, ts_field) and not getattr(self, ts_field):
+                setattr(self, ts_field, timezone.now())
+                super().save(update_fields=[ts_field])
+
+            # trigger status hook
+            handler = f"on_status_{self.status}"
+            if hasattr(self, handler):
+                getattr(self, handler)()
+
+            self._old_status = self.status
+
 
 
 class ShipmentItem(ModelMixin):
