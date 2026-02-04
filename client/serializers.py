@@ -408,29 +408,26 @@ class ShipmentSerializer(BaseModelSerializer):
 
     def update(self, instance, validated_data):
         shipment_items_data = validated_data.pop("items", None)
-
+        
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-
+        
         if shipment_items_data is not None and instance.status == ShipmentStatusChoices.PENDING:
-            if shipment_items_data == []:
-                ShipmentItem.objects.filter(shipment=instance).delete()
-            else:
-                self._upsert_shipment_items(instance, shipment_items_data)
-
+            self._upsert_shipment_items(instance, shipment_items_data)
+        
         return instance
 
-
     def _upsert_shipment_items(self, instance, items_data):
+        # Handle empty list - delete all items
         if items_data == []:
             ShipmentItem.objects.filter(shipment=instance).delete()
             return
-
+        
         existing_items: dict[int, ShipmentItem] = instance.items.in_bulk()
         to_update: list[ShipmentItem] = []
         to_create: list[ShipmentItem] = []
-
+        
         for item in items_data:
             if existing_item := next(
                 filter(
@@ -446,14 +443,14 @@ class ShipmentSerializer(BaseModelSerializer):
                 existing_items.pop(existing_item.id)
             else:
                 to_create.append(ShipmentItem(**item | {"shipment": instance}))
-
+        
         ShipmentItem.objects.bulk_create(to_create)
         if to_update:
             ShipmentItem.objects.bulk_update(
                 to_update,
                 fields=["quantity", "unit_price", "total_price", "updated_at"]
             )
-
+        
         ShipmentItem.objects.filter(id__in=existing_items.keys()).delete()
 
 
