@@ -413,8 +413,11 @@ class ShipmentSerializer(BaseModelSerializer):
             setattr(instance, attr, value)
         instance.save()
 
-        if shipment_items_data not in (None, []) and instance.status == ShipmentStatusChoices.PENDING:
-            self._upsert_shipment_items(instance, shipment_items_data)
+        if shipment_items_data is not None and instance.status == ShipmentStatusChoices.PENDING:
+            if shipment_items_data == []:
+                ShipmentItem.objects.filter(shipment=instance).delete()
+            else:
+                self._upsert_shipment_items(instance, shipment_items_data)
 
         return instance
 
