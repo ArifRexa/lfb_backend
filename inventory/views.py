@@ -168,6 +168,38 @@ class ProductViewSet(BaseModelViewSet):
             data = get_sns_product_info_from_url(url)
         return response.Response(data)
 
+    @extend_schema(
+        request={
+            "application/json": {
+                "type": "object",
+                "properties": {
+                    "client": {
+                        "type": "integer",
+                        "description": "Client user ID",
+                    }
+                },
+                "required": ["client"],
+            }
+        },
+        responses={200: OpenApiTypes.OBJECT},
+    )
+    @decorators.action(
+        methods=["post"], detail=False, url_path="sync-client-shopify-inventory"
+    )
+    def sync_shopify_inventory(self, request, *args, **kwargs):
+        user_id = request.data.get("client")
+        client = ClientUser.objects.get(id=user_id)
+        try:
+            Product.sync_shopify_inventory_for_client(
+                client,
+                register_webhook=True,
+            )
+        except Exception as e:
+            return response.Response(
+                data={"message": str(e)}, status=status.HTTP_400_BAD_REQUEST
+            )
+        return response.Response(data={"message": "Success"})
+
 
 class InventoryLocationViewSet(BaseModelViewSet):
     serializer_class = InventoryLocationSerializer
