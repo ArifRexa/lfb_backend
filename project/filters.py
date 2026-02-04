@@ -51,6 +51,7 @@ class TaskFilterSet(BaseModelFilterSet):
 
     vertical = filters.ChoiceFilter(
         choices=(
+            ("unassigned", "Unassigned"),
             ("design", "Design"),
             ("production", "Production"),
             ("photography", "Photography"),
@@ -74,8 +75,11 @@ class TaskFilterSet(BaseModelFilterSet):
             "warehouse": [UserRoleChoices.WAREHOUSE],
             "other": [UserRoleChoices.OTHER],
         }
-        if value and value in vertical_roles:
-            return queryset.filter(assignee__role__in=vertical_roles.get(value))
+        if value:
+            if value == "unassigned":
+                queryset.filter(assignee__isnull=True)
+            elif value in vertical_roles:
+                return queryset.filter(assignee__role__in=vertical_roles.get(value))
         return queryset
 
     def filter_has_parent(self, queryset, name, value):
