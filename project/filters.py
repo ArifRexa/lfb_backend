@@ -9,6 +9,7 @@ from django.db.models import (
     Value,
     IntegerField,
 )
+from django.utils.timezone import now
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
 from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
@@ -60,6 +61,14 @@ class TaskFilterSet(BaseModelFilterSet):
         ),
         method="filter_by_vertical",
     )
+    exclude_outdated = filters.BooleanFilter(
+        method="filter_exclude_outdated",
+    )
+    def filter_exclude_outdated(self, queryset, name, value):
+        if value:
+            today = now().date()
+            return queryset.filter(due_at__date__lt=today)
+        return queryset
 
     def filter_by_vertical(self, queryset, name, value):
         vertical_roles = {

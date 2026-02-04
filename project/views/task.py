@@ -60,10 +60,12 @@ def filter_jr_tasks(user):
 
 role_audience_lookups = {
     UserRoleChoices.OWNER: lambda user: Q(),
-    UserRoleChoices.PROJECT_MANAGER: lambda user: Q(assignee=user)
-    | Q(assigned_by=user)
-    | Q(assignee__isnull=True)
-    | Q(assigned_by__isnull=True),
+    UserRoleChoices.PROJECT_MANAGER: lambda user: (
+        Q(assignee=user)
+        | Q(assigned_by=user)
+        | Q(assignee__isnull=True)
+        | Q(assigned_by__isnull=True)
+    ),
     UserRoleChoices.DESIGN_LEAD: filter_leads_task,
     UserRoleChoices.PRODUCTION_LEAD: filter_leads_task,
     UserRoleChoices.PHOTOGRAPHER_LEAD: filter_leads_task,
@@ -150,7 +152,7 @@ class TaskViewSet(BaseModelViewSet):
         "stop_time_tracker": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
     }
-    ordering = ["due_at"]
+    ordering = ["=due_at"]
     ordering_fields = [
         "name",
         "created_at",
