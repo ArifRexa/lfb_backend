@@ -18,7 +18,7 @@ from project.serializers.section import SectionSerializer
 
 @extend_schema(tags=["Sections"])
 class SectionViewSet(BaseModelViewSet):
-    queryset = Section.objects.prefetch_related('section')
+    queryset = Section.objects.prefetch_related('tasks')
     serializer_class = SectionSerializer
     filterset_class = SectionFilterSet
     filter_backends = [
