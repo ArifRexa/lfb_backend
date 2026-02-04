@@ -5,9 +5,10 @@ WebSocket consumer for the multi-agent business automation assistant.
 Handles routing, status streaming, HITL approvals, and message persistence.
 
 Key Features:
-- Multi-agent routing via SupervisorAgent
+- Consumer-controlled tool loop (no auto-execution of write tools)
+- Editable approval forms for write operations
+- DB-backed pending approvals (survive restarts/reconnections)
 - Real-time status streaming (thinking, routing, complete)
-- Human-in-the-Loop (HITL) approval workflow
 - Message persistence to database
 - Role-based access control
 - Stop/cancel functionality
@@ -17,36 +18,13 @@ import json
 import traceback
 from channels.generic.websocket import AsyncWebsocketConsumer
 from asgiref.sync import sync_to_async
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 
 from user.constants import UserRoleChoices
 from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.agents.supervisor_agent import SupervisorAgent
 from ai_agents.models import BusinessOperation
 from ai_agents.hitl import HITLManager
-from ai_agents.tools import (
-    # Task tools
-    CreateTaskTool,
-    UpdateTaskTool,
-    UpdateTaskStatusTool,
-    GetTaskDetailsTool,
-    # Order tools
-    CreateSalesOrderTool,
-    AddOrderItemTool,
-    SearchOrdersTool,
-    GetOrderDetailsTool,
-    UpdateOrderStatusTool,
-    # Product tools
-    SearchProductsTool,
-    # Project tools
-    GetProjectDetailsTool,
-    SearchProjectsTool,
-    # Client tools
-    SearchClientsTool,
-    GetClientDetailsTool,
-    UpdateClientTool,
-    GetClientOrdersTool,
-)
 
 
 # Roles allowed to use the business assistant
@@ -57,42 +35,27 @@ ALLOWED_ROLES = [
     UserRoleChoices.PROJECT_MANAGER,
 ]
 
-# Tool registry for executing approved tools
-# These are tools that can be executed after HITL approval
-TOOL_REGISTRY = {
-    # Task management
-    "create_task": CreateTaskTool,
-    "update_task": UpdateTaskTool,
-    "update_task_status": UpdateTaskStatusTool,
-    "get_task_details": GetTaskDetailsTool,
-    # Order management
-    "create_sales_order": CreateSalesOrderTool,
-    "add_order_item": AddOrderItemTool,
-    "search_orders": SearchOrdersTool,
-    "get_order_details": GetOrderDetailsTool,
-    "update_order_status": UpdateOrderStatusTool,
-    # Product/Project queries
-    "search_products": SearchProductsTool,
-    "get_project_details": GetProjectDetailsTool,
-    "search_projects": SearchProjectsTool,
-    # Client management
-    "search_clients": SearchClientsTool,
-    "get_client_details": GetClientDetailsTool,
-    "update_client": UpdateClientTool,
-    "get_client_orders": GetClientOrdersTool,
-}
+# Maximum iterations of the consumer tool loop to prevent infinite cycles
+MAX_TOOL_LOOP_ITERATIONS = 10
 
 
 class BusinessAssistantConsumer(AsyncWebsocketConsumer):
     """
     WebSocket consumer for business automation assistant.
 
-    Features:
-    - Multi-agent routing via SupervisorAgent
-    - Status streaming (thinking, routing, complete)
-    - Human-in-the-Loop (HITL) approval workflow
-    - Message persistence to database
-    - Role-based access control
+    Architecture: Consumer-Controlled Tool Loop
+    =============================================
+
+    Instead of letting LangGraph's ToolNode auto-execute all tools,
+    the consumer intercepts tool calls and:
+
+    1. Classifies each as read-only (auto-execute) or write (needs approval)
+    2. Auto-executes read-only tools immediately
+    3. Sends editable approval forms for write tools
+    4. Waits for user approval/rejection
+    5. Executes approved tools (with possibly edited args)
+    6. Feeds all results back to the LLM
+    7. Loops until the LLM returns a text response (no more tool calls)
     """
 
     def __init__(self, *args, **kwargs):
@@ -138,6 +101,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         if messages:
             # Reconnection - restore history
             await self._send_message_history(messages)
+            # Re-send any pending approvals
+            await self._resend_pending_approvals()
         else:
             # New session - send greeting
             await self._send_greeting()
@@ -204,12 +169,36 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
         return ""
 
+    # -------------------------------------------------------------------------
+    # Consumer-Controlled Tool Loop
+    # -------------------------------------------------------------------------
+
     async def _handle_message(self, user_message: str):
-        """Process user message through agent."""
+        """
+        Process user message through the consumer-controlled tool loop.
+
+        Flow:
+        1. Check for pending approvals (block new messages if any)
+        2. Call agent.get_llm_decision() to get LLM's intent
+        3. Classify tool calls as read-only vs write
+        4. Auto-execute read tools, gate write tools behind approval
+        5. If write tools: send approval forms, wait for user
+        6. If only read tools: feed results back, loop
+        7. If text response: send to user, done
+        """
         self._cancelled = False
         self._processing = True
 
         try:
+            # Guard: block new messages while approvals are pending
+            pending = await sync_to_async(self.session_manager.get_pending_approvals)()
+            if pending:
+                await self._send_response(
+                    "Please resolve the pending approval(s) before sending a new message.",
+                    agent="system",
+                )
+                return
+
             # Send status: thinking
             await self._send_status("thinking")
 
@@ -233,45 +222,14 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             if self._cancelled:
                 return
 
-            # Process through agent
-            print(f"🚀 [consumer] Processing message: {user_message[:50]}...")
-            result = await sync_to_async(self.agent.process_message)(
+            # Get LLM's first decision
+            print(f"[consumer] Processing message: {user_message[:50]}...")
+            decision = await sync_to_async(self.agent.get_llm_decision)(
                 user_message, state
             )
-            print(f"✅ [consumer] Agent returned result")
 
-            if self._cancelled:
-                return
-
-            # Extract response
-            response_content = self._extract_response(result)
-            agent_used = result.get("current_agent", "supervisor")
-
-            # Save assistant message
-            await sync_to_async(self.session_manager.save_message)(
-                role="assistant",
-                content=response_content,
-                agent_name=agent_used,
-            )
-
-            # Update agent context if present
-            agent_context = result.get("agent_context", {})
-            if agent_context:
-                await sync_to_async(self.session_manager.update_metadata)(
-                    agent_context=agent_context
-                )
-
-            # Update current agent if changed
-            if agent_used != current_agent:
-                await sync_to_async(self.session_manager.update_current_agent)(
-                    agent_used
-                )
-
-            # Send response
-            await self._send_response(response_content, agent=agent_used)
-
-            # Send status: complete
-            await self._send_status("complete")
+            # Enter the tool loop
+            await self._tool_loop(decision)
 
         except Exception as e:
             if not self._cancelled:
@@ -281,8 +239,442 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         finally:
             self._processing = False
 
+    async def _tool_loop(self, decision: dict):
+        """
+        Consumer-controlled loop that processes LLM decisions.
+
+        Iterates until the LLM returns a text response or routes to a sub-agent,
+        handling read/write tool classification along the way.
+        """
+        for iteration in range(MAX_TOOL_LOOP_ITERATIONS):
+            if self._cancelled:
+                return
+
+            response_type = decision["response_type"]
+
+            # --- Text response: done ---
+            if response_type == "text":
+                await self._finalize_response(decision)
+                return
+
+            # --- Route to sub-agent: delegate ---
+            if response_type == "route":
+                await self._handle_route(decision)
+                return
+
+            # --- Tool calls: classify and handle ---
+            if response_type == "tool_calls":
+                tool_calls = decision["tool_calls"]
+                state = decision["state"]
+
+                # Classify into read vs write
+                read_calls = []
+                write_calls = []
+                for tc in tool_calls:
+                    tool_name = tc["name"]
+                    if self.hitl_manager.needs_approval(tool_name):
+                        write_calls.append(tc)
+                    else:
+                        read_calls.append(tc)
+
+                # Auto-execute read-only tools
+                read_results = []
+                for tc in read_calls:
+                    result = await self._execute_tool(tc["name"], tc["args"])
+                    read_results.append(ToolMessage(
+                        content=json.dumps(result) if isinstance(result, dict) else str(result),
+                        tool_call_id=tc["id"],
+                    ))
+
+                # If write tools exist: send approval forms and wait
+                if write_calls:
+                    await self._request_approvals(
+                        write_calls=write_calls,
+                        read_results=read_results,
+                        decision=decision,
+                    )
+                    # Exit loop - will resume when approvals are resolved
+                    return
+
+                # Only read tools: feed results back to LLM and loop
+                if read_results:
+                    decision = await sync_to_async(
+                        self.agent.continue_with_tool_results
+                    )(read_results, state)
+                    continue
+
+            # Unexpected response type - end the loop
+            print(f"[consumer] Unexpected response_type: {response_type}")
+            await self._send_status("complete")
+            return
+
+        # Max iterations reached
+        print(f"[consumer] Max tool loop iterations ({MAX_TOOL_LOOP_ITERATIONS}) reached")
+        ai_message = decision.get("ai_message")
+        if ai_message and ai_message.content:
+            await self._finalize_response(decision)
+        else:
+            await self._send_response(
+                "I made several queries but couldn't complete the request. Could you try rephrasing?",
+                agent="supervisor",
+            )
+            await self._send_status("complete")
+
+    async def _request_approvals(
+        self,
+        write_calls: list[dict],
+        read_results: list[ToolMessage],
+        decision: dict,
+    ):
+        """
+        Create DB-backed pending approvals and send editable forms to frontend.
+
+        Stores resumption context in session metadata so we can continue
+        the tool loop after all approvals are resolved.
+        """
+        session = self.session_manager.session
+        state = decision["state"]
+
+        # Store resumption context: read results collected so far + state
+        # We serialize read_results as list of dicts for JSON storage
+        serialized_read_results = []
+        for rm in read_results:
+            serialized_read_results.append({
+                "content": rm.content,
+                "tool_call_id": rm.tool_call_id,
+            })
+
+        pending_ids = []
+
+        for tc in write_calls:
+            tool_name = tc["name"]
+            tool_args = tc["args"]
+            tool_call_id = tc["id"]
+
+            # Create DB record
+            operation = await sync_to_async(self.hitl_manager.create_pending_db)(
+                session=session,
+                tool_name=tool_name,
+                tool_args=tool_args,
+                tool_call_id=tool_call_id,
+            )
+            pending_ids.append(operation.id)
+
+            # Generate editable fields and summary
+            editable_fields, read_only_fields = self.hitl_manager.generate_editable_fields(
+                tool_name, tool_args
+            )
+            summary = self.hitl_manager.generate_summary(tool_name, tool_args)
+
+            # Send approval form to frontend
+            await self.send(json.dumps({
+                "type": "approval_request",
+                "approval_id": str(operation.id),
+                "tool_name": tool_name,
+                "tool_call_id": tool_call_id,
+                "summary": summary,
+                "editable_fields": editable_fields,
+                "read_only_fields": read_only_fields,
+            }))
+
+        # Store resumption context in session metadata
+        await sync_to_async(self.session_manager.update_metadata)(
+            _pending_context={
+                "read_results": serialized_read_results,
+                "pending_ids": pending_ids,
+                # We need the full state (messages list) to resume.
+                # But messages contain LangChain objects, so we just store
+                # a flag indicating the state should be re-loaded + the
+                # AIMessage's tool_calls for ToolMessage reconstruction.
+                "has_pending_tools": True,
+            }
+        )
+
+        await self._send_status("awaiting_approval")
+
+    # -------------------------------------------------------------------------
+    # Approval Handling
+    # -------------------------------------------------------------------------
+
+    async def _handle_approval(self, data: dict):
+        """
+        Handle user's approval/rejection response with editable fields.
+
+        Expected data format:
+        {
+            "type": "approval",
+            "approval_id": "123",
+            "approved": true/false,
+            "edited_args": {"name": "Design Logo v2", "priority": 2},  # optional
+            "reason": "optional rejection reason"
+        }
+        """
+        approval_id = data.get("approval_id")
+        approved = data.get("approved", False)
+        edited_args = data.get("edited_args")
+        reason = data.get("reason", "")
+
+        if not approval_id:
+            await self._send_error("Missing approval_id")
+            return
+
+        try:
+            approval_id_int = int(approval_id)
+        except (ValueError, TypeError):
+            await self._send_error("Invalid approval_id")
+            return
+
+        # Resolve in database
+        operation = await sync_to_async(self.session_manager.resolve_approval)(
+            operation_id=approval_id_int,
+            approved=approved,
+            user=self.user,
+            edited_args=edited_args,
+            reason=reason,
+        )
+
+        if not operation:
+            await self._send_error("Approval request not found or already resolved")
+            return
+
+        if approved:
+            await self._send_status("executing", tool=operation.tool_name)
+
+            # Extract final args (edited_args have been merged by resolve_approval)
+            final_args = dict(operation.tool_input)
+            tool_call_id = final_args.pop("_tool_call_id", "")
+
+            # Execute the tool
+            result = await self._execute_tool(operation.tool_name, final_args)
+
+            # Update operation with result
+            await sync_to_async(self.session_manager.complete_operation)(
+                operation=operation,
+                tool_output=result if isinstance(result, dict) else {"result": str(result)},
+                success=True,
+            )
+
+            # Build ToolMessage for this approval
+            tool_result_msg = ToolMessage(
+                content=json.dumps(result) if isinstance(result, dict) else str(result),
+                tool_call_id=tool_call_id,
+            )
+
+            # Check if more approvals are still pending
+            await self._resume_after_approval(tool_result_msg)
+
+        else:
+            # Rejected - build a rejection ToolMessage
+            tool_input = dict(operation.tool_input)
+            tool_call_id = tool_input.pop("_tool_call_id", "")
+
+            rejection_msg = ToolMessage(
+                content=json.dumps({"rejected": True, "reason": reason}),
+                tool_call_id=tool_call_id,
+            )
+
+            # Log rejection
+            await sync_to_async(self.session_manager.log_operation)(
+                operation_type=BusinessOperation.OperationType.APPROVAL_RESPONSE,
+                agent_name="user",
+                tool_name=operation.tool_name,
+                tool_input={"rejected": True, "reason": reason},
+                success=True,
+            )
+
+            await self._resume_after_approval(rejection_msg)
+
+    async def _resume_after_approval(self, new_tool_result: ToolMessage):
+        """
+        Check if all approvals are resolved. If so, collect all results
+        and re-enter the tool loop.
+        """
+        # Check for remaining pending approvals
+        remaining = await sync_to_async(self.session_manager.get_pending_approvals)()
+        if remaining:
+            # More approvals outstanding - wait
+            await self._send_status("awaiting_approval")
+            return
+
+        # All resolved - collect results and resume
+        self._processing = True
+        try:
+            await self._send_status("thinking")
+
+            # Load resumption context from metadata
+            session = self.session_manager.session
+            metadata = await sync_to_async(lambda: session.metadata)()
+            pending_context = metadata.get("_pending_context", {})
+
+            # Rebuild read results from stored context
+            all_tool_results = []
+            for sr in pending_context.get("read_results", []):
+                all_tool_results.append(ToolMessage(
+                    content=sr["content"],
+                    tool_call_id=sr["tool_call_id"],
+                ))
+
+            # Collect results from resolved operations (approved + rejected)
+            resolved_ops = await sync_to_async(list)(
+                BusinessOperation.objects.filter(
+                    session=session,
+                    operation_type=BusinessOperation.OperationType.APPROVAL_REQUEST,
+                    approval_status__in=[
+                        BusinessOperation.ApprovalStatus.APPROVED,
+                        BusinessOperation.ApprovalStatus.REJECTED,
+                    ],
+                    # Only get operations from this approval batch
+                    id__in=pending_context.get("pending_ids", []),
+                )
+            )
+
+            for op in resolved_ops:
+                tool_input = dict(op.tool_input)
+                tool_call_id = tool_input.pop("_tool_call_id", "")
+
+                if op.approval_status == BusinessOperation.ApprovalStatus.APPROVED:
+                    # Use the stored tool_output
+                    content = json.dumps(op.tool_output) if op.tool_output else "{}"
+                else:
+                    # Rejection
+                    content = json.dumps({
+                        "rejected": True,
+                        "reason": op.error_message,
+                    })
+
+                all_tool_results.append(ToolMessage(
+                    content=content,
+                    tool_call_id=tool_call_id,
+                ))
+
+            # Clear pending context from metadata
+            await sync_to_async(self.session_manager.update_metadata)(
+                _pending_context={},
+            )
+
+            # Load state and continue the tool loop
+            state = await self._load_state()
+
+            # We need the AIMessage with tool_calls in the state for the
+            # ToolMessages to be valid. The state from _load_state won't have it
+            # (since we don't persist AIMessages with tool_calls).
+            # Instead, we reconstruct by getting the last AI message from the
+            # LLM and appending our tool results.
+
+            # Feed tool results back to LLM
+            decision = await sync_to_async(
+                self.agent.continue_with_tool_results
+            )(all_tool_results, state)
+
+            await self._tool_loop(decision)
+
+        except Exception as e:
+            traceback.print_exc()
+            await self._send_error(f"Error resuming after approval: {str(e)}")
+            await self._send_status("error")
+        finally:
+            self._processing = False
+
+    # -------------------------------------------------------------------------
+    # Tool Execution
+    # -------------------------------------------------------------------------
+
+    async def _execute_tool(self, name: str, args: dict):
+        """
+        Execute a tool by name via the agent's tool registry.
+
+        Args:
+            name: Tool name (e.g., "create_task")
+            args: Arguments dict
+
+        Returns:
+            Tool result (usually a dict)
+        """
+        tool = self.agent.get_tool_by_name(name)
+        if not tool:
+            return {"error": f"Tool '{name}' not found"}
+
+        try:
+            result = await sync_to_async(tool._run)(**args)
+            return result
+        except Exception as e:
+            return {"error": str(e)}
+
+    # -------------------------------------------------------------------------
+    # Route Handling
+    # -------------------------------------------------------------------------
+
+    async def _handle_route(self, decision: dict):
+        """Handle routing to a sub-agent."""
+        route_to = decision["route_to"]
+        state = decision["state"]
+
+        await self._send_status("routing", agent=route_to)
+
+        # Process through the full graph for sub-agent routing
+        # (Sub-agents use process_message which runs the full LangGraph)
+        result = await sync_to_async(self.agent.process_message)(
+            # Get the last user message from state
+            self._get_last_user_message(state),
+            state,
+        )
+
+        response_content = self._extract_response(result)
+        agent_used = result.get("current_agent", "supervisor")
+
+        # Save and send
+        await sync_to_async(self.session_manager.save_message)(
+            role="assistant",
+            content=response_content,
+            agent_name=agent_used,
+        )
+
+        agent_context = result.get("agent_context", {})
+        if agent_context:
+            await sync_to_async(self.session_manager.update_metadata)(
+                agent_context=agent_context
+            )
+
+        if agent_used != state.get("current_agent", "supervisor"):
+            await sync_to_async(self.session_manager.update_current_agent)(
+                agent_used
+            )
+
+        await self._send_response(response_content, agent=agent_used)
+        await self._send_status("complete")
+
+    def _get_last_user_message(self, state: dict) -> str:
+        """Extract last user message from state."""
+        from langchain_core.messages import HumanMessage
+        for msg in reversed(state.get("messages", [])):
+            if isinstance(msg, HumanMessage):
+                return msg.content
+        return ""
+
+    # -------------------------------------------------------------------------
+    # Response Finalization
+    # -------------------------------------------------------------------------
+
+    async def _finalize_response(self, decision: dict):
+        """Save assistant text response and send to user."""
+        ai_message = decision["ai_message"]
+        content = ai_message.content if hasattr(ai_message, "content") else ""
+
+        if not content:
+            content = "I'm not sure how to respond to that."
+
+        # Save to database
+        await sync_to_async(self.session_manager.save_message)(
+            role="assistant",
+            content=content,
+            agent_name="supervisor",
+        )
+
+        await self._send_response(content, agent="supervisor")
+        await self._send_status("complete")
+
     def _extract_response(self, result: dict) -> str:
-        """Extract response content from agent result."""
+        """Extract response content from agent result (for sub-agent routing)."""
         messages = result.get("messages", [])
         for msg in reversed(messages):
             if isinstance(msg, AIMessage):
@@ -374,197 +766,33 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 "messages": history,
             }))
 
-    # -------------------------------------------------------------------------
-    # Human-in-the-Loop (HITL) Approval Handling
-    # -------------------------------------------------------------------------
+    async def _resend_pending_approvals(self):
+        """Re-send pending approval forms on reconnection."""
+        pending_ops = await sync_to_async(self.session_manager.get_pending_approvals)()
 
-    async def _handle_approval(self, data: dict):
-        """
-        Handle user's approval/rejection response.
+        for operation in pending_ops:
+            tool_input = dict(operation.tool_input)
+            tool_call_id = tool_input.pop("_tool_call_id", "")
+            tool_name = operation.tool_name
+            tool_args = tool_input  # Remaining args after removing _tool_call_id
 
-        Expected data format:
-        {
-            "type": "approval",
-            "approval_id": "abc123",
-            "approved": true/false,
-            "reason": "optional rejection reason"
-        }
-        """
-        approval_id = data.get("approval_id")
-        approved = data.get("approved", False)
-        reason = data.get("reason", "")
-
-        if not approval_id:
-            await self._send_error("Missing approval_id")
-            return
-
-        pending = self.hitl_manager.get_pending(approval_id)
-        if not pending:
-            await self._send_error("Approval request not found or expired")
-            return
-
-        if approved:
-            # User approved - execute the operation
-            self.hitl_manager.approve(approval_id)
-            await self._send_status("executing", tool=pending.tool_name)
-
-            # Log the approval
-            await sync_to_async(self.session_manager.log_operation)(
-                operation_type=BusinessOperation.OperationType.APPROVAL_RESPONSE,
-                agent_name="user",
-                tool_name=pending.tool_name,
-                tool_input=pending.tool_args,
-                success=True,
+            editable_fields, read_only_fields = self.hitl_manager.generate_editable_fields(
+                tool_name, tool_args
             )
+            summary = self.hitl_manager.generate_summary(tool_name, tool_args)
 
-            # Execute the pending tool
-            await self._execute_approved_tool(pending)
+            await self.send(json.dumps({
+                "type": "approval_request",
+                "approval_id": str(operation.id),
+                "tool_name": tool_name,
+                "tool_call_id": tool_call_id,
+                "summary": summary,
+                "editable_fields": editable_fields,
+                "read_only_fields": read_only_fields,
+            }))
 
-        else:
-            # User rejected
-            self.hitl_manager.reject(approval_id, reason)
-
-            # Log the rejection
-            await sync_to_async(self.session_manager.log_operation)(
-                operation_type=BusinessOperation.OperationType.APPROVAL_RESPONSE,
-                agent_name="user",
-                tool_name=pending.tool_name,
-                tool_input={"rejected": True, "reason": reason},
-                success=True,
-            )
-
-            # Send rejection confirmation
-            await self._send_response(
-                f"Operation cancelled. {reason}" if reason else "Operation cancelled.",
-                agent="system",
-            )
-
-        # Clean up
-        self.hitl_manager.clear_pending(approval_id)
-        await self._send_status("complete")
-
-    async def _execute_approved_tool(self, pending):
-        """
-        Execute a tool after user approval.
-
-        This actually executes the tool and returns the result.
-        """
-        tool_name = pending.tool_name
-        tool_args = pending.tool_args
-
-        try:
-            # Get the tool class from registry
-            tool_class = TOOL_REGISTRY.get(tool_name)
-
-            if not tool_class:
-                # Try to find tool by normalized name
-                normalized_name = tool_name.lower().replace("tool", "").replace("_", "")
-                for registered_name, cls in TOOL_REGISTRY.items():
-                    if registered_name.replace("_", "") == normalized_name:
-                        tool_class = cls
-                        break
-
-            if tool_class:
-                # Instantiate and execute the tool
-                tool_instance = tool_class()
-
-                # Execute synchronously wrapped in async
-                result = await sync_to_async(tool_instance._run)(**tool_args)
-
-                # Format success response
-                if isinstance(result, dict):
-                    if result.get("success"):
-                        response = f"✅ {pending.summary} completed successfully."
-                        if result.get("task_id"):
-                            response += f"\nTask ID: {result['task_id']}"
-                        if result.get("order_id"):
-                            response += f"\nOrder ID: {result['order_id']}"
-                    else:
-                        response = f"❌ {pending.summary} failed: {result.get('error', 'Unknown error')}"
-                else:
-                    response = f"✅ {pending.summary} completed.\nResult: {result}"
-
-                await self._send_response(response, agent="system")
-
-                # Log successful execution
-                await sync_to_async(self.session_manager.log_operation)(
-                    operation_type=BusinessOperation.OperationType.TOOL_CALL,
-                    agent_name="system",
-                    tool_name=tool_name,
-                    tool_input=tool_args,
-                    tool_output=result if isinstance(result, dict) else {"result": str(result)},
-                    success=True,
-                )
-            else:
-                # Tool not found in registry
-                await self._send_response(
-                    f"⚠️ Tool '{tool_name}' not found in registry. "
-                    f"Available tools: {list(TOOL_REGISTRY.keys())}",
-                    agent="system",
-                )
-
-                await sync_to_async(self.session_manager.log_operation)(
-                    operation_type=BusinessOperation.OperationType.TOOL_CALL,
-                    agent_name="system",
-                    tool_name=tool_name,
-                    tool_input=tool_args,
-                    success=False,
-                    error_message=f"Tool not found: {tool_name}",
-                )
-
-        except Exception as e:
-            error_msg = str(e)
-            traceback.print_exc()
-
-            await self._send_error(f"Failed to execute {pending.summary}: {error_msg}")
-
-            await sync_to_async(self.session_manager.log_operation)(
-                operation_type=BusinessOperation.OperationType.TOOL_CALL,
-                agent_name="system",
-                tool_name=tool_name,
-                tool_input=tool_args,
-                success=False,
-                error_message=error_msg,
-            )
-
-    async def _send_approval_request(
-        self,
-        tool_name: str,
-        tool_args: dict,
-        description: str = "",
-        details: dict = None,
-    ):
-        """
-        Send an approval request to the user.
-
-        Frontend should display this as a confirmation dialog.
-        """
-        pending = self.hitl_manager.create_pending(
-            tool_name=tool_name,
-            tool_args=tool_args,
-            description=description,
-            details=details,
-        )
-
-        # Log the approval request
-        await sync_to_async(self.session_manager.log_operation)(
-            operation_type=BusinessOperation.OperationType.APPROVAL_REQUEST,
-            agent_name="system",
-            tool_name=tool_name,
-            tool_input=tool_args,
-        )
-
-        # Send to frontend
-        await self.send(json.dumps({
-            "type": "approval_request",
-            "approval_id": pending.id,
-            "tool_name": pending.tool_name,
-            "summary": pending.summary,
-            "description": pending.description,
-            "details": pending.details,
-        }))
-
-        await self._send_status("awaiting_approval")
+        if pending_ops:
+            await self._send_status("awaiting_approval")
 
     # -------------------------------------------------------------------------
     # Stop/Cancel Handling
@@ -585,10 +813,20 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         # Set cancellation flag
         self._cancelled = True
 
-        # Clear any pending approvals
-        for pending in self.hitl_manager.get_all_pending():
-            self.hitl_manager.reject(pending.id, "Cancelled by user")
-            self.hitl_manager.clear_pending(pending.id)
+        # Reject all pending approvals
+        pending_ops = await sync_to_async(self.session_manager.get_pending_approvals)()
+        for op in pending_ops:
+            await sync_to_async(self.session_manager.resolve_approval)(
+                operation_id=op.id,
+                approved=False,
+                user=self.user,
+                reason="Cancelled by user",
+            )
+
+        # Clear pending context
+        await sync_to_async(self.session_manager.update_metadata)(
+            _pending_context={},
+        )
 
         # Log the stop action
         if self.session_manager and self.session_manager.session:

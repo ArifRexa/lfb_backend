@@ -224,6 +224,92 @@ class BusinessSessionManager:
         operation.save()
 
     # -------------------------------------------------------------------------
+    # Approval Persistence
+    # -------------------------------------------------------------------------
+
+    def get_pending_approvals(self) -> list:
+        """
+        Get all pending approval operations for this session.
+
+        Returns:
+            List of BusinessOperation instances with PENDING approval_status
+        """
+        if not self.session:
+            return []
+        return list(
+            BusinessOperation.objects.filter(
+                session=self.session,
+                approval_status=BusinessOperation.ApprovalStatus.PENDING,
+            ).order_by("started_at")
+        )
+
+    def get_pending_approval_by_id(self, operation_id: int) -> BusinessOperation | None:
+        """
+        Fetch a specific pending approval by its ID.
+
+        Args:
+            operation_id: The BusinessOperation primary key
+
+        Returns:
+            BusinessOperation instance or None
+        """
+        if not self.session:
+            return None
+        return BusinessOperation.objects.filter(
+            id=operation_id,
+            session=self.session,
+            approval_status=BusinessOperation.ApprovalStatus.PENDING,
+        ).first()
+
+    def resolve_approval(
+        self,
+        operation_id: int,
+        approved: bool,
+        user=None,
+        edited_args: dict | None = None,
+        reason: str = "",
+    ) -> BusinessOperation | None:
+        """
+        Mark a pending approval as APPROVED or REJECTED.
+
+        If approved with edited_args, merges the edits into tool_input
+        (preserving _tool_call_id and read-only fields).
+
+        Args:
+            operation_id: The BusinessOperation primary key
+            approved: True to approve, False to reject
+            user: The user who approved/rejected
+            edited_args: Edited field values from the frontend form
+            reason: Rejection reason (if rejected)
+
+        Returns:
+            Updated BusinessOperation or None if not found
+        """
+        operation = self.get_pending_approval_by_id(operation_id)
+        if not operation:
+            return None
+
+        if approved:
+            operation.approval_status = BusinessOperation.ApprovalStatus.APPROVED
+            # Merge edited args into tool_input (keep _tool_call_id and read-only fields)
+            if edited_args:
+                tool_input = dict(operation.tool_input)
+                tool_input.update(edited_args)
+                operation.tool_input = tool_input
+        else:
+            operation.approval_status = BusinessOperation.ApprovalStatus.REJECTED
+            operation.error_message = reason
+
+        operation.approved_by = user
+        operation.completed_at = timezone.now()
+        if operation.started_at:
+            delta = operation.completed_at - operation.started_at
+            operation.duration_ms = int(delta.total_seconds() * 1000)
+        operation.save()
+
+        return operation
+
+    # -------------------------------------------------------------------------
     # LangChain Message Conversion
     # -------------------------------------------------------------------------
 

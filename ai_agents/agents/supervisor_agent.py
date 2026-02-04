@@ -670,6 +670,159 @@ Keep responses concise and helpful."""
             return None
 
     # -------------------------------------------------------------------------
+    # Consumer-Controlled Tool Loop API
+    # -------------------------------------------------------------------------
+
+    def get_llm_decision(self, user_message: str, current_state: dict) -> dict:
+        """
+        Call LLM with tools bound but do NOT execute tools.
+
+        Returns the LLM's decision (text response, tool calls, or route)
+        without auto-executing anything. The consumer controls what happens next.
+
+        Args:
+            user_message: The user's input
+            current_state: Current conversation state (messages, user_id, etc.)
+
+        Returns:
+            {
+                "response_type": "text" | "tool_calls" | "route",
+                "ai_message": AIMessage,  # The raw LLM response
+                "tool_calls": [...],      # List of tool call dicts (if any)
+                "route_to": str | None,   # Agent name if routing
+                "state": {...},           # Updated state with new message appended
+            }
+        """
+        messages = list(current_state.get("messages", []))
+        messages.append(HumanMessage(content=user_message))
+
+        # Add system prompt if not present
+        if not messages or not isinstance(messages[0], SystemMessage):
+            messages.insert(0, SystemMessage(content=self._get_system_prompt()))
+
+        # Limit message history to prevent token overflow
+        if len(messages) > 21:
+            system_msg = messages[0] if isinstance(messages[0], SystemMessage) else None
+            recent_messages = messages[-20:]
+            if system_msg:
+                messages = [system_msg] + recent_messages
+            else:
+                messages = recent_messages
+
+        # Sanitize messages
+        messages = self._sanitize_messages(messages)
+
+        # Call LLM with tools bound (but don't execute)
+        llm_with_tools = self.llm.bind_tools(self.tools)
+        ai_message = llm_with_tools.invoke(messages)
+
+        # Determine response type
+        content = ai_message.content if hasattr(ai_message, "content") else ""
+        route_to = self._extract_route(content)
+        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
+
+        if route_to:
+            response_type = "route"
+        elif tool_calls:
+            response_type = "tool_calls"
+        else:
+            response_type = "text"
+
+        # Build updated state (messages now include HumanMessage + AIMessage)
+        messages.append(ai_message)
+        updated_state = {
+            **current_state,
+            "messages": messages,
+        }
+
+        return {
+            "response_type": response_type,
+            "ai_message": ai_message,
+            "tool_calls": tool_calls or [],
+            "route_to": route_to,
+            "state": updated_state,
+        }
+
+    def continue_with_tool_results(self, tool_results: list[ToolMessage], current_state: dict) -> dict:
+        """
+        Inject ToolMessage objects into state and call LLM again.
+
+        Used after the consumer has executed tools (auto or after approval).
+        The LLM sees the results and decides what to do next.
+
+        Args:
+            tool_results: List of ToolMessage objects with results
+            current_state: Current state (must include the AIMessage with tool_calls)
+
+        Returns:
+            Same format as get_llm_decision()
+        """
+        messages = list(current_state.get("messages", []))
+
+        # Append tool results
+        messages.extend(tool_results)
+
+        # Add system prompt if not present
+        if not messages or not isinstance(messages[0], SystemMessage):
+            messages.insert(0, SystemMessage(content=self._get_system_prompt()))
+
+        # Limit history
+        if len(messages) > 31:
+            system_msg = messages[0] if isinstance(messages[0], SystemMessage) else None
+            recent_messages = messages[-30:]
+            if system_msg:
+                messages = [system_msg] + recent_messages
+            else:
+                messages = recent_messages
+
+        # Sanitize
+        messages = self._sanitize_messages(messages)
+
+        # Call LLM again
+        llm_with_tools = self.llm.bind_tools(self.tools)
+        ai_message = llm_with_tools.invoke(messages)
+
+        content = ai_message.content if hasattr(ai_message, "content") else ""
+        route_to = self._extract_route(content)
+        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
+
+        if route_to:
+            response_type = "route"
+        elif tool_calls:
+            response_type = "tool_calls"
+        else:
+            response_type = "text"
+
+        messages.append(ai_message)
+        updated_state = {
+            **current_state,
+            "messages": messages,
+        }
+
+        return {
+            "response_type": response_type,
+            "ai_message": ai_message,
+            "tool_calls": tool_calls or [],
+            "route_to": route_to,
+            "state": updated_state,
+        }
+
+    def get_tool_by_name(self, name: str) -> BaseTool | None:
+        """
+        Look up a tool instance by name.
+
+        Args:
+            name: Tool name (e.g., "create_task", "search_projects")
+
+        Returns:
+            BaseTool instance or None if not found
+        """
+        for tool in self.tools:
+            if tool.name == name:
+                return tool
+        return None
+
+    # -------------------------------------------------------------------------
     # Public API
     # -------------------------------------------------------------------------
 
