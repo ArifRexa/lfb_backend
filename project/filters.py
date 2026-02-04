@@ -73,11 +73,21 @@ class TaskFilterSet(BaseModelFilterSet):
                 UserRoleChoices.JR_PHOTOGRAPHER,
             ],
             "warehouse": [UserRoleChoices.WAREHOUSE],
-            "other": [UserRoleChoices.OTHER],
         }
         if value:
             if value == "unassigned":
-                queryset.filter(assignee__isnull=True)
+                return queryset.filter(assignee__isnull=True)
+            elif value == "other":
+                return queryset.exclude(
+                    role__in=[
+                        UserRoleChoices.DESIGN_LEAD,
+                        UserRoleChoices.JR_DESIGNER,
+                        UserRoleChoices.PHOTOGRAPHER_LEAD,
+                        UserRoleChoices.JR_PRODUCTION,
+                        UserRoleChoices.PHOTOGRAPHER_LEAD,
+                        UserRoleChoices.JR_PHOTOGRAPHER,
+                    ]
+                )
             elif value in vertical_roles:
                 return queryset.filter(assignee__role__in=vertical_roles.get(value))
         return queryset

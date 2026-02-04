@@ -10,7 +10,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
-from inventory.filtlers import (
+from inventory.filters import (
     InventoryLocationFilterSet,
     ProductFilterSet,
     StockMovementFilterSet,
