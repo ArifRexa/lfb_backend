@@ -1,213 +1,153 @@
 """
 HITL Manager
 
-Manages pending approvals for tool operations.
-Stores pending operations and handles approve/reject flow.
+DB-backed manager for pending approvals.
+Uses BusinessOperation model for persistence so approvals survive
+server restarts and reconnections.
 """
 
-import uuid
-from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
-from .config import requires_approval
-
-
-@dataclass
-class PendingApproval:
-    """Represents a pending operation awaiting user approval."""
-
-    id: str
-    tool_name: str
-    tool_args: dict
-    description: str
-    created_at: datetime = field(default_factory=datetime.now)
-
-    # For display to user
-    summary: str = ""
-    details: dict = field(default_factory=dict)
-
-    # Status
-    status: str = "pending"  # pending, approved, rejected, expired
-
-    def to_dict(self) -> dict:
-        """Convert to dict for JSON serialization."""
-        return {
-            "id": self.id,
-            "tool_name": self.tool_name,
-            "tool_args": self.tool_args,
-            "description": self.description,
-            "summary": self.summary,
-            "details": self.details,
-            "status": self.status,
-            "created_at": self.created_at.isoformat(),
-        }
+from .config import requires_approval, TOOL_FIELD_SCHEMAS
 
 
 class HITLManager:
     """
-    Manages Human-in-the-Loop approval workflow.
+    Manages Human-in-the-Loop approval workflow using the database.
+
+    All pending approvals are stored as BusinessOperation records with
+    approval_status=PENDING. No in-memory state is kept.
 
     Usage:
         manager = HITLManager()
 
-        # Before executing a tool
+        # Check if tool needs approval
         if manager.needs_approval(tool_name):
-            pending = manager.create_pending(tool_name, tool_args, description)
-            # Send pending.to_dict() to user for approval
+            editable, read_only = manager.generate_editable_fields(tool_name, tool_args)
+            operation = manager.create_pending_db(session, tool_name, tool_args, tool_call_id, user)
+            # Send approval form to frontend
             return
 
-        # When user responds
-        if user_approved:
-            pending = manager.approve(pending_id)
-            # Now execute the tool
-        else:
-            manager.reject(pending_id, reason)
+        # When user responds -> handled by session manager's resolve_approval()
     """
-
-    def __init__(self):
-        self._pending: dict[str, PendingApproval] = {}
 
     def needs_approval(self, tool_name: str) -> bool:
         """Check if tool requires approval."""
         return requires_approval(tool_name)
 
-    def create_pending(
-        self,
-        tool_name: str,
-        tool_args: dict,
-        description: str = "",
-        summary: str = "",
-        details: dict = None,
-    ) -> PendingApproval:
+    def generate_editable_fields(
+        self, tool_name: str, tool_args: dict
+    ) -> tuple[dict, dict]:
         """
-        Create a pending approval request.
-
-        Args:
-            tool_name: Name of the tool to execute
-            tool_args: Arguments for the tool
-            description: Human-readable description of what will happen
-            summary: Short summary for display
-            details: Detailed breakdown for user review
+        Combine TOOL_FIELD_SCHEMAS with actual args to produce form fields.
 
         Returns:
-            PendingApproval object
+            (editable_fields, read_only_fields)
+
+            editable_fields: {
+                "name": {"value": "Design Logo", "type": "text", "required": True, "label": "Task Name"},
+                ...
+            }
+            read_only_fields: {"project_id": 42, ...}
         """
-        pending_id = str(uuid.uuid4())[:8]
+        schema = TOOL_FIELD_SCHEMAS.get(tool_name, {})
+        editable_schema = schema.get("editable", {})
+        read_only_keys = schema.get("read_only", [])
 
-        # Auto-generate description if not provided
-        if not description:
-            description = self._generate_description(tool_name, tool_args)
+        # Build editable fields with current values
+        editable_fields = {}
+        for field_name, field_def in editable_schema.items():
+            if field_name in tool_args:
+                editable_fields[field_name] = {
+                    "value": tool_args[field_name],
+                    **field_def,
+                }
+            elif field_def.get("required"):
+                # Required field not in args - include with empty value
+                editable_fields[field_name] = {
+                    "value": None,
+                    **field_def,
+                }
 
-        if not summary:
-            summary = self._generate_summary(tool_name, tool_args)
+        # If no schema defined, make all non-ID args editable as text fields
+        if not editable_schema:
+            for key, value in tool_args.items():
+                if key not in read_only_keys and not key.endswith("_id"):
+                    editable_fields[key] = {
+                        "value": value,
+                        "type": "text",
+                        "required": False,
+                        "label": key.replace("_", " ").title(),
+                    }
 
-        pending = PendingApproval(
-            id=pending_id,
+        # Build read-only fields
+        read_only_fields = {}
+        for key in read_only_keys:
+            if key in tool_args:
+                read_only_fields[key] = tool_args[key]
+
+        # Also include ID-like fields not covered by schema
+        if not read_only_keys:
+            for key, value in tool_args.items():
+                if key.endswith("_id") and key not in editable_fields:
+                    read_only_fields[key] = value
+
+        return editable_fields, read_only_fields
+
+    def create_pending_db(
+        self, session, tool_name: str, tool_args: dict, tool_call_id: str, user=None
+    ):
+        """
+        Create a BusinessOperation record with PENDING approval status.
+
+        Stores the tool_call_id in tool_input so we can reconstruct
+        ToolMessage objects when the approval is resolved.
+
+        Args:
+            session: BusinessSession instance
+            tool_name: Name of the tool
+            tool_args: Arguments for the tool
+            tool_call_id: LLM's tool_call_id for ToolMessage reconstruction
+            user: User who will approve (optional, set on approval)
+
+        Returns:
+            BusinessOperation instance
+        """
+        from ai_agents.models import BusinessOperation
+
+        return BusinessOperation.objects.create(
+            session=session,
+            operation_type=BusinessOperation.OperationType.APPROVAL_REQUEST,
+            agent_name="supervisor",
             tool_name=tool_name,
-            tool_args=tool_args,
-            description=description,
-            summary=summary,
-            details=details or tool_args,
+            tool_input={
+                **tool_args,
+                "_tool_call_id": tool_call_id,
+            },
+            approval_status=BusinessOperation.ApprovalStatus.PENDING,
         )
 
-        self._pending[pending_id] = pending
-        return pending
+    def generate_summary(self, tool_name: str, tool_args: dict) -> str:
+        """Generate a human-readable summary of the operation."""
+        name = tool_name.replace("_", " ").title()
 
-    def get_pending(self, pending_id: str) -> PendingApproval | None:
-        """Get a pending approval by ID."""
-        return self._pending.get(pending_id)
-
-    def approve(self, pending_id: str) -> PendingApproval | None:
-        """
-        Approve a pending operation.
-
-        Returns the PendingApproval with updated status, or None if not found.
-        """
-        pending = self._pending.get(pending_id)
-        if pending:
-            pending.status = "approved"
-        return pending
-
-    def reject(self, pending_id: str, reason: str = "") -> PendingApproval | None:
-        """
-        Reject a pending operation.
-
-        Returns the PendingApproval with updated status, or None if not found.
-        """
-        pending = self._pending.get(pending_id)
-        if pending:
-            pending.status = "rejected"
-            pending.details["rejection_reason"] = reason
-        return pending
-
-    def clear_pending(self, pending_id: str) -> None:
-        """Remove a pending approval (after execution or rejection)."""
-        self._pending.pop(pending_id, None)
-
-    def get_all_pending(self) -> list[PendingApproval]:
-        """Get all pending approvals."""
-        return [p for p in self._pending.values() if p.status == "pending"]
-
-    # -------------------------------------------------------------------------
-    # Auto-generation helpers
-    # -------------------------------------------------------------------------
-
-    def _generate_description(self, tool_name: str, tool_args: dict) -> str:
-        """Generate human-readable description of the operation."""
-        # Normalize tool name
-        name = tool_name.lower().replace("_", " ").replace("tool", "").strip()
-
-        # Build description based on common patterns
-        if "create" in name:
-            entity = name.replace("create", "").strip()
-            return f"Create a new {entity}"
-
-        elif "update" in name:
-            entity = name.replace("update", "").strip()
-            entity_id = tool_args.get("id") or tool_args.get(f"{entity}_id", "")
-            return f"Update {entity} {entity_id}"
-
-        elif "delete" in name or "cancel" in name:
-            entity = name.replace("delete", "").replace("cancel", "").strip()
-            entity_id = tool_args.get("id") or tool_args.get(f"{entity}_id", "")
-            return f"Delete/Cancel {entity} {entity_id}"
-
-        elif "assign" in name:
-            return f"Assign {tool_args.get('assignee', 'someone')}"
-
-        elif "send" in name:
-            return f"Send {name.replace('send', '').strip()}"
-
-        return f"Execute {name}"
-
-    def _generate_summary(self, tool_name: str, tool_args: dict) -> str:
-        """Generate short summary for display."""
-        name = tool_name.lower().replace("_", " ").replace("tool", "").strip()
-
-        # Extract key info
-        title = tool_args.get("title") or tool_args.get("name") or ""
-        entity_id = tool_args.get("id") or tool_args.get("project_id") or ""
-
+        # Extract key info for a meaningful summary
+        title = tool_args.get("name") or tool_args.get("title") or ""
         if title:
-            return f"{name.title()}: {title}"
-        elif entity_id:
-            return f"{name.title()} #{entity_id}"
+            return f"{name}: {title}"
 
-        return name.title()
+        entity_id = (
+            tool_args.get("task_id")
+            or tool_args.get("order_id")
+            or tool_args.get("client_id")
+            or tool_args.get("project_id")
+        )
+        if entity_id:
+            return f"{name} #{entity_id}"
 
+        # Status changes
+        new_status = tool_args.get("new_status")
+        if new_status:
+            return f"{name} -> {new_status}"
 
-# Convenience function for quick checks
-def check_approval_needed(tool_name: str, tool_args: dict) -> dict | None:
-    """
-    Quick check if approval is needed and return approval request if so.
-
-    Returns:
-        dict with approval request data if needed, None otherwise
-    """
-    if not requires_approval(tool_name):
-        return None
-
-    manager = HITLManager()
-    pending = manager.create_pending(tool_name, tool_args)
-    return pending.to_dict()
+        return name
