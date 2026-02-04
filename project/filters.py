@@ -79,6 +79,7 @@ class TaskFilterSet(BaseModelFilterSet):
                 return queryset.filter(assignee__isnull=True)
             elif value == "other":
                 return queryset.exclude(
+                    assignee__isnull=False,
                     assignee__role__in=[
                         UserRoleChoices.DESIGN_LEAD,
                         UserRoleChoices.JR_DESIGNER,
@@ -86,7 +87,7 @@ class TaskFilterSet(BaseModelFilterSet):
                         UserRoleChoices.JR_PRODUCTION,
                         UserRoleChoices.PHOTOGRAPHER_LEAD,
                         UserRoleChoices.JR_PHOTOGRAPHER,
-                    ]
+                    ],
                 )
             elif value in vertical_roles:
                 return queryset.filter(assignee__role__in=vertical_roles.get(value))
