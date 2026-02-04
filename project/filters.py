@@ -49,6 +49,35 @@ class TaskFilterSet(BaseModelFilterSet):
         method="filter_has_parent",
     )
 
+    vertical = filters.ChoiceFilter(
+        choices=(
+            ("design", "Design"),
+            ("production", "Production"),
+            ("photography", "Photography"),
+            ("warehouse", "Warehouse"),
+            ("other", "Other"),
+        ),
+        method="filter_by_vertical",
+    )
+
+    def filter_by_vertical(self, queryset, name, value):
+        vertical_roles = {
+            "design": [UserRoleChoices.DESIGN_LEAD, UserRoleChoices.JR_DESIGNER],
+            "production": [
+                UserRoleChoices.PHOTOGRAPHER_LEAD,
+                UserRoleChoices.JR_PRODUCTION,
+            ],
+            "photography": [
+                UserRoleChoices.PHOTOGRAPHER_LEAD,
+                UserRoleChoices.JR_PHOTOGRAPHER,
+            ],
+            "warehouse": [UserRoleChoices.WAREHOUSE],
+            "other": [UserRoleChoices.OTHER],
+        }
+        if value and value in vertical_roles:
+            return queryset.filter(assignee__role__in=vertical_roles.get(value))
+        return queryset
+
     def filter_has_parent(self, queryset, name, value):
         "if true: hide the subtasks else show all. this is basically `hide subtasks`"
         if value:
