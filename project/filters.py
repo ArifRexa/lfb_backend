@@ -144,7 +144,6 @@ class WorkTypeFilterSet(BaseModelFilterSet):
 
 
 class SectionFilterSet(BaseModelFilterSet):
-    project = filters.NumberFilter(field_name="project_id")
     class Meta:
         model = Section
         fields = ["project"]
