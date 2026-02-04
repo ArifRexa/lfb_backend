@@ -88,6 +88,7 @@ class TaskFilterSet(BaseModelFilterSet):
                         UserRoleChoices.JR_PRODUCTION,
                         UserRoleChoices.PHOTOGRAPHER_LEAD,
                         UserRoleChoices.JR_PHOTOGRAPHER,
+                        UserRoleChoices.WAREHOUSE,
                     ],
                 )
             elif value in vertical_roles:
