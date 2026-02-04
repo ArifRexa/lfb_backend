@@ -78,8 +78,9 @@ class TaskFilterSet(BaseModelFilterSet):
             if value == "unassigned":
                 return queryset.filter(assignee__isnull=True)
             elif value == "other":
-                return queryset.exclude(
+                return queryset.filter(
                     assignee__isnull=False,
+                ).exclude(
                     assignee__role__in=[
                         UserRoleChoices.DESIGN_LEAD,
                         UserRoleChoices.JR_DESIGNER,
