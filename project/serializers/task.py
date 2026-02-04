@@ -244,10 +244,13 @@ class TaskUpdateStatusSerializer(BaseModelSerializer):
         user = self.context["request"].user
         if not instance:
             return value
-        if not has_task_status_change_permission(
-            task=instance,
-            status=value,
-            role=user.role,
+        if (
+            not has_task_status_change_permission(
+                task=instance,
+                status=value,
+                role=user.role,
+            )
+            or not instance.assigned_by == user
         ):
             raise ValidationError("You dont have the permission to set this status!")
 
