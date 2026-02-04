@@ -271,10 +271,24 @@ class BusinessSession(ModelMixin):
         related_name="business_sessions",
     )
 
+    # Custom title for the session (editable by user)
+    title = models.CharField(
+        max_length=255,
+        blank=True,
+        null=True,
+        help_text="Custom title for this chat session"
+    )
+
     status = models.CharField(
         max_length=20,
         choices=Status.choices,
         default=Status.ACTIVE,
+    )
+
+    # Soft delete flag
+    is_deleted = models.BooleanField(
+        default=False,
+        help_text="Soft delete flag - session is hidden but data preserved"
     )
 
     # Track which agent is currently active
@@ -297,10 +311,26 @@ class BusinessSession(ModelMixin):
         indexes = [
             models.Index(fields=["user", "-created_at"]),
             models.Index(fields=["status", "-created_at"]),
+            models.Index(
+                fields=["is_deleted", "-created_at"],
+                name="ai_agents_b_is_dele_da9294_idx"
+            ),
         ]
 
     def __str__(self):
+        if self.title:
+            return f"BusinessSession: {self.title[:30]}..."
         return f"BusinessSession {self.session_id[:8]}..."
+
+    def generate_title_from_first_message(self) -> str:
+        """Generate a title from the first user message."""
+        first_user_msg = self.messages.filter(role="user").order_by("sequence_number").first()
+        if first_user_msg and first_user_msg.content:
+            content = first_user_msg.content.strip().split('\n')[0]
+            if len(content) > 50:
+                return content[:47] + "..."
+            return content
+        return f"Chat on {self.started_at.strftime('%b %d, %Y')}"
 
 
 class BusinessMessage(ModelMixin):

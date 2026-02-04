@@ -166,7 +166,7 @@ class BusinessSessionListSerializer(BaseModelSerializer):
         "user": UserBasicInfoSerializer,
     }
 
-    title = serializers.SerializerMethodField()
+    display_title = serializers.SerializerMethodField()
     last_message_preview = serializers.SerializerMethodField()
     first_user_message = serializers.SerializerMethodField()
 
@@ -180,32 +180,23 @@ class BusinessSessionListSerializer(BaseModelSerializer):
             "current_agent",
             "message_count",
             "title",
+            "display_title",
             "first_user_message",
             "last_message_preview",
+            "is_deleted",
             "started_at",
             "completed_at",
             "last_activity_at",
         ]
         read_only_fields = fields
 
-    def get_title(self, obj):
+    def get_display_title(self, obj):
         """
-        Generate a session title from the first user message.
-        Falls back to date-based title if no user message found.
+        Get display title: custom title if set, otherwise auto-generated.
         """
-        # Find first user message
-        first_user_msg = obj.messages.filter(role="user").order_by("sequence_number").first()
-        if first_user_msg and first_user_msg.content:
-            # Clean up and truncate
-            content = first_user_msg.content.strip()
-            # Remove markdown and limit to first line
-            content = content.split('\n')[0]
-            if len(content) > 50:
-                return content[:47] + "..."
-            return content
-
-        # Fallback to date-based title
-        return f"Chat on {obj.started_at.strftime('%b %d, %Y')}"
+        if obj.title:
+            return obj.title
+        return obj.generate_title_from_first_message()
 
     def get_first_user_message(self, obj):
         """Get the first user message (for context)."""
@@ -224,6 +215,19 @@ class BusinessSessionListSerializer(BaseModelSerializer):
         return None
 
 
+class BusinessSessionUpdateSerializer(BaseModelSerializer):
+    """Serializer for updating business session (title only)."""
+
+    class Meta:
+        model = BusinessSession
+        fields = [
+            "id",
+            "session_id",
+            "title",
+        ]
+        read_only_fields = ["id", "session_id"]
+
+
 class BusinessSessionDetailSerializer(BaseModelSerializer):
     """Serializer for business session detail view with messages."""
 
@@ -233,6 +237,7 @@ class BusinessSessionDetailSerializer(BaseModelSerializer):
 
     messages = BusinessMessageSerializer(many=True, read_only=True)
     operations = BusinessOperationSerializer(many=True, read_only=True)
+    display_title = serializers.SerializerMethodField()
 
     class Meta:
         model = BusinessSession
@@ -243,6 +248,9 @@ class BusinessSessionDetailSerializer(BaseModelSerializer):
             "status",
             "current_agent",
             "message_count",
+            "title",
+            "display_title",
+            "is_deleted",
             "started_at",
             "completed_at",
             "last_activity_at",
@@ -251,3 +259,9 @@ class BusinessSessionDetailSerializer(BaseModelSerializer):
             "operations",
         ]
         read_only_fields = fields
+
+    def get_display_title(self, obj):
+        """Get display title: custom title if set, otherwise auto-generated."""
+        if obj.title:
+            return obj.title
+        return obj.generate_title_from_first_message()

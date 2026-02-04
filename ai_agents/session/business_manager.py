@@ -124,9 +124,24 @@ class BusinessSessionManager:
 
         # Update session message count
         session.message_count = seq + 1
-        session.save(update_fields=["message_count", "last_activity_at"])
+        update_fields = ["message_count", "last_activity_at"]
+
+        # Auto-generate title from first user message if not already set
+        if role == "user" and not session.title and content:
+            session.title = self._generate_title(content)
+            update_fields.append("title")
+
+        session.save(update_fields=update_fields)
 
         return msg
+
+    def _generate_title(self, content: str) -> str:
+        """Generate a title from message content."""
+        # Clean up and truncate
+        title = content.strip().split('\n')[0]
+        if len(title) > 50:
+            return title[:47] + "..."
+        return title
 
     def save_langchain_message(
         self,

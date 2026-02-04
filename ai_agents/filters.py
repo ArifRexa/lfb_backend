@@ -79,6 +79,14 @@ class BusinessSessionFilterSet(BaseModelFilterSet):
         field_name="current_agent", lookup_expr="icontains", label="Current Agent"
     )
 
+    # Filter by title
+    title = filters.CharFilter(
+        field_name="title", lookup_expr="icontains", label="Title"
+    )
+
+    # Filter by soft delete status
+    is_deleted = filters.BooleanFilter(label="Is Deleted")
+
     # Date range filters
     started_after = filters.DateTimeFilter(
         field_name="started_at", lookup_expr="gte", label="Started After"
@@ -95,6 +103,8 @@ class BusinessSessionFilterSet(BaseModelFilterSet):
             "user_name",
             "status",
             "current_agent",
+            "title",
+            "is_deleted",
             "started_after",
             "started_before",
         ]

@@ -4,8 +4,10 @@ AI Agents Views
 Views for chat session management - only accessible to management roles.
 """
 from django.db.models import Q
+from django.utils import timezone
 from rest_framework import decorators, response, status
-from drf_spectacular.utils import extend_schema, OpenApiParameter
+from rest_framework.permissions import IsAuthenticated
+from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
 from app.utils.views import BaseModelViewSet
 from ai_agents.models import ChatSession, ChatMessage, BusinessSession, BusinessMessage
@@ -15,6 +17,7 @@ from ai_agents.serializers import (
     ChatMessageSerializer,
     BusinessSessionListSerializer,
     BusinessSessionDetailSerializer,
+    BusinessSessionUpdateSerializer,
     BusinessMessageSerializer,
 )
 from ai_agents.filters import ChatSessionFilterSet, BusinessSessionFilterSet
@@ -203,8 +206,20 @@ class BusinessSessionViewSet(BaseModelViewSet):
     """
     ViewSet for business assistant sessions.
 
-    Users can view their own sessions.
-    Managers can view all sessions.
+    Features:
+    - Users can view/update/delete their own sessions
+    - Managers can view all sessions
+    - Soft delete support (sessions are marked as deleted, not removed)
+    - Title update support
+
+    Endpoints:
+    - GET /api/v1/ai-agents/business-sessions/ - List sessions
+    - GET /api/v1/ai-agents/business-sessions/{id}/ - Get session detail
+    - PATCH /api/v1/ai-agents/business-sessions/{id}/ - Update title
+    - DELETE /api/v1/ai-agents/business-sessions/{id}/ - Soft delete
+    - GET /api/v1/ai-agents/business-sessions/{id}/messages/ - Get messages
+    - POST /api/v1/ai-agents/business-sessions/{id}/restore/ - Restore deleted session
+    - GET /api/v1/ai-agents/business-sessions/deleted/ - List deleted sessions
     """
 
     queryset = BusinessSession.objects.all().select_related(
@@ -213,23 +228,61 @@ class BusinessSessionViewSet(BaseModelViewSet):
 
     serializer_class = BusinessSessionListSerializer
     filterset_class = BusinessSessionFilterSet
-    search_fields = ["session_id", "user__name", "user__email"]
+    search_fields = ["session_id", "user__name", "user__email", "title"]
     ordering = ["-last_activity_at"]
 
     action_serializers = {
         "retrieve": BusinessSessionDetailSerializer,
+        "update": BusinessSessionUpdateSerializer,
+        "partial_update": BusinessSessionUpdateSerializer,
     }
 
     def get_queryset(self):
-        """Filter sessions based on user role."""
+        """
+        Filter sessions based on user role.
+        By default, excludes soft-deleted sessions.
+        """
         user = self.request.user
+        queryset = super().get_queryset()
+
+        # Exclude soft-deleted sessions by default (unless viewing deleted list)
+        if self.action != "deleted":
+            queryset = queryset.filter(is_deleted=False)
 
         # Managers can see all sessions
-        if user.role in [UserRoleChoices.OWNER, UserRoleChoices.PROJECT_MANAGER]:
-            return super().get_queryset()
+        if user.role in [
+            UserRoleChoices.SUPER_ADMIN,
+            UserRoleChoices.ADMIN,
+            UserRoleChoices.OWNER,
+            UserRoleChoices.PROJECT_MANAGER,
+        ]:
+            return queryset
 
         # Regular users can only see their own sessions
-        return super().get_queryset().filter(user=user)
+        return queryset.filter(user=user)
+
+    def perform_update(self, serializer):
+        """Handle session update (title change)."""
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        """
+        Soft delete - mark session as deleted instead of removing from database.
+        This preserves chat history for audit/logging purposes.
+        """
+        instance.is_deleted = True
+        instance.status = BusinessSession.Status.ABANDONED
+        instance.save(update_fields=["is_deleted", "status", "updated_at"])
+
+    @extend_schema(
+        summary="Update session title",
+        description="Update the title of a business session",
+        request=BusinessSessionUpdateSerializer,
+        responses={200: BusinessSessionDetailSerializer}
+    )
+    def partial_update(self, request, *args, **kwargs):
+        """Allow partial update (primarily for title)."""
+        return super().partial_update(request, *args, **kwargs)
 
     @extend_schema(
         summary="Get messages for a business session",
@@ -249,5 +302,111 @@ class BusinessSessionViewSet(BaseModelViewSet):
         except BusinessSession.DoesNotExist:
             return response.Response(
                 {"error": "Business session not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+    @extend_schema(
+        summary="List deleted sessions",
+        description="Get all soft-deleted sessions for the current user",
+        responses={200: BusinessSessionListSerializer(many=True)}
+    )
+    @decorators.action(detail=False, methods=["get"], url_path="deleted")
+    def deleted(self, request):
+        """List all soft-deleted sessions."""
+        user = request.user
+        queryset = BusinessSession.objects.filter(is_deleted=True)
+
+        # Apply role-based filtering
+        if user.role not in [
+            UserRoleChoices.SUPER_ADMIN,
+            UserRoleChoices.ADMIN,
+            UserRoleChoices.OWNER,
+            UserRoleChoices.PROJECT_MANAGER,
+        ]:
+            queryset = queryset.filter(user=user)
+
+        queryset = queryset.select_related("user").prefetch_related("messages")
+        serializer = BusinessSessionListSerializer(queryset, many=True)
+        return response.Response(serializer.data)
+
+    @extend_schema(
+        summary="Restore deleted session",
+        description="Restore a soft-deleted session",
+        responses={
+            200: BusinessSessionDetailSerializer,
+            404: OpenApiResponse(description="Session not found"),
+        }
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="restore")
+    def restore(self, request, pk=None):
+        """Restore a soft-deleted session."""
+        try:
+            # Get session including deleted ones
+            session = BusinessSession.objects.get(pk=pk)
+
+            # Check permission
+            user = request.user
+            if session.user_id != user.id and user.role not in [
+                UserRoleChoices.SUPER_ADMIN,
+                UserRoleChoices.ADMIN,
+                UserRoleChoices.OWNER,
+                UserRoleChoices.PROJECT_MANAGER,
+            ]:
+                return response.Response(
+                    {"error": "Permission denied"},
+                    status=status.HTTP_403_FORBIDDEN
+                )
+
+            if not session.is_deleted:
+                return response.Response(
+                    {"error": "Session is not deleted"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Restore session
+            session.is_deleted = False
+            session.status = BusinessSession.Status.ACTIVE
+            session.save(update_fields=["is_deleted", "status", "updated_at"])
+
+            serializer = BusinessSessionDetailSerializer(session)
+            return response.Response(serializer.data)
+
+        except BusinessSession.DoesNotExist:
+            return response.Response(
+                {"error": "Session not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+    @extend_schema(
+        summary="Permanently delete session",
+        description="Permanently delete a session and all its messages (admin only)",
+        responses={
+            204: OpenApiResponse(description="Session permanently deleted"),
+            403: OpenApiResponse(description="Permission denied"),
+            404: OpenApiResponse(description="Session not found"),
+        }
+    )
+    @decorators.action(detail=True, methods=["delete"], url_path="permanent-delete")
+    def permanent_delete(self, request, pk=None):
+        """
+        Permanently delete a session (admin only).
+        This removes the session and all messages from the database.
+        """
+        user = request.user
+
+        # Only admins can permanently delete
+        if user.role not in [UserRoleChoices.SUPER_ADMIN, UserRoleChoices.ADMIN]:
+            return response.Response(
+                {"error": "Only administrators can permanently delete sessions"},
+                status=status.HTTP_403_FORBIDDEN
+            )
+
+        try:
+            session = BusinessSession.objects.get(pk=pk)
+            session.delete()
+            return response.Response(status=status.HTTP_204_NO_CONTENT)
+        except BusinessSession.DoesNotExist:
+            return response.Response(
+                {"error": "Session not found"},
                 status=status.HTTP_404_NOT_FOUND
             )

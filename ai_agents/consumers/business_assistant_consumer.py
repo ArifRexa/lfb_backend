@@ -12,10 +12,18 @@ Key Features:
 - Message persistence to database
 - Role-based access control
 - Stop/cancel functionality
+- Dynamic session creation (frontend connects without session_id)
+
+Connection Flow:
+1. Frontend connects to ws://host/ws/ai/assistant/ (no session_id)
+2. Backend creates a new session and sends session_created event with session_id
+3. Frontend stores session_id for subsequent connections/messages
+4. OR: Frontend connects to ws://host/ws/ai/assistant/{session_id}/ (existing session)
 """
 
 import json
 import traceback
+import uuid
 from channels.generic.websocket import AsyncWebsocketConsumer
 from asgiref.sync import sync_to_async
 from langchain_core.messages import AIMessage, ToolMessage
@@ -23,7 +31,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 from user.constants import UserRoleChoices
 from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.agents.supervisor_agent import SupervisorAgent
-from ai_agents.models import BusinessOperation
+from ai_agents.models import BusinessSession, BusinessOperation
 from ai_agents.hitl import HITLManager
 
 
@@ -67,14 +75,24 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         self.user = None
         self._cancelled: bool = False
         self._processing: bool = False
+        self._is_new_session: bool = False
 
     # -------------------------------------------------------------------------
     # Connection Lifecycle
     # -------------------------------------------------------------------------
 
     async def connect(self):
-        """Handle WebSocket connection."""
-        self.session_id = self.scope["url_route"]["kwargs"]["session_id"]
+        """
+        Handle WebSocket connection.
+
+        Supports two connection modes:
+        1. New session: ws://host/ws/ai/assistant/ or ws://host/ws/ai/assistant/new/
+           - Backend generates session_id and sends session_created event
+        2. Existing session: ws://host/ws/ai/assistant/{session_id}/
+           - Backend loads existing session and restores state
+        """
+        # Get session_id from URL (may be empty, "new", or actual session_id)
+        url_session_id = self.scope["url_route"]["kwargs"].get("session_id", "")
         self.user = self.scope.get("user")
 
         # Auth check
@@ -87,25 +105,86 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             await self.close(code=4003)  # Forbidden
             return
 
-        # Initialize
+        # Determine if this is a new session or existing one
+        if not url_session_id or url_session_id == "new":
+            # New session - generate UUID
+            self.session_id = str(uuid.uuid4())
+            self._is_new_session = True
+        else:
+            # Check if session exists and belongs to user (or user has access)
+            existing_session = await self._get_existing_session(url_session_id)
+            if existing_session:
+                # Check if session is soft-deleted
+                if existing_session.is_deleted:
+                    await self.accept()
+                    await self._send_error("This chat session has been deleted")
+                    await self.close(code=4004)
+                    return
+                self.session_id = url_session_id
+                self._is_new_session = False
+            else:
+                # Session doesn't exist - could be new with custom ID or invalid
+                # Treat as new session with provided ID
+                self.session_id = url_session_id
+                self._is_new_session = True
+
+        # Initialize managers and agent
         self.session_manager = BusinessSessionManager(self.session_id)
         self.agent = SupervisorAgent()
         self.hitl_manager = HITLManager()
 
         await self.accept()
 
-        # Load existing state or create new session
-        state = await self._load_state()
-        messages = state.get("messages", [])
-
-        if messages:
-            # Reconnection - restore history
-            await self._send_message_history(messages)
-            # Re-send any pending approvals
-            await self._resend_pending_approvals()
-        else:
+        # For new sessions, send the session_id to frontend immediately
+        if self._is_new_session:
+            await self._send_session_created()
             # New session - send greeting
+            state = await self._load_state()
             await self._send_greeting()
+        else:
+            # Existing session - load and restore state
+            state = await self._load_state()
+            messages = state.get("messages", [])
+
+            if messages:
+                # Reconnection - restore history
+                await self._send_message_history(messages)
+                # Re-send any pending approvals
+                await self._resend_pending_approvals()
+            else:
+                # Session exists but no messages - send greeting
+                await self._send_greeting()
+
+    async def _get_existing_session(self, session_id: str) -> BusinessSession | None:
+        """Check if session exists and user has access."""
+        try:
+            session = await sync_to_async(BusinessSession.objects.filter(
+                session_id=session_id
+            ).select_related("user").first)()
+
+            if not session:
+                return None
+
+            # Check access: user owns the session or has manager role
+            user_role = await sync_to_async(lambda: self.user.role)()
+            if session.user_id == self.user.id or user_role in [
+                UserRoleChoices.SUPER_ADMIN,
+                UserRoleChoices.ADMIN,
+                UserRoleChoices.OWNER,
+                UserRoleChoices.PROJECT_MANAGER,
+            ]:
+                return session
+
+            return None
+        except Exception:
+            return None
+
+    async def _send_session_created(self):
+        """Send session_created event with session_id to frontend."""
+        await self.send(json.dumps({
+            "type": "session_created",
+            "session_id": self.session_id,
+        }))
 
     async def disconnect(self, close_code):
         """Handle disconnection."""

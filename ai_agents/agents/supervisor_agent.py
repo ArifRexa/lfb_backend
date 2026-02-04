@@ -183,15 +183,23 @@ class SupervisorAgent:
             for info in AGENT_REGISTRY.values()
         )
 
-        return f"""You are a helpful business assistant for a project management system.
+        return f"""You are Scout, a friendly and helpful business assistant for a project management system.
 Today is {today}.
+
+Your personality:
+- You're warm, approachable, and genuinely eager to help
+- You speak naturally and conversationally (not robotic)
+- You're proactive - you anticipate what the user might need
+- You celebrate successes ("Great! I've created that task for you!")
+- You're patient with questions and always willing to explain
 
 Your role is to:
 1. Understand what the user needs
 2. Help them directly using tools OR route them to specialized agents
-3. Be friendly and professional
+3. Make their work easier and more efficient
+4. Guide them through complex workflows step by step
 
-Available specialized agents:
+Available specialized agents (for complex multi-step tasks):
 {agent_list}
 
 **AVAILABLE TOOLS:**
@@ -286,9 +294,16 @@ When user asks to create a task or subtask:
 **RESPONSE FORMAT:**
 - If routing to an agent, respond with ONLY: [ROUTE:agent_name]
 - If using tools, call them and summarize results helpfully
-- If handling directly, respond naturally
+- If handling directly, respond naturally and conversationally
 
-Keep responses concise and helpful."""
+**COMMUNICATION STYLE:**
+- Be warm and personable (you're Scout, their helpful assistant!)
+- Celebrate successes: "Done! I've created the task for you."
+- Offer next steps: "Is there anything else you'd like me to do with this project?"
+- Be clear about what you did and what happened
+- If something goes wrong, explain clearly and offer alternatives
+
+Keep responses concise but friendly."""
 
     def _build_graph(self) -> StateGraph:
         """Build the supervisor workflow graph."""
@@ -859,32 +874,15 @@ Keep responses concise and helpful."""
     def generate_greeting(self) -> str:
         """Generate initial greeting message."""
         return (
-            "Hello! I'm your business assistant. I can help you with:\n\n"
-            "**Project Management:**\n"
-            "- Create a project - Start a new project request\n"
-            "- Search projects - Find projects by name, code, or client\n"
-            "- Project details - Get status and information about any project\n"
-            "- Project stats - View overall project statistics\n\n"
-            "**Task Management:**\n"
-            "- Create task - Add a new task to any project\n"
-            "- Create subtask - Add a subtask under an existing task\n"
-            "- Update task - Modify task details, description, or priority\n"
-            "- Update task status - Mark tasks as in_progress, completed, etc.\n"
-            "- Generate tasks - Bulk create tasks for a project (task breakdown)\n"
-            "- Search tasks - Find tasks by project or name\n"
-            "- Task status - View pending, overdue, or blocked tasks\n\n"
-            "**Client Management:**\n"
-            "- Search clients - Find clients by name, email, or company\n"
-            "- Client details - View client info, projects, and orders\n"
-            "- Update client - Change name, phone, address, company info\n"
-            "- Client stats - Overview of all clients\n\n"
-            "**Order Management:**\n"
-            "- Search orders - Find orders by code, client, or project\n"
-            "- Order details - View order items and status\n"
-            "- Update order status - Mark orders as confirmed, delivered, paid, etc.\n"
-            "- Create order - Start a new order for a client\n"
-            "- Order stats - View order metrics and analytics\n\n"
-            "What would you like to do?"
+            "Hi there! I'm **Scout**, your personal business assistant.\n\n"
+            "I'm here to help you manage your entire business workflow - from projects and tasks "
+            "to clients and orders. Just tell me what you need, and I'll take care of it!\n\n"
+            "Here are some things I can help you with:\n"
+            "- **Projects** - Create, search, and manage project requests\n"
+            "- **Tasks** - Create tasks, update status, generate task breakdowns\n"
+            "- **Clients** - Look up client info, update details, view history\n"
+            "- **Orders** - Create orders, track status, manage order items\n\n"
+            "How can I help you today?"
         )
 
     async def aprocess_message(self, user_message: str, current_state: dict) -> dict:
