@@ -198,4 +198,4 @@ class WorkTypeFilterSet(BaseModelFilterSet):
 class SectionFilterSet(BaseModelFilterSet):
     class Meta:
         model = Section
-        fields = ["name"]
+        fields = ["project"]
