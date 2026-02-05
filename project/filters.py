@@ -64,10 +64,11 @@ class TaskFilterSet(BaseModelFilterSet):
     exclude_outdated = filters.BooleanFilter(
         method="filter_exclude_outdated",
     )
+
     def filter_exclude_outdated(self, queryset, name, value):
         if value:
             today = now().date()
-            return queryset.filter(due_at__date__lt=today)
+            return queryset.exclude(due_at__date__lt=today)
         return queryset
 
     def filter_by_vertical(self, queryset, name, value):
@@ -84,6 +85,7 @@ class TaskFilterSet(BaseModelFilterSet):
             "warehouse": [UserRoleChoices.WAREHOUSE],
         }
         if value:
+            queryset = queryset.filter(completed_at__isnull=True)
             if value == "unassigned":
                 return queryset.filter(assignee__isnull=True)
             elif value == "other":
