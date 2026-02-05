@@ -7,6 +7,10 @@ from celery.signals import setup_logging, worker_ready
 # set the default Django settings module for the 'celery' program.
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings")
 
+# Need to import Django here to ensure apps are loaded before importing models
+import django
+django.setup()
+
 logger = logging.getLogger(__name__)
 
 app = Celery("app")
@@ -18,6 +22,7 @@ app.autodiscover_tasks()
 # Manually load tasks from non-Django modules
 extra_task_modules = [
     "ai_agents.tasks",
+    "project.tasks",
 ]
 
 for module in extra_task_modules:

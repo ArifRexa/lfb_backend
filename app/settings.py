@@ -254,6 +254,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "integration.process_billing_emails",
         "schedule": crontab(minute=0),  # Every hour at :00
     },
+    # Project: Stop all running timers daily at 7 PM
+    "stop-all-running-timers": {
+        "task": "project.tasks.stop_all_running_timers",
+        "schedule": crontab(hour=19, minute=0),  # Daily at 7:00 PM
+    },
 }
 LOGGING = {
     "version": 1,
