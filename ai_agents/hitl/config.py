@@ -69,6 +69,7 @@ TOOLS_AUTO_APPROVE = [
     "get_client_orders",
     "get_client_stats",
     "search_orders",
+    "smart_search",
     "get_order_details",
     "get_order_stats",
 

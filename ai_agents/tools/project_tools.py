@@ -230,6 +230,19 @@ class GetProjectDetailsTool(BaseTool):
                     "url": project.proposal.url if project.proposal.url else None,
                 }
 
+            # Build focus context update
+            ctx_update = {
+                "project": {
+                    "id": project.id, "name": project.name, "code": project.code,
+                    "status": project.status, "client_id": project.client_id,
+                },
+            }
+            if project.client:
+                ctx_update["client"] = {
+                    "id": project.client.id, "name": project.client.name,
+                    "code": project.client.code,
+                }
+
             return {
                 "id": project.id,
                 "name": project.name,
@@ -288,8 +301,8 @@ class GetProjectDetailsTool(BaseTool):
                 "sub_requests": sub_requests,
                 "sub_requests_count": len(sub_requests),
                 "task_count": project.tasks.count(),
-                # 'created_at': str(project.created_at),
-                # 'updated_at': str(project.updated_at),
+                # Focus context
+                "_context_update": ctx_update,
             }
         except Project.DoesNotExist:
             return {"error": f"Project with ID {project_id} not found"}
