@@ -1,5 +1,5 @@
 from django.contrib.contenttypes.fields import GenericRelation
-from django.db.models import constraints
+from django.db.models import constraints, F
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from rest_framework.exceptions import ValidationError
@@ -513,14 +513,14 @@ class ShipmentItem(ModelMixin):
         blank=True,
     )
     quantity = models.PositiveIntegerField()
-    # unit_cost = models.DecimalField(
-    #     max_digits=20, decimal_places=2, null=True, blank=True
-    # )
-    # amount = models.GeneratedField(
-    #     expression=F("unit_cost") * F("quantity"),
-    #     output_field=models.DecimalField(max_digits=10, decimal_places=2),
-    #     db_persist=True,
-    # )
+    unit_price = models.DecimalField(
+        max_digits=20, decimal_places=2, null=True, blank=True
+    )
+    amount = models.GeneratedField(
+        expression=F("unit_price") * F("quantity"),
+        output_field=models.DecimalField(max_digits=10, decimal_places=2),
+        db_persist=True,
+    )
 
 
 @receiver(post_save, sender=Order)

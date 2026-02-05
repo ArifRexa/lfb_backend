@@ -370,6 +370,11 @@ class ClientDetailsSerializer(serializers.Serializer):
 
 class ShipmentItemSerializer(BaseModelSerializer):
     representor_serializers = {"product": MiniProductSerializer}
+    amount = serializers.DecimalField(
+        max_digits=10, 
+        decimal_places=2, 
+        read_only=True  # Generated fields are implicitly read-only
+    )
 
     class Meta:
         model = ShipmentItem
