@@ -98,12 +98,21 @@ class SearchClientsTool(BaseTool):
         if not clients:
             return {"message": f"No clients found matching '{query}'", "count": 0}
 
-        return {
+        result = {
             "query": query,
             "total_matches": total,
             "showing": len(clients),
             "clients": clients,
         }
+
+        # Auto-set focus when exactly one match
+        if total == 1:
+            c = clients[0]
+            result["_context_update"] = {
+                "client": {"id": c["id"], "name": c["name"], "code": c.get("code")},
+            }
+
+        return result
 
 
 class GetClientDetailsInput(BaseModel):
@@ -229,6 +238,9 @@ class GetClientDetailsTool(BaseTool):
             },
             "projects": project_summary,
             "orders": order_summary,
+            "_context_update": {
+                "client": {"id": client.id, "name": client.name, "code": client.code},
+            },
         }
 
 
