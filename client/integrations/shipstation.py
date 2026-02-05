@@ -255,6 +255,12 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
                     "name": "Color",
                     "value": shipment_item.color
                 })
+
+            if shipment_item.product.name:
+                options.append({
+                    "name": "variant",
+                    "value": shipment_item.product.name
+                })
             
             # Add any other product attributes as options
             # You can extend this based on your product model attributes
