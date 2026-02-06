@@ -172,7 +172,10 @@ def notify_on_task_update(sender, instance: Task, created: bool, **kwargs):
             notification_type=NotificationTypeChoices.TASK_ASSIGNED,
             content_object=instance,
             recipients=[instance.assignee],
-            context=Context({"name": instance.assignee.name}),
+            context=Context({
+                "name": instance.assignee.name,
+                "task_name": instance.name
+            }),
         )
 
 
