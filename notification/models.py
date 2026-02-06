@@ -1,14 +1,13 @@
-from typing import Iterable, Type
-from django.db import models, transaction
-from django.contrib.auth import get_user_model
-from django.contrib.contenttypes.models import ContentType
+from typing import Iterable
+
 from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
+from django.db import models, transaction
 from django.db.models import Model
 from django.template import Context
 from django.utils import timezone
 
 from notification.constants import NotificationTypeChoices
-
 from user.models import User
 
 
@@ -88,7 +87,24 @@ class Notification(models.Model):
                 message=message.render(context),
                 notification_type=notification_type,
             )
-            notification.recipients.set(recipients)
+
+            # Bulk create for performance
+            notification_recipients = NotificationRecipient.objects.bulk_create(
+                [
+                    NotificationRecipient(notification=notification, user=recipient)
+                    for recipient in recipients
+                ]
+            )
+
+            # Manually trigger real-time notifications
+            from .signals import send_realtime_notification
+
+            for recipient in notification_recipients:
+                send_realtime_notification(
+                    sender=NotificationRecipient, instance=recipient, created=True, **{}
+                )
+
+            return notification
 
 
 class NotificationRecipient(models.Model):
