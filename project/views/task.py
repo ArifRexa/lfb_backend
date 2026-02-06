@@ -1,22 +1,18 @@
-from ast import alias
+from django.db.models import Count, F, Q, Sum, Value
 from django.utils import timezone
 from django.utils.timezone import timedelta
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from rest_framework import decorators, response, status
 
 from app.utils.filters import (
     AudienceFilter,
-    ProximityOrderingFilter,
-    SearchFilter,
     ExtendedSearchFilter,
+    ProximityOrderingFilter,
 )
 from app.utils.pagination import DummyPagination
-from django.db.models import F, Q, Case, Count, Sum, Value
-from rest_framework import decorators, response, status
-from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
-
 from app.utils.views import BaseModelViewSet
-
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
     TaskAssetFilterSet,
@@ -29,7 +25,6 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
-
 from project.models.task import TaskArchive, TaskStatusTracking
 from project.serializers import (
     AcceptAISuggestionSerializer,
@@ -85,6 +80,9 @@ class TaskViewSet(BaseModelViewSet):
             "assignee",
             "assigned_by",
             "parent_version",
+            "purchase_order",
+            "customer_order",
+            "billing",
         )
         .prefetch_related(
             "revisions",
@@ -404,6 +402,82 @@ class TaskViewSet(BaseModelViewSet):
             page = self.paginate_queryset(qs)
             serializer = self.get_serializer(page, many=True)
             return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="comment_pk",
+                description="Primary key of the comment",
+                required=True,
+                type=int,
+                location=OpenApiParameter.PATH,
+            )
+        ],
+        responses={
+            200: OpenApiResponse(
+                response=TaskCommentSerializer,
+                description="Comment retrieved/updated successfully",
+            ),
+            204: OpenApiResponse(description="Comment deleted successfully"),
+            403: OpenApiResponse(description="Permission denied"),
+            404: OpenApiResponse(description="Comment not found"),
+        },
+    )
+    @decorators.action(
+        methods=["get", "put", "patch", "delete"],
+        detail=True,
+        url_path="comments/(?P<comment_pk>[^/.]+)",
+    )
+    def comment_detail(self, request, pk, comment_pk=None, *args, **kwargs):
+        """
+        Retrieve, update or delete a specific comment for a task
+        """
+        try:
+            comment = TaskComment.objects.get(pk=comment_pk, task_id=pk)
+        except TaskComment.DoesNotExist:
+            return response.Response(
+                {"detail": "Comment not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+
+        # Check permissions - only allow modification by the comment creator
+        if request.method in ["PUT", "PATCH", "DELETE"]:
+            if comment.created_by != request.user:
+                return response.Response(
+                    {"detail": "You do not have permission to modify this comment."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        if request.method == "GET":
+            serializer = TaskCommentSerializer(
+                comment, context=self.get_serializer_context()
+            )
+            return response.Response(serializer.data)
+        elif request.method == "PUT":
+            serializer = TaskCommentSerializer(
+                comment,
+                data=request.data,
+                partial=False,
+                context=self.get_serializer_context(),
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return response.Response(serializer.data)
+        elif request.method == "PATCH":
+            serializer = TaskCommentSerializer(
+                comment,
+                data=request.data,
+                partial=True,
+                context=self.get_serializer_context(),
+            )
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return response.Response(serializer.data)
+        elif request.method == "DELETE":
+            comment.delete()
+            return response.Response(
+                {"detail": "Comment deleted successfully."},
+                status=status.HTTP_204_NO_CONTENT,
+            )
 
     @decorators.action(methods=["get", "post"], detail=True, url_path="revisions")
     def list_or_add_revision(self, request, pk, *args, **kwargs):

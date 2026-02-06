@@ -1,6 +1,6 @@
 from django.shortcuts import render
 from rest_framework import decorators, response, status
-from django.db.models import Exists, OuterRef, Q, Case, When, BooleanField
+from django.db.models import Exists, OuterRef, Q, Case, When, BooleanField, Count
 from app.utils.pagination import StandardLimitOffsetPagination
 from app.utils.views import BaseModelViewSet
 from notification.models import Notification, NotificationRecipient
@@ -52,16 +52,17 @@ class NotificationViewSet(BaseModelViewSet):
             {"message": "Notifications marked as read"}, status=status.HTTP_200_OK
         )
 
-    @decorators.action(methods=["get"], detail=False, url_path="unread-count")
-    def unread_count(self, request):
+    @decorators.action(methods=["get"], detail=False, url_path="count-summary")
+    def count_summary(self, request):
         """
-        Return the count of unread notifications for the current user.
+        Return a summary of notification counts for the current user.
         """
-        return response.Response(
-            {
-                "count": NotificationRecipient.objects.filter(
-                    user=request.user, read_at__isnull=True
-                ).count()
-            },
-            status=status.HTTP_200_OK,
+        qs = NotificationRecipient.objects.filter(user=request.user)
+
+        summary = qs.aggregate(
+            all=Count("id"),
+            unread=Count("id", filter=Q(read_at__isnull=True)),
+            read=Count("id", filter=Q(read_at__isnull=False)),
         )
+
+        return response.Response(summary, status=status.HTTP_200_OK)

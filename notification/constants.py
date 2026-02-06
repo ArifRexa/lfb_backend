@@ -27,7 +27,7 @@ class NotificationTypeChoices(TextChoices):
         type_templates = {
             NotificationTypeChoices.TASK_ASSIGNED: (
                 Template("Hey, {{name}}! New task assigned to you"),
-                Template(""),
+                Template("Task: {{task_name}}"),
             ),
             NotificationTypeChoices.LOW_STOCK_ALERT: (
                 Template("Inventory alert for {{product_name}}"),
