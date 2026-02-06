@@ -60,6 +60,7 @@ from .product_order_tools import (
     CreateSalesOrderTool as CreateSalesOrderToolV2,
     AddOrderItemTool as AddOrderItemToolV2,
 )
+from .smart_search_tool import SmartSearchTool
 from .project_management_tools import (
     # Project search & query tools
     SearchProjectsTool,
@@ -118,6 +119,8 @@ __all__ = [
     'CreateProductTool',
     'CreateSalesOrderToolV2',
     'AddOrderItemToolV2',
+    # Smart search
+    'SmartSearchTool',
     # Project Management tools (search, stats, queries)
     'SearchProjectsTool',
     'GetProjectByCodeTool',

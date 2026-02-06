@@ -408,12 +408,33 @@ class SearchOrdersTool(BaseTool):
         if not orders:
             return {"message": f"No orders found matching '{query}'", "count": 0}
 
-        return {
+        result = {
             "query": query,
             "total_matches": total,
             "showing": len(orders),
             "orders": orders,
         }
+
+        # Auto-set focus when exactly one match
+        if total == 1:
+            o_obj = queryset.first()
+            if o_obj:
+                ctx = {
+                    "order": {
+                        "id": o_obj.id, "code": o_obj.code, "status": o_obj.status,
+                        "client_id": o_obj.client_id, "project_id": o_obj.project_id,
+                    },
+                }
+                if o_obj.client:
+                    ctx["client"] = {"id": o_obj.client.id, "name": o_obj.client.name}
+                if o_obj.project:
+                    ctx["project"] = {
+                        "id": o_obj.project.id, "name": o_obj.project.name,
+                        "code": o_obj.project.code,
+                    }
+                result["_context_update"] = ctx
+
+        return result
 
 
 class GetOrderDetailsInput(BaseModel):
@@ -490,6 +511,22 @@ class GetOrderDetailsTool(BaseTool):
             if timestamp:
                 status_history[status_field] = str(timestamp)
 
+        # Build focus context update
+        ctx_update = {
+            "order": {
+                "id": order.id, "code": order.code, "status": order.status,
+                "client_id": order.client_id, "project_id": order.project_id,
+            },
+        }
+        if order.client:
+            ctx_update["client"] = {"id": order.client.id, "name": order.client.name}
+        if order.project:
+            ctx_update["project"] = {
+                "id": order.project.id, "name": order.project.name,
+                "code": order.project.code, "status": order.project.status,
+                "client_id": order.project.client_id,
+            }
+
         return {
             "id": order.id,
             "code": order.code,
@@ -510,6 +547,7 @@ class GetOrderDetailsTool(BaseTool):
             "ai_notes": order.ai_processing_notes if order.is_ai_generated else None,
             "status_history": status_history,
             "created_at": str(order.created_at),
+            "_context_update": ctx_update,
         }
 
 

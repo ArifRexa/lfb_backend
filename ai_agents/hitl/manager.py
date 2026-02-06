@@ -95,7 +95,8 @@ class HITLManager:
         return editable_fields, read_only_fields
 
     def create_pending_db(
-        self, session, tool_name: str, tool_args: dict, tool_call_id: str, user=None
+        self, session, tool_name: str, tool_args: dict, tool_call_id: str,
+        user=None, agent_name: str = "supervisor",
     ):
         """
         Create a BusinessOperation record with PENDING approval status.
@@ -109,6 +110,7 @@ class HITLManager:
             tool_args: Arguments for the tool
             tool_call_id: LLM's tool_call_id for ToolMessage reconstruction
             user: User who will approve (optional, set on approval)
+            agent_name: Name of the agent that initiated this tool call
 
         Returns:
             BusinessOperation instance
@@ -118,7 +120,7 @@ class HITLManager:
         return BusinessOperation.objects.create(
             session=session,
             operation_type=BusinessOperation.OperationType.APPROVAL_REQUEST,
-            agent_name="supervisor",
+            agent_name=agent_name,
             tool_name=tool_name,
             tool_input={
                 **tool_args,
