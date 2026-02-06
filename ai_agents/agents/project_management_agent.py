@@ -154,9 +154,14 @@ Task Management:
 2. If creating a subtask, find the parent task
 3. Call create_task with required parameters
 
-**When to signal completion:**
-If the user asks about clients, orders, or wants to create a new project (not tasks),
-include [DONE:wrong_domain] in your response so the supervisor can re-route.
+**When to signal wrong domain (CRITICAL):**
+If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
+Examples that need [DONE:wrong_domain]:
+- "update client phone" → you don't have client update tools → [DONE:wrong_domain]
+- "find client John" → you don't have client search tools → [DONE:wrong_domain]
+- "create an order" → you don't have order tools → [DONE:wrong_domain]
+- "create a new project" → you handle tasks, not project creation → [DONE:wrong_domain]
+NEVER say "I can't help" without also including [DONE:wrong_domain].
 
 **Communication Style:**
 - Be warm and helpful (you're part of Scout's team)
@@ -209,6 +214,21 @@ include [DONE:wrong_domain] in your response so the supervisor can re-route.
                 return tool
         return None
 
+    # Phrases that indicate the LLM is declining a request outside its domain
+    # but forgot to include the [DONE:wrong_domain] marker.
+    _WRONG_DOMAIN_PHRASES = [
+        "unable to assist",
+        "can't help with",
+        "cannot help with",
+        "not my area",
+        "outside my scope",
+        "beyond my capabilities",
+        "i'm not able to",
+        "i am not able to",
+        "reach out to someone",
+        "not within my domain",
+    ]
+
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
         content = ai_message.content if hasattr(ai_message, "content") else ""
@@ -226,6 +246,14 @@ include [DONE:wrong_domain] in your response so the supervisor can re-route.
             # Clean the marker from the displayed content
             content = content.replace(f"[DONE:{done_reason}]", "").strip()
             ai_message = AIMessage(content=content)
+
+        # Fallback: detect implicit wrong_domain when LLM forgot the marker
+        if not done and not tool_calls and content:
+            content_lower = content.lower()
+            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
+                done = True
+                done_reason = "wrong_domain"
+                print(f"[{self.agent_name}] Implicit wrong_domain detected in response")
 
         if done:
             response_type = "done"

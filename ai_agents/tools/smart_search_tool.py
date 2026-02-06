@@ -180,6 +180,17 @@ class SmartSearchTool(BaseTool):
         if total == 0:
             response["message"] = f"No results found for '{query}'"
 
+        # Hint for disambiguation when multiple matches exist in any category
+        ambiguous = {
+            k: len(v) for k, v in results.items() if len(v) > 1
+        }
+        if ambiguous and not context_update:
+            response["disambiguation_needed"] = True
+            response["disambiguation_hint"] = (
+                "Multiple matches found. Present the options to the user and "
+                "ask which one they mean before proceeding."
+            )
+
         return response
 
     # ------------------------------------------------------------------

@@ -94,6 +94,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         self._cancelled: bool = False
         self._processing: bool = False
         self._is_new_session: bool = False
+        self._reroute_depth: int = 0
 
     # -------------------------------------------------------------------------
     # Connection Lifecycle
@@ -271,6 +272,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         """
         self._cancelled = False
         self._processing = True
+        self._reroute_depth = 0
 
         try:
             # Guard: block new messages while approvals are pending
@@ -478,7 +480,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         1. Save done_data to agent_context
         2. Reset current_agent to supervisor
         3. Clear active_agent
-        4. Send the final message
+        4. If wrong_domain: auto-reroute through supervisor (user doesn't repeat)
+        5. Otherwise: send the final message
         """
         done_data = decision.get("done_data", {})
         done_reason = decision.get("done_reason", "completed")
@@ -502,7 +505,37 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         await sync_to_async(self.session_manager.update_current_agent)("supervisor")
         self.active_agent = None
 
-        # Send the final message from the agent
+        # Auto-reroute: if the agent said "wrong_domain", transparently re-run
+        # the user's message through the supervisor so the user doesn't have to
+        # repeat themselves. Depth limit prevents infinite reroute loops.
+        if done_reason == "wrong_domain" and self._reroute_depth < 2:
+            self._reroute_depth += 1
+            state = await self._load_state()
+            user_message = self._get_last_user_message(state)
+
+            if user_message and not self._cancelled:
+                print(
+                    f"[consumer] Auto-rerouting after wrong_domain "
+                    f"(depth={self._reroute_depth}): {user_message[:50]}..."
+                )
+                await self._send_status("routing")
+
+                supervisor_decision = await sync_to_async(
+                    self.supervisor.get_llm_decision
+                )(user_message, state)
+
+                if supervisor_decision["response_type"] == "route":
+                    route_to = supervisor_decision["route_to"]
+                    await self._route_to_agent(route_to, user_message, state)
+                    return
+                elif supervisor_decision["response_type"] == "text":
+                    # Supervisor chose to respond directly (e.g. unclear intent)
+                    await self._finalize_response(
+                        supervisor_decision, agent_name="supervisor"
+                    )
+                    return
+
+        # Normal done: send the final message from the agent
         await self._finalize_response(decision, agent_name=agent_name)
 
     async def _process_context_updates(
@@ -599,6 +632,20 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 "agent": agent_name,
             }))
 
+        # Serialize the AIMessage's tool_calls so we can reconstruct it on resume.
+        # Without this, the AIMessage with tool_calls is lost (only in memory),
+        # and resume would call the LLM without the tool call context, causing
+        # it to make duplicate tool calls.
+        ai_message = decision.get("ai_message")
+        serialized_ai_tool_calls = []
+        if ai_message and hasattr(ai_message, "tool_calls") and ai_message.tool_calls:
+            for tc in ai_message.tool_calls:
+                serialized_ai_tool_calls.append({
+                    "name": tc["name"],
+                    "args": tc["args"],
+                    "id": tc["id"],
+                })
+
         # Store resumption context
         await sync_to_async(self.session_manager.update_metadata)(
             _pending_context={
@@ -606,6 +653,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 "pending_ids": pending_ids,
                 "has_pending_tools": True,
                 "agent_name": agent_name,
+                "ai_tool_calls": serialized_ai_tool_calls,
+                "ai_content": ai_message.content if ai_message else "",
             }
         )
 
@@ -761,6 +810,19 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
             # Load state and continue with the correct agent
             state = await self._load_state()
+
+            # Reconstruct the AIMessage with tool_calls from pending context.
+            # load_state() strips tool_calls from historical AIMessages, so
+            # without this the ToolMessages would be orphaned and dropped by
+            # sanitize_messages, causing the LLM to re-issue the same tool call.
+            ai_tool_calls = pending_context.get("ai_tool_calls", [])
+            ai_content = pending_context.get("ai_content", "")
+            if ai_tool_calls:
+                reconstructed_ai_msg = AIMessage(
+                    content=ai_content,
+                    tool_calls=ai_tool_calls,
+                )
+                state["messages"].append(reconstructed_ai_msg)
 
             if self.active_agent:
                 decision = await sync_to_async(
