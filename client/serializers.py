@@ -10,7 +10,6 @@ from inventory.serializers import MiniProductSerializer
 from user.serializers import UserBasicInfoSerializer, AddressSerializer
 from integration.serializers.gmail import GmailEmailDetailSerializer
 from project.serializers.project import ProjectMiniSerializer, ProjectSerializer
-from project.serializers.task import TaskSerializer
 from project.models import Project, Task
 from project.constants import TaskStatusChoices
 
@@ -173,8 +172,10 @@ class OrderSerializer(BaseModelSerializer):
         for item in items_data:
             if existing_item := next(
                 filter(
-                    lambda x: x.product_id == item.get("product_id")
-                    and x.color == item.get("color"),
+                    lambda x: (
+                        x.product_id == item.get("product_id")
+                        and x.color == item.get("color")
+                    ),
                     existing_items.values(),
                 ),
                 None,
@@ -371,9 +372,9 @@ class ClientDetailsSerializer(serializers.Serializer):
 class ShipmentItemSerializer(BaseModelSerializer):
     representor_serializers = {"product": MiniProductSerializer}
     amount = serializers.DecimalField(
-        max_digits=10, 
-        decimal_places=2, 
-        read_only=True  # Generated fields are implicitly read-only
+        max_digits=10,
+        decimal_places=2,
+        read_only=True,  # Generated fields are implicitly read-only
     )
 
     class Meta:
@@ -413,14 +414,17 @@ class ShipmentSerializer(BaseModelSerializer):
 
     def update(self, instance, validated_data):
         shipment_items_data = validated_data.pop("items", None)
-        
+
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-        
-        if shipment_items_data is not None and instance.status == ShipmentStatusChoices.PENDING:
+
+        if (
+            shipment_items_data is not None
+            and instance.status == ShipmentStatusChoices.PENDING
+        ):
             self._upsert_shipment_items(instance, shipment_items_data)
-        
+
         return instance
 
     def _upsert_shipment_items(self, instance, items_data):
@@ -428,11 +432,11 @@ class ShipmentSerializer(BaseModelSerializer):
         if items_data == []:
             ShipmentItem.objects.filter(shipment=instance).delete()
             return
-        
+
         existing_items: dict[int, ShipmentItem] = instance.items.in_bulk()
         to_update: list[ShipmentItem] = []
         to_create: list[ShipmentItem] = []
-        
+
         for item in items_data:
             if existing_item := next(
                 filter(
@@ -442,22 +446,25 @@ class ShipmentSerializer(BaseModelSerializer):
                 None,
             ):
                 existing_item.quantity = item.get("quantity", existing_item.quantity)
-                existing_item.unit_price = item.get("unit_price", existing_item.unit_price)
-                existing_item.total_price = item.get("total_price", existing_item.total_price)
+                existing_item.unit_price = item.get(
+                    "unit_price", existing_item.unit_price
+                )
+                existing_item.total_price = item.get(
+                    "total_price", existing_item.total_price
+                )
                 to_update.append(existing_item)
                 existing_items.pop(existing_item.id)
             else:
                 to_create.append(ShipmentItem(**item | {"shipment": instance}))
-        
+
         ShipmentItem.objects.bulk_create(to_create)
         if to_update:
             ShipmentItem.objects.bulk_update(
                 to_update,
-                fields=["quantity", "unit_price", "total_price", "updated_at"]
+                fields=["quantity", "unit_price", "total_price", "updated_at"],
             )
-        
-        ShipmentItem.objects.filter(id__in=existing_items.keys()).delete()
 
+        ShipmentItem.objects.filter(id__in=existing_items.keys()).delete()
 
 
 # class CreateShipmentRequestSerializer(serializers.Serializer):

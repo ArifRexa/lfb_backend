@@ -1,6 +1,7 @@
 from django.core.exceptions import ValidationError
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
+from billing.serializers import BillMiniSerializer
 from library.serializers import AssetSerializer
 from project.constants import TaskStatusChoices
 from project.models import (
@@ -16,6 +17,8 @@ from project.serializers.project import ProjectMiniSerializer
 from project.serializers.section import SectionSerializer
 from user.serializers import UserBasicInfoSerializer
 from user.constants import UserRoleChoices
+from purchase_order.serializers import OrderMiniSerializer as POMiniSerializer
+from client.serializers import OrderMiniSerializer as COMiniSerializer
 
 
 class TaskTaggedObjectSerializer(BaseModelSerializer):
@@ -77,6 +80,9 @@ class TaskSerializer(BaseModelSerializer):
         "depends_on": TaskMiniSerializer,
         "parent": TaskMiniSerializer,
         "section": SectionSerializer,
+        "purchase_order": POMiniSerializer,
+        "customer_order": COMiniSerializer,
+        "billing": BillMiniSerializer,
     }
     count_subtasks = serializers.IntegerField(read_only=True)
     count_completed_subtasks = serializers.IntegerField(read_only=True)

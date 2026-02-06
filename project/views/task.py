@@ -80,6 +80,9 @@ class TaskViewSet(BaseModelViewSet):
             "assignee",
             "assigned_by",
             "parent_version",
+            "purchase_order",
+            "customer_order",
+            "billing",
         )
         .prefetch_related(
             "revisions",
