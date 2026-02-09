@@ -26,6 +26,18 @@ from django.db.models.functions import Now
 
 
 class ProjectFilterSet(BaseModelFilterSet):
+    has_proposal = filters.BooleanFilter(
+        field_name="proposal", lookup_expr="isnull", exclude=True
+    )
+    proposal_status = filters.ChoiceFilter(
+        choices=ProjectProposalStatusChoices.choices,
+        null_value=None,
+        method="filter_proposal_status",
+    )
+
+    def filter_proposal_status(self, queryset, name, value):
+        return queryset.filter(proposal__status=value)
+
     class Meta:
         model = Project
         fields = ["status", "client"]
