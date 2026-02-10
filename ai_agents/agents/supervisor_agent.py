@@ -33,7 +33,11 @@ from ai_agents.context.focus import format_focus_for_prompt
 AGENT_REGISTRY = {
     "project_management": {
         "class": "ai_agents.agents.project_management_agent.ProjectManagementAgent",
-        "description": "Project queries, task search, individual task CRUD",
+        "description": "Project queries, lookups, and statistics",
+    },
+    "task_management": {
+        "class": "ai_agents.agents.task_management_agent.TaskManagementAgent",
+        "description": "Task search, analytics, creation, updates, and status changes",
     },
     "client_management": {
         "class": "ai_agents.agents.client_management_agent.ClientManagementAgent",
@@ -57,6 +61,7 @@ AGENT_REGISTRY = {
 # -----------------------------------------------------------------------------
 # Supervisor Agent
 # -----------------------------------------------------------------------------
+
 
 class SupervisorAgent:
     """
@@ -94,9 +99,22 @@ class SupervisorAgent:
 
             # Backward compat: check old-style flat fields
             if not focus.get("client") and agent_context.get("client_id"):
-                focus.setdefault("client", {"id": agent_context["client_id"], "name": agent_context.get("client_name", "")})
+                focus.setdefault(
+                    "client",
+                    {
+                        "id": agent_context["client_id"],
+                        "name": agent_context.get("client_name", ""),
+                    },
+                )
             if not focus.get("project") and agent_context.get("project_id"):
-                focus.setdefault("project", {"id": agent_context["project_id"], "code": agent_context.get("project_code", ""), "name": ""})
+                focus.setdefault(
+                    "project",
+                    {
+                        "id": agent_context["project_id"],
+                        "code": agent_context.get("project_code", ""),
+                        "name": "",
+                    },
+                )
 
             context_section = format_focus_for_prompt(focus)
             if context_section:
@@ -113,8 +131,11 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:project_creation] -- create new project requests (conversational flow)
   Examples: "create a project", "new project", "start a new order", "place an order"
 
-- [ROUTE:project_management] -- project queries, task search, create/update individual tasks
-  Examples: "show me project C001", "search tasks", "create a task", "update task status", "project stats"
+- [ROUTE:project_management] -- project queries, lookups, and statistics
+  Examples: "show me project C001", "project stats", "list projects for client", "get project details"
+
+- [ROUTE:task_management] -- task search, analytics, creation, updates, and status changes
+  Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee"
 
 - [ROUTE:client_management] -- client lookup, updates, order history
   Examples: "find client John", "update client phone", "client stats", "client orders"
@@ -151,7 +172,9 @@ Rules:
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(current_state)))
+            messages.insert(
+                0, SystemMessage(content=self._get_system_prompt(current_state))
+            )
 
         messages = limit_message_history(messages, max_messages=20)
         messages = sanitize_messages(messages)
