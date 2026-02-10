@@ -23,6 +23,8 @@ from user.constants import UserRoleChoices
 from billing.services.invoice_aggregation import InvoiceAggregationService
 from billing.tasks import send_bill_email_task
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
+import requests
+from billing.integrations.quickbooks import get_valid_access_token
 
 
 # Supported file extensions for invoice extraction
@@ -755,3 +757,200 @@ class BillViewSet(BaseModelViewSet):
                 {"success": False, "error": f"Extraction failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+    @extend_schema(
+        operation_id="get_quickbooks_expenses",
+        summary="Get QuickBooks Expenses/Bills",
+        description="""
+        Retrieve expenses/bills from QuickBooks.
+        
+        This endpoint queries QuickBooks for bill records and returns them in a standardized format.
+        Requires valid QuickBooks credentials to be configured in environment variables.
+        """,
+        responses={
+            200: OpenApiResponse(
+                response={"type": "object", "properties": {
+                    "success": {"type": "boolean"},
+                    "expenses": {"type": "array", "items": {"type": "object"}},
+                    "count": {"type": "integer"}
+                }},
+                description="Successfully retrieved expenses from QuickBooks"
+            ),
+            400: OpenApiResponse(description="Bad request - missing credentials or invalid parameters"),
+            401: OpenApiResponse(description="Unauthorized - invalid or expired QuickBooks token"),
+            500: OpenApiResponse(description="Server error during QuickBooks API request"),
+        },
+        tags=["Bills - QuickBooks Integration"],
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="expenses",
+        url_name="expenses",
+    )
+    def get_quickbooks_expenses(self, request):
+        """
+        GET endpoint to retrieve expenses/bills from QuickBooks.
+        
+        Queries QuickBooks for bill records and returns them in a standardized format.
+        """
+        # Get company ID and access token
+        company_id = os.getenv("QUICKBOOKS_COMPANY_ID")
+        access_token = get_valid_access_token()
+
+        if not company_id or not access_token:
+            return response.Response(
+                {
+                    "success": False,
+                    "error": "Missing QuickBooks credentials. Please check your environment variables."
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Get query parameters
+        query_params = request.query_params
+        limit = query_params.get('limit', '100')
+        offset = query_params.get('offset', '0')
+        
+        # Build the query - by default, get all bills
+        base_query = "select * from Bill"
+        
+        # Add pagination if needed
+        paginated_query = f"{base_query} STARTPOSITION {offset} MAXRESULTS {limit}"
+
+        url = f"https://sandbox-quickbooks.api.intuit.com/v3/company/{company_id}/query"
+
+        headers = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {access_token}",
+        }
+
+        params = {
+            "query": paginated_query,
+            "minorversion": "75"
+        }
+
+
+        try:
+            qb_response = requests.get(url, headers=headers, params=params, timeout=30)
+
+            if qb_response.status_code == 200:
+                data = qb_response.json()
+                expenses = data.get("QueryResponse", {}).get("Bill", [])
+                
+                # Standardize the expense data format
+                standardized_expenses = []
+                for expense in expenses:
+                    standardized_expense = self._standardize_expense_format(expense)
+                    standardized_expenses.append(standardized_expense)
+
+                return response.Response({
+                    "success": True,
+                    "expenses": standardized_expenses,
+                    "count": len(standardized_expenses)
+                }, status=status.HTTP_200_OK)
+
+            elif qb_response.status_code == 401:
+                return response.Response(
+                    {
+                        "success": False,
+                        "error": "Authentication failed - QuickBooks access token has expired. Please update your token."
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED
+                )
+
+            else:
+                return response.Response(
+                    {
+                        "success": False,
+                        "error": f"Failed to retrieve expenses from QuickBooks: {qb_response.status_code}"
+                    },
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+        except requests.exceptions.Timeout:
+            return response.Response(
+                {
+                    "success": False,
+                    "error": "Request to QuickBooks timed out"
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        except requests.exceptions.ConnectionError:
+            return response.Response(
+                {
+                    "success": False,
+                    "error": "Could not connect to QuickBooks API"
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+        except Exception as e:
+            return response.Response(
+                {
+                    "success": False,
+                    "error": f"Error retrieving QuickBooks expenses: {str(e)}"
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    def _standardize_expense_format(self, expense):
+        """
+        Standardizes QuickBooks expense format to a consistent structure.
+        
+        Args:
+            expense: Raw expense data from QuickBooks API
+            
+        Returns:
+            Standardized expense data
+        """
+        standardized = {
+            "id": expense.get("Id"),
+            "doc_number": expense.get("DocNumber"),
+            "vendor_ref": expense.get("VendorRef", {}).get("name") if expense.get("VendorRef") else None,
+            "vendor_id": expense.get("VendorRef", {}).get("value") if expense.get("VendorRef") else None,
+            "transaction_date": expense.get("TxnDate"),
+            "due_date": expense.get("DueDate"),
+            "total_amount": expense.get("TotalAmt"),
+            "balance": expense.get("Balance"),
+            "currency": expense.get("CurrencyRef", {}).get("name") if expense.get("CurrencyRef") else "USD",
+            "currency_code": expense.get("CurrencyRef", {}).get("value") if expense.get("CurrencyRef") else "USD",
+            "memo": expense.get("PrivateNote"),
+            "line_items": [],
+            "created_at": expense.get("MetaData", {}).get("CreateTime"),
+            "updated_at": expense.get("MetaData", {}).get("LastUpdatedTime"),
+            "sync_token": expense.get("SyncToken"),
+        }
+
+        # Process line items
+        for line in expense.get("Line", []):
+            line_item = {
+                "id": line.get("Id"),
+                "description": line.get("Description"),
+                "amount": line.get("Amount"),
+                "detail_type": line.get("DetailType"),
+            }
+
+            # Add specific detail based on DetailType
+            if line.get("DetailType") == "AccountBasedExpenseLineDetail":
+                account_detail = line.get("AccountBasedExpenseLineDetail", {})
+                line_item["account_ref"] = account_detail.get("AccountRef", {}).get("name")
+                line_item["account_id"] = account_detail.get("AccountRef", {}).get("value")
+                line_item["billable_status"] = account_detail.get("BillableStatus")
+                line_item["customer_ref"] = account_detail.get("CustomerRef", {}).get("name")
+                line_item["customer_id"] = account_detail.get("CustomerRef", {}).get("value")
+            elif line.get("DetailType") == "ItemBasedExpenseLineDetail":
+                item_detail = line.get("ItemBasedExpenseLineDetail", {})
+                line_item["item_ref"] = item_detail.get("ItemRef", {}).get("name")
+                line_item["item_id"] = item_detail.get("ItemRef", {}).get("value")
+                line_item["quantity"] = item_detail.get("Qty")
+                line_item["unit_price"] = item_detail.get("UnitPrice")
+                line_item["billable_status"] = item_detail.get("BillableStatus")
+                line_item["customer_ref"] = item_detail.get("CustomerRef", {}).get("name")
+                line_item["customer_id"] = item_detail.get("CustomerRef", {}).get("value")
+
+            standardized["line_items"].append(line_item)
+
+        return standardized
+
+
+
