@@ -79,6 +79,22 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         verbose_name="Access Halt Reason Description",
     )
 
+    billing_type = models.CharField(
+        max_length=20,
+        choices=[
+            ("retainer", "Retainer"),
+            ("adhoc", "Adhoc"),
+            ("proposal", "Proposal"),
+        ],
+        help_text="billing type",
+        null=True,
+        blank=True,
+    )
+
+    billing_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True, help_text="billing amount"
+    )
+
     is_shopify_inventory = models.BooleanField(
         default=False, help_text="whether inventory is maintained by shopify or not"
     )
