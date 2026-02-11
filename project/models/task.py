@@ -242,21 +242,21 @@ class Task(ModelMixin, Timer):
 
     purchase_order = models.ForeignKey(
         to="purchase_order.order",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="tasks",
     )
     customer_order = models.ForeignKey(
         to="client.order",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="tasks",
     )
     billing = models.ForeignKey(
         to="billing.bill",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="tasks",
