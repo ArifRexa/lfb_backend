@@ -1,16 +1,15 @@
 from django.db.models import (
-    Q,
-    DurationField,
+    Case,
+    Count,
     ExpressionWrapper,
     F,
-    DurationField,
-    Case,
+    FloatField,
+    Q,
     When,
-    Value,
-    IntegerField,
 )
 from django.utils.timezone import now
 from django_filters import filters
+
 from app.utils.filters import BaseModelFilterSet
 from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectProposal, Task, TaskAsset
@@ -21,14 +20,49 @@ from project.models.catalog import (
 )
 from project.models.task import Section
 from user.models import UserRoleChoices
-from django.db.models import ExpressionWrapper, F
-from django.db.models.functions import Now
 
 
 class ProjectFilterSet(BaseModelFilterSet):
+    approaching_billing = filters.BooleanFilter(method="filter_approaching_billing")
+
+    def filter_approaching_billing(self, queryset, name, value):
+        """
+        Filter projects that have 2/3 or more of their tasks completed.
+        This indicates projects approaching billing stage.
+        """
+        # Annotate with task counts (only main tasks)
+        queryset = queryset.annotate(
+            total_tasks=Count(
+                "tasks",
+                filter=Q(tasks__parent__isnull=True, tasks__parent_version__isnull=True),
+                distinct=True,
+            ),
+            completed_tasks=Count(
+                "tasks",
+                filter=Q(
+                    tasks__completed_at__isnull=False,
+                    tasks__parent__isnull=True,
+                    tasks__parent_version__isnull=True,
+                ),
+                distinct=True,
+            ),
+        )
+        
+        if value:
+            # >= 2/3 completed: completed_tasks * 3 >= total_tasks * 2
+            return queryset.filter(
+                total_tasks__gt=0,
+                completed_tasks__gte=F("total_tasks") * 2 / 3,
+            )
+        else:
+            # < 2/3 completed
+            return queryset.filter(
+                Q(total_tasks=0) | Q(completed_tasks__lt=F("total_tasks") * 2 / 3)
+            )
+
     class Meta:
         model = Project
-        fields = ["status", "client"]
+        fields = ["status", "client", "approaching_billing"]
 
 
 class TaskFilterSet(BaseModelFilterSet):
