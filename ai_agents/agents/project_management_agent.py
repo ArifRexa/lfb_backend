@@ -1,6 +1,6 @@
 """Project Management Agent
 
-Handles project queries only. Routes all task operations (search, analytics, CRUD) to TaskManagementAgent and includes [DONE:wrong_domain] when the user asks outside this domain.
+Handles project queries and project status updates. Routes all task operations (search, analytics, CRUD) to TaskManagementAgent and includes [DONE:wrong_domain] when the user asks outside this domain.
 
 Conforms to the unified agent contract:
 - get_llm_decision(user_message, state) -> decision dict
@@ -30,22 +30,25 @@ from ai_agents.tools import (
     GetProjectStatsTool,
     GetClientProjectsTool,
     GetProjectDetailsTool,
+    # Project write tools
+    UpdateProjectStatusTool,
 )
 
 
 class ProjectManagementAgent:
     """
-    Handles project queries and details only.
+    Handles project queries, details, and status updates.
 
     This agent is activated when the user needs to:
     - Search/view projects or project details
     - Get project statistics and metrics
     - Get client project lists
+    - Update project status (with HITL approval)
 
     For all task operations (search, analytics, CRUD, status changes), users are routed to TaskManagementAgent.
 
     Returns done=True with done_reason="wrong_domain" when the user
-    asks about something outside project queries.
+    asks about something outside project management.
     """
 
     agent_name = "project_management"
@@ -73,6 +76,8 @@ class ProjectManagementAgent:
             GetProjectStatsTool(),
             GetClientProjectsTool(),
             GetProjectDetailsTool(),
+            # Project write (requires HITL approval)
+            UpdateProjectStatusTool(),
         ]
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -126,8 +131,14 @@ Project Query:
 - get_client_projects: Get all projects for a specific client
 - get_project_details: Get full details of a project by ID
 
+Project Status Update:
+- update_project_status: Change a project's status (e.g., pending → owner_approved → in_progress → review → approved → completed).
+  Valid statuses: pending, owner_approved, in_progress, on_hold, review, revision, approved, completed, cancelled, archived.
+  This tool requires user approval before execution.
+  Always fetch project details first to confirm the current status before updating.
+
 **Note:** For ALL task operations (search, analytics, creation, updates, status changes), users are routed to TaskManagementAgent.
-This agent provides project lookup and statistics only.
+This agent handles project queries, statistics, and project status updates.
 
 **When to signal wrong domain (CRITICAL):**
 If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
@@ -142,6 +153,12 @@ Examples that need [DONE:wrong_domain]:
 - "create an order" → you don't have order tools → [DONE:wrong_domain]
 - "create a new project" → you handle queries, not project creation → [DONE:wrong_domain]
 NEVER say "I can't help" without also including [DONE:wrong_domain].
+
+**Things you CAN handle (do NOT signal wrong_domain):**
+- "update project status" → use update_project_status tool
+- "approve this project" → use update_project_status tool
+- "mark project as completed" → use update_project_status tool
+- "change project status to in_progress" → use update_project_status tool
 
 **Communication Style:**
 - Be warm and helpful (you're part of Scout's team)

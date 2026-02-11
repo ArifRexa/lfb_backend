@@ -131,8 +131,8 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:project_creation] -- create new project requests (conversational flow)
   Examples: "create a project", "new project", "start a new order", "place an order"
 
-- [ROUTE:project_management] -- project queries, lookups, and statistics
-  Examples: "show me project C001", "project stats", "list projects for client", "get project details"
+- [ROUTE:project_management] -- project queries, lookups, statistics, and project status updates
+  Examples: "show me project C001", "project stats", "list projects for client", "get project details", "update project status", "approve project", "mark project as completed"
 
 - [ROUTE:task_management] -- task search, analytics, creation, updates, and status changes
   Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee"

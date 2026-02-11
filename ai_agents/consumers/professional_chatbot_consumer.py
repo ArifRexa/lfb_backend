@@ -566,7 +566,7 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
         """
         Extract complete information and create project with all details.
 
-        This method:
+        Delegates to the shared ProjectCreationService which:
         1. Extracts ALL project information using enhanced schema
         2. Generates professional HTML brief
         3. Creates Project record with complete data
@@ -575,106 +575,27 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
         6. Uses proper date/time handling
         """
         try:
-            from ai_agents.schemas.comprehensive_extraction import ComprehensiveProjectExtraction
-            from langchain_core.messages import HumanMessage, SystemMessage
+            from ai_agents.services.project_creator import ProjectCreationService
 
-            # Get conversation messages
             messages = state.get("messages", [])
             if not messages:
                 return
 
-            # Format conversation
-            conversation_text = self._format_conversation(messages)
+            service = ProjectCreationService(self.agent.llm)
+            result = await sync_to_async(service.create_from_conversation)(
+                messages=messages,
+                user=self.user,
+                client_id=self.user.id,
+            )
 
-            # Extract comprehensive information
-            today = date.today()
-            extraction_prompt = f"""Analyze this conversation and extract ALL project information accurately.
+            # Update state with project info and save immediately
+            # (the caller reloads state from DB, so we must persist now)
+            state["project_created"] = True
+            state["project_id"] = result["project_id"]
+            state["project_code"] = result["project_code"]
+            await self._save_state(state)
 
-**IMPORTANT - Today's date is: {today.strftime("%B %d, %Y")} ({today.strftime("%Y-%m-%d")})**
-
-Conversation:
-{conversation_text}
-
-EXTRACT ALL OF THE FOLLOWING (if mentioned):
-
-**Basic Information:**
-- project_name: The name/title of the project
-- work_type_name: EXACT name from the tool result when agent called get_work_types
-- work_type_id: Look in the TOOL RESULT from get_work_types call - find the ID field for the selected work type (IDs are NOT shown in conversation text)
-- work_type_category: design, merchandise, or digital
-- short_description: Brief 1-2 sentence summary
-- detailed_requirements: ALL specific requirements, quantities, specifications
-
-**IMPORTANT**: IDs are in TOOL CALL RESULTS, not in the conversation text. Look for AIMessage with tool_calls to find get_work_types, get_merch_items, get_decoration_methods, get_delivery_methods results.
-
-**Timeline:**
-- deadline_mentioned: CONVERT relative dates to absolute dates! If they say "tomorrow", write "{(today + timedelta(days=1)).strftime('%B %d, %Y')}". If they say "next week", write a specific date 7 days from today. If they say "in 2 weeks", calculate and write the actual date. ALWAYS provide absolute dates in format "Month DD, YYYY" (e.g., "December 15, 2025").
-- urgency_level: urgent/high/medium/low (infer from conversation tone and deadline)
-
-**For Merchandise/Apparel Projects:**
-- is_merchandise: true if it's apparel, promotional items, physical products
-- merchandise_items: List each item with:
-  - item_name (T-Shirt, Mug, etc.)
-  - item_id: Look in TOOL RESULT from get_merch_items call - find the ID field for the item
-  - quantity (number)
-  - sizes (size breakdown like "10 S, 20 M, 15 L, 5 XL")
-  - brand_preference (Gildan, Nike, etc.)
-  - decoration_method (Screen Printing, Embroidery, etc.)
-  - decoration_method_id: Look in TOOL RESULT from get_decoration_methods call - find the ID field
-  - design_details: What will be printed (logo, text, etc.)
-
-**Delivery Information (IMPORTANT for merchandise):**
-- delivery_method_mentioned: EXACT name from the tool result when agent called get_delivery_methods
-- delivery_method_id: Look in TOOL RESULT from get_delivery_methods call - find the ID field for the selected method
-- delivery_date_mentioned: When they need it delivered - CONVERT to absolute date! If they say "by next Friday", calculate the actual date. Format: "Month DD, YYYY"
-- needs_shipping_address: true if physical shipping is needed
-- shipping_name: Recipient name
-- shipping_address: Street address
-- shipping_city: City
-- shipping_state: State
-- shipping_zip: ZIP code
-
-**Design Details:**
-- style_preferences: Colors, style, aesthetic preferences
-- target_audience: Who is this for?
-- file_formats_needed: PDF, PNG, AI, etc.
-
-**Other:**
-- special_requirements: Any special notes or constraints
-- budget_mentioned: Budget if discussed
-
-BE ACCURATE - only extract information that was actually discussed.
-For shipping address, parse it carefully (e.g., "John Smith, 123 Main St, Chicago, IL 60601").
-"""
-
-            # Use LLM with structured output
-            llm_with_structure = self.agent.llm.with_structured_output(ComprehensiveProjectExtraction)
-
-            extracted = await sync_to_async(llm_with_structure.invoke)([
-                SystemMessage(content="You are a professional project information extraction specialist. Extract complete, accurate information from conversations."),
-                HumanMessage(content=extraction_prompt)
-            ])
-
-            print(f"📋 Extracted Information:")
-            print(f"   Project: {extracted.project_name}")
-            print(f"   Type: {extracted.work_type_name} (ID: {extracted.work_type_id})")
-            print(f"   Category: {extracted.work_type_category}")
-            print(f"   Is Merchandise: {extracted.is_merchandise}")
-            print(f"   Merch Items: {len(extracted.merchandise_items)}")
-            for item in extracted.merchandise_items:
-                print(f"      - {item.item_name} (ID: {item.item_id}) - Qty: {item.quantity}, Decoration: {item.decoration_method} (ID: {item.decoration_method_id})")
-            print(f"   Deadline: {extracted.deadline_mentioned}")
-            print(f"   Delivery Method: {extracted.delivery_method_mentioned} (ID: {extracted.delivery_method_id})")
-            print(f"   Delivery Date: {extracted.delivery_date_mentioned}")
-            print(f"   Needs Shipping: {extracted.needs_shipping_address}")
-            if extracted.needs_shipping_address:
-                print(f"   Ship To: {extracted.shipping_name}, {extracted.shipping_address}, {extracted.shipping_city}, {extracted.shipping_state} {extracted.shipping_zip}")
-
-            # Generate HTML brief
-            html_brief = await self._generate_html_brief(extracted, conversation_text)
-
-            # Create project in database
-            await self._save_comprehensive_project(extracted, html_brief, state)
+            print(f"✅ Project created via service: {result['project_code']} (ID: {result['project_id']})")
 
         except Exception as e:
             print(f"❌ Error creating comprehensive project: {e}")

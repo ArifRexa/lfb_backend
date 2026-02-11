@@ -13,6 +13,7 @@ from .project_tools import (
     GetActiveProjectsTool,
     GetProjectDetailsTool,
     GetProjectTasksTool,
+    UpdateProjectStatusTool,
 )
 from .task_tools import (
     CreateTaskTool,
@@ -85,6 +86,7 @@ __all__ = [
     "GetActiveProjectsTool",
     "GetProjectDetailsTool",
     "GetProjectTasksTool",
+    "UpdateProjectStatusTool",
     # Task tools
     "CreateTaskTool",
     "UpdateTaskTool",

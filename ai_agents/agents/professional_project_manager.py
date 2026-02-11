@@ -734,6 +734,10 @@ STEP-BY-STEP (ASK ONE AT A TIME):
 **PHASE 4: ADDITIONAL CONTEXT (ASK IF RELEVANT)**
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
+- **Client (OPTIONAL)**: "Would you like to associate this project with a client? If so, please provide the client's name, email, or ID."
+  - This is **completely optional** - skip if the user doesn't want to add a client
+  - If user provides a name/email/ID, note it for the project summary
+  - If user says "no" or "skip", move on without a client
 - "Any special requirements or constraints I should know about?"
 - "Do you have a budget range in mind?"
 - "Any existing materials or assets you'll provide?"
@@ -762,6 +766,8 @@ STEP-BY-STEP (ASK ONE AT A TIME):
    - Method: [delivery method]
    - Address: [if applicable]
    - Delivery Date: [if specified]
+
+   **Client**: [client name/email if provided, or "Not specified"]
    ```
 
    **IMPORTANT**: DO NOT include a "Database IDs" section in the user-facing summary.

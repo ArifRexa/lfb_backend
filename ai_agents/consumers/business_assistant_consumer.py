@@ -219,6 +219,14 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 await self._handle_approval(data)
                 return
 
+            if message_type == "upload_complete":
+                await self._send_response(
+                    "Files uploaded successfully! I've attached them to your project. Is there anything else you'd like to do?",
+                    agent="system",
+                )
+                await self._send_status("complete")
+                return
+
             content = self._extract_content(data, message_type)
 
             if content:
@@ -478,15 +486,26 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         Handle an agent signaling it's done (returning to supervisor).
 
         1. Save done_data to agent_context
-        2. Reset current_agent to supervisor
-        3. Clear active_agent
-        4. If wrong_domain: auto-reroute through supervisor (user doesn't repeat)
-        5. Otherwise: send the final message
+        2. If project_creation conversation_complete -> create project in DB
+        3. Reset current_agent to supervisor
+        4. Clear active_agent
+        5. If wrong_domain: auto-reroute through supervisor (user doesn't repeat)
+        6. Otherwise: send the final message
         """
         done_data = decision.get("done_data", {})
         done_reason = decision.get("done_reason", "completed")
 
         print(f"[consumer] Agent '{agent_name}' done: {done_reason}")
+
+        # For project creation: create the project in the database before
+        # clearing the active agent (we need its LLM for extraction).
+        if agent_name == "project_creation" and done_reason == "conversation_complete":
+            project_result = await self._create_project_from_conversation(decision)
+            if project_result:
+                done_data["project_id"] = project_result["project_id"]
+                done_data["project_code"] = project_result["project_code"]
+                done_data["project_created"] = True
+                done_reason = "project_created"
 
         # Save done_data to agent_context, preserving focus from previous context
         metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
@@ -537,6 +556,83 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
         # Normal done: send the final message from the agent
         await self._finalize_response(decision, agent_name=agent_name)
+
+        # After project creation, send project_created event and upload prompt
+        if done_reason == "project_created" and done_data.get("project_id"):
+            await self.send(json.dumps({
+                "type": "project_created",
+                "project_id": done_data["project_id"],
+                "project_code": done_data.get("project_code"),
+            }))
+            await self.send(json.dumps({
+                "type": "upload_prompt",
+                "project_id": done_data["project_id"],
+                "content_type": "project.project",
+                "message": "Would you like to upload any reference files or images for this project?",
+            }))
+
+    async def _create_project_from_conversation(self, decision: dict) -> dict | None:
+        """
+        Create a project in the database from the completed conversation.
+
+        Called when the project_creation agent signals conversation_complete.
+        Uses ProjectCreationService for extraction and DB persistence.
+
+        Returns:
+            dict with project_id and project_code, or None on failure.
+        """
+        try:
+            await self._send_status("creating_project")
+
+            # Get the LLM from the active agent's inner agent
+            llm = None
+            if self.active_agent and hasattr(self.active_agent, "_inner"):
+                llm = self.active_agent._inner.llm
+            elif self.active_agent and hasattr(self.active_agent, "llm"):
+                llm = self.active_agent.llm
+
+            if not llm:
+                # Fallback: create a new LLM instance
+                from langchain_openai import ChatOpenAI
+                from django.conf import settings
+
+                llm = ChatOpenAI(
+                    model="gpt-4o-mini",
+                    temperature=0.1,
+                    max_tokens=4000,
+                    api_key=settings.OPENAI_API_KEY,
+                )
+
+            # Get conversation messages from the decision state
+            state = decision.get("state", {})
+            messages = state.get("messages", [])
+
+            if not messages:
+                # Fallback: load from session
+                loaded_state = await self._load_state()
+                messages = loaded_state.get("messages", [])
+
+            if not messages:
+                print("[consumer] No messages found for project creation")
+                return None
+
+            from ai_agents.services.project_creator import ProjectCreationService
+
+            service = ProjectCreationService(llm)
+            result = await sync_to_async(service.create_from_conversation)(
+                messages=messages,
+                user=self.user,
+                client_id=None,  # Optional: can be set if client was selected
+            )
+
+            print(f"[consumer] Project created: {result['project_code']} (ID: {result['project_id']})")
+            return result
+
+        except Exception as e:
+            print(f"[consumer] Error creating project: {e}")
+            traceback.print_exc()
+            await self._send_error(f"Project conversation completed but failed to save: {str(e)}")
+            return None
 
     async def _process_context_updates(
         self, tool_results: list[ToolMessage], agent_name: str
