@@ -26,6 +26,18 @@ from django.db.models.functions import Now
 
 
 class ProjectFilterSet(BaseModelFilterSet):
+    has_proposal = filters.BooleanFilter(
+        field_name="proposal", lookup_expr="isnull", exclude=True
+    )
+    proposal_status = filters.ChoiceFilter(
+        choices=ProjectProposalStatusChoices.choices,
+        null_value=None,
+        method="filter_proposal_status",
+    )
+
+    def filter_proposal_status(self, queryset, name, value):
+        return queryset.filter(proposal__status=value)
+
     class Meta:
         model = Project
         fields = ["status", "client"]
@@ -64,10 +76,11 @@ class TaskFilterSet(BaseModelFilterSet):
     exclude_outdated = filters.BooleanFilter(
         method="filter_exclude_outdated",
     )
+
     def filter_exclude_outdated(self, queryset, name, value):
         if value:
             today = now().date()
-            return queryset.filter(due_at__date__lt=today)
+            return queryset.exclude(due_at__date__lt=today)
         return queryset
 
     def filter_by_vertical(self, queryset, name, value):
@@ -84,6 +97,7 @@ class TaskFilterSet(BaseModelFilterSet):
             "warehouse": [UserRoleChoices.WAREHOUSE],
         }
         if value:
+            queryset = queryset.filter(completed_at__isnull=True)
             if value == "unassigned":
                 return queryset.filter(assignee__isnull=True)
             elif value == "other":

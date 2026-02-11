@@ -77,7 +77,6 @@ class Timer(models.Model):
         return int(self.timer_elapsed.total_seconds() // 60)
 
 
-
 class Section(NameModelMixin):
     project = models.ForeignKey(
         Project,
@@ -88,12 +87,13 @@ class Section(NameModelMixin):
     )
     priority = models.PositiveSmallIntegerField(
         default=3, help_text="1=highest, 5=lowest", null=True, blank=True
-    )   
+    )
 
     class Meta:
         indexes = [
             models.Index(fields=["project"]),
         ]
+
 
 class Task(ModelMixin, Timer):
     """Work item assigned within a project with built-in timer (no membership or sessions table)."""
@@ -173,6 +173,7 @@ class Task(ModelMixin, Timer):
     )
 
     # Scheduling / lifecycle
+    start_at = models.DateTimeField(blank=True, null=True)
     due_at = models.DateTimeField(blank=True, null=True)
 
     status = models.CharField(
@@ -237,6 +238,28 @@ class Task(ModelMixin, Timer):
     )
     ai_suggestion_reason = models.TextField(
         blank=True, default="", help_text="AI's reasoning for the suggested changes"
+    )
+
+    purchase_order = models.ForeignKey(
+        to="purchase_order.order",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tasks",
+    )
+    customer_order = models.ForeignKey(
+        to="client.order",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tasks",
+    )
+    billing = models.ForeignKey(
+        to="billing.bill",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tasks",
     )
 
     objects: TaskModelManager = TaskModelManager()

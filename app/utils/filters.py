@@ -132,7 +132,6 @@ class ProximityOrderingFilter(OrderingFilter):
         fields = []
         for field in ordering:
             if field.startswith("="):
-                print(field)
                 field_name = field[1:]
                 if field_name.startswith("-"):
                     field_name = field_name[1:]

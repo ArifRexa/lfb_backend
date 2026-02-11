@@ -1,7 +1,11 @@
 import django.db.transaction
 from inventory.constants import MovementTypeChoices
 from inventory.serializers import MiniProductSerializer, StockMovementSerializer
-from purchase_order.serializers.vendor import MiniVendorServiceSerializer
+from project.serializers import ProjectMiniSerializer
+from purchase_order.serializers.vendor import (
+    MiniVendorServiceSerializer,
+    VendorMiniSerializer,
+)
 from project.serializers.project import (
     OnlyProjectDetailsMiniSerializer,
 )
@@ -187,11 +191,14 @@ class OrderSerializer(BaseModelSerializer):
             if existing_item := next(
                 filter(
                     lambda x: (
-                        x.client_id == item.get("client_id")
-                        or x.client_order_item_id == item.get("client_order_item_id")
-                    )
-                    and x.product_id == item.get("product_id")
-                    and x.color == item.get("color"),
+                        (
+                            x.client_id == item.get("client_id")
+                            or x.client_order_item_id
+                            == item.get("client_order_item_id")
+                        )
+                        and x.product_id == item.get("product_id")
+                        and x.color == item.get("color")
+                    ),
                     existing_items.values(),
                 ),
                 None,
@@ -254,3 +261,14 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
                 )
         StockMovement.objects.bulk_create(to_create_stock_movements)
         return validated_data
+
+
+class OrderMiniSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "vendor": VendorMiniSerializer,
+        "project": ProjectMiniSerializer,
+    }
+
+    class Meta:
+        model = Order
+        fields = ["id", "code", "vendor", "project"]

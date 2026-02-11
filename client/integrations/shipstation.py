@@ -228,5 +228,72 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
             "instructions": "",
         }
 
+    # Add items from shipment
+    items = []
+    if hasattr(shipment_instance, 'items'):
+        for shipment_item in shipment_instance.items.all():
+            item_data = {
+                "name": shipment_item.product.parent.name if hasattr(shipment_item.product, 'parent') else "Unknown Product",
+                "quantity": shipment_item.quantity,
+            }
+            
+            # Add SKU if available on the product
+            if hasattr(shipment_item.product, 'sku') and shipment_item.product.sku:
+                item_data["sku"] = shipment_item.product.sku
+            
+            # Add unit price if available
+            if shipment_item.unit_price:
+                item_data["unit_price"] = float(shipment_item.unit_price)
+
+            if shipment_item.amount:
+                item_data["shipping_amount"] = float(shipment_item.amount)
+            
+            # Add options for color and other variants
+            options = []
+            if shipment_item.color:
+                options.append({
+                    "name": "Color",
+                    "value": shipment_item.color
+                })
+
+            if shipment_item.product.name:
+                options.append({
+                    "name": "variant",
+                    "value": shipment_item.product.name
+                })
+            
+            # Add any other product attributes as options
+            # You can extend this based on your product model attributes
+            if hasattr(shipment_item.product, 'size') and shipment_item.product.size:
+                options.append({
+                    "name": "Size",
+                    "value": shipment_item.product.size
+                })
+            
+            if options:
+                item_data["options"] = options
+            
+            # Add external order item ID if linked to an order item
+            if shipment_item.client_order_item:
+                item_data["external_order_item_id"] = str(shipment_item.client_order_item.id)
+            
+            # Add product ID
+            if shipment_item.product.id:
+                item_data["product_id"] = str(shipment_item.product.id)
+            
+            # Add image URL if product has one
+            if hasattr(shipment_item.product, 'image_url') and shipment_item.product.image_url:
+                item_data["image_url"] = shipment_item.product.image_url
+            
+            # Add weight if product has weight information
+            if hasattr(shipment_item.product, 'weight') and shipment_item.product.weight:
+                item_data["weight"] = {
+                    "value": float(shipment_item.product.weight),
+                    "unit": getattr(shipment_item.product, 'weight_unit', 'ounce')
+                }
+            
+            items.append(item_data)
+    
+    shipment_data["items"] = items
 
     return shipment_data

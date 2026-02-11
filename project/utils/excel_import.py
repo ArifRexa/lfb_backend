@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from django.utils.dateparse import parse_date, parse_datetime
 from django.utils.timezone import timedelta
 import pandas as pd
 from django.db import transaction
@@ -456,6 +457,13 @@ def to_current_tz(value):
 def create_tasks(df, status_col="Stage", project=None):
     since = timezone.now() - timedelta(days=30)
     tasks = []
+    date_cols = ["Created At", "Last Modified", "Completed At", "Due Date"]
+
+    df[date_cols] = df[date_cols].apply(
+        pd.to_datetime,
+        errors="coerce",  # invalid strings → NaT
+        utc=True,  # very important
+    )
     df.replace({pd.NaT: None}, inplace=True)
 
     def find_parent_task(task_name):
