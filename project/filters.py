@@ -83,8 +83,9 @@ class TaskFilterSet(BaseModelFilterSet):
         method="filter_has_parent",
     )
     has_parent_version = filters.BooleanFilter(
-        method="filter_has_parent",
+        method="filter_has_parent_version",
     )
+    has_due_at = filters.BooleanFilter(method="filter_has_due_at")
 
     vertical = filters.ChoiceFilter(
         choices=(
@@ -100,6 +101,13 @@ class TaskFilterSet(BaseModelFilterSet):
     exclude_outdated = filters.BooleanFilter(
         method="filter_exclude_outdated",
     )
+
+    def filter_has_due_at(self, queryset, name, value):
+        if value:
+            return queryset.exclude(due_at__isnull=True)
+        elif value is False:
+            return queryset.filter(due_at__isnull=True)
+        return value
 
     def filter_exclude_outdated(self, queryset, name, value):
         if value:
