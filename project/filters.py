@@ -105,9 +105,9 @@ class TaskFilterSet(BaseModelFilterSet):
     def filter_has_due_at(self, queryset, name, value):
         if value:
             return queryset.exclude(due_at__isnull=True)
-        elif value is False:
-            return queryset.filter(due_at__isnull=True)
-        return value
+        # elif value is False:
+        #     return queryset.filter(due_at__isnull=True)
+        return queryset
 
     def filter_exclude_outdated(self, queryset, name, value):
         if value:
