@@ -99,12 +99,33 @@ class SearchProjectsTool(BaseTool):
         if not projects:
             return {"message": f"No projects found matching '{query}'", "count": 0}
 
-        return {
+        result = {
             "query": query,
             "total_matches": total,
             "showing": len(projects),
             "projects": projects,
         }
+
+        # Auto-set focus when exactly one match
+        if total == 1:
+            p = projects[0]
+            ctx: Dict[str, Any] = {
+                "project": {
+                    "id": p["id"], "name": p["name"], "code": p["code"],
+                    "status": p.get("status"),
+                },
+            }
+            # Resolve client from the project queryset
+            proj_obj = queryset.first()
+            if proj_obj and proj_obj.client:
+                ctx["project"]["client_id"] = proj_obj.client_id
+                ctx["client"] = {
+                    "id": proj_obj.client.id, "name": proj_obj.client.name,
+                    "code": proj_obj.client.code,
+                }
+            result["_context_update"] = ctx
+
+        return result
 
 
 class GetProjectByCodeInput(BaseModel):
@@ -151,7 +172,7 @@ class GetProjectByCodeTool(BaseTool):
                 if count > 0:
                     task_status[status] = count
 
-            return {
+            result = {
                 "id": project.id,
                 "name": project.name,
                 "code": project.code,
@@ -169,6 +190,21 @@ class GetProjectByCodeTool(BaseTool):
                 },
                 "created_at": str(project.created_at.date()),
             }
+
+            # Set focus context
+            ctx = {
+                "project": {
+                    "id": project.id, "name": project.name, "code": project.code,
+                    "status": project.status, "client_id": project.client_id,
+                },
+            }
+            if project.client:
+                ctx["client"] = {
+                    "id": project.client.id, "name": project.client.name,
+                    "code": project.client.code,
+                }
+            result["_context_update"] = ctx
+            return result
 
         except Project.DoesNotExist:
             return {"error": f"Project with code '{code}' not found"}

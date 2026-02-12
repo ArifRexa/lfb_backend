@@ -98,12 +98,21 @@ class SearchClientsTool(BaseTool):
         if not clients:
             return {"message": f"No clients found matching '{query}'", "count": 0}
 
-        return {
+        result = {
             "query": query,
             "total_matches": total,
             "showing": len(clients),
             "clients": clients,
         }
+
+        # Auto-set focus when exactly one match
+        if total == 1:
+            c = clients[0]
+            result["_context_update"] = {
+                "client": {"id": c["id"], "name": c["name"], "code": c.get("code")},
+            }
+
+        return result
 
 
 class GetClientDetailsInput(BaseModel):
@@ -141,33 +150,63 @@ class GetClientDetailsTool(BaseTool):
 
         client = None
 
-        # Try as ID first
+        # Try as ID first (exact)
         if client_identifier.isdigit():
             client = User.objects.filter(
                 id=int(client_identifier),
                 role=UserRoleChoices.CLIENT
             ).first()
 
-        # Try as email
+        # Try as email (exact, case-insensitive)
         if not client:
             client = User.objects.filter(
                 email__iexact=client_identifier,
                 role=UserRoleChoices.CLIENT
             ).first()
 
-        # Try as code
+        # Try as code (exact, case-insensitive)
         if not client:
             client = User.objects.filter(
                 code__iexact=client_identifier,
                 role=UserRoleChoices.CLIENT
             ).first()
 
-        # Try as name (partial match)
+        # Try as name (partial match) - with disambiguation
         if not client:
-            client = User.objects.filter(
+            name_matches = User.objects.filter(
                 name__icontains=client_identifier,
                 role=UserRoleChoices.CLIENT
-            ).first()
+            ).order_by("-created_at")[:5]
+
+            if name_matches.count() == 1:
+                client = name_matches.first()
+            elif name_matches.count() > 1:
+                # Multiple partial matches - return list for disambiguation
+                candidates = []
+                for c in name_matches:
+                    company = None
+                    try:
+                        if hasattr(c, "client_profile") and c.client_profile:
+                            company = c.client_profile.company_name
+                    except Exception:
+                        pass
+                    candidates.append({
+                        "id": c.id,
+                        "name": c.name,
+                        "email": c.email,
+                        "code": c.code,
+                        "company": company or "N/A",
+                    })
+                return {
+                    "multiple_matches": True,
+                    "query": client_identifier,
+                    "count": len(candidates),
+                    "candidates": candidates,
+                    "message": (
+                        f"Found {len(candidates)} clients matching '{client_identifier}'. "
+                        "Please ask the user which client they mean."
+                    ),
+                }
 
         if not client:
             return {"error": f"Client not found with identifier: {client_identifier}"}
@@ -229,6 +268,9 @@ class GetClientDetailsTool(BaseTool):
             },
             "projects": project_summary,
             "orders": order_summary,
+            "_context_update": {
+                "client": {"id": client.id, "name": client.name, "code": client.code},
+            },
         }
 
 
@@ -417,7 +459,7 @@ class GetClientOrdersTool(BaseTool):
         from client.models import Order
         from client.constants import OrderStatusChoices
 
-        # Find client
+        # Find client - exact matches first
         client = None
 
         if client_identifier.isdigit():
@@ -426,13 +468,38 @@ class GetClientOrdersTool(BaseTool):
                 role=UserRoleChoices.CLIENT
             ).first()
 
+        # Try email or code (exact, case-insensitive)
         if not client:
             client = User.objects.filter(
                 Q(email__iexact=client_identifier)
-                | Q(code__iexact=client_identifier)
-                | Q(name__icontains=client_identifier),
+                | Q(code__iexact=client_identifier),
                 role=UserRoleChoices.CLIENT
             ).first()
+
+        # Try name (partial) - with disambiguation
+        if not client:
+            name_matches = User.objects.filter(
+                name__icontains=client_identifier,
+                role=UserRoleChoices.CLIENT
+            ).order_by("-created_at")[:5]
+
+            if name_matches.count() == 1:
+                client = name_matches.first()
+            elif name_matches.count() > 1:
+                candidates = [
+                    {"id": c.id, "name": c.name, "code": c.code}
+                    for c in name_matches
+                ]
+                return {
+                    "multiple_matches": True,
+                    "query": client_identifier,
+                    "count": len(candidates),
+                    "candidates": candidates,
+                    "message": (
+                        f"Found {len(candidates)} clients matching '{client_identifier}'. "
+                        "Please ask the user which client they mean."
+                    ),
+                }
 
         if not client:
             return {"error": f"Client not found: {client_identifier}"}
