@@ -21,3 +21,9 @@ class ShipmentStatusChoices(models.TextChoices):
     OUT_FOR_DELIVERY = "out_for_delivery", "Out for Delivery"
     DELIVERED = "delivered", "Delivered"
     RETURNED = "returned", "Returned"
+
+
+class ClientBillingTypeChoices(models.TextChoices):
+    RETAINER = "retainer", "Retainer"
+    ADHOC = "adhoc", "Ad-hoc"
+    PROPOSAL = "proposal", "Proposal"

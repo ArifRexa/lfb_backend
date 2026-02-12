@@ -1,9 +1,12 @@
 from rest_framework.routers import DefaultRouter
-from billing.views import BillViewSet
+from billing.views import BillViewSet, BillableProjectViewSet
 
 app_name = "billing"
 
 router = DefaultRouter()
 router.register(r"bills", BillViewSet, basename="bill")
+router.register(
+    "billable-projects", BillableProjectViewSet, basename="billable-projects"
+)
 
 urlpatterns = router.urls

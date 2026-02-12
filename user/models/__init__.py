@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
 from app.utils import convert_to_webp
 from app.utils.mixins.models import ModelMixin
+from client.constants import ClientBillingTypeChoices
 from user.constants import AccessHaltReasonChoices, UserRoleChoices, ValueTypeChoices
 from django.contrib.auth.models import UserManager as UserManager_
 
@@ -81,18 +82,18 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
 
     billing_type = models.CharField(
         max_length=20,
-        choices=[
-            ("retainer", "Retainer"),
-            ("adhoc", "Adhoc"),
-            ("proposal", "Proposal"),
-        ],
+        choices=ClientBillingTypeChoices.choices,
         help_text="billing type",
-        null=True,
+        default="",
         blank=True,
     )
 
     retainer_amount = models.DecimalField(
-        max_digits=10, decimal_places=2, null=True, blank=True, help_text="billing amount"
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="billing amount",
     )
 
     is_shopify_inventory = models.BooleanField(
