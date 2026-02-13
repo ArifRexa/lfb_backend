@@ -1,28 +1,13 @@
-from django.db.models import (
-    Q,
-    DurationField,
-    ExpressionWrapper,
-    F,
-    DurationField,
-    Case,
-    When,
-    Value,
-    IntegerField,
-)
+from django.db.models import Count, F, Q
 from django.utils.timezone import now
 from django_filters import filters
+
 from app.utils.filters import BaseModelFilterSet
 from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectProposal, Task, TaskAsset
-from project.models.catalog import (
-    DecorationMethod,
-    MerchItem,
-    WorkType,
-)
+from project.models.catalog import DecorationMethod, MerchItem, WorkType
 from project.models.task import Section
 from user.models import UserRoleChoices
-from django.db.models import ExpressionWrapper, F
-from django.db.models.functions import Now
 
 
 class ProjectFilterSet(BaseModelFilterSet):
@@ -34,13 +19,52 @@ class ProjectFilterSet(BaseModelFilterSet):
         null_value=None,
         method="filter_proposal_status",
     )
+    approaching_billing = filters.BooleanFilter(method="filter_approaching_billing")
 
     def filter_proposal_status(self, queryset, name, value):
         return queryset.filter(proposal__status=value)
 
+    def filter_approaching_billing(self, queryset, name, value):
+        """
+        Filter projects that have 2/3 or more of their tasks completed.
+        This indicates projects approaching billing stage.
+        """
+        # Annotate with task counts (only main tasks)
+        queryset = queryset.annotate(
+            total_tasks=Count(
+                "tasks",
+                filter=Q(
+                    tasks__parent__isnull=True, tasks__parent_version__isnull=True
+                ),
+                distinct=True,
+            ),
+            completed_tasks=Count(
+                "tasks",
+                filter=Q(
+                    tasks__completed_at__isnull=False,
+                    tasks__parent__isnull=True,
+                    tasks__parent_version__isnull=True,
+                ),
+                distinct=True,
+            ),
+        )
+
+        if value:
+            # >= 2/3 completed: completed_tasks * 3 >= total_tasks * 2
+            return queryset.filter(
+                total_tasks__gt=0,
+                completed_tasks__gte=F("total_tasks") * 2 / 3,
+            )
+        elif value is False:
+            # < 2/3 completed
+            return queryset.filter(
+                Q(total_tasks=0) | Q(completed_tasks__lt=F("total_tasks") * 2 / 3)
+            )
+        return value
+
     class Meta:
         model = Project
-        fields = ["status", "client"]
+        fields = ["status", "client", "approaching_billing"]
 
 
 class TaskFilterSet(BaseModelFilterSet):
@@ -59,8 +83,9 @@ class TaskFilterSet(BaseModelFilterSet):
         method="filter_has_parent",
     )
     has_parent_version = filters.BooleanFilter(
-        method="filter_has_parent",
+        method="filter_has_parent_version",
     )
+    has_due_at = filters.BooleanFilter(method="filter_has_due_at")
 
     vertical = filters.ChoiceFilter(
         choices=(
@@ -76,6 +101,13 @@ class TaskFilterSet(BaseModelFilterSet):
     exclude_outdated = filters.BooleanFilter(
         method="filter_exclude_outdated",
     )
+
+    def filter_has_due_at(self, queryset, name, value):
+        if value:
+            return queryset.exclude(due_at__isnull=True)
+        # elif value is False:
+        #     return queryset.filter(due_at__isnull=True)
+        return queryset
 
     def filter_exclude_outdated(self, queryset, name, value):
         if value:

@@ -4,7 +4,7 @@ from rest_framework import decorators, response, status, parsers
 from django.db import transaction
 from django.db.models import Q
 from drf_spectacular.utils import extend_schema, OpenApiResponse
-from app.utils.views import BaseModelViewSet
+from app.utils.views import BaseListView, BaseModelViewSet
 from billing.models import Bill
 from billing.filters import BillFilterSet
 from billing.permissions import BillPermission
@@ -14,11 +14,15 @@ from billing.serializers import (
     BillListSerializer,
     BillCreateSerializer,
     BillUpdateSerializer,
+    BillableProjectSerializer,
     BulkCreateBillsRequestSerializer,
     BulkCreateBillsResponseSerializer,
     BulkCreateBillsErrorResponseSerializer,
     VendorInvoiceAssetSerializer,
 )
+from project.constants import ProjectStatusChoices
+from project.filters import ProjectFilterSet
+from project.models import Project
 from user.constants import UserRoleChoices
 from billing.services.invoice_aggregation import InvoiceAggregationService
 from billing.tasks import send_bill_email_task
@@ -26,7 +30,15 @@ from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractio
 
 
 # Supported file extensions for invoice extraction
-SUPPORTED_INVOICE_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+SUPPORTED_INVOICE_EXTENSIONS = {
+    ".pdf",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".bmp",
+}
 
 
 class BillViewSet(BaseModelViewSet):
@@ -38,9 +50,13 @@ class BillViewSet(BaseModelViewSet):
     - All other users (OWNER, ADMIN, MANAGERS, LEADS): Full access to all bills
     """
 
-    queryset = Bill.objects.select_related(
-        "client", "project", "order", "ship_to_address", "billing_address"
-    ).prefetch_related("purchase_orders").all()
+    queryset = (
+        Bill.objects.select_related(
+            "client", "project", "order", "ship_to_address", "billing_address"
+        )
+        .prefetch_related("purchase_orders")
+        .all()
+    )
     serializer_class = BillSerializer
     filterset_class = BillFilterSet
     permission_classes = [BillPermission]
@@ -99,12 +115,12 @@ class BillViewSet(BaseModelViewSet):
                     "file": {
                         "type": "string",
                         "format": "binary",
-                        "description": "Bill PDF file"
+                        "description": "Bill PDF file",
                     },
                     "details": {
                         "type": "string",
-                        "description": "Optional description"
-                    }
+                        "description": "Optional description",
+                    },
                 },
                 "required": ["file"],
             }
@@ -136,14 +152,14 @@ class BillViewSet(BaseModelViewSet):
         if not pdf_file:
             return response.Response(
                 {"success": False, "error": "No file provided"},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         # Validate file is PDF
         if not pdf_file.name.lower().endswith(".pdf"):
             return response.Response(
                 {"success": False, "error": "Only PDF files are supported"},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         details = request.data.get("details", f"Client Bill PDF - {bill.code}")
@@ -162,7 +178,7 @@ class BillViewSet(BaseModelViewSet):
                 bill_id=bill.id,
                 recipient_email=bill.client.email,
                 recipient_name=bill.client.name,
-                bill_pdf_url=asset.file.url
+                bill_pdf_url=asset.file.url,
             )
 
             return response.Response(
@@ -180,15 +196,15 @@ class BillViewSet(BaseModelViewSet):
                         "id": asset.id,
                         "file_url": asset.file.url,
                     },
-                    "email_task_id": task.id
+                    "email_task_id": task.id,
                 },
-                status=status.HTTP_200_OK
+                status=status.HTTP_200_OK,
             )
 
         except Exception as e:
             return response.Response(
                 {"success": False, "error": str(e)},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
     @decorators.action(
@@ -209,8 +225,7 @@ class BillViewSet(BaseModelViewSet):
         bill.is_mailed = True
         bill.save()
         return response.Response(
-            {"message": "Bill marked as sent"},
-            status=status.HTTP_200_OK
+            {"message": "Bill marked as sent"}, status=status.HTTP_200_OK
         )
 
     @decorators.action(
@@ -225,8 +240,7 @@ class BillViewSet(BaseModelViewSet):
         bill.status = "paid"
         bill.save()
         return response.Response(
-            {"message": "Bill marked as paid"},
-            status=status.HTTP_200_OK
+            {"message": "Bill marked as paid"}, status=status.HTTP_200_OK
         )
 
     @decorators.action(
@@ -241,13 +255,12 @@ class BillViewSet(BaseModelViewSet):
         if bill.status != "draft":
             return response.Response(
                 {"error": "Only draft bills can be approved"},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
         bill.status = "approved"
         bill.save()
         return response.Response(
-            {"message": "Bill approved"},
-            status=status.HTTP_200_OK
+            {"message": "Bill approved"}, status=status.HTTP_200_OK
         )
 
     @decorators.action(
@@ -262,13 +275,12 @@ class BillViewSet(BaseModelViewSet):
         if bill.status == "paid":
             return response.Response(
                 {"error": "Cannot cancel a paid bill"},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
         bill.status = "cancelled"
         bill.save()
         return response.Response(
-            {"message": "Bill cancelled"},
-            status=status.HTTP_200_OK
+            {"message": "Bill cancelled"}, status=status.HTTP_200_OK
         )
 
     @decorators.action(
@@ -294,7 +306,7 @@ class BillViewSet(BaseModelViewSet):
         ]
         return response.Response(
             {"count": len(assets_data), "assets": assets_data},
-            status=status.HTTP_200_OK
+            status=status.HTTP_200_OK,
         )
 
     @extend_schema(
@@ -328,15 +340,15 @@ class BillViewSet(BaseModelViewSet):
         responses={
             201: OpenApiResponse(
                 response=BulkCreateBillsResponseSerializer,
-                description="Bills created successfully"
+                description="Bills created successfully",
             ),
             400: OpenApiResponse(
                 response=BulkCreateBillsErrorResponseSerializer,
-                description="Validation failed or invalid request"
+                description="Validation failed or invalid request",
             ),
             500: OpenApiResponse(
                 response=BulkCreateBillsErrorResponseSerializer,
-                description="Server error during bill creation"
+                description="Server error during bill creation",
             ),
         },
         tags=["Bills - Bulk Operations"],
@@ -354,30 +366,39 @@ class BillViewSet(BaseModelViewSet):
 
         if not bills_data:
             return response.Response(
-                {"success": False, "error": "No bills provided. Include 'bills' array in request body."},
-                status=status.HTTP_400_BAD_REQUEST
+                {
+                    "success": False,
+                    "error": "No bills provided. Include 'bills' array in request body.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         if not isinstance(bills_data, list):
             return response.Response(
-                {"success": False, "error": "'bills' must be an array of bill objects."},
-                status=status.HTTP_400_BAD_REQUEST
+                {
+                    "success": False,
+                    "error": "'bills' must be an array of bill objects.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         # Validate vendor invoice assets exist if provided
         vendor_invoice_assets = []
         if vendor_invoice_asset_ids:
             from library.models import Asset
-            vendor_invoice_assets = Asset.objects.filter(id__in=vendor_invoice_asset_ids)
+
+            vendor_invoice_assets = Asset.objects.filter(
+                id__in=vendor_invoice_asset_ids
+            )
             if vendor_invoice_assets.count() != len(vendor_invoice_asset_ids):
-                found_ids = set(vendor_invoice_assets.values_list('id', flat=True))
+                found_ids = set(vendor_invoice_assets.values_list("id", flat=True))
                 missing_ids = set(vendor_invoice_asset_ids) - found_ids
                 return response.Response(
                     {
                         "success": False,
-                        "error": f"Vendor invoice assets not found: {list(missing_ids)}"
+                        "error": f"Vendor invoice assets not found: {list(missing_ids)}",
                     },
-                    status=status.HTTP_404_NOT_FOUND
+                    status=status.HTTP_404_NOT_FOUND,
                 )
 
         # Validate all bills first
@@ -388,11 +409,9 @@ class BillViewSet(BaseModelViewSet):
             if serializer.is_valid():
                 serializers.append(serializer)
             else:
-                errors.append({
-                    "index": idx,
-                    "data": bill_data,
-                    "errors": serializer.errors
-                })
+                errors.append(
+                    {"index": idx, "data": bill_data, "errors": serializer.errors}
+                )
 
         # If any validation errors, return them without creating anything
         if errors:
@@ -402,9 +421,9 @@ class BillViewSet(BaseModelViewSet):
                     "error": "Validation failed for some bills",
                     "invalid_bills": errors,
                     "valid_count": len(serializers),
-                    "invalid_count": len(errors)
+                    "invalid_count": len(errors),
                 },
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         # All valid - create all bills in a transaction
@@ -427,18 +446,15 @@ class BillViewSet(BaseModelViewSet):
                 {
                     "success": True,
                     "created_count": len(created_bills),
-                    "bills": response_serializer.data
+                    "bills": response_serializer.data,
                 },
-                status=status.HTTP_201_CREATED
+                status=status.HTTP_201_CREATED,
             )
 
         except Exception as e:
             return response.Response(
-                {
-                    "success": False,
-                    "error": f"Failed to create bills: {str(e)}"
-                },
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                {"success": False, "error": f"Failed to create bills: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
     @extend_schema(
@@ -481,8 +497,12 @@ class BillViewSet(BaseModelViewSet):
             }
         },
         responses={
-            200: OpenApiResponse(description="Successfully processed and aggregated invoices"),
-            400: OpenApiResponse(description="Bad request - no files or invalid file type"),
+            200: OpenApiResponse(
+                description="Successfully processed and aggregated invoices"
+            ),
+            400: OpenApiResponse(
+                description="Bad request - no files or invalid file type"
+            ),
             500: OpenApiResponse(description="Server error during processing"),
         },
         tags=["Bills - Invoice Aggregation"],
@@ -504,7 +524,10 @@ class BillViewSet(BaseModelViewSet):
 
         if not files:
             return response.Response(
-                {"success": False, "error": "No files provided. Upload one or more files (PDF or images)."},
+                {
+                    "success": False,
+                    "error": "No files provided. Upload one or more files (PDF or images).",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -515,7 +538,7 @@ class BillViewSet(BaseModelViewSet):
                 return response.Response(
                     {
                         "success": False,
-                        "error": f"Invalid file type: {f.name}. Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP"
+                        "error": f"Invalid file type: {f.name}. Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP",
                     },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
@@ -542,7 +565,7 @@ class BillViewSet(BaseModelViewSet):
         responses={
             200: OpenApiResponse(
                 response=VendorInvoiceAssetSerializer(many=True),
-                description="List of vendor invoice assets"
+                description="List of vendor invoice assets",
             ),
         },
         tags=["Bills - Vendor Invoice Management"],
@@ -574,9 +597,9 @@ class BillViewSet(BaseModelViewSet):
         return response.Response(
             {
                 "count": len(vendor_invoices_data),
-                "vendor_invoices": vendor_invoices_data
+                "vendor_invoices": vendor_invoices_data,
             },
-            status=status.HTTP_200_OK
+            status=status.HTTP_200_OK,
         )
 
     @extend_schema(
@@ -592,7 +615,7 @@ class BillViewSet(BaseModelViewSet):
         responses={
             200: OpenApiResponse(
                 response=VendorInvoiceAssetSerializer(many=True),
-                description="List of bill PDF assets"
+                description="List of bill PDF assets",
             ),
         },
         tags=["Bills - Vendor Invoice Management"],
@@ -622,11 +645,8 @@ class BillViewSet(BaseModelViewSet):
         ]
 
         return response.Response(
-            {
-                "count": len(bill_pdfs_data),
-                "bill_pdfs": bill_pdfs_data
-            },
-            status=status.HTTP_200_OK
+            {"count": len(bill_pdfs_data), "bill_pdfs": bill_pdfs_data},
+            status=status.HTTP_200_OK,
         )
 
     @extend_schema(
@@ -696,7 +716,9 @@ class BillViewSet(BaseModelViewSet):
         },
         responses={
             200: OpenApiResponse(description="Successfully extracted invoice data"),
-            400: OpenApiResponse(description="Bad request - no file or invalid file type"),
+            400: OpenApiResponse(
+                description="Bad request - no file or invalid file type"
+            ),
             500: OpenApiResponse(description="Server error during extraction"),
         },
         tags=["Bills - Invoice Extraction"],
@@ -723,7 +745,10 @@ class BillViewSet(BaseModelViewSet):
 
         if not file:
             return response.Response(
-                {"success": False, "error": "No file provided. Upload a PDF or image file."},
+                {
+                    "success": False,
+                    "error": "No file provided. Upload a PDF or image file.",
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -732,7 +757,7 @@ class BillViewSet(BaseModelViewSet):
             return response.Response(
                 {
                     "success": False,
-                    "error": f"Invalid file type: {file.name}. Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP"
+                    "error": f"Invalid file type: {file.name}. Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP",
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
@@ -755,3 +780,17 @@ class BillViewSet(BaseModelViewSet):
                 {"success": False, "error": f"Extraction failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+
+class BillableProjectViewSet(BaseModelViewSet):
+    queryset = Project.objects.select_related(
+        "client",
+    ).filter(
+        ~Q(client__billing_type="")
+        | Q(status=ProjectStatusChoices.BILLABLE)
+        | Q(status=ProjectStatusChoices.BILLED)
+        | Q(status=ProjectStatusChoices.PAID)
+    )
+    filterset_class = ProjectFilterSet
+    serializer_class = BillableProjectSerializer
+    http_method_names = ["get"]

@@ -1,6 +1,8 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from billing.models import Bill, BillVendorInvoice
+from client.constants import ClientBillingTypeChoices
+from project.models import Project
 from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
 from typing import List
@@ -251,3 +253,29 @@ class BillMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Bill
         fields = ["id", "code", "client"]
+
+
+class BillableProjectSerializer(BaseModelSerializer):
+    client = UserBasicInfoSerializer()
+    billing_type = serializers.ReadOnlyField(source="client.billing_type")
+    billing_type_display = serializers.SerializerMethodField()
+    billable_amount = serializers.SerializerMethodField()
+
+    def get_billable_amount(self, obj):
+        if obj.client.billing_type == ClientBillingTypeChoices.RETAINER:
+            return obj.client.retainer_amount
+
+    def get_billing_type_display(self, obj):
+        return obj.client.get_billing_type_display()
+
+    class Meta:
+        model = Project
+        fields = [
+            "id",
+            "code",
+            "name",
+            "client",
+            "billable_amount",
+            "billing_type",
+            "billing_type_display",
+        ]

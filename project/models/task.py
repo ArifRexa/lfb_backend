@@ -286,12 +286,12 @@ class Task(ModelMixin, Timer):
         if value != self._old_status:
             if not getattr(self, f"{value}_at"):
                 setattr(self, f"{value}_at", timezone.now())
-
-            if self.project and self.project.status == ProjectStatusChoices.PENDING:
-                # if associated project is still pending, not allowing status to be changed.
-                raise ValidationError(
-                    "The associated project has not been approved by LFB"
-                )
+            # * keep the below code. we might have to restore that again
+            # if self.project and self.project.status == ProjectStatusChoices.PENDING:
+            #     # if associated project is still pending, not allowing status to be changed.
+            #     raise ValidationError(
+            #         "The associated project has not been approved by LFB"
+            #     )
             if self.status == TaskStatusChoices.COMPLETED:
                 self._ensure_dependent_task_reached_the_dependent_status()
         return value
