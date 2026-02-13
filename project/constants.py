@@ -32,7 +32,7 @@ class ProjectStatusChoices(models.TextChoices):
     ARCHIVED = "archived", "Archived"  # finalized and stored (optional final state)
 
     BILLABLE = "billable", "Billable"
-    BILLED = "billed", "Billed"
+    BILLED = "billed", "Ready to Bill"
     PAID = "paid", "Bill Paid"
 
 
