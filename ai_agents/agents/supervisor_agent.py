@@ -55,6 +55,10 @@ AGENT_REGISTRY = {
         "class": "ai_agents.agents.task_generator_wrapper.TaskGeneratorAgentWrapper",
         "description": "Generate bulk task breakdown for a project",
     },
+    "email_management": {
+        "class": "ai_agents.agents.email_management_agent.EmailManagementAgent",
+        "description": "Email search, thread viewing, attachment lookup, sender-client linking",
+    },
 }
 
 
@@ -145,6 +149,9 @@ Route to the correct specialist by responding with ONLY the route marker:
 
 - [ROUTE:task_generator] -- generate bulk task breakdown for a project
   Examples: "generate tasks for project", "break down project into tasks", "create task breakdown"
+
+- [ROUTE:email_management] -- email search, email threads, email content Q&A, sender linking, email attachments
+  Examples: "find emails from client X", "show email thread", "what did the vendor say about...", "link sender to client", "search email attachments"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]
