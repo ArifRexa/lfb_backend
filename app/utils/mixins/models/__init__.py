@@ -11,7 +11,7 @@ class ModelQuerySet(models.QuerySet):
         return self.filter(is_active=True)
 
     def all_inactive(self):
-        return self.filter(is_active=True)
+        return self.filter(is_active=False)
 
 
 class ModelManager(models.Manager):

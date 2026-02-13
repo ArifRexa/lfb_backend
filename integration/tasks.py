@@ -275,22 +275,27 @@ def process_email_with_ai_task(email_id: int):
 
     try:
         email = GmailEmail.objects.select_related(
-            'project_sender', 'project_sender__project', 'gmail_account'
+            'project_sender', 'project_sender__project',
+            'gmail_account', 'client', 'project',
         ).get(
             id=email_id,
             is_active=True
         )
 
-        # Check if email is linked to a project
-        if not email.project_sender or not email.project_sender.project:
+        # Resolve project: direct link (service account) or via project_sender (OAuth)
+        project = email.project or (
+            email.project_sender.project if email.project_sender else None
+        )
+
+        if not project:
             logger.warning(f"Email {email_id} is not linked to a project. Skipping AI processing.")
             return {
                 'status': 'skipped',
                 'reason': 'Email not linked to project',
             }
 
-        project = email.project_sender.project
-        client = project.client
+        # Resolve client: direct link or via project
+        client = email.client or getattr(project, 'client', None)
 
         # Mark email as processing
         email.processing_status = GmailEmail.PROCESSING
@@ -354,16 +359,20 @@ def process_email_with_ai_task(email_id: int):
         )
 
         # ==================================================
-        # AGENT 2: Sales Order Agent (NEW!)
+        # AGENT 2: Sales Order Agent (requires client)
         # ==================================================
-        logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
-        sales_order_result = run_gmail_sales_order_agent(
-            email=email_data,
-            client_id=client.id,
-            project_id=project.id,
-            project_name=project.name,
-            email_id=email.id,
-        )
+        sales_order_result = {"success": False, "skipped": True, "reason": "No client linked"}
+        if client:
+            logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
+            sales_order_result = run_gmail_sales_order_agent(
+                email=email_data,
+                client_id=client.id,
+                project_id=project.id,
+                project_name=project.name,
+                email_id=email.id,
+            )
+        else:
+            logger.info(f"Skipping sales order agent for email {email_id} (no client linked)")
 
         # ==================================================
         # Combine Results
@@ -645,6 +654,143 @@ def process_single_billing_account_task(account_id: int):
             'status': 'error',
             'error': str(e),
         }
+
+
+@shared_task(name='integration.process_new_email_pipeline')
+def process_new_email_pipeline_task(email_id: int):
+    """
+    Full processing pipeline for a new email:
+    1. Download attachments → save as Assets → index in Meilisearch (library_assets via signal)
+    2. Index email content in Meilisearch (email_messages)
+    3. Run existing AI processing if project-linked
+    """
+    from integration.models import GmailEmail
+    from integration.services import GmailAttachmentService
+    from integration.search import add_or_update_email_document
+    from integration.search.types import EmailDocument
+
+    logger.info(f"Starting email pipeline for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.select_related(
+            'gmail_account', 'project_sender', 'project_sender__project',
+            'client', 'project', 'email_thread',
+        ).get(id=email_id, is_active=True)
+
+        # Step 1: Download attachments and save as Assets
+        if email.attachments_count > 0:
+            try:
+                loop = asyncio.new_event_loop()
+                asyncio.set_event_loop(loop)
+                saved_attachments = loop.run_until_complete(
+                    GmailAttachmentService.download_and_save_all_attachments(
+                        email.gmail_account,
+                        email.message_id,
+                    )
+                )
+                loop.close()
+
+                email.attachments_metadata = saved_attachments
+                email.save(update_fields=['attachments_metadata'])
+                logger.info(f"Saved {len(saved_attachments)} attachments for email {email_id}")
+            except Exception as e:
+                logger.error(f"Attachment download failed for email {email_id}: {e}", exc_info=True)
+
+        # Step 2: Index email content in Meilisearch
+        try:
+            doc = EmailDocument(
+                id=email.id,
+                message_id=email.message_id,
+                thread_id=email.thread_id,
+                subject=email.subject or "",
+                body_text=email.body_text or "",
+                sender_email=email.sender_email,
+                sender_name=email.sender_name or "",
+                client_id=email.client_id,
+                client_name=email.client.name if email.client else "",
+                project_id=email.project_id,
+                project_name=email.project.name if email.project else "",
+                received_at=email.received_at,
+                has_attachments=email.attachments_count > 0,
+                attachments_count=email.attachments_count,
+                is_processed_by_ai=email.is_processed_by_ai,
+            )
+            add_or_update_email_document(doc)
+            email.is_indexed = True
+            email.save(update_fields=['is_indexed'])
+            logger.info(f"Indexed email {email_id} in Meilisearch")
+        except Exception as e:
+            logger.error(f"Meilisearch indexing failed for email {email_id}: {e}", exc_info=True)
+
+        # Step 3: Queue AI processing if project-linked
+        project = email.project or (email.project_sender.project if email.project_sender else None)
+        if project:
+            process_email_with_ai_task.delay(email_id)
+            logger.info(f"Queued AI processing for email {email_id}")
+
+        return {
+            'status': 'success',
+            'email_id': email_id,
+            'attachments_saved': len(email.attachments_metadata),
+            'indexed': email.is_indexed,
+            'ai_queued': project is not None,
+        }
+
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email {email_id} not found for pipeline")
+        return {'status': 'error', 'error': f'Email {email_id} not found'}
+    except Exception as e:
+        logger.error(f"Email pipeline failed for {email_id}: {e}", exc_info=True)
+        return {'status': 'error', 'error': str(e)}
+
+
+@shared_task(name='integration.process_service_account_pubsub')
+def process_service_account_pubsub_task(config_id: int, new_history_id: str):
+    """
+    Process Gmail Pub/Sub notification for service account mode.
+
+    Args:
+        config_id: ServiceAccountConfig ID
+        new_history_id: New history ID from Pub/Sub notification
+    """
+    from integration.models import ServiceAccountConfig
+    from integration.services import GmailMessageFetcherService
+
+    logger.info(f"Processing service account pubsub for config_id={config_id}")
+
+    try:
+        config = ServiceAccountConfig.objects.get(id=config_id, is_active=True)
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        result = loop.run_until_complete(
+            GmailMessageFetcherService.process_service_account_notification(
+                config, new_history_id
+            )
+        )
+        loop.close()
+
+        # Queue full pipeline for ALL stored emails (attachments + Meilisearch + AI)
+        # The pipeline task itself decides whether to queue AI processing (only for project-linked)
+        for email_id in result.get("all_stored_email_ids", []):
+            process_new_email_pipeline_task.delay(email_id)
+
+        logger.info(
+            f"Service account pubsub processed: "
+            f"new={result['new_messages']}, stored={result['emails_stored']}"
+        )
+
+        return {
+            'status': 'success',
+            **result,
+        }
+
+    except ServiceAccountConfig.DoesNotExist:
+        logger.error(f"ServiceAccountConfig {config_id} not found")
+        return {'status': 'error', 'error': f'Config {config_id} not found'}
+    except Exception as e:
+        logger.error(f"Service account pubsub failed: {e}", exc_info=True)
+        return {'status': 'error', 'error': str(e)}
 
 
 @shared_task(name='integration.renew_gmail_watches')

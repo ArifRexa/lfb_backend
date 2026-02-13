@@ -238,16 +238,16 @@ CELERY_BEAT_SCHEDULE = {
     },
     # Gmail: Fetch emails from all monitored senders (POLLING MODE)
     # This runs every 10 minutes and fetches new emails from Gmail
-    "fetch-gmail-messages": {
-        "task": "integration.fetch_gmail_messages",
-        "schedule": crontab(minute="*/10"),  # Every 10 minutes
-    },
+    # "fetch-gmail-messages": {
+    #     "task": "integration.fetch_gmail_messages",
+    #     "schedule": crontab(minute="*/10"),  # Every 10 minutes
+    # },
     # Gmail: Renew expiring Gmail watches (ONLY needed for Pub/Sub mode - disabled for polling)
     # Uncomment this if you switch to Pub/Sub mode
-    # "renew-gmail-watches": {
-    #     "task": "integration.renew_gmail_watches",
-    #     "schedule": crontab(hour=2, minute=0),  # Daily at 2 AM
-    # },
+    "renew-gmail-watches": {
+        "task": "integration.renew_gmail_watches",
+        "schedule": crontab(hour=2, minute=0),  # Daily at 2 AM
+    },
     # Billing: Process billing emails from vendor invoices
     # Runs every hour to fetch new emails with PDF attachments and create draft bills
     "process-billing-emails": {
@@ -436,6 +436,13 @@ GMAIL_PUBSUB_SUBSCRIPTION = env.str(
     "GMAIL_PUBSUB_SUBSCRIPTION",
     f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/subscriptions/gmail-notifications-subscription",
 )
+
+# Gmail Service Account configuration (for domain-wide delegation)
+# "service_account" = Use service account with domain-wide delegation (single central inbox)
+# "oauth" = Use per-user OAuth flow (legacy)
+GMAIL_AUTH_MODE = env.str("GMAIL_AUTH_MODE", "service_account")
+GMAIL_SERVICE_ACCOUNT_FILE = env.str("GMAIL_SERVICE_ACCOUNT_FILE", "")
+GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "")
 
 # ========================================
 # AI Agents Configuration

@@ -9,7 +9,7 @@ from typing import Dict, Any, List, Optional, Tuple
 import httpx
 import logging
 
-from integration.services.gmail_oauth import GmailOAuthService
+from integration.services.gmail_service_account import get_access_token_for_auth_mode_async
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +43,7 @@ class GmailAttachmentService:
             - mime_type: MIME type (e.g., application/pdf)
             - size: Size in bytes
         """
-        access_token = await GmailOAuthService.get_valid_access_token(gmail_account)
+        access_token = await get_access_token_for_auth_mode_async(gmail_account)
 
         async with httpx.AsyncClient() as client:
             url = GmailAttachmentService.MESSAGE_GET_URL.format(id=message_id)
@@ -123,7 +123,7 @@ class GmailAttachmentService:
         Raises:
             Exception: If download fails
         """
-        access_token = await GmailOAuthService.get_valid_access_token(gmail_account)
+        access_token = await get_access_token_for_auth_mode_async(gmail_account)
 
         url = GmailAttachmentService.ATTACHMENT_GET_URL.format(
             message_id=message_id,
@@ -290,6 +290,104 @@ class GmailAttachmentService:
                     exc_info=True
                 )
                 # Still add to list but without asset_id
+                saved_attachments.append(attachment)
+
+        return saved_attachments
+
+    @staticmethod
+    def _get_file_type_for_mime(mime_type: str, filename: str) -> str:
+        """Determine FileTypeChoices value from MIME type."""
+        from library.constants import FileTypeChoices
+
+        mime_lower = mime_type.lower()
+        name_lower = filename.lower()
+
+        if mime_lower.startswith("image/") or any(name_lower.endswith(ext) for ext in [".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"]):
+            return FileTypeChoices.IMAGE
+        if mime_lower == "application/pdf" or name_lower.endswith(".pdf"):
+            return FileTypeChoices.DOCUMENT
+        if mime_lower.startswith("application/") and any(name_lower.endswith(ext) for ext in [".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".csv", ".txt"]):
+            return FileTypeChoices.DOCUMENT
+        if any(name_lower.endswith(ext) for ext in [".zip", ".rar", ".7z", ".tar", ".gz"]):
+            return FileTypeChoices.ARCHIVE
+        if any(name_lower.endswith(ext) for ext in [".ttf", ".otf", ".woff", ".woff2"]):
+            return FileTypeChoices.FONT
+        return FileTypeChoices.OTHER
+
+    @staticmethod
+    async def download_and_save_all_attachments(
+        gmail_account,
+        message_id: str,
+        attachments: Optional[List[Dict[str, Any]]] = None,
+    ) -> List[Dict[str, Any]]:
+        """
+        Download ALL attachment types and save to Asset library as EMAIL_ATTACHMENT.
+        Unlike download_and_save_attachments which only handles PDFs, this handles everything.
+
+        Args:
+            gmail_account: GmailAccount instance (or None for service account mode)
+            message_id: Gmail message ID
+            attachments: Optional pre-fetched attachment metadata
+
+        Returns:
+            List of attachment info dicts with asset_id populated
+        """
+        from django.core.files.base import ContentFile
+        from library.models import Asset
+        from library.constants import AssetTypeChoices
+        from asgiref.sync import sync_to_async
+
+        if attachments is None:
+            attachments = await GmailAttachmentService.get_attachment_metadata(
+                gmail_account, message_id
+            )
+
+        if not attachments:
+            return []
+
+        saved_attachments = []
+
+        for attachment in attachments:
+            try:
+                data = await GmailAttachmentService.download_attachment(
+                    gmail_account,
+                    message_id,
+                    attachment["attachment_id"]
+                )
+
+                file_type = GmailAttachmentService._get_file_type_for_mime(
+                    attachment.get("mime_type", ""),
+                    attachment.get("filename", ""),
+                )
+
+                @sync_to_async
+                def save_asset():
+                    content_file = ContentFile(data, name=attachment["filename"])
+                    asset = Asset.objects.create(
+                        file=content_file,
+                        asset_type=AssetTypeChoices.EMAIL_ATTACHMENT,
+                        file_type=file_type,
+                        details=f"Email attachment: {attachment['filename']}",
+                        tags=["email_attachment"],
+                    )
+                    return asset
+
+                asset = await save_asset()
+
+                attachment_info = {
+                    **attachment,
+                    "asset_id": asset.id,
+                    "file_url": asset.file.url,
+                }
+                saved_attachments.append(attachment_info)
+
+                logger.info(f"Saved email attachment as Asset #{asset.id}: {attachment['filename']}")
+
+            except Exception as e:
+                logger.error(
+                    f"Failed to save attachment {attachment.get('filename', '?')}: {e}",
+                    exc_info=True
+                )
                 saved_attachments.append(attachment)
 
         return saved_attachments

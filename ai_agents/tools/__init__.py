@@ -72,6 +72,14 @@ from .product_order_tools import (
     AddOrderItemTool as AddOrderItemToolV2,
 )
 from .smart_search_tool import SmartSearchTool
+from .email_tools import (
+    SearchEmailsTool,
+    GetEmailDetailTool,
+    GetEmailThreadTool,
+    SearchEmailAttachmentsTool,
+    LinkSenderToClientTool,
+    LinkSenderToProjectTool,
+)
 from .project_management_tools import (
     # Project search & query tools
     SearchProjectsTool,
@@ -142,4 +150,11 @@ __all__ = [
     "GetProjectByCodeTool",
     "GetProjectStatsTool",
     "GetClientProjectsTool",
+    # Email tools
+    "SearchEmailsTool",
+    "GetEmailDetailTool",
+    "GetEmailThreadTool",
+    "SearchEmailAttachmentsTool",
+    "LinkSenderToClientTool",
+    "LinkSenderToProjectTool",
 ]
