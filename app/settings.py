@@ -449,16 +449,6 @@ OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
 # Email Configuration
 # ========================================
 
-EMAIL_BACKEND = env.str("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
-
-EMAIL_HOST = env.str("EMAIL_HOST", "smtp.gmail.com")
-EMAIL_PORT = env.int("EMAIL_PORT", 587)
-EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", True)
-EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", False)
-EMAIL_HOST_USER = env.str("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = env.str("EMAIL_HOST_PASSWORD", "")
-
-DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)
-SERVER_EMAIL = env.str("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
-
-EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", 30)
+EMAIL_BACKEND = "app.utils.backends.email.GmailBackend"
+DEFAULT_FROM_EMAIL = "scout@wearelfb.com"
+APP_FRONTEND_BASE_URL = os.getenv("APP_FRONTEND_BASE_URL", "lfb.new901.io")
