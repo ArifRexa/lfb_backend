@@ -22,7 +22,7 @@ class AuthViewSet(GenericViewSet):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return response.Response(
-            {"message": "Reset password email request received successfully."}
+            {"message": "If an account exists with this email, a password reset link has been sent."}
         )
 
     @decorators.action(
