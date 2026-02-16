@@ -6,53 +6,31 @@ from collections.abc import Iterable
 from django.core.mail import EmailMessage
 from django.core.mail.backends.base import BaseEmailBackend
 from django.core.mail.message import EmailMessage
-from google.auth.transport.requests import Request
-from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
+from google.oauth2 import service_account
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from googleapiclient.http import BatchHttpRequest
-from utils.tasks import send_gmail_emails
+from app.celery import is_celery_running
+from app.tasks import send_gmail_emails
 
 
 class GmailBackend(BaseEmailBackend):
-    SCOPES = ["https://www.googleapis.com/auth/gmail.send"]
+    SCOPES = [
+        "https://www.googleapis.com/auth/gmail.modify",
+        "https://www.googleapis.com/auth/gmail.readonly",
+    ]
     TOKEN_PATH = ".secrets/google_token.json"
-    CREDENTIALS_PATH = ".secrets/google_credentials.json"
+    CREDENTIALS_PATH = ".secrets/google_service_account.json"
 
     @classmethod
     def authenticate(cls):
-        """Authenticate with Google and refresh token automatically if expired."""
-        creds = None
-        try:
-            # Load existing credentials if available
-            if os.path.exists(cls.TOKEN_PATH):
-                creds = Credentials.from_authorized_user_file(
-                    cls.TOKEN_PATH, cls.SCOPES
-                )
-
-            # If credentials are invalid or expired, refresh or reauthenticate
-            if not creds or not creds.valid:
-                if creds and creds.expired and creds.refresh_token:
-                    creds.refresh(Request())  # Auto-refresh using refresh token
-                    logging.info("Token refreshed successfully.")
-                else:
-                    # First-time authentication (Manual login required once)
-                    flow = InstalledAppFlow.from_client_secrets_file(
-                        cls.CREDENTIALS_PATH, cls.SCOPES
-                    )
-                    creds = flow.run_local_server(port=0)  # Opens login prompt
-
-                # Save updated credentials
-                with open(cls.TOKEN_PATH, "w") as token:
-                    token.write(creds.to_json())
-
-            logging.info("Authenticated successfully.")
-            return creds
-
-        except HttpError as e:
-            logging.error(f"Authentication failed: {e}")
-            return None
+        creds = service_account.Credentials.from_service_account_file(
+            cls.CREDENTIALS_PATH, scopes=cls.SCOPES
+        )
+        subject = "scout@wearelfb.com"
+        if subject:
+            creds = creds.with_subject(subject)
+        return creds
 
     @classmethod
     def get_gmail_service(cls):
@@ -79,7 +57,10 @@ class GmailBackend(BaseEmailBackend):
         batch.execute()
 
     def send_messages(self, email_messages: Iterable[EmailMessage]):
-        send_gmail_emails.s(email_messages).apply_async()
+        if is_celery_running():
+            send_gmail_emails.s(email_messages).apply_async()
+        else:
+            send_gmail_emails(email_messages)
 
     def open(self) -> bool | None:
         if not self.service:

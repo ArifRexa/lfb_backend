@@ -1,8 +1,8 @@
 import tempfile
 import traceback
 from pathlib import Path
-from django.db.models import F, Q, Count, FloatField, Sum, Value
-from django.db.models.functions import Cast, ExtractSecond, JSONObject, Round
+from django.db.models import F, Q, Count, ExpressionWrapper, FloatField, Sum, Value
+from django.db.models.functions import Cast, Extract, ExtractSecond, JSONObject, Round
 from django.http import JsonResponse
 
 from django.utils.timezone import timedelta
@@ -451,7 +451,7 @@ class ProjectViewSet(BaseModelViewSet):
     def get_total_billable_timer(self, request, *args, **kwargs):
         qs = self.filter_queryset(
             Project.objects.alias(
-                total_tasks_elapsed_time=ExtractSecond(
+                total_tasks_elapsed_time=(
                     Sum(
                         "tasks__timer_elapsed",
                         filter=Q(tasks__is_timer_running=False)
@@ -459,7 +459,7 @@ class ProjectViewSet(BaseModelViewSet):
                         default=timedelta(0),
                     )
                 ),
-                total_subtask_elapsed_time=ExtractSecond(
+                total_subtask_elapsed_time=(
                     Sum(
                         "tasks__subtasks__timer_elapsed",
                         filter=Q(tasks__subtasks__is_timer_running=False)
@@ -467,7 +467,7 @@ class ProjectViewSet(BaseModelViewSet):
                         default=timedelta(0),
                     )
                 ),
-                total_revision_elapsed_time=ExtractSecond(
+                total_revision_elapsed_time=(
                     Sum(
                         "tasks__revisions__timer_elapsed",
                         filter=Q(tasks__revisions__is_timer_running=False)
@@ -477,16 +477,16 @@ class ProjectViewSet(BaseModelViewSet):
                 ),
             )
             .annotate(
+                total_duration=F("total_tasks_elapsed_time")
+                + F("total_subtask_elapsed_time")
+                + F("total_revision_elapsed_time"),
                 total_elapsed_hour=Round(
-                    Cast(
-                        F("total_tasks_elapsed_time")
-                        + F("total_subtask_elapsed_time")
-                        + F("total_revision_elapsed_time"),
-                        FloatField(),
-                    )
-                    / 3600,
+                    ExpressionWrapper(
+                        Extract("total_duration", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
                     2,
-                )
+                ),
             )
             .values("id", "name", "total_elapsed_hour")
             .order_by("-total_elapsed_hour")

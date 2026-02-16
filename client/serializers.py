@@ -78,15 +78,16 @@ class OrderSerializer(BaseModelSerializer):
         model = Order
         fields = "__all__"
 
-    def validate_project(self, value):
-        """
-        Validate that the linked project is approved (has approved_at timestamp).
-        """
-        if value is not None and value.approved_at is None:
-            raise serializers.ValidationError(
-                "The associated project has not been approved by LFB."
-            )
-        return value
+    # * keep the below code. we might have to restore that again
+    # def validate_project(self, value):
+    #     """
+    #     Validate that the linked project is approved (has approved_at timestamp).
+    #     """
+    #     if value is not None and value.approved_at is None:
+    #         raise serializers.ValidationError(
+    #             "The associated project has not been approved by LFB."
+    #         )
+    #     return value
 
     def validate_items(self, data: list):
         grouped: dict[tuple, dict[str, Any]] = {}

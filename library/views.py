@@ -10,6 +10,7 @@ from library.ai.meilisearch.utils import (
     MeiliSearchPagination,
     meilisearch_assets_query_params_schema,
 )
+from library.filters import AssetFilterSet
 from library.models import Asset, DesignAsset
 from library.serializers import (
     DesignAssetSerializer,
@@ -27,6 +28,7 @@ class AssetViewSet(BaseModelViewSet):
         "list": ListAssetSerializer,
     }
     parser_classes = [MultiPartParser, FormParser]
+    filterset_class = AssetFilterSet
 
     @extend_schema(parameters=meilisearch_assets_query_params_schema)
     @decorators.action(
@@ -41,7 +43,7 @@ class AssetViewSet(BaseModelViewSet):
 
         # Auto-inject created_by_id filter for CLIENT role users
         if request.user.role == UserRoleChoices.CLIENT:
-            filter_params['created_by_id'] = request.user.id
+            filter_params["created_by_id"] = request.user.id
 
         if request.query_params.get("show_similar"):
             similar_for_id = request.query_params.get("similar_for_id")

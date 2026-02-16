@@ -219,13 +219,13 @@ class OrderItem(ModelMixin):
 
     color = models.CharField(max_length=255, blank=True, default="")
 
-    class Meta:
-        constraints = [
-            UniqueConstraint(
-                fields=["client", "product", "order", "color"],
-                name="unique_color_variant_for_client",
-            )
-        ]
+    # class Meta:
+    #     constraints = [
+    #         UniqueConstraint(
+    #             fields=["client", "product", "order", "color"],
+    #             name="unique_color_variant_for_client",
+    #         )
+    #     ]
 
     def build_stock_movement_for_item_shipment(self, staff=None, note=""):
         quantity_delta = self.received_quantity - self._old_received_quantity
