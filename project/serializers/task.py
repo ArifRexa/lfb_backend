@@ -75,7 +75,7 @@ class TaskSerializer(BaseModelSerializer):
     representor_serializers = {
         "assignee": UserBasicInfoSerializer,
         "assigned_by": UserBasicInfoSerializer,
-        "project": ProjectMiniSerializer,
+        # "project": ProjectMiniSerializer,
         "revisions": TaskRevisionSerializer,
         "depends_on": TaskMiniSerializer,
         "parent": TaskMiniSerializer,
@@ -146,6 +146,14 @@ class TaskSerializer(BaseModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        project = instance.project
+
+        if instance.parent:
+            project = instance.parent.project
+        elif instance.parent_version:
+            project = instance.parent_version.project
+
+        data["project"] = ProjectMiniSerializer(project).data if project else None
 
         # Get current user from context
         request = self.context.get("request")
