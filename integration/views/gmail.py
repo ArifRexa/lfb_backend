@@ -2,9 +2,9 @@
 API views for Gmail integration.
 Provides endpoints for OAuth flow, account management, sender management, and email access.
 """
-from drf_spectacular.utils import extend_schema, OpenApiParameter
+from drf_spectacular.utils import extend_schema, OpenApiParameter, inline_serializer
 from drf_spectacular.types import OpenApiTypes
-from rest_framework import status, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -1380,13 +1380,13 @@ class GmailViewSet(viewsets.ViewSet):
 
     @extend_schema(
         responses={
-            200: {
-                "type": "object",
-                "properties": {
-                    "client_mappings": SenderClientMappingSerializer(many=True),
-                    "project_mappings": SenderProjectMappingSerializer(many=True),
+            200: inline_serializer(
+                name='SenderMappingsResponse',
+                fields={
+                    'client_mappings': SenderClientMappingSerializer(many=True),
+                    'project_mappings': SenderProjectMappingSerializer(many=True),
                 },
-            }
+            )
         },
     )
     @action(detail=False, methods=['get'], url_path='sender-mappings')
@@ -1412,15 +1412,15 @@ class GmailViewSet(viewsets.ViewSet):
     @extend_schema(
         request=CreateSenderMappingSerializer,
         responses={
-            201: {
-                "type": "object",
-                "properties": {
-                    "success": {"type": "boolean"},
-                    "message": {"type": "string"},
-                    "client_mapping": SenderClientMappingSerializer(),
-                    "project_mapping": SenderProjectMappingSerializer(),
+            201: inline_serializer(
+                name='CreateSenderMappingResponse',
+                fields={
+                    'success': serializers.BooleanField(),
+                    'message': serializers.CharField(),
+                    'client_mapping': SenderClientMappingSerializer(required=False),
+                    'project_mapping': SenderProjectMappingSerializer(required=False),
                 },
-            }
+            )
         },
     )
     @action(detail=False, methods=['post'], url_path='sender-mappings/create')
