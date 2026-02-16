@@ -9,7 +9,7 @@ from django.utils import timezone
 from datetime import timedelta, datetime
 import logging
 
-from integration.models import GmailAccount
+from integration.models import GmailAccount, ServiceAccountConfig
 from integration.services.gmail_oauth import GmailOAuthService
 
 logger = logging.getLogger(__name__)
@@ -329,3 +329,123 @@ class GmailWatchService:
             "expires_soon": hours_remaining < 24,
             "message": f"Watch active. Expires in {round(hours_remaining, 1)} hours"
         }
+
+    # =========================================================================
+    # Service Account Watch Methods
+    # =========================================================================
+
+    @staticmethod
+    async def setup_watch_service_account(config: ServiceAccountConfig) -> dict:
+        """
+        Set up Gmail push notifications using service account credentials.
+
+        Args:
+            config: ServiceAccountConfig instance
+
+        Returns:
+            Watch response data
+        """
+        from integration.services.gmail_service_account import GmailServiceAccountService
+        from asgiref.sync import sync_to_async
+
+        access_token = await sync_to_async(GmailServiceAccountService.get_access_token)(config)
+        topic_name = settings.GMAIL_PUBSUB_TOPIC
+
+        watch_request = {
+            "topicName": topic_name,
+            "labelIds": ["INBOX"],
+        }
+
+        try:
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    GmailWatchService.WATCH_URL,
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "Content-Type": "application/json",
+                    },
+                    json=watch_request,
+                    timeout=30.0,
+                )
+                response.raise_for_status()
+                data = response.json()
+
+            history_id = data.get("historyId")
+            expiration = data.get("expiration")
+
+            if expiration:
+                expiration_dt = datetime.fromtimestamp(
+                    int(expiration) / 1000, tz=timezone.utc
+                )
+            else:
+                expiration_dt = timezone.now() + timedelta(days=7)
+
+            config.history_id = history_id
+            config.watch_expiration = expiration_dt
+            config.is_watching = True
+
+            @sync_to_async
+            def save_config():
+                config.save(update_fields=["history_id", "watch_expiration", "is_watching"])
+
+            await save_config()
+
+            logger.info(
+                f"Set up watch for service account ({config.delegated_user_email}). "
+                f"Expires at: {expiration_dt}"
+            )
+
+            return {
+                "success": True,
+                "history_id": history_id,
+                "expiration": expiration_dt,
+                "email": config.delegated_user_email,
+            }
+
+        except httpx.HTTPStatusError as e:
+            error_detail = e.response.text
+            logger.error(f"Failed to set up service account watch: {e.response.status_code} - {error_detail}")
+            raise Exception(f"Gmail watch setup failed: {error_detail}")
+
+    @staticmethod
+    async def stop_watch_service_account(config: ServiceAccountConfig) -> dict:
+        """Stop Gmail push notifications for service account."""
+        from integration.services.gmail_service_account import GmailServiceAccountService
+        from asgiref.sync import sync_to_async
+
+        try:
+            access_token = await sync_to_async(GmailServiceAccountService.get_access_token)(config)
+
+            async with httpx.AsyncClient() as client:
+                response = await client.post(
+                    GmailWatchService.STOP_URL,
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    timeout=30.0,
+                )
+                response.raise_for_status()
+
+            config.is_watching = False
+            config.watch_expiration = None
+
+            @sync_to_async
+            def save_config():
+                config.save(update_fields=["is_watching", "watch_expiration"])
+
+            await save_config()
+
+            logger.info(f"Stopped watch for service account ({config.delegated_user_email})")
+            return {"success": True, "email": config.delegated_user_email}
+
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                config.is_watching = False
+                config.watch_expiration = None
+                await sync_to_async(config.save)(update_fields=["is_watching", "watch_expiration"])
+                return {"success": True, "message": "No active watch to stop"}
+            raise
+
+        except Exception as e:
+            logger.error(f"Failed to stop service account watch: {e}", exc_info=True)
+            config.is_watching = False
+            await sync_to_async(config.save)(update_fields=["is_watching"])
+            return {"success": False, "error": str(e)}

@@ -65,6 +65,27 @@ gmail_urlpatterns = [
     path('gmail/emails/<str:project_id>', GmailViewSet.as_view({'get': 'emails'}), name='gmail-emails'),
     path('gmail/email/<str:email_id>', GmailViewSet.as_view({'get': 'email_detail'}), name='gmail-email-detail'),
     path('gmail/reprocess-email/<str:email_id>', GmailViewSet.as_view({'post': 'reprocess_email'}), name='gmail-reprocess-email'),
+
+    # Email threads
+    path('gmail/threads', GmailViewSet.as_view({'get': 'threads'}), name='gmail-threads'),
+    path('gmail/threads/<str:thread_id>', GmailViewSet.as_view({'get': 'thread_detail'}), name='gmail-thread-detail'),
+    path('gmail/threads/<str:thread_id>/link', GmailViewSet.as_view({'post': 'link_thread'}), name='gmail-thread-link'),
+
+    # Sender mappings
+    path('gmail/sender-mappings', GmailViewSet.as_view({'get': 'sender_mappings'}), name='gmail-sender-mappings'),
+    path('gmail/sender-mappings/create', GmailViewSet.as_view({'post': 'create_sender_mapping'}), name='gmail-sender-mapping-create'),
+    path('gmail/sender-mappings/<str:mapping_id>', GmailViewSet.as_view({'delete': 'delete_sender_mapping'}), name='gmail-sender-mapping-delete'),
+
+    # Pub/Sub webhook (no auth - Google sends push notifications here)
+    path('gmail/pubsub/webhook/', GmailViewSet.as_view(
+        {'post': 'pubsub_webhook'},
+        authentication_classes=[],
+        permission_classes=[AllowAny]
+    ), name='gmail-pubsub-webhook'),
+
+    # Service account
+    path('gmail/service-account/status', GmailViewSet.as_view({'get': 'service_account_status'}), name='gmail-service-account-status'),
+    path('gmail/service-account/setup-watch', GmailViewSet.as_view({'post': 'service_account_setup_watch'}), name='gmail-service-account-setup-watch'),
 ]
 
 # Combine all URL patterns

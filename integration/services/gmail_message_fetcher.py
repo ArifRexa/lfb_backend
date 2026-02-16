@@ -11,7 +11,10 @@ from django.utils import timezone
 from datetime import datetime
 import logging
 
-from integration.models import GmailAccount, GmailEmail, ProjectGmailSender
+from integration.models import (
+    GmailAccount, GmailEmail, ProjectGmailSender,
+    ServiceAccountConfig, EmailThread, SenderClientMapping, SenderProjectMapping,
+)
 from integration.services.gmail_oauth import GmailOAuthService
 
 logger = logging.getLogger(__name__)
@@ -717,6 +720,356 @@ class GmailMessageFetcherService:
                 f"Failed to process Pub/Sub notification for {gmail_account.email_address}: {e}",
                 exc_info=True
             )
+            result["error"] = str(e)
+
+        return result
+
+    # =========================================================================
+    # Service Account Pipeline Methods
+    # =========================================================================
+
+    @staticmethod
+    def find_or_create_thread(parsed_data: dict) -> 'EmailThread':
+        """
+        Find or create an EmailThread for the given parsed email data.
+        Updates thread metadata (last_message_at, message_count, participants).
+        """
+        gmail_thread_id = parsed_data.get("thread_id")
+        if not gmail_thread_id:
+            return None
+
+        thread, created = EmailThread.objects.get_or_create(
+            gmail_thread_id=gmail_thread_id,
+            defaults={
+                "subject": parsed_data.get("subject"),
+                "last_message_at": parsed_data.get("received_at"),
+                "message_count": 1,
+                "participants": [parsed_data.get("sender_email", "")],
+            }
+        )
+
+        if not created:
+            # Update thread metadata
+            received_at = parsed_data.get("received_at")
+            if received_at and (thread.last_message_at is None or received_at > thread.last_message_at):
+                thread.last_message_at = received_at
+
+            thread.message_count = thread.emails.count() + 1
+
+            sender = parsed_data.get("sender_email", "")
+            participants = thread.participants or []
+            if sender and sender not in participants:
+                participants.append(sender)
+                thread.participants = participants
+
+            thread.save(update_fields=["last_message_at", "message_count", "participants"])
+
+        return thread
+
+    @staticmethod
+    def auto_link_client(sender_email: str):
+        """
+        Try to auto-link a sender email to a client.
+        Checks SenderClientMapping first, then ClientProfile.email and User.email.
+
+        Returns:
+            User instance (client) or None
+        """
+        from user.models import User
+        from user.constants import UserRoleChoices
+
+        if not sender_email:
+            return None
+
+        sender_lower = sender_email.lower()
+
+        # 1. Check existing SenderClientMapping
+        mapping = SenderClientMapping.objects.filter(
+            sender_email__iexact=sender_lower,
+            is_active=True,
+        ).select_related("client").first()
+
+        if mapping:
+            return mapping.client
+
+        # 2. Check ClientProfile.email
+        from client.models import ClientProfile
+        profile = ClientProfile.objects.filter(
+            email__iexact=sender_lower,
+        ).select_related("user").first()
+
+        if profile:
+            client_user = profile.user
+            # Auto-create mapping
+            SenderClientMapping.objects.get_or_create(
+                sender_email=sender_lower,
+                defaults={
+                    "client": client_user,
+                    "is_auto_mapped": True,
+                }
+            )
+            logger.info(f"Auto-mapped sender {sender_email} to client {client_user.name} via ClientProfile")
+            return client_user
+
+        # 3. Check User.email for CLIENT role users
+        client_user = User.objects.filter(
+            email__iexact=sender_lower,
+            role=UserRoleChoices.CLIENT,
+            is_active=True,
+        ).first()
+
+        if client_user:
+            SenderClientMapping.objects.get_or_create(
+                sender_email=sender_lower,
+                defaults={
+                    "client": client_user,
+                    "is_auto_mapped": True,
+                }
+            )
+            logger.info(f"Auto-mapped sender {sender_email} to client {client_user.name} via User.email")
+            return client_user
+
+        return None
+
+    @staticmethod
+    def auto_link_project(sender_email: str):
+        """
+        Try to auto-link a sender email to a project.
+        Checks SenderProjectMapping first, then ProjectGmailSender.
+
+        Returns:
+            Project instance or None
+        """
+        if not sender_email:
+            return None
+
+        sender_lower = sender_email.lower()
+
+        # 1. Check SenderProjectMapping
+        mapping = SenderProjectMapping.objects.filter(
+            sender_email__iexact=sender_lower,
+            is_active=True,
+        ).select_related("project").first()
+
+        if mapping:
+            return mapping.project
+
+        # 2. Check existing ProjectGmailSender (backward compatibility)
+        pgs = ProjectGmailSender.objects.filter(
+            sender_email__iexact=sender_lower,
+            is_active=True,
+            is_monitoring=True,
+        ).select_related("project").first()
+
+        if pgs:
+            return pgs.project
+
+        return None
+
+    @staticmethod
+    @transaction.atomic
+    def store_email_with_linking(
+        gmail_account: GmailAccount,
+        parsed_data: dict,
+        project_sender: ProjectGmailSender = None,
+    ) -> GmailEmail:
+        """
+        Store email with auto-linking to thread, client, and project.
+        """
+        sender_email = parsed_data.get("sender_email", "")
+
+        # Find/create thread
+        thread = GmailMessageFetcherService.find_or_create_thread(parsed_data)
+
+        # Auto-link client
+        client = GmailMessageFetcherService.auto_link_client(sender_email)
+
+        # Auto-link project
+        project = GmailMessageFetcherService.auto_link_project(sender_email)
+
+        # Propagate from thread if needed
+        if thread:
+            if not client and thread.client:
+                client = thread.client
+            elif client and not thread.client:
+                thread.client = client
+                thread.auto_linked = True
+                thread.save(update_fields=["client", "auto_linked"])
+
+            if not project and thread.project:
+                project = thread.project
+            elif project and not thread.project:
+                thread.project = project
+                thread.auto_linked = True
+                thread.save(update_fields=["project", "auto_linked"])
+
+        # Store email
+        email_obj, created = GmailEmail.objects.update_or_create(
+            gmail_account=gmail_account,
+            message_id=parsed_data["message_id"],
+            defaults={
+                "thread_id": parsed_data.get("thread_id", ""),
+                "sender_email": sender_email,
+                "sender_name": parsed_data.get("sender_name"),
+                "subject": parsed_data.get("subject"),
+                "body_text": parsed_data.get("body_text"),
+                "body_html": parsed_data.get("body_html"),
+                "received_at": parsed_data.get("received_at") or timezone.now(),
+                "gmail_labels": parsed_data.get("gmail_labels", []),
+                "raw_headers": parsed_data.get("raw_headers", {}),
+                "attachments_count": parsed_data.get("attachments_count", 0),
+                "project_sender": project_sender,
+                "email_thread": thread,
+                "client": client,
+                "project": project,
+            }
+        )
+
+        action = "Created" if created else "Updated"
+        logger.info(
+            f"{action} email: {parsed_data.get('subject', 'No subject')[:50]} "
+            f"from {sender_email} "
+            f"[client={client.name if client else 'none'}, project={project.name if project else 'none'}]"
+        )
+
+        return email_obj
+
+    @staticmethod
+    async def process_service_account_notification(
+        config: ServiceAccountConfig,
+        new_history_id: str,
+    ) -> dict:
+        """
+        Process Pub/Sub notification using service account credentials.
+        Fetches new emails, stores them with auto-linking, and triggers processing.
+        """
+        from asgiref.sync import sync_to_async
+        from integration.services.gmail_service_account import get_access_token_for_auth_mode_async
+
+        result = {
+            "delegated_user": config.delegated_user_email,
+            "new_messages": 0,
+            "emails_stored": 0,
+            "all_stored_email_ids": [],
+            "emails_queued_for_ai": [],
+        }
+
+        try:
+            start_history_id = config.history_id
+
+            if not start_history_id:
+                @sync_to_async
+                def save_history():
+                    config.history_id = new_history_id
+                    config.save(update_fields=["history_id"])
+
+                await save_history()
+                logger.info(f"First notification for service account. History ID initialized to {new_history_id}")
+                return result
+
+            # Get access token via service account
+            access_token = await get_access_token_for_auth_mode_async()
+
+            # Fetch history
+            message_ids = []
+            async with httpx.AsyncClient() as client_http:
+                response = await client_http.get(
+                    GmailMessageFetcherService.HISTORY_LIST_URL,
+                    headers={"Authorization": f"Bearer {access_token}"},
+                    params={
+                        "startHistoryId": start_history_id,
+                        "historyTypes": "messageAdded",
+                    },
+                    timeout=30.0,
+                )
+                response.raise_for_status()
+                data = response.json()
+
+                for record in data.get("history", []):
+                    for msg in record.get("messagesAdded", []):
+                        msg_id = msg.get("message", {}).get("id")
+                        if msg_id:
+                            message_ids.append(msg_id)
+
+                new_hid = data.get("historyId")
+                if new_hid:
+                    @sync_to_async
+                    def save_hid():
+                        config.history_id = new_hid
+                        config.save(update_fields=["history_id"])
+                    await save_hid()
+
+            result["new_messages"] = len(message_ids)
+
+            if not message_ids:
+                return result
+
+            # Get or create sentinel GmailAccount for service account mode
+            @sync_to_async
+            def get_sentinel_account():
+                from user.models import User
+                from user.constants import UserRoleChoices
+                admin_user = User.objects.filter(role=UserRoleChoices.SUPER_ADMIN).first()
+                if not admin_user:
+                    admin_user = User.objects.filter(role=UserRoleChoices.ADMIN).first()
+                if not admin_user:
+                    admin_user = User.objects.first()
+
+                account, _ = GmailAccount.objects.get_or_create(
+                    email_address=config.delegated_user_email,
+                    defaults={
+                        "user": admin_user,
+                        "access_token": "service_account",
+                        "refresh_token": "service_account",
+                        "token_expiry": timezone.now(),
+                        "is_watching": True,
+                    }
+                )
+                return account
+
+            gmail_account = await get_sentinel_account()
+
+            # Process each new message
+            for message_id in message_ids:
+                try:
+                    email_data = await GmailMessageFetcherService.fetch_single_email(
+                        access_token, message_id
+                    )
+                    if not email_data:
+                        continue
+
+                    parsed_data = GmailMessageFetcherService.parse_email_data(email_data)
+
+                    @sync_to_async
+                    def store_with_linking():
+                        return GmailMessageFetcherService.store_email_with_linking(
+                            gmail_account, parsed_data
+                        )
+
+                    email_obj = await store_with_linking()
+                    result["emails_stored"] += 1
+                    result["all_stored_email_ids"].append(email_obj.id)
+
+                    if email_obj.project:
+                        result["emails_queued_for_ai"].append({
+                            "email_id": email_obj.id,
+                            "project_id": email_obj.project.id,
+                            "project_name": email_obj.project.name,
+                            "sender_email": email_obj.sender_email,
+                            "subject": (email_obj.subject or "")[:100],
+                        })
+
+                except Exception as e:
+                    logger.error(f"Failed to process message {message_id}: {e}", exc_info=True)
+                    continue
+
+            logger.info(
+                f"Service account notification processed. "
+                f"New: {result['new_messages']}, Stored: {result['emails_stored']}"
+            )
+
+        except Exception as e:
+            logger.error(f"Failed to process service account notification: {e}", exc_info=True)
             result["error"] = str(e)
 
         return result

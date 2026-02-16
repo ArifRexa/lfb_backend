@@ -308,6 +308,132 @@ class GetProjectDetailsTool(BaseTool):
             return {"error": f"Project with ID {project_id} not found"}
 
 
+class UpdateProjectStatusInput(BaseModel):
+    """Input schema for UpdateProjectStatusTool."""
+
+    project_id: int = Field(description="ID of the project to update")
+    new_status: str = Field(
+        description="New status to set. Options: pending, owner_approved, in_progress, on_hold, review, revision, approved, completed, cancelled, archived"
+    )
+    reason: Optional[str] = Field(
+        default=None,
+        description="Optional reason or comment for the status change",
+    )
+
+
+class UpdateProjectStatusTool(BaseTool):
+    """
+    Tool to update a project's status.
+    Use this when the user wants to change a project's status (e.g., approve, start, complete, cancel).
+    Validates status prerequisites before updating.
+    """
+
+    name: str = "update_project_status"
+    description: str = """
+    Update a project's status. Validates that the status transition is allowed.
+    Valid statuses: pending, owner_approved, in_progress, on_hold, review, revision, approved, completed, cancelled, archived.
+    Returns: Updated project info or error with details on why the transition is not allowed.
+    """
+    args_schema: Type[BaseModel] = UpdateProjectStatusInput
+
+    def _run(
+        self, project_id: int, new_status: str, reason: Optional[str] = None
+    ) -> Dict[str, Any]:
+        return self._update_status_sync(project_id, new_status, reason)
+
+    async def _arun(
+        self, project_id: int, new_status: str, reason: Optional[str] = None
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._update_status_sync)(
+            project_id, new_status, reason
+        )
+
+    def _update_status_sync(
+        self, project_id: int, new_status: str, reason: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """Execute the status update."""
+        # Validate the new_status value
+        valid_statuses = [choice[0] for choice in ProjectStatusChoices.choices]
+        if new_status not in valid_statuses:
+            return {
+                "error": f"Invalid status '{new_status}'. Valid statuses: {', '.join(valid_statuses)}"
+            }
+
+        try:
+            project = Project.objects.select_related("client").get(id=project_id)
+        except Project.DoesNotExist:
+            return {"error": f"Project with ID {project_id} not found"}
+
+        old_status = project.status
+
+        if old_status == new_status:
+            return {
+                "message": f"Project '{project.name}' is already in '{new_status}' status.",
+                "id": project.id,
+                "name": project.name,
+                "status": project.status,
+            }
+
+        # Validate status prerequisites
+        status_prerequisites = {
+            ProjectStatusChoices.IN_PROGRESS: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+            ],
+            ProjectStatusChoices.ON_HOLD: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+            ],
+            ProjectStatusChoices.REVIEW: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+            ],
+            ProjectStatusChoices.REVISION: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+            ],
+            ProjectStatusChoices.APPROVED: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+            ],
+            ProjectStatusChoices.COMPLETED: [
+                ProjectStatusChoices.APPROVED_BY_OWNER,
+                ProjectStatusChoices.IN_PROGRESS,
+                ProjectStatusChoices.REVIEW,
+                ProjectStatusChoices.APPROVED,
+            ],
+        }
+
+        if new_status in status_prerequisites:
+            missing = []
+            for prereq_status in status_prerequisites[new_status]:
+                if not getattr(project, f"{prereq_status}_at", None):
+                    missing.append(prereq_status)
+            if missing:
+                return {
+                    "error": f"Cannot set status to '{new_status}'. "
+                    f"The project must first pass through: {', '.join(missing)}. "
+                    f"Current status: '{old_status}'.",
+                    "current_status": old_status,
+                    "required_statuses": missing,
+                }
+
+        # Update the status
+        project.status = new_status
+        project.save(update_fields=["status"])
+
+        return {
+            "success": True,
+            "message": f"Project '{project.name}' status updated from '{old_status}' to '{new_status}'.",
+            "id": project.id,
+            "name": project.name,
+            "code": project.code,
+            "old_status": old_status,
+            "new_status": new_status,
+            "client": project.client.name if project.client else None,
+        }
+
+
 class GetProjectTasksInput(BaseModel):
     """Input schema for GetProjectTasksTool."""
 

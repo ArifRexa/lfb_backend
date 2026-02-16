@@ -7,7 +7,8 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 from integration.models import (
     SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel,
-    GmailAccount, ProjectGmailSender, GmailEmail, BillingEmail
+    GmailAccount, ProjectGmailSender, GmailEmail, BillingEmail,
+    ServiceAccountConfig, EmailThread, SenderClientMapping, SenderProjectMapping,
 )
 
 
@@ -741,18 +742,24 @@ class GmailEmailAdmin(admin.ModelAdmin):
         'id',
         'subject_display',
         'sender_display',
-        'gmail_account_link',
+        'client_link',
         'project_link',
+        'thread_link',
         'processing_status',
         'is_processed_by_ai',
+        'is_indexed',
+        'attachments_count',
         'received_at',
     ]
 
     list_filter = [
         'processing_status',
         'is_processed_by_ai',
+        'is_indexed',
         'received_at',
         'gmail_account__email_address',
+        'client',
+        'project',
     ]
 
     search_fields = [
@@ -778,8 +785,10 @@ class GmailEmailAdmin(admin.ModelAdmin):
         'gmail_labels',
         'raw_headers_display',
         'attachments_count',
+        'attachments_metadata',
         'ai_processing_result_display',
         'project_sender',
+        'is_indexed',
         'created_at',
         'updated_at',
         'created_by',
@@ -803,20 +812,36 @@ class GmailEmailAdmin(admin.ModelAdmin):
                 'sender_name',
             )
         }),
+        ('Linking (Service Account)', {
+            'fields': (
+                'client',
+                'project',
+                'email_thread',
+            ),
+            'description': 'Auto-linked via SenderClientMapping / SenderProjectMapping when emails arrive.'
+        }),
+        ('Linking (OAuth Legacy)', {
+            'fields': (
+                'project_sender',
+            ),
+            'classes': ('collapse',),
+            'description': 'Legacy OAuth-based project-sender link.'
+        }),
         ('Content', {
             'fields': (
                 'subject',
                 'body_text_display',
                 'body_html_display',
                 'attachments_count',
+                'attachments_metadata',
             )
         }),
         ('AI Processing', {
             'fields': (
                 'processing_status',
                 'is_processed_by_ai',
+                'is_indexed',
                 'ai_processing_result_display',
-                'project_sender',
             )
         }),
         ('Raw Data', {
@@ -846,8 +871,8 @@ class GmailEmailAdmin(admin.ModelAdmin):
         return False
 
     def has_change_permission(self, request, obj=None):
-        """Make emails mostly read-only."""
-        return False
+        """Allow editing linking fields (client, project, thread)."""
+        return True
 
     def subject_display(self, obj):
         """Display email subject."""
@@ -875,13 +900,30 @@ class GmailEmailAdmin(admin.ModelAdmin):
         return '-'
     gmail_account_link.short_description = 'Gmail Account'
 
+    def client_link(self, obj):
+        """Display linked client."""
+        if obj.client:
+            url = reverse('admin:user_user_change', args=[obj.client.id])
+            return format_html('<a href="{}">{}</a>', url, obj.client.name)
+        return '-'
+    client_link.short_description = 'Client'
+
     def project_link(self, obj):
-        """Display linked project as a link."""
-        if obj.project_sender and obj.project_sender.project:
-            url = reverse('admin:project_project_change', args=[obj.project_sender.project.id])
-            return format_html('<a href="{}">{}</a>', url, obj.project_sender.project.name)
+        """Display linked project (service account direct link or legacy project_sender)."""
+        project = obj.project or (obj.project_sender.project if obj.project_sender else None)
+        if project:
+            url = reverse('admin:project_project_change', args=[project.id])
+            return format_html('<a href="{}">{}</a>', url, project.name)
         return '-'
     project_link.short_description = 'Project'
+
+    def thread_link(self, obj):
+        """Display linked email thread."""
+        if obj.email_thread:
+            url = reverse('admin:integration_emailthread_change', args=[obj.email_thread.id])
+            return format_html('<a href="{}">Thread #{}</a>', url, obj.email_thread.id)
+        return '-'
+    thread_link.short_description = 'Thread'
 
     def body_text_display(self, obj):
         """Display plain text body."""
@@ -1205,3 +1247,347 @@ class BillingEmailAdmin(admin.ModelAdmin):
         )
         self.message_user(request, f'{updated} email(s) marked as pending.')
     mark_as_pending.short_description = 'Mark as pending (reset status)'
+
+
+# ============================================================================
+# Service Account Config Admin
+# ============================================================================
+
+@admin.register(ServiceAccountConfig)
+class ServiceAccountConfigAdmin(admin.ModelAdmin):
+    """Admin interface for ServiceAccountConfig model."""
+
+    list_display = [
+        'id',
+        'delegated_user_email',
+        'service_account_email',
+        'is_watching',
+        'is_active',
+        'watch_expiration',
+        'created_at',
+    ]
+
+    list_filter = [
+        'is_active',
+        'is_watching',
+        'created_at',
+    ]
+
+    search_fields = [
+        'delegated_user_email',
+        'service_account_email',
+    ]
+
+    readonly_fields = [
+        'id',
+        'credentials_preview',
+        'history_id',
+        'created_at',
+        'updated_at',
+        'created_by',
+        'updated_by',
+    ]
+
+    fieldsets = (
+        ('Service Account Info', {
+            'fields': (
+                'id',
+                'service_account_email',
+                'delegated_user_email',
+                'credentials_preview',
+                'scopes',
+            )
+        }),
+        ('Watch Status', {
+            'fields': (
+                'is_watching',
+                'watch_expiration',
+                'history_id',
+            )
+        }),
+        ('Status', {
+            'fields': (
+                'is_active',
+            )
+        }),
+        ('Metadata', {
+            'fields': (
+                'created_at',
+                'updated_at',
+                'created_by',
+                'updated_by',
+            ),
+            'classes': ('collapse',)
+        }),
+    )
+
+    def credentials_preview(self, obj):
+        """Display masked credentials preview."""
+        if obj.credentials_json:
+            preview = obj.credentials_json[:80] + '...' if len(obj.credentials_json) > 80 else obj.credentials_json
+            return format_html(
+                '<code style="background: #f4f4f4; padding: 5px; display: block;">{}</code>',
+                preview
+            )
+        return '-'
+    credentials_preview.short_description = 'Credentials JSON (masked)'
+
+
+# ============================================================================
+# Email Thread Admin
+# ============================================================================
+
+@admin.register(EmailThread)
+class EmailThreadAdmin(admin.ModelAdmin):
+    """Admin interface for EmailThread model."""
+
+    list_display = [
+        'id',
+        'subject_display',
+        'message_count',
+        'client_link',
+        'project_link',
+        'auto_linked',
+        'last_message_at',
+        'is_active',
+    ]
+
+    list_filter = [
+        'auto_linked',
+        'is_active',
+        'last_message_at',
+        'created_at',
+    ]
+
+    search_fields = [
+        'subject',
+        'gmail_thread_id',
+        'client__first_name',
+        'client__last_name',
+        'client__email',
+        'project__name',
+    ]
+
+    readonly_fields = [
+        'id',
+        'gmail_thread_id',
+        'message_count',
+        'participants',
+        'created_at',
+        'updated_at',
+        'created_by',
+        'updated_by',
+    ]
+
+    fieldsets = (
+        ('Thread Info', {
+            'fields': (
+                'id',
+                'gmail_thread_id',
+                'subject',
+                'message_count',
+                'last_message_at',
+                'participants',
+            )
+        }),
+        ('Linking', {
+            'fields': (
+                'client',
+                'project',
+                'auto_linked',
+                'linked_by',
+            )
+        }),
+        ('Status', {
+            'fields': (
+                'is_active',
+            )
+        }),
+        ('Metadata', {
+            'fields': (
+                'created_at',
+                'updated_at',
+                'created_by',
+                'updated_by',
+            ),
+            'classes': ('collapse',)
+        }),
+    )
+
+    def subject_display(self, obj):
+        """Display thread subject."""
+        if obj.subject:
+            return format_html('<strong>{}</strong>', obj.subject[:80])
+        return format_html('<em>No subject</em>')
+    subject_display.short_description = 'Subject'
+
+    def client_link(self, obj):
+        """Display client as a link."""
+        if obj.client:
+            url = reverse('admin:user_user_change', args=[obj.client.id])
+            return format_html('<a href="{}">{}</a>', url, obj.client.name)
+        return '-'
+    client_link.short_description = 'Client'
+
+    def project_link(self, obj):
+        """Display project as a link."""
+        if obj.project:
+            url = reverse('admin:project_project_change', args=[obj.project.id])
+            return format_html('<a href="{}">{}</a>', url, obj.project.name)
+        return '-'
+    project_link.short_description = 'Project'
+
+
+# ============================================================================
+# Sender Mapping Admin
+# ============================================================================
+
+@admin.register(SenderClientMapping)
+class SenderClientMappingAdmin(admin.ModelAdmin):
+    """Admin interface for SenderClientMapping model."""
+
+    list_display = [
+        'id',
+        'sender_email',
+        'client_link',
+        'is_auto_mapped',
+        'mapped_by_display',
+        'is_active',
+        'created_at',
+    ]
+
+    list_filter = [
+        'is_auto_mapped',
+        'is_active',
+        'created_at',
+    ]
+
+    search_fields = [
+        'sender_email',
+        'client__first_name',
+        'client__last_name',
+        'client__email',
+    ]
+
+    readonly_fields = [
+        'id',
+        'created_at',
+        'updated_at',
+        'created_by',
+        'updated_by',
+    ]
+
+    fieldsets = (
+        ('Mapping Info', {
+            'fields': (
+                'id',
+                'sender_email',
+                'client',
+                'is_auto_mapped',
+                'mapped_by',
+            )
+        }),
+        ('Status', {
+            'fields': (
+                'is_active',
+            )
+        }),
+        ('Metadata', {
+            'fields': (
+                'created_at',
+                'updated_at',
+                'created_by',
+                'updated_by',
+            ),
+            'classes': ('collapse',)
+        }),
+    )
+
+    def client_link(self, obj):
+        """Display client as a link."""
+        if obj.client:
+            url = reverse('admin:user_user_change', args=[obj.client.id])
+            return format_html('<a href="{}">{}</a>', url, obj.client.name)
+        return '-'
+    client_link.short_description = 'Client'
+
+    def mapped_by_display(self, obj):
+        """Display who created this mapping."""
+        if obj.is_auto_mapped:
+            return format_html('<em>Auto-mapped</em>')
+        if obj.mapped_by:
+            return obj.mapped_by.email
+        return '-'
+    mapped_by_display.short_description = 'Mapped By'
+
+
+@admin.register(SenderProjectMapping)
+class SenderProjectMappingAdmin(admin.ModelAdmin):
+    """Admin interface for SenderProjectMapping model."""
+
+    list_display = [
+        'id',
+        'sender_email',
+        'project_link',
+        'mapped_by_display',
+        'is_active',
+        'created_at',
+    ]
+
+    list_filter = [
+        'is_active',
+        'created_at',
+    ]
+
+    search_fields = [
+        'sender_email',
+        'project__name',
+    ]
+
+    readonly_fields = [
+        'id',
+        'created_at',
+        'updated_at',
+        'created_by',
+        'updated_by',
+    ]
+
+    fieldsets = (
+        ('Mapping Info', {
+            'fields': (
+                'id',
+                'sender_email',
+                'project',
+                'mapped_by',
+            )
+        }),
+        ('Status', {
+            'fields': (
+                'is_active',
+            )
+        }),
+        ('Metadata', {
+            'fields': (
+                'created_at',
+                'updated_at',
+                'created_by',
+                'updated_by',
+            ),
+            'classes': ('collapse',)
+        }),
+    )
+
+    def project_link(self, obj):
+        """Display project as a link."""
+        if obj.project:
+            url = reverse('admin:project_project_change', args=[obj.project.id])
+            return format_html('<a href="{}">{}</a>', url, obj.project.name)
+        return '-'
+    project_link.short_description = 'Project'
+
+    def mapped_by_display(self, obj):
+        """Display who created this mapping."""
+        if obj.mapped_by:
+            return obj.mapped_by.email
+        return '-'
+    mapped_by_display.short_description = 'Mapped By'

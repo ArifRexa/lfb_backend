@@ -211,6 +211,25 @@ class ComprehensiveProjectExtraction(BaseModel):
         description="Existing materials, branding, content, or assets they have"
     )
 
+    # === CLIENT INFORMATION (optional) ===
+    client_name: Optional[str] = Field(
+        None,
+        description="Client name if mentioned (e.g., 'John Smith', 'Acme Corp'). Only extract if explicitly discussed."
+    )
+
+    client_email: Optional[str] = Field(
+        None,
+        description="Client email if mentioned. Only extract if explicitly provided."
+    )
+
+    client_identifier: Optional[str] = Field(
+        None,
+        description=(
+            "Any client identifier mentioned: name, email, phone, or client code/ID. "
+            "Only extract if the user explicitly provided client information."
+        )
+    )
+
     # === METADATA ===
     extraction_confidence: str = Field(
         default="high",

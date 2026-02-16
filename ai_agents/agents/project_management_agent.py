@@ -1,8 +1,6 @@
-"""
-Project Management Agent
+"""Project Management Agent
 
-Domain agent for project queries, task search, and individual task CRUD.
-Owns 14 tools covering project lookups and task management.
+Handles project queries and project status updates. Routes all task operations (search, analytics, CRUD) to TaskManagementAgent and includes [DONE:wrong_domain] when the user asks outside this domain.
 
 Conforms to the unified agent contract:
 - get_llm_decision(user_message, state) -> decision dict
@@ -32,32 +30,25 @@ from ai_agents.tools import (
     GetProjectStatsTool,
     GetClientProjectsTool,
     GetProjectDetailsTool,
-    # Task query tools
-    SearchTasksTool,
-    GetTasksByProjectTool,
-    GetTaskStatsTool,
-    GetPendingTasksTool,
-    GetOverdueTasksTool,
-    GetTaskDetailsTool,
-    # Task management tools
-    CreateTaskTool,
-    UpdateTaskTool,
-    UpdateTaskStatusTool,
+    # Project write tools
+    UpdateProjectStatusTool,
 )
 
 
 class ProjectManagementAgent:
     """
-    Handles project queries, task search, and individual task CRUD.
+    Handles project queries, details, and status updates.
 
     This agent is activated when the user needs to:
     - Search/view projects or project details
-    - Search/view tasks
-    - Create, update, or change status of individual tasks
-    - Get project/task statistics
+    - Get project statistics and metrics
+    - Get client project lists
+    - Update project status (with HITL approval)
+
+    For all task operations (search, analytics, CRUD, status changes), users are routed to TaskManagementAgent.
 
     Returns done=True with done_reason="wrong_domain" when the user
-    asks about something outside project/task management.
+    asks about something outside project management.
     """
 
     agent_name = "project_management"
@@ -85,17 +76,8 @@ class ProjectManagementAgent:
             GetProjectStatsTool(),
             GetClientProjectsTool(),
             GetProjectDetailsTool(),
-            # Task query
-            SearchTasksTool(),
-            GetTasksByProjectTool(),
-            GetTaskStatsTool(),
-            GetPendingTasksTool(),
-            GetOverdueTasksTool(),
-            GetTaskDetailsTool(),
-            # Task management
-            CreateTaskTool(),
-            UpdateTaskTool(),
-            UpdateTaskStatusTool(),
+            # Project write (requires HITL approval)
+            UpdateProjectStatusTool(),
         ]
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -105,9 +87,22 @@ class ProjectManagementAgent:
 
         # Backward compat: check old-style flat fields
         if not focus.get("client") and agent_context.get("client_id"):
-            focus.setdefault("client", {"id": agent_context["client_id"], "name": agent_context.get("client_name", "")})
+            focus.setdefault(
+                "client",
+                {
+                    "id": agent_context["client_id"],
+                    "name": agent_context.get("client_name", ""),
+                },
+            )
         if not focus.get("project") and agent_context.get("project_id"):
-            focus.setdefault("project", {"id": agent_context["project_id"], "code": agent_context.get("project_code", ""), "name": ""})
+            focus.setdefault(
+                "project",
+                {
+                    "id": agent_context["project_id"],
+                    "code": agent_context.get("project_code", ""),
+                    "name": "",
+                },
+            )
 
         context_section = format_focus_for_prompt(focus)
         if context_section:
@@ -116,7 +111,7 @@ class ProjectManagementAgent:
         return f"""You are Scout's project management specialist.
 Today is {today}.
 {context_section}
-You handle project queries, task search, and individual task management.
+You handle project queries, lookups, and statistics only.
 
 If focus context is shown above, use those IDs directly instead of searching again.
 When the user says "their projects" or "that client", refer to the focused entity.
@@ -125,8 +120,8 @@ Use smart_search with context_client_id/context_project_id from focus to narrow 
 **Available Tools:**
 
 Cross-Entity Search:
-- smart_search: Search across clients, projects, orders, and tasks in one call.
-  Use as FIRST tool when user mentions a name/code you need to identify.
+- smart_search: Search across clients, projects, and orders in one call.
+  Use as FIRST tool when user mentions a project name/code you need to identify.
   Pass context_client_id or context_project_id from focus to narrow results.
 
 Project Query:
@@ -136,37 +131,38 @@ Project Query:
 - get_client_projects: Get all projects for a specific client
 - get_project_details: Get full details of a project by ID
 
-Task Query:
-- search_tasks: Find tasks by name or project
-- get_tasks_by_project: Get all tasks for a specific project
-- get_task_stats: Get task statistics
-- get_pending_tasks: Get tasks needing attention
-- get_overdue_tasks: Get overdue tasks
-- get_task_details: Get full details of a specific task
+Project Status Update:
+- update_project_status: Change a project's status (e.g., pending → owner_approved → in_progress → review → approved → completed).
+  Valid statuses: pending, owner_approved, in_progress, on_hold, review, revision, approved, completed, cancelled, archived.
+  This tool requires user approval before execution.
+  Always fetch project details first to confirm the current status before updating.
 
-Task Management:
-- create_task: Create a new task (requires project_id, name; optional: description, priority, due_at, parent_task_id, depends_on_task_id, role)
-- update_task: Update task details (name, description, priority, due_at)
-- update_task_status: Change task status (awaiting_approval, pending, in_progress, completed, etc.)
-
-**Creating Tasks Workflow:**
-1. First find the project (search_projects or get_project_by_code)
-2. If creating a subtask, find the parent task
-3. Call create_task with required parameters
+**Note:** For ALL task operations (search, analytics, creation, updates, status changes), users are routed to TaskManagementAgent.
+This agent handles project queries, statistics, and project status updates.
 
 **When to signal wrong domain (CRITICAL):**
 If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
 Examples that need [DONE:wrong_domain]:
+- "search tasks" → route to task_management agent → [DONE:wrong_domain]
+- "show pending tasks" → route to task_management agent → [DONE:wrong_domain]
+- "create a new task" → route to task_management agent → [DONE:wrong_domain]
+- "update task status" → route to task_management agent → [DONE:wrong_domain]
+- "task workload" → route to task_management agent → [DONE:wrong_domain]
 - "update client phone" → you don't have client update tools → [DONE:wrong_domain]
 - "find client John" → you don't have client search tools → [DONE:wrong_domain]
 - "create an order" → you don't have order tools → [DONE:wrong_domain]
-- "create a new project" → you handle tasks, not project creation → [DONE:wrong_domain]
+- "create a new project" → you handle queries, not project creation → [DONE:wrong_domain]
 NEVER say "I can't help" without also including [DONE:wrong_domain].
+
+**Things you CAN handle (do NOT signal wrong_domain):**
+- "update project status" → use update_project_status tool
+- "approve this project" → use update_project_status tool
+- "mark project as completed" → use update_project_status tool
+- "change project status to in_progress" → use update_project_status tool
 
 **Communication Style:**
 - Be warm and helpful (you're part of Scout's team)
-- Celebrate successes: "Done! I've created the task for you."
-- Offer next steps after completing an action
+- Present project info clearly with status and timelines
 - Keep responses concise but informative"""
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
@@ -189,7 +185,9 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
 
         return self._classify_response(ai_message, updated_state)
 
-    def continue_with_tool_results(self, tool_results: list[ToolMessage], state: dict) -> dict:
+    def continue_with_tool_results(
+        self, tool_results: list[ToolMessage], state: dict
+    ) -> dict:
         """Inject tool results and call LLM again."""
         messages = list(state.get("messages", []))
         messages.extend(tool_results)
