@@ -20,6 +20,9 @@ class EmailDocument(BaseModel):
     received_at: str | None = None
     has_attachments: bool = False
     attachments_count: int = 0
+    attachment_names: str = ""  # Space-separated filenames for search
+    attachment_types: list[str] = []  # MIME types
+    attachment_asset_ids: list[int] = []  # Asset IDs for linking
     is_processed_by_ai: bool = False
 
     @field_validator("received_at", mode="before")

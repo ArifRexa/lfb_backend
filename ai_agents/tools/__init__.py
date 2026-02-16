@@ -77,6 +77,10 @@ from .email_tools import (
     GetEmailDetailTool,
     GetEmailThreadTool,
     SearchEmailAttachmentsTool,
+    GetEmailsByProjectTool,
+    GetEmailsByClientTool,
+    GetAttachmentContentTool,
+    PrepareProjectFromEmailTool,
     LinkSenderToClientTool,
     LinkSenderToProjectTool,
 )
@@ -155,6 +159,10 @@ __all__ = [
     "GetEmailDetailTool",
     "GetEmailThreadTool",
     "SearchEmailAttachmentsTool",
+    "GetEmailsByProjectTool",
+    "GetEmailsByClientTool",
+    "GetAttachmentContentTool",
+    "PrepareProjectFromEmailTool",
     "LinkSenderToClientTool",
     "LinkSenderToProjectTool",
 ]

@@ -133,7 +133,6 @@ def fetch_gmail_messages_task():
     },
     """
     from integration.services import GmailMessageFetcherService
-    from integration.models import GmailEmail
 
     logger.info("Starting Celery task: fetch_gmail_messages")
 
@@ -150,28 +149,25 @@ def fetch_gmail_messages_task():
 
         logger.info(f"Celery task completed: fetched {total_emails} emails")
 
-        # Trigger AI processing for new emails that haven't been processed
+        # Queue full pipeline for new unprocessed emails (attachments + Meilisearch + AI)
+        from integration.models import GmailEmail
         new_emails = GmailEmail.objects.filter(
             is_processed_by_ai=False,
+            is_indexed=False,
             is_active=True
-        ).select_related('project_sender', 'project_sender__project')
+        )
 
-        # Only process emails that are linked to a project
-        emails_to_process = [
-            email for email in new_emails
-            if email.project_sender and email.project_sender.project
-        ]
+        pipeline_count = 0
+        for email_obj in new_emails:
+            process_new_email_pipeline_task.delay(email_obj.id)
+            pipeline_count += 1
 
-        for email in emails_to_process:
-            process_email_with_ai_task.delay(email.id)
-            logger.info(f"Queued AI processing for email {email.id}")
-
-        logger.info(f"Queued {len(emails_to_process)} emails for AI processing")
+        logger.info(f"Queued {pipeline_count} emails for full pipeline processing")
 
         return {
             'status': 'success',
             'emails_fetched': total_emails,
-            'ai_processing_queued': len(emails_to_process),
+            'pipeline_queued': pipeline_count,
         }
 
     except Exception as e:
@@ -223,23 +219,26 @@ def fetch_emails_for_sender_task(sender_id: int, max_results: int = 50):
             f"from sender {project_sender.sender_email}"
         )
 
-        # Trigger AI processing for new emails
+        # Queue full pipeline for new emails (attachments + Meilisearch + AI)
         from integration.models import GmailEmail
         new_emails = GmailEmail.objects.filter(
             project_sender=project_sender,
             is_processed_by_ai=False,
+            is_indexed=False,
             is_active=True
         )
 
-        for email in new_emails:
-            process_email_with_ai_task.delay(email.id)
+        pipeline_count = 0
+        for email_obj in new_emails:
+            process_new_email_pipeline_task.delay(email_obj.id)
+            pipeline_count += 1
 
         return {
             'status': 'success',
             'sender_id': sender_id,
             'sender_email': project_sender.sender_email,
             'emails_fetched': emails_count,
-            'ai_processing_queued': new_emails.count(),
+            'pipeline_queued': pipeline_count,
         }
 
     except ProjectGmailSender.DoesNotExist:
@@ -468,13 +467,11 @@ def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id
 
         loop.close()
 
-        # Queue AI processing for matched emails
-        for email_info in result.get("emails_queued_for_ai", []):
-            process_email_with_ai_task.delay(email_info["email_id"])
-            logger.info(
-                f"Queued AI processing for email {email_info['email_id']} "
-                f"in project {email_info['project_name']}"
-            )
+        # Queue full pipeline for ALL stored emails (attachments + Meilisearch + AI)
+        # The pipeline task itself decides whether to queue AI processing (only for project-linked)
+        for email_id in result.get("all_stored_email_ids", []):
+            process_new_email_pipeline_task.delay(email_id)
+            logger.info(f"Queued full pipeline for email {email_id}")
 
         logger.info(
             f"Pub/Sub notification processed: {result['new_messages']} new messages, "
@@ -680,12 +677,20 @@ def process_new_email_pipeline_task(email_id: int):
         # Step 1: Download attachments and save as Assets
         if email.attachments_count > 0:
             try:
+                email_context = {
+                    "email_id": email.id,
+                    "subject": email.subject or "",
+                    "sender_email": email.sender_email or "",
+                    "client_id": email.client_id,
+                    "project_id": email.project_id,
+                }
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 saved_attachments = loop.run_until_complete(
                     GmailAttachmentService.download_and_save_all_attachments(
                         email.gmail_account,
                         email.message_id,
+                        email_context=email_context,
                     )
                 )
                 loop.close()
@@ -698,6 +703,18 @@ def process_new_email_pipeline_task(email_id: int):
 
         # Step 2: Index email content in Meilisearch
         try:
+            # Build attachment metadata from saved attachments
+            attachments_metadata = email.attachments_metadata or []
+            attachment_names = " ".join(
+                a.get("filename", "") for a in attachments_metadata if a.get("filename")
+            )
+            attachment_types = [
+                a.get("mime_type", "") for a in attachments_metadata if a.get("mime_type")
+            ]
+            attachment_asset_ids = [
+                a["asset_id"] for a in attachments_metadata if a.get("asset_id")
+            ]
+
             doc = EmailDocument(
                 id=email.id,
                 message_id=email.message_id,
@@ -713,6 +730,9 @@ def process_new_email_pipeline_task(email_id: int):
                 received_at=email.received_at,
                 has_attachments=email.attachments_count > 0,
                 attachments_count=email.attachments_count,
+                attachment_names=attachment_names,
+                attachment_types=attachment_types,
+                attachment_asset_ids=attachment_asset_ids,
                 is_processed_by_ai=email.is_processed_by_ai,
             )
             add_or_update_email_document(doc)

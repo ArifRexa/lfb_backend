@@ -319,6 +319,7 @@ class GmailAttachmentService:
         gmail_account,
         message_id: str,
         attachments: Optional[List[Dict[str, Any]]] = None,
+        email_context: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Download ALL attachment types and save to Asset library as EMAIL_ATTACHMENT.
@@ -328,10 +329,17 @@ class GmailAttachmentService:
             gmail_account: GmailAccount instance (or None for service account mode)
             message_id: Gmail message ID
             attachments: Optional pre-fetched attachment metadata
+            email_context: Optional dict with email metadata for richer Asset tagging:
+                - email_id: GmailEmail.id
+                - subject: email subject
+                - sender_email: sender email address
+                - client_id: linked client ID
+                - project_id: linked project ID
 
         Returns:
             List of attachment info dicts with asset_id populated
         """
+        import json
         from django.core.files.base import ContentFile
         from library.models import Asset
         from library.constants import AssetTypeChoices
@@ -345,6 +353,7 @@ class GmailAttachmentService:
         if not attachments:
             return []
 
+        ctx = email_context or {}
         saved_attachments = []
 
         for attachment in attachments:
@@ -360,6 +369,24 @@ class GmailAttachmentService:
                     attachment.get("filename", ""),
                 )
 
+                # Build enriched tags and details from email context
+                tags = ["email_attachment"]
+                if ctx.get("sender_email"):
+                    tags.append(f"from:{ctx['sender_email']}")
+                if ctx.get("project_id"):
+                    tags.append(f"project:{ctx['project_id']}")
+
+                details_dict = {
+                    "filename": attachment.get("filename", ""),
+                    "mime_type": attachment.get("mime_type", ""),
+                    "email_id": ctx.get("email_id"),
+                    "subject": ctx.get("subject", ""),
+                    "sender_email": ctx.get("sender_email", ""),
+                    "client_id": ctx.get("client_id"),
+                    "project_id": ctx.get("project_id"),
+                }
+                details_str = json.dumps(details_dict)
+
                 @sync_to_async
                 def save_asset():
                     content_file = ContentFile(data, name=attachment["filename"])
@@ -367,8 +394,8 @@ class GmailAttachmentService:
                         file=content_file,
                         asset_type=AssetTypeChoices.EMAIL_ATTACHMENT,
                         file_type=file_type,
-                        details=f"Email attachment: {attachment['filename']}",
-                        tags=["email_attachment"],
+                        details=details_str,
+                        tags=tags,
                     )
                     return asset
 

@@ -351,6 +351,249 @@ class LinkSenderToClientTool(BaseTool):
         }
 
 
+class GetEmailsByProjectInput(BaseModel):
+    project_id: int = Field(description="Project ID to list emails for")
+    limit: int = Field(default=20, description="Maximum emails to return (default 20)")
+
+
+class GetEmailsByProjectTool(BaseTool):
+    """List recent emails for a specific project."""
+
+    name: str = "get_emails_by_project"
+    description: str = """
+    List recent emails linked to a specific project.
+    Returns emails ordered by date (newest first) with subject, sender, and date.
+    Use when user asks "show emails for project X" or "recent emails on project X".
+    """
+    args_schema: Type[BaseModel] = GetEmailsByProjectInput
+
+    def _run(self, project_id: int, limit: int = 20) -> Dict[str, Any]:
+        return self._query_sync(project_id, min(limit, 50))
+
+    async def _arun(self, **kwargs) -> Dict[str, Any]:
+        return await sync_to_async(self._run)(**kwargs)
+
+    def _query_sync(self, project_id: int, limit: int) -> Dict[str, Any]:
+        from integration.models import GmailEmail
+        from project.models import Project
+
+        try:
+            project = Project.objects.get(id=project_id)
+        except Project.DoesNotExist:
+            return {"error": f"Project with ID {project_id} not found"}
+
+        emails = GmailEmail.objects.filter(
+            project_id=project_id,
+            is_active=True,
+        ).order_by("-received_at")[:limit]
+
+        return {
+            "project_id": project.id,
+            "project_name": project.name,
+            "total": emails.count() if hasattr(emails, 'count') else len(emails),
+            "emails": [
+                {
+                    "id": e.id,
+                    "subject": e.subject,
+                    "sender_email": e.sender_email,
+                    "sender_name": e.sender_name,
+                    "received_at": e.received_at.isoformat() if e.received_at else None,
+                    "has_attachments": e.attachments_count > 0,
+                    "snippet": (e.body_text or "")[:200],
+                }
+                for e in emails
+            ],
+        }
+
+
+class GetEmailsByClientInput(BaseModel):
+    client_id: int = Field(description="Client ID to list emails for")
+    limit: int = Field(default=20, description="Maximum emails to return (default 20)")
+
+
+class GetEmailsByClientTool(BaseTool):
+    """List recent emails for a specific client."""
+
+    name: str = "get_emails_by_client"
+    description: str = """
+    List recent emails linked to a specific client.
+    Returns emails ordered by date (newest first) with subject, sender, and date.
+    Use when user asks "show emails for client X" or "recent emails from client X".
+    """
+    args_schema: Type[BaseModel] = GetEmailsByClientInput
+
+    def _run(self, client_id: int, limit: int = 20) -> Dict[str, Any]:
+        return self._query_sync(client_id, min(limit, 50))
+
+    async def _arun(self, **kwargs) -> Dict[str, Any]:
+        return await sync_to_async(self._run)(**kwargs)
+
+    def _query_sync(self, client_id: int, limit: int) -> Dict[str, Any]:
+        from integration.models import GmailEmail
+        from user.models import User
+
+        try:
+            client = User.objects.get(id=client_id)
+        except User.DoesNotExist:
+            return {"error": f"Client with ID {client_id} not found"}
+
+        emails = GmailEmail.objects.filter(
+            client_id=client_id,
+            is_active=True,
+        ).order_by("-received_at")[:limit]
+
+        return {
+            "client_id": client.id,
+            "client_name": client.name,
+            "total": emails.count() if hasattr(emails, 'count') else len(emails),
+            "emails": [
+                {
+                    "id": e.id,
+                    "subject": e.subject,
+                    "sender_email": e.sender_email,
+                    "sender_name": e.sender_name,
+                    "received_at": e.received_at.isoformat() if e.received_at else None,
+                    "has_attachments": e.attachments_count > 0,
+                    "project_name": e.project.name if e.project else None,
+                    "snippet": (e.body_text or "")[:200],
+                }
+                for e in emails.select_related("project")
+            ],
+        }
+
+
+class GetAttachmentContentInput(BaseModel):
+    asset_id: int = Field(description="Asset ID of the email attachment")
+
+
+class GetAttachmentContentTool(BaseTool):
+    """Get extracted text and analysis from an email attachment Asset."""
+
+    name: str = "get_attachment_content"
+    description: str = """
+    Get the extracted text, description, and tags from an email attachment.
+    Takes an asset_id (from email attachments_metadata or search results).
+    Returns the AI-extracted content if available, or basic file info.
+    Use when user asks about the content of an email attachment.
+    """
+    args_schema: Type[BaseModel] = GetAttachmentContentInput
+
+    def _run(self, asset_id: int) -> Dict[str, Any]:
+        return self._get_content_sync(asset_id)
+
+    async def _arun(self, asset_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._get_content_sync)(asset_id)
+
+    def _get_content_sync(self, asset_id: int) -> Dict[str, Any]:
+        import json
+        from library.models import Asset
+
+        try:
+            asset = Asset.objects.get(id=asset_id, is_active=True)
+        except Asset.DoesNotExist:
+            return {"error": f"Asset with ID {asset_id} not found"}
+
+        # Parse details - may be JSON string from AI analysis or plain text
+        details_parsed = {}
+        if asset.details:
+            try:
+                details_parsed = json.loads(asset.details)
+            except (json.JSONDecodeError, TypeError):
+                details_parsed = {"raw": asset.details}
+
+        return {
+            "asset_id": asset.id,
+            "filename": asset.file.name.split("/")[-1] if asset.file else "",
+            "file_url": asset.file.url if asset.file else "",
+            "file_type": asset.file_type,
+            "asset_type": asset.asset_type,
+            "tags": asset.tags or [],
+            "extracted_content": details_parsed,
+            "description": details_parsed.get("description", ""),
+            "extracted_text": details_parsed.get("extracted_text", ""),
+        }
+
+
+class PrepareProjectFromEmailInput(BaseModel):
+    email_id: int = Field(description="ID of the email to extract project info from")
+
+
+class PrepareProjectFromEmailTool(BaseTool):
+    """Extract project-relevant information from an email for project creation."""
+
+    name: str = "prepare_project_from_email"
+    description: str = """
+    Read an email (and its attachment content) and extract project-relevant information:
+    client, project type, requirements, deadlines, quantities, etc.
+    Returns a structured brief that can be used to create a project.
+    Use when user asks to create a project from an email.
+    After getting results, include [DONE:route_to_project_creation] in your response
+    along with the extracted brief so the supervisor routes to project creation.
+    """
+    args_schema: Type[BaseModel] = PrepareProjectFromEmailInput
+
+    def _run(self, email_id: int) -> Dict[str, Any]:
+        return self._extract_sync(email_id)
+
+    async def _arun(self, email_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._extract_sync)(email_id)
+
+    def _extract_sync(self, email_id: int) -> Dict[str, Any]:
+        import json
+        from integration.models import GmailEmail
+        from library.models import Asset
+
+        try:
+            email = GmailEmail.objects.select_related(
+                "client", "project",
+            ).get(id=email_id, is_active=True)
+        except GmailEmail.DoesNotExist:
+            return {"error": f"Email with ID {email_id} not found"}
+
+        # Gather email body
+        body = email.body_text or email.body_html or ""
+
+        # Gather attachment content
+        attachment_texts = []
+        attachments_meta = email.attachments_metadata or []
+        asset_ids = [a["asset_id"] for a in attachments_meta if a.get("asset_id")]
+        if asset_ids:
+            assets = Asset.objects.filter(id__in=asset_ids, is_active=True)
+            for asset in assets:
+                if asset.details:
+                    try:
+                        details = json.loads(asset.details)
+                        text = details.get("extracted_text") or details.get("description", "")
+                        if text:
+                            attachment_texts.append(f"[{asset.file.name.split('/')[-1]}]: {text[:1000]}")
+                    except (json.JSONDecodeError, TypeError):
+                        pass
+
+        return {
+            "email_id": email.id,
+            "subject": email.subject,
+            "sender_email": email.sender_email,
+            "sender_name": email.sender_name,
+            "received_at": email.received_at.isoformat() if email.received_at else None,
+            "client": {
+                "id": email.client.id,
+                "name": email.client.name,
+            } if email.client else None,
+            "existing_project": {
+                "id": email.project.id,
+                "name": email.project.name,
+            } if email.project else None,
+            "email_body": body[:3000],
+            "attachment_content": attachment_texts,
+            "brief": (
+                f"Email from {email.sender_name or email.sender_email} "
+                f"({email.received_at.strftime('%Y-%m-%d') if email.received_at else 'unknown date'})\n"
+                f"Subject: {email.subject}\n\n"
+                f"{body[:2000]}"
+            ),
+        }
+
+
 class LinkSenderToProjectInput(BaseModel):
     sender_email: str = Field(description="Sender email address to link")
     project_id: int = Field(description="Project ID to link the sender to")

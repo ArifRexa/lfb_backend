@@ -150,8 +150,8 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:task_generator] -- generate bulk task breakdown for a project
   Examples: "generate tasks for project", "break down project into tasks", "create task breakdown"
 
-- [ROUTE:email_management] -- email search, email threads, email content Q&A, sender linking, email attachments
-  Examples: "find emails from client X", "show email thread", "what did the vendor say about...", "link sender to client", "search email attachments"
+- [ROUTE:email_management] -- email search, email threads, email content Q&A, sender linking, email attachments, emails by project/client, attachment content, project creation from emails
+  Examples: "find emails from client X", "show email thread", "what did the vendor say about...", "link sender to client", "search email attachments", "show emails for project C001", "what's in that PDF attachment?", "create a project from this email"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]
@@ -249,11 +249,12 @@ Rules:
         return (
             "Hi there! I'm **Scout**, your personal business assistant.\n\n"
             "I'm here to help you manage your entire business workflow - from projects and tasks "
-            "to clients and orders. Just tell me what you need, and I'll take care of it!\n\n"
+            "to clients, orders, and emails. Just tell me what you need, and I'll take care of it!\n\n"
             "Here are some things I can help you with:\n"
             "- **Projects** - Create, search, and manage project requests\n"
             "- **Tasks** - Create tasks, update status, generate task breakdowns\n"
             "- **Clients** - Look up client info, update details, view history\n"
-            "- **Orders** - Create orders, track status, manage order items\n\n"
+            "- **Orders** - Create orders, track status, manage order items\n"
+            "- **Emails** - Search emails, view threads, check attachments, create projects from emails\n\n"
             "How can I help you today?"
         )

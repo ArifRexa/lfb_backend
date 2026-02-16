@@ -435,10 +435,10 @@ class GmailMessageFetcherService:
             try:
                 parsed_data = GmailMessageFetcherService.parse_email_data(email_data)
 
-                # Wrap store_email in sync_to_async since it uses Django ORM
+                # Store with threading + auto-linking
                 @sync_to_async
                 def store_email_async():
-                    return GmailMessageFetcherService.store_email(
+                    return GmailMessageFetcherService.store_email_with_linking(
                         gmail_account,
                         parsed_data,
                         project_sender
@@ -580,6 +580,7 @@ class GmailMessageFetcherService:
             "new_messages": 0,
             "matched_senders": 0,
             "emails_stored": 0,
+            "all_stored_email_ids": [],
             "emails_queued_for_ai": []
         }
 
@@ -660,11 +661,10 @@ class GmailMessageFetcherService:
                     project_sender = sender_lookup.get(sender_email)
 
                     if project_sender:
-                        # Store email with project sender link
-                        # Wrap in sync_to_async since it uses Django ORM
+                        # Store email with threading + auto-linking
                         @sync_to_async
                         def store_email_async():
-                            return GmailMessageFetcherService.store_email(
+                            return GmailMessageFetcherService.store_email_with_linking(
                                 gmail_account,
                                 parsed_data,
                                 project_sender
@@ -674,6 +674,7 @@ class GmailMessageFetcherService:
 
                         result["matched_senders"] += 1
                         result["emails_stored"] += 1
+                        result["all_stored_email_ids"].append(email_obj.id)
                         result["emails_queued_for_ai"].append({
                             "email_id": email_obj.id,
                             "project_id": project_sender.project.id,
@@ -687,17 +688,18 @@ class GmailMessageFetcherService:
                             f"-> Project: {project_sender.project.name}"
                         )
                     else:
-                        # Email from non-monitored sender - store without project link
+                        # Email from non-monitored sender - store with threading + auto-linking
                         @sync_to_async
                         def store_email_async_no_sender():
-                            return GmailMessageFetcherService.store_email(
+                            return GmailMessageFetcherService.store_email_with_linking(
                                 gmail_account,
                                 parsed_data,
                                 None
                             )
 
-                        await store_email_async_no_sender()
+                        email_obj = await store_email_async_no_sender()
                         result["emails_stored"] += 1
+                        result["all_stored_email_ids"].append(email_obj.id)
                         logger.debug(
                             f"Stored email from non-monitored sender: {sender_email}"
                         )
@@ -886,6 +888,10 @@ class GmailMessageFetcherService:
 
         # Auto-link project
         project = GmailMessageFetcherService.auto_link_project(sender_email)
+
+        # Fallback: use project from project_sender if no mapping found
+        if not project and project_sender and project_sender.project:
+            project = project_sender.project
 
         # Propagate from thread if needed
         if thread:
