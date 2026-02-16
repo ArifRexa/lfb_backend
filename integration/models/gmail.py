@@ -102,12 +102,6 @@ class GmailAccount(ModelMixin):
         db_index=True,
         help_text="Whether Gmail push notifications are active for this account"
     )
-    is_billing_account = models.BooleanField(
-        default=False,
-        db_index=True,
-        help_text="Whether this account is used for automated billing email processing"
-    )
-
     class Meta:
         db_table = 'integration_gmail_accounts'
         verbose_name = 'Gmail Account'
@@ -122,57 +116,6 @@ class GmailAccount(ModelMixin):
 
     def __str__(self):
         return f"{self.email_address} ({self.user.email})"
-
-
-class ProjectGmailSender(ModelMixin):
-    """
-    Links a sender email address to a project through a Gmail account.
-    When emails arrive from this sender to the Gmail account, they'll be processed
-    by AI agents to create/update tasks for the associated project.
-    """
-    project = models.ForeignKey(
-        Project,
-        on_delete=models.CASCADE,
-        related_name='gmail_sender_links',
-        help_text="Project this sender is associated with"
-    )
-    gmail_account = models.ForeignKey(
-        GmailAccount,
-        on_delete=models.CASCADE,
-        related_name='sender_links',
-        help_text="Gmail account that receives emails from this sender"
-    )
-    sender_email = models.EmailField(
-        db_index=True,
-        help_text="Email address of the sender (e.g., client@company.com)"
-    )
-    sender_name = models.CharField(
-        max_length=255,
-        blank=True,
-        null=True,
-        help_text="Display name of the sender"
-    )
-    is_monitoring = models.BooleanField(
-        default=True,
-        db_index=True,
-        help_text="Whether to actively process emails from this sender"
-    )
-
-    class Meta:
-        db_table = 'integration_project_gmail_senders'
-        verbose_name = 'Project Gmail Sender'
-        verbose_name_plural = 'Project Gmail Senders'
-        unique_together = [['project', 'gmail_account', 'sender_email']]
-        ordering = ['sender_email']
-        indexes = [
-            models.Index(fields=['project', 'gmail_account']),
-            models.Index(fields=['sender_email']),
-            models.Index(fields=['is_monitoring']),
-            models.Index(fields=['gmail_account', 'sender_email']),
-        ]
-
-    def __str__(self):
-        return f"{self.sender_email} -> {self.project.name}"
 
 
 class GmailEmail(ModelMixin):
@@ -271,15 +214,7 @@ class GmailEmail(ModelMixin):
         blank=True,
         help_text="Result from AI agent processing (tasks created, errors, etc.)"
     )
-    project_sender = models.ForeignKey(
-        ProjectGmailSender,
-        on_delete=models.SET_NULL,
-        blank=True,
-        null=True,
-        related_name='emails',
-        help_text="Project sender this email is associated with (if any)"
-    )
-    # Service account + threading + linking fields
+    # Threading + linking fields
     email_thread = models.ForeignKey(
         'EmailThread',
         on_delete=models.SET_NULL,
@@ -348,14 +283,8 @@ class GmailEmail(ModelMixin):
 
 class BillingEmail(ModelMixin):
     """
-    Tracks emails processed for billing purposes.
-    Stores email metadata, attachment info, and processing results.
-
-    This model is used to:
-    1. Track which billing emails have been processed
-    2. Store attachment metadata (PDFs downloaded for invoice extraction)
-    3. Record processing results (bills created, warnings, errors)
-    4. Enable reprocessing of failed emails
+    Billing tracking record linked to a GmailEmail.
+    Tracks processing status and results for emails with PDF invoice attachments.
     """
 
     # Processing status choices
@@ -373,58 +302,13 @@ class BillingEmail(ModelMixin):
         (SKIPPED, 'Skipped'),
     ]
 
-    gmail_account = models.ForeignKey(
-        GmailAccount,
+    gmail_email = models.OneToOneField(
+        'GmailEmail',
         on_delete=models.CASCADE,
-        related_name='billing_emails',
-        help_text="Gmail account this billing email belongs to"
-    )
-    message_id = models.CharField(
-        max_length=255,
-        db_index=True,
-        help_text="Gmail message ID (unique identifier)"
-    )
-    thread_id = models.CharField(
-        max_length=255,
-        blank=True,
         null=True,
-        help_text="Gmail thread ID"
-    )
-    sender_email = models.EmailField(
-        db_index=True,
-        help_text="Email address of the sender (vendor)"
-    )
-    sender_name = models.CharField(
-        max_length=255,
         blank=True,
-        null=True,
-        help_text="Display name of the sender"
-    )
-    subject = models.CharField(
-        max_length=500,
-        blank=True,
-        null=True,
-        help_text="Email subject line"
-    )
-    received_at = models.DateTimeField(
-        db_index=True,
-        help_text="When the email was received"
-    )
-
-    # Attachment tracking
-    attachments = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="""Array of attachment info:
-        [
-            {
-                "filename": "invoice.pdf",
-                "attachment_id": "...",
-                "mime_type": "application/pdf",
-                "size": 12345,
-                "asset_id": 123  # After saving to Asset library
-            }
-        ]"""
+        related_name='billing_record',
+        help_text="The GmailEmail this billing record tracks"
     )
 
     # Processing status
@@ -454,38 +338,40 @@ class BillingEmail(ModelMixin):
         help_text="When processing was completed"
     )
 
-    # Raw email data for reference
-    raw_headers = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text="Full email headers for reference"
-    )
-
     class Meta:
         db_table = 'integration_billing_emails'
         verbose_name = 'Billing Email'
         verbose_name_plural = 'Billing Emails'
-        unique_together = [['gmail_account', 'message_id']]
-        ordering = ['-received_at']
+        ordering = ['-created_at']
         indexes = [
-            models.Index(fields=['gmail_account', 'message_id']),
-            models.Index(fields=['message_id']),
-            models.Index(fields=['sender_email']),
             models.Index(fields=['processing_status']),
-            models.Index(fields=['received_at']),
         ]
 
     def __str__(self):
-        subject = self.subject[:50] if self.subject else "No subject"
-        return f"Billing: {self.sender_email} - {subject}"
+        if self.gmail_email:
+            subject = (self.gmail_email.subject or '')[:50] or "No subject"
+            return f"Billing: {self.gmail_email.sender_email} - {subject}"
+        return f"Billing #{self.pk} (no linked email)"
 
     def get_pdf_attachments(self):
-        """Get only PDF attachments."""
-        return [a for a in self.attachments if a.get('mime_type') == 'application/pdf']
+        """Get only PDF attachments from linked GmailEmail."""
+        if not self.gmail_email:
+            return []
+        return [
+            a for a in (self.gmail_email.attachments_metadata or [])
+            if a.get('mime_type') == 'application/pdf'
+            or a.get('filename', '').lower().endswith('.pdf')
+        ]
 
     def get_asset_ids(self):
-        """Get all asset IDs from attachments."""
-        return [a.get('asset_id') for a in self.attachments if a.get('asset_id')]
+        """Get all asset IDs from linked GmailEmail attachments."""
+        if not self.gmail_email:
+            return []
+        return [
+            a.get('asset_id')
+            for a in (self.gmail_email.attachments_metadata or [])
+            if a.get('asset_id')
+        ]
 
     def mark_processing(self):
         """Mark email as processing."""

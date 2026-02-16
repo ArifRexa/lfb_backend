@@ -18,15 +18,13 @@ import jwt
 import time
 
 from integration.models import (
-    GmailAccount, ProjectGmailSender, GmailEmail, BillingEmail,
+    GmailAccount, GmailEmail, BillingEmail,
     EmailThread, SenderClientMapping, SenderProjectMapping, ServiceAccountConfig,
 )
 from integration.serializers import (
     GmailAccountSerializer,
-    ProjectGmailSenderSerializer,
     GmailEmailListSerializer,
     GmailEmailDetailSerializer,
-    ConnectSenderToProjectSerializer,
     GmailAccountWithAuthSerializer,
     EmailThreadListSerializer,
     EmailThreadDetailSerializer,
@@ -392,13 +390,13 @@ class GmailViewSet(viewsets.ViewSet):
             )
         ],
         responses={
-            200: ProjectGmailSenderSerializer(many=True)
+            200: SenderProjectMappingSerializer(many=True)
         }
     )
     @action(detail=False, methods=['get'], url_path='connected/senders/(?P<project_id>[^/.]+)')
     def senders(self, request, project_id=None):
         """
-        Get all sender emails connected to a project.
+        Get all sender-project mappings for a project.
 
         Example:
             GET /api/v1/integration/gmail/connected/senders/123
@@ -407,13 +405,11 @@ class GmailViewSet(viewsets.ViewSet):
             [
                 {
                     "id": 1,
-                    "project_id": 123,
-                    "project_name": "Website Redesign",
-                    "gmail_account_email": "user@gmail.com",
                     "sender_email": "client@company.com",
-                    "sender_name": "John Client",
-                    "is_monitoring": true,
-                    "email_count": 15,
+                    "project": 123,
+                    "project_name": "Website Redesign",
+                    "mapped_by": 1,
+                    "mapped_by_email": "admin@company.com",
                     "created_at": "2025-01-01T00:00:00Z"
                 }
             ]
@@ -426,16 +422,16 @@ class GmailViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        senders = ProjectGmailSender.objects.filter(
+        mappings = SenderProjectMapping.objects.filter(
             project=project,
             is_active=True
-        ).select_related('gmail_account', 'project')
+        ).select_related('project', 'mapped_by')
 
-        serializer = ProjectGmailSenderSerializer(senders, many=True)
+        serializer = SenderProjectMappingSerializer(mappings, many=True)
         return Response(serializer.data)
 
     @extend_schema(
-        request=ConnectSenderToProjectSerializer,
+        request=CreateSenderMappingSerializer,
         responses={
             200: {
                 "type": "object",
@@ -444,8 +440,6 @@ class GmailViewSet(viewsets.ViewSet):
                     "project_id": {"type": "integer", "example": 123},
                     "project_name": {"type": "string", "example": "Website Redesign"},
                     "sender_email": {"type": "string", "example": "client@company.com"},
-                    "gmail_account": {"type": "string", "example": "user@gmail.com"},
-                    "initial_emails_fetched": {"type": "integer", "example": 25}
                 }
             }
         }
@@ -453,15 +447,14 @@ class GmailViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['post'], url_path='connect-sender-to-project')
     def connect_sender_to_project(self, request):
         """
-        Connect a sender email to a project.
-        Fetches initial emails from the sender after connecting.
+        Connect a sender email to a project via SenderProjectMapping.
+        Optionally triggers initial email fetch if a Gmail account is connected (OAuth).
 
         Request Body:
             {
-                "project_id": 123,
-                "gmail_account_email": "user@gmail.com",
                 "sender_email": "client@company.com",
-                "sender_name": "John Client"  // optional
+                "project_id": 123,
+                "client_id": 1  // optional
             }
 
         Response:
@@ -469,18 +462,20 @@ class GmailViewSet(viewsets.ViewSet):
                 "message": "Successfully connected sender to project",
                 "project_id": 123,
                 "project_name": "Website Redesign",
-                "sender_email": "client@company.com",
-                "gmail_account": "user@gmail.com",
-                "initial_emails_fetched": 25
+                "sender_email": "client@company.com"
             }
         """
-        serializer = ConnectSenderToProjectSerializer(data=request.data)
+        serializer = CreateSenderMappingSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        project_id = serializer.validated_data['project_id']
-        gmail_account_email = serializer.validated_data['gmail_account_email']
-        sender_email = serializer.validated_data['sender_email']
-        sender_name = serializer.validated_data.get('sender_name', '')
+        sender_email = serializer.validated_data['sender_email'].lower()
+        project_id = serializer.validated_data.get('project_id')
+
+        if not project_id:
+            return Response(
+                {"error": "project_id is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
         # Validate project exists
         try:
@@ -491,27 +486,12 @@ class GmailViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # Find Gmail account
-        gmail_account = GmailAccount.objects.filter(
-            user=request.user,
-            email_address=gmail_account_email,
-            is_active=True
-        ).first()
-
-        if not gmail_account:
-            return Response(
-                {"error": "Gmail account not found or not connected"},
-                status=status.HTTP_404_NOT_FOUND
-            )
-
-        # Create or update sender link
-        project_sender, created = ProjectGmailSender.objects.update_or_create(
-            project=project,
-            gmail_account=gmail_account,
+        # Create or update sender-project mapping
+        mapping, created = SenderProjectMapping.objects.update_or_create(
             sender_email=sender_email,
+            project=project,
             defaults={
-                'sender_name': sender_name,
-                'is_monitoring': True,
+                'mapped_by': request.user,
                 'is_active': True,
             }
         )
@@ -521,25 +501,31 @@ class GmailViewSet(viewsets.ViewSet):
             f"Successfully {action_text} sender {sender_email} to project {project.name}"
         )
 
-        # # Fetch initial emails from this sender (async task)
-        # from integration.tasks import fetch_emails_for_sender_task
-        # fetch_emails_for_sender_task.delay(project_sender.id)
+        # Trigger initial email fetch if user has an OAuth Gmail account
+        gmail_account = GmailAccount.objects.filter(
+            user=request.user,
+            is_active=True,
+        ).first()
+
+        fetch_status = "No Gmail account connected for email fetch"
+        if gmail_account:
+            from integration.tasks import fetch_emails_for_sender_task
+            fetch_emails_for_sender_task.delay(gmail_account.id, sender_email)
+            fetch_status = "Initial email fetch queued in background"
 
         return Response({
             "message": f"Successfully {action_text} sender to project",
             "project_id": project.id,
             "project_name": project.name,
             "sender_email": sender_email,
-            "sender_name": sender_name,
-            "gmail_account": gmail_account_email,
-            "status": "Initial email fetch queued in background"
+            "status": fetch_status,
         })
 
     @extend_schema(
         parameters=[
             OpenApiParameter(
                 name="sender_id",
-                description="Project Gmail Sender ID",
+                description="Sender-Project Mapping ID",
                 required=True,
                 type=OpenApiTypes.INT,
                 location=OpenApiParameter.PATH
@@ -558,7 +544,7 @@ class GmailViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['delete'], url_path='disconnect-sender/(?P<sender_id>[^/.]+)')
     def disconnect_sender(self, request, sender_id=None):
         """
-        Disconnect a sender from a project.
+        Disconnect a sender from a project (soft-delete the SenderProjectMapping).
 
         Example:
             DELETE /api/v1/integration/gmail/disconnect-sender/1
@@ -569,23 +555,22 @@ class GmailViewSet(viewsets.ViewSet):
             }
         """
         try:
-            project_sender = ProjectGmailSender.objects.get(
+            mapping = SenderProjectMapping.objects.select_related('project').get(
                 id=sender_id,
-                gmail_account__user=request.user,
                 is_active=True
             )
-        except ProjectGmailSender.DoesNotExist:
+        except SenderProjectMapping.DoesNotExist:
             return Response(
-                {"error": "Sender connection not found"},
+                {"error": "Sender-project mapping not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
 
         # Soft delete
-        project_sender.is_active = False
-        project_sender.save(update_fields=['is_active'])
+        mapping.is_active = False
+        mapping.save(update_fields=['is_active'])
 
         logger.info(
-            f"Disconnected sender {project_sender.sender_email} from project {project_sender.project.name}"
+            f"Disconnected sender {mapping.sender_email} from project {mapping.project.name}"
         )
 
         return Response({
@@ -617,7 +602,7 @@ class GmailViewSet(viewsets.ViewSet):
     @action(detail=False, methods=['get'], url_path='emails/(?P<project_id>[^/.]+)')
     def emails(self, request, project_id=None):
         """
-        Get emails for a project (from all connected senders).
+        Get emails for a project (directly linked via GmailEmail.project).
 
         Query Parameters:
             limit: Number of emails to retrieve (default: 50)
@@ -652,16 +637,9 @@ class GmailViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        # Get all project senders for this project
-        project_senders = ProjectGmailSender.objects.filter(
-            project=project,
-            gmail_account__user=request.user,
-            is_active=True
-        )
-
-        # Get emails from all project senders
+        # Get emails directly linked to this project
         emails = GmailEmail.objects.filter(
-            project_sender__in=project_senders,
+            project=project,
             is_active=True
         ).order_by('-received_at')[:limit]
 
@@ -706,7 +684,7 @@ class GmailViewSet(viewsets.ViewSet):
         """
         try:
             email = GmailEmail.objects.select_related(
-                'gmail_account', 'project_sender', 'project_sender__project'
+                'gmail_account', 'project'
             ).get(
                 id=email_id,
                 gmail_account__user=request.user,
@@ -1027,91 +1005,6 @@ class GmailViewSet(viewsets.ViewSet):
     # =========================================================================
 
     @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                name="email_address",
-                description="Gmail account email address",
-                required=True,
-                type=OpenApiTypes.STR,
-                location=OpenApiParameter.PATH
-            )
-        ],
-        request={
-            "type": "object",
-            "properties": {
-                "is_billing": {"type": "boolean", "default": True}
-            }
-        },
-        responses={
-            200: {
-                "type": "object",
-                "properties": {
-                    "success": {"type": "boolean"},
-                    "message": {"type": "string"},
-                    "is_billing_account": {"type": "boolean"}
-                }
-            }
-        }
-    )
-    @action(detail=False, methods=['post'], url_path='set-billing-account/(?P<email_address>[^/.]+)')
-    def set_billing_account(self, request, email_address=None):
-        """
-        Mark/unmark a Gmail account as a billing account.
-
-        Billing accounts are used for automatic invoice processing.
-        A Celery task runs hourly to fetch new emails with PDF attachments,
-        extract invoice data, and create draft bills.
-
-        Request Body:
-            {
-                "is_billing": true  // or false to disable
-            }
-
-        Example:
-            POST /api/v1/integration/gmail/set-billing-account/billing@wearelfb.com
-
-        Response:
-            {
-                "success": true,
-                "message": "Successfully set billing@wearelfb.com as billing account",
-                "is_billing_account": true
-            }
-        """
-        account = GmailAccount.objects.filter(
-            user=request.user,
-            email_address=email_address,
-            is_active=True
-        ).first()
-
-        if not account:
-            return Response(
-                {"error": "Gmail account not found"},
-                status=status.HTTP_404_NOT_FOUND
-            )
-
-        is_billing = request.data.get('is_billing', True)
-        account.is_billing_account = is_billing
-        account.save(update_fields=['is_billing_account'])
-
-        action_text = "set as" if is_billing else "removed as"
-        logger.info(f"Gmail account {email_address} {action_text} billing account")
-
-        return Response({
-            "success": True,
-            "message": f"Successfully {action_text} billing account: {email_address}",
-            "is_billing_account": is_billing
-        })
-
-    @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                name="email_address",
-                description="Gmail account email address",
-                required=True,
-                type=OpenApiTypes.STR,
-                location=OpenApiParameter.PATH
-            )
-        ],
         responses={
             200: {
                 "type": "object",
@@ -1123,18 +1016,16 @@ class GmailViewSet(viewsets.ViewSet):
             }
         }
     )
-    @action(detail=False, methods=['post'], url_path='process-billing-emails/(?P<email_address>[^/.]+)')
-    def trigger_billing_processing(self, request, email_address=None):
+    @action(detail=False, methods=['post'], url_path='process-billing-emails')
+    def trigger_billing_processing(self, request):
         """
-        Manually trigger billing email processing for a specific account.
+        Manually trigger billing email processing catch-up.
 
-        This triggers the same processing that runs automatically every hour:
-        1. Fetches new emails with PDF attachments
-        2. Downloads and extracts invoice data
-        3. Creates draft bills for matched clients
+        Queues all GmailEmails with PDF attachments that have no billing record
+        or a pending billing record for processing.
 
         Example:
-            POST /api/v1/integration/gmail/process-billing-emails/billing@wearelfb.com
+            POST /api/v1/integration/gmail/process-billing-emails
 
         Response:
             {
@@ -1143,40 +1034,19 @@ class GmailViewSet(viewsets.ViewSet):
                 "task_id": "abc-123-def"
             }
         """
-        account = GmailAccount.objects.filter(
-            user=request.user,
-            email_address=email_address,
-            is_active=True,
-            is_billing_account=True
-        ).first()
+        from integration.tasks import process_pending_billing_emails_task
+        task = process_pending_billing_emails_task.delay()
 
-        if not account:
-            return Response(
-                {"error": "Billing account not found. Make sure the account exists and is set as a billing account."},
-                status=status.HTTP_404_NOT_FOUND
-            )
-
-        # Trigger Celery task
-        from integration.tasks import process_single_billing_account_task
-        task = process_single_billing_account_task.delay(account.id)
-
-        logger.info(f"Triggered billing email processing for {email_address}")
+        logger.info("Triggered billing email processing catch-up")
 
         return Response({
             "success": True,
-            "message": f"Billing email processing started for {email_address}",
+            "message": "Billing email processing started",
             "task_id": task.id
         })
 
     @extend_schema(
         parameters=[
-            OpenApiParameter(
-                name="email_address",
-                description="Gmail account email address (optional)",
-                required=False,
-                type=OpenApiTypes.STR,
-                location=OpenApiParameter.QUERY
-            ),
             OpenApiParameter(
                 name="status",
                 description="Filter by processing status",
@@ -1205,7 +1075,6 @@ class GmailViewSet(viewsets.ViewSet):
                             "type": "object",
                             "properties": {
                                 "id": {"type": "integer"},
-                                "gmail_account": {"type": "string"},
                                 "sender_email": {"type": "string"},
                                 "subject": {"type": "string"},
                                 "received_at": {"type": "string"},
@@ -1225,47 +1094,15 @@ class GmailViewSet(viewsets.ViewSet):
         Get billing email processing history.
 
         Query Parameters:
-            email_address: Filter by Gmail account email (optional)
             status: Filter by processing status (optional)
             limit: Number of records (default: 50)
 
         Example:
             GET /api/v1/integration/gmail/billing-emails?status=completed&limit=20
-
-        Response:
-            {
-                "count": 15,
-                "billing_emails": [
-                    {
-                        "id": 1,
-                        "gmail_account": "billing@wearelfb.com",
-                        "sender_email": "vendor@supplier.com",
-                        "subject": "Invoice #1234",
-                        "received_at": "2025-01-10T14:30:00Z",
-                        "processing_status": "completed",
-                        "bills_created": [{"id": 1, "code": "INV-00001"}],
-                        "attachments_count": 2
-                    }
-                ]
-            }
         """
-        # Get user's billing accounts
-        billing_accounts = GmailAccount.objects.filter(
-            user=request.user,
-            is_billing_account=True,
-            is_active=True
-        )
-
-        # Build query
         queryset = BillingEmail.objects.filter(
-            gmail_account__in=billing_accounts,
             is_active=True
-        ).select_related('gmail_account').order_by('-received_at')
-
-        # Apply filters
-        email_address = request.query_params.get('email_address')
-        if email_address:
-            queryset = queryset.filter(gmail_account__email_address=email_address)
+        ).select_related('gmail_email').order_by('-created_at')
 
         processing_status = request.query_params.get('status')
         if processing_status:
@@ -1274,27 +1111,27 @@ class GmailViewSet(viewsets.ViewSet):
         limit = int(request.query_params.get('limit', 50))
         billing_emails = queryset[:limit]
 
-        # Serialize
         billing_emails_data = []
-        for email in billing_emails:
+        for record in billing_emails:
             bills_created = []
-            result = email.processing_result or {}
+            result = record.processing_result or {}
             if result.get('bills_created') and result.get('bill_codes'):
                 for bill_id, bill_code in zip(result['bills_created'], result.get('bill_codes', [])):
                     bills_created.append({"id": bill_id, "code": bill_code})
 
+            gmail_email = record.gmail_email
             billing_emails_data.append({
-                "id": email.id,
-                "gmail_account": email.gmail_account.email_address,
-                "sender_email": email.sender_email,
-                "sender_name": email.sender_name,
-                "subject": email.subject,
-                "received_at": email.received_at.isoformat() if email.received_at else None,
-                "processing_status": email.processing_status,
-                "processed_at": email.processed_at.isoformat() if email.processed_at else None,
+                "id": record.id,
+                "gmail_email_id": gmail_email.id if gmail_email else None,
+                "sender_email": gmail_email.sender_email if gmail_email else None,
+                "sender_name": gmail_email.sender_name if gmail_email else None,
+                "subject": gmail_email.subject if gmail_email else None,
+                "received_at": gmail_email.received_at.isoformat() if gmail_email and gmail_email.received_at else None,
+                "processing_status": record.processing_status,
+                "processed_at": record.processed_at.isoformat() if record.processed_at else None,
                 "bills_created": bills_created,
-                "attachments_count": len(email.attachments) if email.attachments else 0,
-                "processing_result": email.processing_result,
+                "attachments_count": gmail_email.attachments_count if gmail_email else 0,
+                "processing_result": record.processing_result,
             })
 
         return Response({
@@ -1327,8 +1164,7 @@ class GmailViewSet(viewsets.ViewSet):
         """
         Reprocess a billing email (retry failed processing).
 
-        This resets the processing status and re-runs the invoice extraction
-        and bill creation logic.
+        Resets the processing status and queues for immediate reprocessing.
 
         Example:
             POST /api/v1/integration/gmail/reprocess-billing-email/1
@@ -1340,9 +1176,8 @@ class GmailViewSet(viewsets.ViewSet):
             }
         """
         try:
-            billing_email = BillingEmail.objects.select_related('gmail_account').get(
+            billing_email = BillingEmail.objects.get(
                 id=billing_email_id,
-                gmail_account__user=request.user,
                 is_active=True
             )
         except BillingEmail.DoesNotExist:
@@ -1357,14 +1192,16 @@ class GmailViewSet(viewsets.ViewSet):
         billing_email.processed_at = None
         billing_email.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
 
-        # Note: For now, we just reset the status. The next hourly run will pick it up.
-        # Alternatively, you could trigger immediate reprocessing here.
+        # Queue for immediate reprocessing
+        if billing_email.gmail_email_id:
+            from integration.tasks import process_billing_for_email_task
+            process_billing_for_email_task.delay(billing_email.gmail_email_id)
 
-        logger.info(f"Reset billing email {billing_email_id} for reprocessing")
+        logger.info(f"Reset and queued billing email {billing_email_id} for reprocessing")
 
         return Response({
             "success": True,
-            "message": "Billing email reset for reprocessing. It will be processed in the next hourly run."
+            "message": "Billing email queued for reprocessing"
         })
 
     # =========================================================================

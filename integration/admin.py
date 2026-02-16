@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 from integration.models import (
     SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel,
-    GmailAccount, ProjectGmailSender, GmailEmail, BillingEmail,
+    GmailAccount, GmailEmail, BillingEmail,
     ServiceAccountConfig, EmailThread, SenderClientMapping, SenderProjectMapping,
 )
 
@@ -488,10 +488,8 @@ class GmailAccountAdmin(admin.ModelAdmin):
         'email_address',
         'user_link',
         'is_watching',
-        'is_billing_account',
         'watch_status_badge',
         'email_stats',
-        'sender_count',
         'is_active',
         'created_at',
     ]
@@ -499,7 +497,6 @@ class GmailAccountAdmin(admin.ModelAdmin):
     list_filter = [
         'is_watching',
         'is_active',
-        'is_billing_account',
         'token_expiry',
         'watch_expiration',
         'created_at',
@@ -546,7 +543,6 @@ class GmailAccountAdmin(admin.ModelAdmin):
         ('Push Notifications', {
             'fields': (
                 'is_watching',
-                'is_billing_account',
                 'watch_expiration',
                 'history_id',
             )
@@ -579,14 +575,6 @@ class GmailAccountAdmin(admin.ModelAdmin):
             return format_html('<a href="{}">{}</a>', url, obj.user.email)
         return '-'
     user_link.short_description = 'User'
-
-    def sender_count(self, obj):
-        count = obj.sender_links.filter(is_active=True).count()
-        if count > 0:
-            url = reverse('admin:integration_projectgmailsender_changelist')
-            return format_html('<a href="{}?gmail_account__id={}">{} senders</a>', url, obj.id, count)
-        return '0'
-    sender_count.short_description = 'Senders'
 
     def watch_status_badge(self, obj):
         """Show watch expiration status with color."""
@@ -685,193 +673,6 @@ class GmailAccountAdmin(admin.ModelAdmin):
     refresh_token_preview.short_description = 'Encrypted Refresh Token'
 
 
-@admin.register(ProjectGmailSender)
-class ProjectGmailSenderAdmin(admin.ModelAdmin):
-    """Admin interface for ProjectGmailSender model."""
-
-    list_display = [
-        'id',
-        'project_link',
-        'sender_email_display',
-        'gmail_account_link',
-        'is_monitoring',
-        'email_stats',
-        'has_client_mapping',
-        'is_active',
-        'created_at',
-    ]
-
-    list_filter = [
-        'is_monitoring',
-        'is_active',
-        'created_at',
-        'gmail_account__email_address',
-    ]
-
-    search_fields = [
-        'sender_email',
-        'sender_name',
-        'project__name',
-        'gmail_account__email_address',
-    ]
-
-    readonly_fields = [
-        'id',
-        'mapping_status',
-        'created_at',
-        'updated_at',
-        'created_by',
-        'updated_by',
-    ]
-
-    fieldsets = (
-        ('Connection Information', {
-            'fields': (
-                'id',
-                'project',
-                'gmail_account',
-            )
-        }),
-        ('Sender Information', {
-            'fields': (
-                'sender_email',
-                'sender_name',
-            )
-        }),
-        ('Monitoring Settings', {
-            'fields': (
-                'is_monitoring',
-            )
-        }),
-        ('Mapping Status', {
-            'fields': (
-                'mapping_status',
-            ),
-            'description': 'Shows whether this sender has auto-linking mappings configured.'
-        }),
-        ('Status', {
-            'fields': (
-                'is_active',
-            )
-        }),
-        ('Metadata', {
-            'fields': (
-                'created_at',
-                'updated_at',
-                'created_by',
-                'updated_by',
-            ),
-            'classes': ('collapse',)
-        }),
-    )
-
-    actions = [
-        'enable_monitoring',
-        'disable_monitoring',
-        'trigger_fetch',
-    ]
-
-    def project_link(self, obj):
-        if obj.project:
-            url = reverse('admin:project_project_change', args=[obj.project.id])
-            return format_html('<a href="{}">{}</a>', url, obj.project.name)
-        return '-'
-    project_link.short_description = 'Project'
-
-    def sender_email_display(self, obj):
-        monitoring = ' 👁' if obj.is_monitoring else ''
-        if obj.sender_name:
-            return format_html(
-                '<strong>{}</strong><br><small>{}</small>{}',
-                obj.sender_name, obj.sender_email, monitoring
-            )
-        return format_html('<strong>{}</strong>{}', obj.sender_email, monitoring)
-    sender_email_display.short_description = 'Sender'
-
-    def gmail_account_link(self, obj):
-        if obj.gmail_account:
-            url = reverse('admin:integration_gmailaccount_change', args=[obj.gmail_account.id])
-            return format_html('<a href="{}">{}</a>', url, obj.gmail_account.email_address)
-        return '-'
-    gmail_account_link.short_description = 'Gmail Account'
-
-    def email_stats(self, obj):
-        """Show total / threaded / indexed counts."""
-        total = obj.emails.filter(is_active=True).count()
-        if total == 0:
-            return '0'
-        threaded = obj.emails.filter(is_active=True, email_thread__isnull=False).count()
-        indexed = obj.emails.filter(is_active=True, is_indexed=True).count()
-        url = reverse('admin:integration_gmailemail_changelist')
-        return format_html(
-            '<a href="{}?project_sender__id={}">{}</a> ({} T, {} I)',
-            url, obj.id, total, threaded, indexed,
-        )
-    email_stats.short_description = 'Emails (Thread, Index)'
-
-    def has_client_mapping(self, obj):
-        """Check if sender email has a SenderClientMapping."""
-        exists = SenderClientMapping.objects.filter(
-            sender_email__iexact=obj.sender_email, is_active=True
-        ).exists()
-        if exists:
-            return format_html('<span style="color:#28a745;">Yes</span>')
-        return format_html('<span style="color:#dc3545;">No</span>')
-    has_client_mapping.short_description = 'Client Map'
-
-    def mapping_status(self, obj):
-        """Show client and project mapping details."""
-        sender = obj.sender_email.lower()
-        client_map = SenderClientMapping.objects.filter(
-            sender_email__iexact=sender, is_active=True
-        ).select_related('client').first()
-        project_map = SenderProjectMapping.objects.filter(
-            sender_email__iexact=sender, is_active=True
-        ).select_related('project').first()
-
-        parts = []
-        if client_map:
-            url = reverse('admin:user_user_change', args=[client_map.client.id])
-            auto = ' (auto)' if client_map.is_auto_mapped else ' (manual)'
-            parts.append(format_html(
-                'Client: <a href="{}">{}</a>{}', url, client_map.client.name, auto
-            ))
-        else:
-            parts.append(format_html('<span style="color:#dc3545;">No client mapping</span>'))
-
-        if project_map:
-            url = reverse('admin:project_project_change', args=[project_map.project.id])
-            parts.append(format_html('Project: <a href="{}">{}</a>', url, project_map.project.name))
-        else:
-            parts.append(format_html(
-                'Project: via ProjectGmailSender -> <strong>{}</strong>',
-                obj.project.name if obj.project else 'None'
-            ))
-
-        return format_html('<br>'.join(str(p) for p in parts))
-    mapping_status.short_description = 'Auto-Link Mappings'
-
-    def enable_monitoring(self, request, queryset):
-        updated = queryset.update(is_monitoring=True)
-        self.message_user(request, f'{updated} sender(s) monitoring enabled.')
-    enable_monitoring.short_description = 'Enable monitoring for selected senders'
-
-    def disable_monitoring(self, request, queryset):
-        updated = queryset.update(is_monitoring=False)
-        self.message_user(request, f'{updated} sender(s) monitoring disabled.')
-    disable_monitoring.short_description = 'Disable monitoring for selected senders'
-
-    def trigger_fetch(self, request, queryset):
-        """Trigger email fetch for selected senders."""
-        from integration.tasks import fetch_emails_for_sender_task
-        count = 0
-        for sender in queryset:
-            fetch_emails_for_sender_task.delay(sender.id)
-            count += 1
-        self.message_user(request, f'Queued fetch for {count} sender(s).')
-    trigger_fetch.short_description = 'Fetch emails now'
-
-
 class HasAttachmentsFilter(admin.SimpleListFilter):
     title = 'has attachments'
     parameter_name = 'has_attachments'
@@ -945,7 +746,6 @@ class GmailEmailAdmin(admin.ModelAdmin):
         'attachments_display',
         'pipeline_checklist',
         'ai_processing_result_display',
-        'project_sender',
         'is_indexed',
         'created_at',
         'updated_at',
@@ -981,7 +781,6 @@ class GmailEmailAdmin(admin.ModelAdmin):
                 'client',
                 'project',
                 'email_thread',
-                'project_sender',
             ),
             'description': 'Auto-linked via SenderClientMapping / SenderProjectMapping / thread propagation.'
         }),
@@ -1078,11 +877,9 @@ class GmailEmailAdmin(admin.ModelAdmin):
     client_link.short_description = 'Client'
 
     def project_link(self, obj):
-        project = obj.project or (obj.project_sender.project if obj.project_sender else None)
-        if project:
-            url = reverse('admin:project_project_change', args=[project.id])
-            source = 'direct' if obj.project else 'via sender'
-            return format_html('<a href="{}" title="{}">{}</a>', url, source, project.name)
+        if obj.project:
+            url = reverse('admin:project_project_change', args=[obj.project.id])
+            return format_html('<a href="{}">{}</a>', url, obj.project.name)
         return format_html('<span style="color:#ccc;">-</span>')
     project_link.short_description = 'Project'
 
@@ -1144,11 +941,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
 
         # 3. Project linked
         has_project = obj.project_id is not None
-        project_detail = ''
-        if has_project:
-            project_detail = obj.project.name
-        elif obj.project_sender:
-            project_detail = f'via project_sender -> {obj.project_sender.project.name}'
+        project_detail = obj.project.name if has_project else ''
         checks.append(check(has_project, 'Project Auto-Linked', project_detail))
 
         # 4. Attachments downloaded
@@ -1325,45 +1118,32 @@ class BillingEmailAdmin(admin.ModelAdmin):
 
     list_display = [
         'id',
-        'subject_display',
-        'sender_display',
-        'gmail_account_link',
+        'gmail_email_link',
         'processing_status_display',
         'bills_created_display',
-        'attachments_count',
-        'received_at',
         'processed_at',
+        'created_at',
     ]
 
     list_filter = [
         'processing_status',
-        'received_at',
         'processed_at',
-        'gmail_account__email_address',
+        'created_at',
     ]
 
     search_fields = [
-        'subject',
-        'sender_email',
-        'sender_name',
-        'message_id',
-        'thread_id',
+        'gmail_email__subject',
+        'gmail_email__sender_email',
+        'gmail_email__sender_name',
+        'gmail_email__message_id',
     ]
 
     readonly_fields = [
         'id',
-        'gmail_account',
-        'message_id',
-        'thread_id',
-        'sender_email',
-        'sender_name',
-        'subject',
-        'received_at',
-        'attachments_display',
+        'gmail_email',
         'processing_status',
         'processing_result_display',
         'processed_at',
-        'raw_headers_display',
         'created_at',
         'updated_at',
         'created_by',
@@ -1371,25 +1151,10 @@ class BillingEmailAdmin(admin.ModelAdmin):
     ]
 
     fieldsets = (
-        ('Email Information', {
+        ('Linked Email', {
             'fields': (
                 'id',
-                'gmail_account',
-                'message_id',
-                'thread_id',
-                'received_at',
-            )
-        }),
-        ('Sender Information', {
-            'fields': (
-                'sender_email',
-                'sender_name',
-                'subject',
-            )
-        }),
-        ('Attachments', {
-            'fields': (
-                'attachments_display',
+                'gmail_email',
             )
         }),
         ('Processing Status', {
@@ -1398,12 +1163,6 @@ class BillingEmailAdmin(admin.ModelAdmin):
                 'processing_result_display',
                 'processed_at',
             )
-        }),
-        ('Raw Data', {
-            'fields': (
-                'raw_headers_display',
-            ),
-            'classes': ('collapse',)
         }),
         ('Metadata', {
             'fields': (
@@ -1425,32 +1184,18 @@ class BillingEmailAdmin(admin.ModelAdmin):
         """Disable manual billing email creation."""
         return False
 
-    def subject_display(self, obj):
-        """Display email subject."""
-        if obj.subject:
-            return format_html('<strong>{}</strong>', obj.subject[:60])
-        return format_html('<em>No subject</em>')
-    subject_display.short_description = 'Subject'
-
-    def sender_display(self, obj):
-        """Display sender information."""
-        if obj.sender_name:
+    def gmail_email_link(self, obj):
+        """Display linked GmailEmail with subject and sender."""
+        if obj.gmail_email:
+            url = reverse('admin:integration_gmailemail_change', args=[obj.gmail_email.id])
+            subject = (obj.gmail_email.subject or '')[:50] or 'No subject'
+            sender = obj.gmail_email.sender_email or ''
             return format_html(
-                '<strong>{}</strong><br><small>{}</small>',
-                obj.sender_name,
-                obj.sender_email
+                '<a href="{}">{}</a><br><small>{}</small>',
+                url, subject, sender,
             )
-        return obj.sender_email
-    sender_display.short_description = 'From'
-
-    def gmail_account_link(self, obj):
-        """Display Gmail account as a link."""
-        if obj.gmail_account:
-            url = reverse('admin:integration_gmailaccount_change', args=[obj.gmail_account.id])
-            icon = '💰' if obj.gmail_account.is_billing_account else '📧'
-            return format_html('{} <a href="{}">{}</a>', icon, url, obj.gmail_account.email_address)
-        return '-'
-    gmail_account_link.short_description = 'Gmail Account'
+        return format_html('<em>No linked email</em>')
+    gmail_email_link.short_description = 'Email'
 
     def processing_status_display(self, obj):
         """Display processing status with color."""
@@ -1475,7 +1220,6 @@ class BillingEmailAdmin(admin.ModelAdmin):
             bill_ids = obj.processing_result['bills_created']
             count = len(bill_ids)
             if count > 0:
-                # Link to bills admin
                 return format_html(
                     '<a href="{}?id__in={}">{} bill(s)</a>',
                     reverse('admin:billing_bill_changelist'),
@@ -1484,44 +1228,6 @@ class BillingEmailAdmin(admin.ModelAdmin):
                 )
         return '-'
     bills_created_display.short_description = 'Bills'
-
-    def attachments_count(self, obj):
-        """Display count of attachments."""
-        count = len(obj.attachments) if obj.attachments else 0
-        pdf_count = len(obj.get_pdf_attachments())
-        if count > 0:
-            return format_html('{} ({} PDFs)', count, pdf_count)
-        return '0'
-    attachments_count.short_description = 'Attachments'
-
-    def attachments_display(self, obj):
-        """Display attachments with links to assets."""
-        if not obj.attachments:
-            return format_html('<em>No attachments</em>')
-
-        html_parts = ['<ul style="margin: 0; padding-left: 20px;">']
-        for att in obj.attachments:
-            asset_id = att.get('asset_id')
-            filename = att.get('filename', 'Unknown')
-            mime_type = att.get('mime_type', '')
-            size = att.get('size', 0)
-
-            if asset_id:
-                asset_link = format_html(
-                    '<a href="{}">Asset #{}</a>',
-                    reverse('admin:library_asset_change', args=[asset_id]),
-                    asset_id
-                )
-                html_parts.append(
-                    f'<li><strong>{filename}</strong> ({mime_type}, {size} bytes) - {asset_link}</li>'
-                )
-            else:
-                html_parts.append(
-                    f'<li><strong>{filename}</strong> ({mime_type}, {size} bytes) - <em>Not saved</em></li>'
-                )
-        html_parts.append('</ul>')
-        return format_html(''.join(html_parts))
-    attachments_display.short_description = 'Attachments'
 
     def processing_result_display(self, obj):
         """Display processing result as formatted JSON."""
@@ -1535,30 +1241,19 @@ class BillingEmailAdmin(admin.ModelAdmin):
         return format_html('<em>No result yet</em>')
     processing_result_display.short_description = 'Processing Result'
 
-    def raw_headers_display(self, obj):
-        """Display formatted email headers."""
-        if obj.raw_headers:
-            import json
-            formatted = json.dumps(obj.raw_headers, indent=2, ensure_ascii=False)
-            return format_html(
-                '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 500px;">{}</pre>',
-                formatted
-            )
-        return '-'
-    raw_headers_display.short_description = 'Email Headers'
-
     def reprocess_billing_emails(self, request, queryset):
         """Bulk action to reprocess billing emails."""
-        from integration.tasks import process_single_billing_account_task
+        from integration.tasks import process_billing_for_email_task
         count = 0
         for billing_email in queryset:
-            # Reset status to pending
             billing_email.processing_status = BillingEmail.PENDING
             billing_email.processing_result = {}
             billing_email.processed_at = None
             billing_email.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+            if billing_email.gmail_email_id:
+                process_billing_for_email_task.delay(billing_email.gmail_email_id)
             count += 1
-        self.message_user(request, f'Reset {count} email(s) to pending status. Run billing task to reprocess.')
+        self.message_user(request, f'Reset and queued {count} email(s) for reprocessing.')
     reprocess_billing_emails.short_description = 'Reset and reprocess selected emails'
 
     def mark_as_pending(self, request, queryset):
