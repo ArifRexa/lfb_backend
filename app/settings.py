@@ -411,9 +411,10 @@ SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
 # ========================================
 # Gmail Integration Configuration
 # ========================================
+# "oauth" = Use per-user OAuth flow (legacy)
+GMAIL_AUTH_MODE = env.str("GMAIL_AUTH_MODE", "service_account")
 
-# Gmail OAuth credentials
-# Get these from https://console.cloud.google.com/apis/credentials
+# Gmail OAuth credentials for legacy
 GMAIL_CLIENT_ID = env.str("GMAIL_CLIENT_ID", "")
 GMAIL_CLIENT_SECRET = env.str("GMAIL_CLIENT_SECRET", "")
 GMAIL_REDIRECT_URI = env.str(
@@ -423,26 +424,19 @@ GMAIL_REDIRECT_URI = env.str(
 # Gmail Integration Mode
 # "polling" = Simple polling every 10 minutes (default, recommended for most use cases)
 # "pubsub" = Real-time Pub/Sub notifications (requires GCP setup, complex but instant)
-GMAIL_INTEGRATION_MODE = env.str("GMAIL_INTEGRATION_MODE", "polling")
-
-# Gmail Pub/Sub configuration for real-time notifications (ONLY needed if mode = "pubsub")
-# Get these from https://console.cloud.google.com/cloudpubsub
+GMAIL_INTEGRATION_MODE = env.str("GMAIL_INTEGRATION_MODE", "pubsub")
 GCP_PROJECT_ID = env.str("GCP_PROJECT_ID", "")
 GMAIL_PUBSUB_TOPIC = env.str(
     "GMAIL_PUBSUB_TOPIC",
-    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/topics/gmail-notifications",
+    f"projects/{GCP_PROJECT_ID}/topics/gmail-notifications",
 )
 GMAIL_PUBSUB_SUBSCRIPTION = env.str(
     "GMAIL_PUBSUB_SUBSCRIPTION",
-    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/subscriptions/gmail-notifications-subscription",
+    f"projects/{GCP_PROJECT_ID}/subscriptions/gmail-notifications-subscription",
 )
 
-# Gmail Service Account configuration (for domain-wide delegation)
-# "service_account" = Use service account with domain-wide delegation (single central inbox)
-# "oauth" = Use per-user OAuth flow (legacy)
-GMAIL_AUTH_MODE = env.str("GMAIL_AUTH_MODE", "service_account")
-GMAIL_SERVICE_ACCOUNT_FILE = env.str("GMAIL_SERVICE_ACCOUNT_FILE", "")
-GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "")
+GMAIL_SERVICE_ACCOUNT_FILE = env.str("GMAIL_SERVICE_ACCOUNT_FILE", ".secrets/google_service_account.json")
+GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 
 # ========================================
 # AI Agents Configuration
