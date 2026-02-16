@@ -124,6 +124,9 @@ class Project(ModelMixin):
     completed_at = models.DateTimeField(blank=True, null=True)
     cancelled_at = models.DateTimeField(blank=True, null=True)
     archived_at = models.DateTimeField(blank=True, null=True)
+    billable_at = models.DateTimeField(blank=True, null=True)
+    billed_at = models.DateTimeField(blank=True, null=True)
+    paid_at = models.DateTimeField(blank=True, null=True)
 
     assignees = models.ManyToManyField(
         to=USER_MODEL, related_name="project_assignees", blank=True
