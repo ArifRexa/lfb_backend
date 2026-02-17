@@ -1,3 +1,4 @@
+from client.constants import ClientBillingTypeChoices
 from project.constants import ShippingMethodChoices
 from decimal import Decimal
 from typing import Any
@@ -156,6 +157,21 @@ class Project(ModelMixin):
         default=0, help_text="Number of revisions allowed for this project"
     )
 
+    billing_type = models.CharField(
+        max_length=20,
+        choices=ClientBillingTypeChoices.choices,
+        help_text="billing type",
+        default="",
+        blank=True,
+    )
+    billing_amount = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="adhoc/proposal amount",
+    )
+
     objects: ProjectModelManager = ProjectModelManager()
 
     def generate_code(self):
@@ -212,6 +228,15 @@ class Project(ModelMixin):
         )
 
     def save(self, *args, **kwargs) -> None:
+        if not self.pk:
+            if self.client:
+                if not self.billing_type:
+                    self.billing_type = self.client.billing_type
+                if (
+                    not self.billing_amount
+                    and self.billing_type == ClientBillingTypeChoices.RETAINER
+                ):
+                    self.billing_amount = self.client.retainer_amount
         instance = super().save(*args, **kwargs)
         if self.has_status_changed and hasattr(self, f"on_set_status_{self.status}"):
             getattr(self, f"on_set_status_{self.status}")()

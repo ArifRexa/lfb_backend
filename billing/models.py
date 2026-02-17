@@ -74,7 +74,7 @@ class Bill(ModelMixin):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="bills",
+        related_name="invoices",
         help_text="Optional: Project this bill is for",
     )
 
