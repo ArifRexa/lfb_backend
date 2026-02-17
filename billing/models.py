@@ -17,6 +17,9 @@ from billing.constants import (
 )
 from project.constants import ProjectStatusChoices
 from user.constants import UserRoleChoices
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+from billing.integrations.quickbooks import sync_bill_to_quickbooks
 
 
 class Bill(ModelMixin):
@@ -490,3 +493,15 @@ def post_save_bill(sender, instance: Bill, created=False, **kwargs):
                 instance.project.status = ProjectStatusChoices.PAID
 
         instance.project.save()
+
+
+# @receiver(post_save, sender=Bill)
+# def sync_bill_to_quickbooks_on_save(sender, instance, created, **kwargs):
+#     """
+#     Sync bill to QuickBooks when bill is created or when status changes to 'sent' or 'paid'.
+#     """
+#     # Also check if we have the required environment variables
+#     import os
+#     if os.getenv("QUICKBOOKS_COMPANY_ID") and os.getenv("QUICKBOOKS_ACCESS_TOKEN"):
+#         # Directly call the QuickBooks sync function
+#         sync_bill_to_quickbooks(instance)
