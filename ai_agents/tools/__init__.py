@@ -81,11 +81,12 @@ from .email_tools import (
     LinkSenderToProjectTool,
 )
 from .project_management_tools import (
-    # Project search & query tools
     SearchProjectsTool,
-    GetProjectByCodeTool,
+    SearchProjectByCodeTool,
+    GetProjectDetailsByIdTool,
     GetProjectStatsTool,
     GetClientProjectsTool,
+    UpdateProjectCodeTool,
 )
 
 
@@ -147,9 +148,11 @@ __all__ = [
     "SmartSearchTool",
     # Project Management tools (search, stats, queries)
     "SearchProjectsTool",
-    "GetProjectByCodeTool",
+    "SearchProjectByCodeTool",
+    "GetProjectDetailsByIdTool",
     "GetProjectStatsTool",
     "GetClientProjectsTool",
+    "UpdateProjectCodeTool",
     # Email tools
     "SearchEmailsTool",
     "GetEmailDetailTool",

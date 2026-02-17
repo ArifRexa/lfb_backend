@@ -429,7 +429,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 write_calls = []
                 for tc in tool_calls:
                     tool_name = tc["name"]
-                    if self.hitl_manager.needs_approval(tool_name):
+                    tool_args = tc.get("args", {})
+                    if self.hitl_manager.needs_approval(tool_name, tool_args):
                         write_calls.append(tc)
                     else:
                         read_calls.append(tc)
@@ -944,6 +945,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
     # Tool Execution
     # -------------------------------------------------------------------------
 
+    USER_CONTEXT_TOOLS = set()
+
     async def _execute_tool(self, name: str, args: dict):
         """
         Execute a tool by name via the active agent's tool registry.
@@ -954,6 +957,9 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
         if not tool:
             return {"error": f"Tool '{name}' not found"}
+
+        if name in self.USER_CONTEXT_TOOLS and self.user:
+            args = {**args, "user_id": self.user.id}
 
         try:
             result = await sync_to_async(tool._run)(**args)
@@ -1048,6 +1054,14 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
             if metadata and "agent_context" in metadata:
                 state["agent_context"] = metadata["agent_context"]
+
+        from ai_agents.services.user_context_service import UserContextService
+
+        if self.user:
+            context_service = UserContextService(self.user.id)
+            state["user_context"] = await sync_to_async(context_service.get_context_for_ai)()
+        else:
+            state["user_context"] = []
 
         return state
 
