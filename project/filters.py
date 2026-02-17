@@ -87,6 +87,8 @@ class TaskFilterSet(BaseModelFilterSet):
     )
     has_due_at = filters.BooleanFilter(method="filter_has_due_at")
 
+    exclude_billed_items = filters.BooleanFilter(method="filter_exclude_billed_items")
+
     vertical = filters.ChoiceFilter(
         choices=(
             ("unassigned", "Unassigned"),
@@ -105,8 +107,12 @@ class TaskFilterSet(BaseModelFilterSet):
     def filter_has_due_at(self, queryset, name, value):
         if value:
             return queryset.exclude(due_at__isnull=True)
-        # elif value is False:
-        #     return queryset.filter(due_at__isnull=True)
+        return queryset
+
+    def filter_exclude_billed_items(self, queryset, name, value):
+        if value:
+            # return the items that were not billed
+            return queryset.filter(billed_at__isnull=True)
         return queryset
 
     def filter_exclude_outdated(self, queryset, name, value):

@@ -124,6 +124,9 @@ class Project(ModelMixin):
     completed_at = models.DateTimeField(blank=True, null=True)
     cancelled_at = models.DateTimeField(blank=True, null=True)
     archived_at = models.DateTimeField(blank=True, null=True)
+    billable_at = models.DateTimeField(blank=True, null=True)
+    billed_at = models.DateTimeField(blank=True, null=True)
+    paid_at = models.DateTimeField(blank=True, null=True)
 
     assignees = models.ManyToManyField(
         to=USER_MODEL, related_name="project_assignees", blank=True
@@ -166,8 +169,11 @@ class Project(ModelMixin):
             if latest_for_client:
                 latest_client_code = latest_for_client.get("code", 0)
                 return int(latest_client_code) + 1
+            else:
+                # First project for this client
+                return 1
         except:
-            return None
+            return 1
 
     def clean_code(self, value):
         if not value:

@@ -238,20 +238,20 @@ CELERY_BEAT_SCHEDULE = {
     },
     # Gmail: Fetch emails from all monitored senders (POLLING MODE)
     # This runs every 10 minutes and fetches new emails from Gmail
-    "fetch-gmail-messages": {
-        "task": "integration.fetch_gmail_messages",
-        "schedule": crontab(minute="*/10"),  # Every 10 minutes
-    },
+    # "fetch-gmail-messages": {
+    #     "task": "integration.fetch_gmail_messages",
+    #     "schedule": crontab(minute="*/10"),  # Every 10 minutes
+    # },
     # Gmail: Renew expiring Gmail watches (ONLY needed for Pub/Sub mode - disabled for polling)
     # Uncomment this if you switch to Pub/Sub mode
-    # "renew-gmail-watches": {
-    #     "task": "integration.renew_gmail_watches",
-    #     "schedule": crontab(hour=2, minute=0),  # Daily at 2 AM
-    # },
-    # Billing: Process billing emails from vendor invoices
-    # Runs every hour to fetch new emails with PDF attachments and create draft bills
+    "renew-gmail-watches": {
+        "task": "integration.renew_gmail_watches",
+        "schedule": crontab(hour=2, minute=0),  # Daily at 2 AM
+    },
+    # Billing: Process pending billing emails (catch-up for missed PDFs)
+    # Runs every hour to find GmailEmails with PDFs that have no billing record
     "process-billing-emails": {
-        "task": "integration.process_billing_emails",
+        "task": "integration.process_pending_billing_emails",
         "schedule": crontab(minute=0),  # Every hour at :00
     },
     # Project: Stop all running timers daily at 7 PM
@@ -411,9 +411,10 @@ SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
 # ========================================
 # Gmail Integration Configuration
 # ========================================
+# "oauth" = Use per-user OAuth flow (legacy)
+GMAIL_AUTH_MODE = env.str("GMAIL_AUTH_MODE", "service_account")
 
-# Gmail OAuth credentials
-# Get these from https://console.cloud.google.com/apis/credentials
+# Gmail OAuth credentials for legacy
 GMAIL_CLIENT_ID = env.str("GMAIL_CLIENT_ID", "")
 GMAIL_CLIENT_SECRET = env.str("GMAIL_CLIENT_SECRET", "")
 GMAIL_REDIRECT_URI = env.str(
@@ -423,19 +424,19 @@ GMAIL_REDIRECT_URI = env.str(
 # Gmail Integration Mode
 # "polling" = Simple polling every 10 minutes (default, recommended for most use cases)
 # "pubsub" = Real-time Pub/Sub notifications (requires GCP setup, complex but instant)
-GMAIL_INTEGRATION_MODE = env.str("GMAIL_INTEGRATION_MODE", "polling")
-
-# Gmail Pub/Sub configuration for real-time notifications (ONLY needed if mode = "pubsub")
-# Get these from https://console.cloud.google.com/cloudpubsub
+GMAIL_INTEGRATION_MODE = env.str("GMAIL_INTEGRATION_MODE", "pubsub")
 GCP_PROJECT_ID = env.str("GCP_PROJECT_ID", "")
 GMAIL_PUBSUB_TOPIC = env.str(
     "GMAIL_PUBSUB_TOPIC",
-    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/topics/gmail-notifications",
+    f"projects/{GCP_PROJECT_ID}/topics/gmail-notifications",
 )
 GMAIL_PUBSUB_SUBSCRIPTION = env.str(
     "GMAIL_PUBSUB_SUBSCRIPTION",
-    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/subscriptions/gmail-notifications-subscription",
+    f"projects/{GCP_PROJECT_ID}/subscriptions/gmail-notifications-subscription",
 )
+
+GMAIL_SERVICE_ACCOUNT_FILE = env.str("GMAIL_SERVICE_ACCOUNT_FILE", ".secrets/google_service_account.json")
+GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 
 # ========================================
 # AI Agents Configuration

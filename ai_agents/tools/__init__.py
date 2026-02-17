@@ -8,16 +8,27 @@ These tools provide agents with capabilities to interact with the Django applica
 - Document and file analysis (images, PDFs, text, fonts)
 - Project and task management (search, stats, queries)
 """
+
 from .project_tools import (
     GetActiveProjectsTool,
     GetProjectDetailsTool,
     GetProjectTasksTool,
+    UpdateProjectStatusTool,
 )
 from .task_tools import (
     CreateTaskTool,
     UpdateTaskTool,
     GetTaskDetailsTool,
     UpdateTaskStatusTool,
+    AssignTaskTool,
+    ToggleTaskTimerTool,
+    AddTaskCommentTool,
+    GetTaskTimerStatusTool,
+    SearchTasksTool,
+    GetTasksByProjectTool,
+    GetTaskStatsTool,
+    GetPendingTasksTool,
+    GetOverdueTasksTool,
 )
 from .slack_tools import (
     GetSlackMessagesTool,
@@ -61,74 +72,97 @@ from .product_order_tools import (
     AddOrderItemTool as AddOrderItemToolV2,
 )
 from .smart_search_tool import SmartSearchTool
+from .email_tools import (
+    SearchEmailsTool,
+    GetEmailDetailTool,
+    GetEmailThreadTool,
+    SearchEmailAttachmentsTool,
+    GetEmailsByProjectTool,
+    GetEmailsByClientTool,
+    GetAttachmentContentTool,
+    PrepareProjectFromEmailTool,
+    LinkSenderToClientTool,
+    LinkSenderToProjectTool,
+)
 from .project_management_tools import (
     # Project search & query tools
     SearchProjectsTool,
     GetProjectByCodeTool,
     GetProjectStatsTool,
     GetClientProjectsTool,
-    # Task search & query tools
-    SearchTasksTool,
-    GetTasksByProjectTool,
-    GetTaskStatsTool,
-    GetPendingTasksTool,
-    GetOverdueTasksTool,
 )
+
 
 __all__ = [
     # Project tools
-    'GetActiveProjectsTool',
-    'GetProjectDetailsTool',
-    'GetProjectTasksTool',
+    "GetActiveProjectsTool",
+    "GetProjectDetailsTool",
+    "GetProjectTasksTool",
+    "UpdateProjectStatusTool",
     # Task tools
-    'CreateTaskTool',
-    'UpdateTaskTool',
-    'GetTaskDetailsTool',
-    'UpdateTaskStatusTool',
+    "CreateTaskTool",
+    "UpdateTaskTool",
+    "GetTaskDetailsTool",
+    "UpdateTaskStatusTool",
+    "AssignTaskTool",
+    "ToggleTaskTimerTool",
+    "AddTaskCommentTool",
+    "GetTaskTimerStatusTool",
+    "SearchTasksTool",
+    "GetTasksByProjectTool",
+    "GetTaskStatsTool",
+    "GetPendingTasksTool",
+    "GetOverdueTasksTool",
     # Slack tools
-    'GetSlackMessagesTool',
-    'SendSlackMessageTool',
+    "GetSlackMessagesTool",
+    "SendSlackMessageTool",
     # Document analysis tools
-    'AnalyzeImageTool',
-    'ExtractPDFTextTool',
-    'ExtractDocumentTextTool',
-    'AnalyzeFontTool',
-    'ExtractMetadataTool',
+    "AnalyzeImageTool",
+    "ExtractPDFTextTool",
+    "ExtractDocumentTextTool",
+    "AnalyzeFontTool",
+    "ExtractMetadataTool",
     # Catalog tools
-    'GetWorkTypesTool',
-    'GetMerchItemsTool',
-    'GetDecorationMethodsTool',
-    'GetDeliveryMethodsTool',
+    "GetWorkTypesTool",
+    "GetMerchItemsTool",
+    "GetDecorationMethodsTool",
+    "GetDeliveryMethodsTool",
     # Inventory tools
-    'SearchProductsTool',
+    "SearchProductsTool",
     # Order tools
-    'CreateSalesOrderTool',
-    'AddOrderItemTool',
-    'SearchOrdersTool',
-    'GetOrderDetailsTool',
-    'UpdateOrderStatusTool',
-    'GetOrderStatsTool',
+    "CreateSalesOrderTool",
+    "AddOrderItemTool",
+    "SearchOrdersTool",
+    "GetOrderDetailsTool",
+    "UpdateOrderStatusTool",
+    "GetOrderStatsTool",
     # Client tools
-    'SearchClientsTool',
-    'GetClientDetailsTool',
-    'UpdateClientTool',
-    'GetClientOrdersTool',
-    'GetClientStatsTool',
+    "SearchClientsTool",
+    "GetClientDetailsTool",
+    "UpdateClientTool",
+    "GetClientOrdersTool",
+    "GetClientStatsTool",
     # Product Order tools (for project-to-order generation)
-    'SearchProductTool',
-    'CreateProductTool',
-    'CreateSalesOrderToolV2',
-    'AddOrderItemToolV2',
+    "SearchProductTool",
+    "CreateProductTool",
+    "CreateSalesOrderToolV2",
+    "AddOrderItemToolV2",
     # Smart search
-    'SmartSearchTool',
+    "SmartSearchTool",
     # Project Management tools (search, stats, queries)
-    'SearchProjectsTool',
-    'GetProjectByCodeTool',
-    'GetProjectStatsTool',
-    'GetClientProjectsTool',
-    'SearchTasksTool',
-    'GetTasksByProjectTool',
-    'GetTaskStatsTool',
-    'GetPendingTasksTool',
-    'GetOverdueTasksTool',
+    "SearchProjectsTool",
+    "GetProjectByCodeTool",
+    "GetProjectStatsTool",
+    "GetClientProjectsTool",
+    # Email tools
+    "SearchEmailsTool",
+    "GetEmailDetailTool",
+    "GetEmailThreadTool",
+    "SearchEmailAttachmentsTool",
+    "GetEmailsByProjectTool",
+    "GetEmailsByClientTool",
+    "GetAttachmentContentTool",
+    "PrepareProjectFromEmailTool",
+    "LinkSenderToClientTool",
+    "LinkSenderToProjectTool",
 ]

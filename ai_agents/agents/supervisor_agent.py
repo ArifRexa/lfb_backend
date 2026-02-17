@@ -33,7 +33,11 @@ from ai_agents.context.focus import format_focus_for_prompt
 AGENT_REGISTRY = {
     "project_management": {
         "class": "ai_agents.agents.project_management_agent.ProjectManagementAgent",
-        "description": "Project queries, task search, individual task CRUD",
+        "description": "Project queries, lookups, and statistics",
+    },
+    "task_management": {
+        "class": "ai_agents.agents.task_management_agent.TaskManagementAgent",
+        "description": "Task search, analytics, creation, updates, and status changes",
     },
     "client_management": {
         "class": "ai_agents.agents.client_management_agent.ClientManagementAgent",
@@ -51,12 +55,17 @@ AGENT_REGISTRY = {
         "class": "ai_agents.agents.task_generator_wrapper.TaskGeneratorAgentWrapper",
         "description": "Generate bulk task breakdown for a project",
     },
+    "email_management": {
+        "class": "ai_agents.agents.email_management_agent.EmailManagementAgent",
+        "description": "Email search, thread viewing, attachment lookup, sender-client linking",
+    },
 }
 
 
 # -----------------------------------------------------------------------------
 # Supervisor Agent
 # -----------------------------------------------------------------------------
+
 
 class SupervisorAgent:
     """
@@ -94,9 +103,22 @@ class SupervisorAgent:
 
             # Backward compat: check old-style flat fields
             if not focus.get("client") and agent_context.get("client_id"):
-                focus.setdefault("client", {"id": agent_context["client_id"], "name": agent_context.get("client_name", "")})
+                focus.setdefault(
+                    "client",
+                    {
+                        "id": agent_context["client_id"],
+                        "name": agent_context.get("client_name", ""),
+                    },
+                )
             if not focus.get("project") and agent_context.get("project_id"):
-                focus.setdefault("project", {"id": agent_context["project_id"], "code": agent_context.get("project_code", ""), "name": ""})
+                focus.setdefault(
+                    "project",
+                    {
+                        "id": agent_context["project_id"],
+                        "code": agent_context.get("project_code", ""),
+                        "name": "",
+                    },
+                )
 
             context_section = format_focus_for_prompt(focus)
             if context_section:
@@ -113,8 +135,11 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:project_creation] -- create new project requests (conversational flow)
   Examples: "create a project", "new project", "start a new order", "place an order"
 
-- [ROUTE:project_management] -- project queries, task search, create/update individual tasks
-  Examples: "show me project C001", "search tasks", "create a task", "update task status", "project stats"
+- [ROUTE:project_management] -- project queries, lookups, statistics, and project status updates
+  Examples: "show me project C001", "project stats", "list projects for client", "get project details", "update project status", "approve project", "mark project as completed"
+
+- [ROUTE:task_management] -- task search, analytics, creation, updates, and status changes
+  Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee"
 
 - [ROUTE:client_management] -- client lookup, updates, order history
   Examples: "find client John", "update client phone", "client stats", "client orders"
@@ -124,6 +149,9 @@ Route to the correct specialist by responding with ONLY the route marker:
 
 - [ROUTE:task_generator] -- generate bulk task breakdown for a project
   Examples: "generate tasks for project", "break down project into tasks", "create task breakdown"
+
+- [ROUTE:email_management] -- email search, email threads, email content Q&A, sender linking, email attachments, emails by project/client, attachment content, project creation from emails
+  Examples: "find emails from client X", "show email thread", "what did the vendor say about...", "link sender to client", "search email attachments", "show emails for project C001", "what's in that PDF attachment?", "create a project from this email"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]
@@ -151,7 +179,9 @@ Rules:
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(current_state)))
+            messages.insert(
+                0, SystemMessage(content=self._get_system_prompt(current_state))
+            )
 
         messages = limit_message_history(messages, max_messages=20)
         messages = sanitize_messages(messages)
@@ -219,11 +249,12 @@ Rules:
         return (
             "Hi there! I'm **Scout**, your personal business assistant.\n\n"
             "I'm here to help you manage your entire business workflow - from projects and tasks "
-            "to clients and orders. Just tell me what you need, and I'll take care of it!\n\n"
+            "to clients, orders, and emails. Just tell me what you need, and I'll take care of it!\n\n"
             "Here are some things I can help you with:\n"
             "- **Projects** - Create, search, and manage project requests\n"
             "- **Tasks** - Create tasks, update status, generate task breakdowns\n"
             "- **Clients** - Look up client info, update details, view history\n"
-            "- **Orders** - Create orders, track status, manage order items\n\n"
+            "- **Orders** - Create orders, track status, manage order items\n"
+            "- **Emails** - Search emails, view threads, check attachments, create projects from emails\n\n"
             "How can I help you today?"
         )

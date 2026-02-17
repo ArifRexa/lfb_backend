@@ -13,11 +13,16 @@ from .slack import (
 )
 from .gmail import (
     GmailAccountSerializer,
-    ProjectGmailSenderSerializer,
     GmailEmailListSerializer,
     GmailEmailDetailSerializer,
-    ConnectSenderToProjectSerializer,
     GmailAccountWithAuthSerializer,
+    EmailThreadListSerializer,
+    EmailThreadDetailSerializer,
+    LinkThreadSerializer,
+    SenderClientMappingSerializer,
+    SenderProjectMappingSerializer,
+    CreateSenderMappingSerializer,
+    ServiceAccountStatusSerializer,
 )
 
 __all__ = [
@@ -32,9 +37,17 @@ __all__ = [
     'SlackAccountWithAuthSerializer',
     # Gmail
     'GmailAccountSerializer',
-    'ProjectGmailSenderSerializer',
     'GmailEmailListSerializer',
     'GmailEmailDetailSerializer',
-    'ConnectSenderToProjectSerializer',
     'GmailAccountWithAuthSerializer',
+    # Email Threads
+    'EmailThreadListSerializer',
+    'EmailThreadDetailSerializer',
+    'LinkThreadSerializer',
+    # Sender Mappings
+    'SenderClientMappingSerializer',
+    'SenderProjectMappingSerializer',
+    'CreateSenderMappingSerializer',
+    # Service Account
+    'ServiceAccountStatusSerializer',
 ]

@@ -40,6 +40,13 @@ class TaskGeneratorAgentWrapper:
         agent_context = state.get("agent_context", {})
         project_id = agent_context.get("project_id")
 
+        # Check focus context (set by previous agents like project_management)
+        if not project_id:
+            focus = agent_context.get("focus", {})
+            project_focus = focus.get("project", {})
+            if project_focus.get("id"):
+                project_id = project_focus["id"]
+
         # Try to find project_id from the user message or recent context
         if not project_id:
             project_id = self._find_project_id(user_message, state)
@@ -109,8 +116,8 @@ class TaskGeneratorAgentWrapper:
 
     def _find_project_id(self, user_message: str, state: dict) -> int | None:
         """
-        Try to find a project_id from tool results in message history
-        or by searching.
+        Try to find a project_id from focus context, tool results in
+        message history, or by searching.
         """
         import json
         from langchain_core.messages import ToolMessage, HumanMessage

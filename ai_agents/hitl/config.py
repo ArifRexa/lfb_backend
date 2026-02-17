@@ -253,6 +253,34 @@ TOOL_FIELD_SCHEMAS = {
         "read_only": ["client_id"],
     },
 
+    "update_project_status": {
+        "editable": {
+            "new_status": {
+                "type": "select",
+                "required": True,
+                "label": "New Status",
+                "options": [
+                    {"value": "pending", "label": "Awaiting LFB Approval"},
+                    {"value": "owner_approved", "label": "Approved by LFB"},
+                    {"value": "in_progress", "label": "In Progress"},
+                    {"value": "on_hold", "label": "On Hold"},
+                    {"value": "review", "label": "Awaiting Client Review"},
+                    {"value": "revision", "label": "Revisions Required"},
+                    {"value": "approved", "label": "Approved by Client"},
+                    {"value": "completed", "label": "Completed"},
+                    {"value": "cancelled", "label": "Cancelled"},
+                    {"value": "archived", "label": "Archived"},
+                ],
+            },
+            "reason": {
+                "type": "textarea",
+                "required": False,
+                "label": "Reason for Status Change",
+            },
+        },
+        "read_only": ["project_id"],
+    },
+
     "update_order_status": {
         "editable": {
             "new_status": {

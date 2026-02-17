@@ -133,7 +133,6 @@ def fetch_gmail_messages_task():
     },
     """
     from integration.services import GmailMessageFetcherService
-    from integration.models import GmailEmail
 
     logger.info("Starting Celery task: fetch_gmail_messages")
 
@@ -150,28 +149,25 @@ def fetch_gmail_messages_task():
 
         logger.info(f"Celery task completed: fetched {total_emails} emails")
 
-        # Trigger AI processing for new emails that haven't been processed
+        # Queue full pipeline for new unprocessed emails (attachments + Meilisearch + AI)
+        from integration.models import GmailEmail
         new_emails = GmailEmail.objects.filter(
             is_processed_by_ai=False,
+            is_indexed=False,
             is_active=True
-        ).select_related('project_sender', 'project_sender__project')
+        )
 
-        # Only process emails that are linked to a project
-        emails_to_process = [
-            email for email in new_emails
-            if email.project_sender and email.project_sender.project
-        ]
+        pipeline_count = 0
+        for email_obj in new_emails:
+            process_new_email_pipeline_task.delay(email_obj.id)
+            pipeline_count += 1
 
-        for email in emails_to_process:
-            process_email_with_ai_task.delay(email.id)
-            logger.info(f"Queued AI processing for email {email.id}")
-
-        logger.info(f"Queued {len(emails_to_process)} emails for AI processing")
+        logger.info(f"Queued {pipeline_count} emails for full pipeline processing")
 
         return {
             'status': 'success',
             'emails_fetched': total_emails,
-            'ai_processing_queued': len(emails_to_process),
+            'pipeline_queued': pipeline_count,
         }
 
     except Exception as e:
@@ -183,25 +179,24 @@ def fetch_gmail_messages_task():
 
 
 @shared_task(name='integration.fetch_emails_for_sender')
-def fetch_emails_for_sender_task(sender_id: int, max_results: int = 50):
+def fetch_emails_for_sender_task(gmail_account_id: int, sender_email: str, max_results: int = 50):
     """
-    Fetch emails for a specific sender (ProjectGmailSender).
-    Triggered when a new sender is connected to a project.
+    Fetch emails for a specific sender via OAuth.
+    Triggered when a new sender-project mapping is created.
 
     Args:
-        sender_id: Database ID of the ProjectGmailSender
+        gmail_account_id: Database ID of the GmailAccount (OAuth)
+        sender_email: Sender email address to fetch from
         max_results: Maximum number of emails to fetch
     """
-    from integration.models import ProjectGmailSender
+    from integration.models import GmailAccount
     from integration.services import GmailMessageFetcherService
 
-    logger.info(f"Starting Celery task: fetch_emails_for_sender for sender_id={sender_id}")
+    logger.info(f"Starting Celery task: fetch_emails_for_sender for account={gmail_account_id}, sender={sender_email}")
 
     try:
-        project_sender = ProjectGmailSender.objects.select_related(
-            'gmail_account', 'project'
-        ).get(
-            id=sender_id,
+        gmail_account = GmailAccount.objects.get(
+            id=gmail_account_id,
             is_active=True
         )
 
@@ -211,8 +206,9 @@ def fetch_emails_for_sender_task(sender_id: int, max_results: int = 50):
 
         emails_count = loop.run_until_complete(
             GmailMessageFetcherService.fetch_and_store_emails_for_sender(
-                project_sender,
-                max_results=max_results
+                gmail_account,
+                sender_email,
+                max_results=max_results,
             )
         )
 
@@ -220,33 +216,36 @@ def fetch_emails_for_sender_task(sender_id: int, max_results: int = 50):
 
         logger.info(
             f"Celery task completed: fetched {emails_count} emails "
-            f"from sender {project_sender.sender_email}"
+            f"from sender {sender_email}"
         )
 
-        # Trigger AI processing for new emails
+        # Queue full pipeline for new unprocessed emails
         from integration.models import GmailEmail
         new_emails = GmailEmail.objects.filter(
-            project_sender=project_sender,
+            sender_email__iexact=sender_email,
             is_processed_by_ai=False,
-            is_active=True
+            is_indexed=False,
+            is_active=True,
         )
 
-        for email in new_emails:
-            process_email_with_ai_task.delay(email.id)
+        pipeline_count = 0
+        for email_obj in new_emails:
+            process_new_email_pipeline_task.delay(email_obj.id)
+            pipeline_count += 1
 
         return {
             'status': 'success',
-            'sender_id': sender_id,
-            'sender_email': project_sender.sender_email,
+            'gmail_account_id': gmail_account_id,
+            'sender_email': sender_email,
             'emails_fetched': emails_count,
-            'ai_processing_queued': new_emails.count(),
+            'pipeline_queued': pipeline_count,
         }
 
-    except ProjectGmailSender.DoesNotExist:
-        logger.error(f"Sender with id={sender_id} not found")
+    except GmailAccount.DoesNotExist:
+        logger.error(f"GmailAccount with id={gmail_account_id} not found")
         return {
             'status': 'error',
-            'error': f'Sender with id={sender_id} not found',
+            'error': f'GmailAccount with id={gmail_account_id} not found',
         }
     except Exception as e:
         logger.error(f"Celery task failed: {e}", exc_info=True)
@@ -275,22 +274,24 @@ def process_email_with_ai_task(email_id: int):
 
     try:
         email = GmailEmail.objects.select_related(
-            'project_sender', 'project_sender__project', 'gmail_account'
+            'gmail_account', 'client', 'project',
         ).get(
             id=email_id,
             is_active=True
         )
 
-        # Check if email is linked to a project
-        if not email.project_sender or not email.project_sender.project:
+        # Resolve project from direct link
+        project = email.project
+
+        if not project:
             logger.warning(f"Email {email_id} is not linked to a project. Skipping AI processing.")
             return {
                 'status': 'skipped',
                 'reason': 'Email not linked to project',
             }
 
-        project = email.project_sender.project
-        client = project.client
+        # Resolve client: direct link or via project
+        client = email.client or getattr(project, 'client', None)
 
         # Mark email as processing
         email.processing_status = GmailEmail.PROCESSING
@@ -354,16 +355,20 @@ def process_email_with_ai_task(email_id: int):
         )
 
         # ==================================================
-        # AGENT 2: Sales Order Agent (NEW!)
+        # AGENT 2: Sales Order Agent (requires client)
         # ==================================================
-        logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
-        sales_order_result = run_gmail_sales_order_agent(
-            email=email_data,
-            client_id=client.id,
-            project_id=project.id,
-            project_name=project.name,
-            email_id=email.id,
-        )
+        sales_order_result = {"success": False, "skipped": True, "reason": "No client linked"}
+        if client:
+            logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
+            sales_order_result = run_gmail_sales_order_agent(
+                email=email_data,
+                client_id=client.id,
+                project_id=project.id,
+                project_name=project.name,
+                email_id=email.id,
+            )
+        else:
+            logger.info(f"Skipping sales order agent for email {email_id} (no client linked)")
 
         # ==================================================
         # Combine Results
@@ -459,13 +464,11 @@ def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id
 
         loop.close()
 
-        # Queue AI processing for matched emails
-        for email_info in result.get("emails_queued_for_ai", []):
-            process_email_with_ai_task.delay(email_info["email_id"])
-            logger.info(
-                f"Queued AI processing for email {email_info['email_id']} "
-                f"in project {email_info['project_name']}"
-            )
+        # Queue full pipeline for ALL stored emails (attachments + Meilisearch + AI)
+        # The pipeline task itself decides whether to queue AI processing (only for project-linked)
+        for email_id in result.get("all_stored_email_ids", []):
+            process_new_email_pipeline_task.delay(email_id)
+            logger.info(f"Queued full pipeline for email {email_id}")
 
         logger.info(
             f"Pub/Sub notification processed: {result['new_messages']} new messages, "
@@ -499,152 +502,257 @@ def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id
 # Billing Email Processing Tasks
 # ============================================================================
 
-@shared_task(name='integration.process_billing_emails')
-def process_billing_emails_task():
+@shared_task(name='integration.process_billing_for_email')
+def process_billing_for_email_task(email_id: int):
     """
-    Periodic Celery task to process billing emails from all billing accounts.
-    Runs every hour to check for new vendor invoices.
+    Process billing for a single GmailEmail with PDF attachments.
+    Creates a BillingEmail tracking record and generates Bills.
+
+    Args:
+        email_id: Database ID of the GmailEmail to process
+    """
+    from integration.models import GmailEmail
+    from billing.services.billing_email_processor import BillingEmailProcessorService
+
+    logger.info(f"Starting Celery task: process_billing_for_email for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.get(id=email_id, is_active=True)
+
+        # Skip if already has a completed/processing billing record
+        if hasattr(email, 'billing_record') and email.billing_record.processing_status in ('completed', 'processing'):
+            logger.info(f"Email {email_id} already has billing record with status={email.billing_record.processing_status}. Skipping.")
+            return {'status': 'skipped', 'reason': 'already_processed'}
+
+        result = BillingEmailProcessorService().process_email(email)
+
+        logger.info(f"Billing processing completed for email {email_id}: {result.get('status')}")
+        return result
+
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email with id={email_id} not found")
+        return {'status': 'error', 'error': f'Email with id={email_id} not found'}
+    except Exception as e:
+        logger.error(f"Billing processing failed for email {email_id}: {e}", exc_info=True)
+        return {'status': 'error', 'error': str(e)}
+
+
+@shared_task(name='integration.process_pending_billing_emails')
+def process_pending_billing_emails_task():
+    """
+    Hourly catch-up: find GmailEmails with PDFs that have no billing record
+    or a pending billing record, and queue them for processing.
 
     Configure in settings.py CELERY_BEAT_SCHEDULE:
 
     'process-billing-emails': {
-        'task': 'integration.process_billing_emails',
+        'task': 'integration.process_pending_billing_emails',
         'schedule': crontab(minute=0),  # Every hour at :00
     },
     """
-    from integration.models import GmailAccount
-    from billing.services.billing_email_processor import BillingEmailProcessorService
+    from django.db.models import Q
+    from integration.models import GmailEmail
 
-    logger.info("Starting Celery task: process_billing_emails")
+    logger.info("Starting Celery task: process_pending_billing_emails")
 
     try:
-        # Get all billing accounts
-        billing_accounts = GmailAccount.objects.filter(
-            is_billing_account=True,
-            is_active=True
-        )
+        unprocessed = GmailEmail.objects.filter(
+            attachments_count__gt=0,
+            is_active=True,
+        ).filter(
+            Q(billing_record__isnull=True) |
+            Q(billing_record__processing_status='pending')
+        ).values_list('id', flat=True)[:100]
 
-        if not billing_accounts.exists():
-            logger.info("No billing accounts configured. Skipping.")
-            return {
-                'status': 'skipped',
-                'reason': 'No billing accounts configured',
-            }
+        queued = 0
+        for eid in unprocessed:
+            process_billing_for_email_task.delay(eid)
+            queued += 1
 
-        total_emails = 0
-        total_bills = 0
-        errors = []
+        logger.info(f"Queued {queued} emails for billing processing")
 
-        for account in billing_accounts:
+        return {
+            'status': 'success',
+            'emails_queued': queued,
+        }
+
+    except Exception as e:
+        logger.error(f"Pending billing emails task failed: {e}", exc_info=True)
+        return {
+            'status': 'error',
+            'error': str(e),
+        }
+
+
+@shared_task(name='integration.process_new_email_pipeline')
+def process_new_email_pipeline_task(email_id: int):
+    """
+    Full processing pipeline for a new email:
+    1. Download attachments → save as Assets → index in Meilisearch (library_assets via signal)
+    2. Index email content in Meilisearch (email_messages)
+    3. Run existing AI processing if project-linked
+    """
+    from integration.models import GmailEmail
+    from integration.services import GmailAttachmentService
+    from integration.search import add_or_update_email_document
+    from integration.search.types import EmailDocument
+
+    logger.info(f"Starting email pipeline for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.select_related(
+            'gmail_account', 'client', 'project', 'email_thread',
+        ).get(id=email_id, is_active=True)
+
+        # Step 1: Download attachments and save as Assets
+        if email.attachments_count > 0:
             try:
-                # Run async function in event loop
+                email_context = {
+                    "email_id": email.id,
+                    "subject": email.subject or "",
+                    "sender_email": email.sender_email or "",
+                    "client_id": email.client_id,
+                    "project_id": email.project_id,
+                }
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
-
-                result = loop.run_until_complete(
-                    BillingEmailProcessorService().process_billing_emails(account)
+                saved_attachments = loop.run_until_complete(
+                    GmailAttachmentService.download_and_save_all_attachments(
+                        email.gmail_account,
+                        email.message_id,
+                        email_context=email_context,
+                    )
                 )
-
                 loop.close()
 
-                total_emails += result.get('emails_processed', 0)
-                total_bills += result.get('bills_created', 0)
-
-                logger.info(
-                    f"Processed billing emails for {account.email_address}: "
-                    f"{result.get('emails_processed', 0)} emails, "
-                    f"{result.get('bills_created', 0)} bills created"
-                )
-
+                email.attachments_metadata = saved_attachments
+                email.save(update_fields=['attachments_metadata'])
+                logger.info(f"Saved {len(saved_attachments)} attachments for email {email_id}")
             except Exception as e:
-                logger.error(
-                    f"Failed to process billing emails for {account.email_address}: {e}",
-                    exc_info=True
-                )
-                errors.append({
-                    'account': account.email_address,
-                    'error': str(e),
-                })
+                logger.error(f"Attachment download failed for email {email_id}: {e}", exc_info=True)
 
-        logger.info(
-            f"Billing email task completed: "
-            f"{total_emails} emails processed, {total_bills} bills created"
-        )
+        # Step 1.5: If email has PDF attachments, queue billing processing
+        if email.attachments_count > 0:
+            meta = email.attachments_metadata or []
+            has_pdf = any(
+                a.get('mime_type') == 'application/pdf'
+                or a.get('filename', '').lower().endswith('.pdf')
+                for a in meta if a.get('asset_id')
+            )
+            if has_pdf:
+                process_billing_for_email_task.delay(email_id)
+                logger.info(f"Queued billing processing for email {email_id} (has PDFs)")
+
+        # Step 2: Index email content in Meilisearch
+        try:
+            # Build attachment metadata from saved attachments
+            attachments_metadata = email.attachments_metadata or []
+            attachment_names = " ".join(
+                a.get("filename", "") for a in attachments_metadata if a.get("filename")
+            )
+            attachment_types = [
+                a.get("mime_type", "") for a in attachments_metadata if a.get("mime_type")
+            ]
+            attachment_asset_ids = [
+                a["asset_id"] for a in attachments_metadata if a.get("asset_id")
+            ]
+
+            doc = EmailDocument(
+                id=email.id,
+                message_id=email.message_id,
+                thread_id=email.thread_id,
+                subject=email.subject or "",
+                body_text=email.body_text or "",
+                sender_email=email.sender_email,
+                sender_name=email.sender_name or "",
+                client_id=email.client_id,
+                client_name=email.client.name if email.client else "",
+                project_id=email.project_id,
+                project_name=email.project.name if email.project else "",
+                received_at=email.received_at,
+                has_attachments=email.attachments_count > 0,
+                attachments_count=email.attachments_count,
+                attachment_names=attachment_names,
+                attachment_types=attachment_types,
+                attachment_asset_ids=attachment_asset_ids,
+                is_processed_by_ai=email.is_processed_by_ai,
+            )
+            add_or_update_email_document(doc)
+            email.is_indexed = True
+            email.save(update_fields=['is_indexed'])
+            logger.info(f"Indexed email {email_id} in Meilisearch")
+        except Exception as e:
+            logger.error(f"Meilisearch indexing failed for email {email_id}: {e}", exc_info=True)
+
+        # Step 3: Queue AI processing if project-linked
+        project = email.project
+        if project:
+            process_email_with_ai_task.delay(email_id)
+            logger.info(f"Queued AI processing for email {email_id}")
 
         return {
             'status': 'success',
-            'accounts_processed': len(billing_accounts),
-            'emails_processed': total_emails,
-            'bills_created': total_bills,
-            'errors': errors,
+            'email_id': email_id,
+            'attachments_saved': len(email.attachments_metadata),
+            'indexed': email.is_indexed,
+            'ai_queued': project is not None,
         }
 
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email {email_id} not found for pipeline")
+        return {'status': 'error', 'error': f'Email {email_id} not found'}
     except Exception as e:
-        logger.error(f"Billing email task failed: {e}", exc_info=True)
-        return {
-            'status': 'error',
-            'error': str(e),
-        }
+        logger.error(f"Email pipeline failed for {email_id}: {e}", exc_info=True)
+        return {'status': 'error', 'error': str(e)}
 
 
-@shared_task(name='integration.process_single_billing_account')
-def process_single_billing_account_task(account_id: int):
+@shared_task(name='integration.process_service_account_pubsub')
+def process_service_account_pubsub_task(config_id: int, new_history_id: str):
     """
-    Process billing emails for a single account.
-    Can be triggered manually via API or scheduled.
+    Process Gmail Pub/Sub notification for service account mode.
 
     Args:
-        account_id: Database ID of the GmailAccount
+        config_id: ServiceAccountConfig ID
+        new_history_id: New history ID from Pub/Sub notification
     """
-    from integration.models import GmailAccount
-    from billing.services.billing_email_processor import BillingEmailProcessorService
+    from integration.models import ServiceAccountConfig
+    from integration.services import GmailMessageFetcherService
 
-    logger.info(f"Starting Celery task: process_single_billing_account for account_id={account_id}")
+    logger.info(f"Processing service account pubsub for config_id={config_id}")
 
     try:
-        account = GmailAccount.objects.get(
-            id=account_id,
-            is_billing_account=True,
-            is_active=True
-        )
+        config = ServiceAccountConfig.objects.get(id=config_id, is_active=True)
 
-        # Run async function in event loop
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-
         result = loop.run_until_complete(
-            BillingEmailProcessorService().process_billing_emails(account)
+            GmailMessageFetcherService.process_service_account_notification(
+                config, new_history_id
+            )
         )
-
         loop.close()
 
+        # Queue full pipeline for ALL stored emails (attachments + Meilisearch + AI)
+        # The pipeline task itself decides whether to queue AI processing (only for project-linked)
+        for email_id in result.get("all_stored_email_ids", []):
+            process_new_email_pipeline_task.delay(email_id)
+
         logger.info(
-            f"Processed billing emails for {account.email_address}: "
-            f"{result.get('emails_processed', 0)} emails, "
-            f"{result.get('bills_created', 0)} bills created"
+            f"Service account pubsub processed: "
+            f"new={result['new_messages']}, stored={result['emails_stored']}"
         )
 
         return {
             'status': 'success',
-            'account': account.email_address,
-            'emails_processed': result.get('emails_processed', 0),
-            'bills_created': result.get('bills_created', 0),
-            'warnings': result.get('warnings', []),
-            'errors': result.get('errors', []),
+            **result,
         }
 
-    except GmailAccount.DoesNotExist:
-        logger.error(f"Billing account with id={account_id} not found")
-        return {
-            'status': 'error',
-            'error': f'Billing account with id={account_id} not found',
-        }
+    except ServiceAccountConfig.DoesNotExist:
+        logger.error(f"ServiceAccountConfig {config_id} not found")
+        return {'status': 'error', 'error': f'Config {config_id} not found'}
     except Exception as e:
-        logger.error(f"Billing account processing failed: {e}", exc_info=True)
-        return {
-            'status': 'error',
-            'error': str(e),
-        }
+        logger.error(f"Service account pubsub failed: {e}", exc_info=True)
+        return {'status': 'error', 'error': str(e)}
 
 
 @shared_task(name='integration.renew_gmail_watches')
