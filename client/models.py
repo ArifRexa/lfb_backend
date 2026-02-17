@@ -140,8 +140,8 @@ class Order(ModelMixin):
         "project.Project",
         on_delete=models.CASCADE,
         related_name="customer_orders",
-        null=True,
-        blank=True,
+        # null=True,
+        # blank=True,
         help_text="Project this order is associated with",
     )
 
@@ -422,11 +422,10 @@ class Shipment(ModelMixin):
     #         setattr(self, f"{value}_at", timezone.now())
     #     return value
 
-
     def on_status_placed(self):
-        # Log that the status has changed to placed
-        print("*"*100)
-        logger.info(f"Shipment {self.pk} status changed to placed. Initiating ShipStation integration...")
+        logger.info(
+            f"Shipment {self.pk} status changed to placed. Initiating ShipStation integration..."
+        )
 
         # Set the flag to indicate this shipment is handled by ShipStation
         if not self.is_shipstation_order:
@@ -442,7 +441,10 @@ class Shipment(ModelMixin):
 
             # Print the request body before sending to API
             import json
-            logger.info(f"Sending shipment data to ShipStation API for shipment {self.pk}:")
+
+            logger.info(
+                f"Sending shipment data to ShipStation API for shipment {self.pk}:"
+            )
             logger.info(json.dumps({"shipments": [shipment_data]}, indent=2))
 
             # Call the ShipStation API to create the shipment
@@ -450,31 +452,32 @@ class Shipment(ModelMixin):
 
             if response:
                 # Store the ShipStation shipment ID if available in response
-                if isinstance(response, dict) and 'shipments' in response:
-                    shipstation_shipment = response['shipments'][0] if response['shipments'] else None
-                    if shipstation_shipment and 'shipment_id' in shipstation_shipment:
+                if isinstance(response, dict) and "shipments" in response:
+                    shipstation_shipment = (
+                        response["shipments"][0] if response["shipments"] else None
+                    )
+                    if shipstation_shipment and "shipment_id" in shipstation_shipment:
                         # Use update() to bypass save() and avoid triggering status hooks
                         Shipment.objects.filter(pk=self.pk).update(
-                            shipstation_shipment_id=shipstation_shipment['shipment_id']
+                            shipstation_shipment_id=shipstation_shipment["shipment_id"]
                         )
-                        self.shipstation_shipment_id = shipstation_shipment['shipment_id']
+                        self.shipstation_shipment_id = shipstation_shipment[
+                            "shipment_id"
+                        ]
 
                 # Print the success response
-                logger.info(f"Success response from ShipStation API for shipment {self.pk}:")
+                logger.info(
+                    f"Success response from ShipStation API for shipment {self.pk}:"
+                )
                 logger.info(json.dumps(response, indent=2))
                 logger.info(
                     f"Successfully placed shipment {self.pk} with ShipStation, ID: {self.shipstation_shipment_id}"
                 )
             else:
-                logger.error(
-                    f"Failed to place shipment {self.pk} with ShipStation"
-                )
+                logger.error(f"Failed to place shipment {self.pk} with ShipStation")
 
         except Exception as e:
-            logger.error(
-                f"Error placing shipment {self.pk} with ShipStation: {str(e)}"
-            )
-
+            logger.error(f"Error placing shipment {self.pk} with ShipStation: {str(e)}")
 
     def save(self, *args, **kwargs):
         status_changed = self.pk and self.status != self._old_status
@@ -494,7 +497,6 @@ class Shipment(ModelMixin):
                 getattr(self, handler)()
 
             self._old_status = self.status
-
 
 
 class ShipmentItem(ModelMixin):

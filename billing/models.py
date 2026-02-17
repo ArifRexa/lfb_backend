@@ -1,12 +1,21 @@
 from decimal import Decimal
 from typing import Any
-from django.contrib.contenttypes.fields import GenericRelation
+from django import dispatch
+from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
+from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
+from django.db.models import F, DecimalField, signals
 from django.utils import timezone
 import re
 
-from app.utils.mixins.models import ModelMixin
-from billing.constants import BillStatusChoices, TaxTypeChoices, DiscountTypeChoices, BillSourceChoices
+from app.utils.mixins.models import ModelMixin, NameModelMixin
+from billing.constants import (
+    BillStatusChoices,
+    TaxTypeChoices,
+    DiscountTypeChoices,
+    BillSourceChoices,
+)
+from project.constants import ProjectStatusChoices
 from user.constants import UserRoleChoices
 
 
@@ -38,7 +47,7 @@ class Bill(ModelMixin):
         on_delete=models.CASCADE,
         limit_choices_to={"role": UserRoleChoices.CLIENT},
         related_name="bills",
-        help_text="Client this bill is for"
+        help_text="Client this bill is for",
     )
 
     order = models.ForeignKey(
@@ -47,14 +56,14 @@ class Bill(ModelMixin):
         null=True,
         blank=True,
         related_name="bills",
-        help_text="Optional: Sales order this bill is for"
+        help_text="Optional: Sales order this bill is for",
     )
 
     purchase_orders = models.ManyToManyField(
         "purchase_order.Order",
         blank=True,
         related_name="bills",
-        help_text="Optional: Purchase orders this bill is for (can be multiple)"
+        help_text="Optional: Purchase orders this bill is for (can be multiple)",
     )
 
     project = models.ForeignKey(
@@ -63,7 +72,7 @@ class Bill(ModelMixin):
         null=True,
         blank=True,
         related_name="bills",
-        help_text="Optional: Project this bill is for"
+        help_text="Optional: Project this bill is for",
     )
 
     # Address fields
@@ -73,7 +82,7 @@ class Bill(ModelMixin):
         null=True,
         on_delete=models.SET_NULL,
         related_name="+",
-        help_text="Shipping address for this bill"
+        help_text="Shipping address for this bill",
     )
     billing_address = models.ForeignKey(
         "user.Address",
@@ -81,7 +90,7 @@ class Bill(ModelMixin):
         null=True,
         on_delete=models.SET_NULL,
         related_name="+",
-        help_text="Billing address for this bill"
+        help_text="Billing address for this bill",
     )
 
     # Bill identification
@@ -90,7 +99,7 @@ class Bill(ModelMixin):
         unique=True,
         null=True,
         blank=True,
-        help_text="Unique bill number (e.g., INV-001)"
+        help_text="Unique bill number (e.g., INV-001)",
     )
 
     # Line items as JSON (snapshot at time of creation)
@@ -106,7 +115,7 @@ class Bill(ModelMixin):
                 "rate": 15.00,
                 "amount": 1500.00
             }
-        ]"""
+        ]""",
     )
 
     # Financial calculations
@@ -114,7 +123,7 @@ class Bill(ModelMixin):
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Subtotal before tax and markup"
+        help_text="Subtotal before tax and markup",
     )
 
     # Tax details
@@ -122,21 +131,21 @@ class Bill(ModelMixin):
         max_length=16,
         choices=TaxTypeChoices.choices,
         default=TaxTypeChoices.PERCENTAGE,
-        help_text="Type of tax calculation (percentage or fixed amount)"
+        help_text="Type of tax calculation (percentage or fixed amount)",
     )
 
     tax_value = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)"
+        help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)",
     )
 
     tax_total = models.DecimalField(
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Calculated tax amount"
+        help_text="Calculated tax amount",
     )
 
     # Discount details
@@ -144,21 +153,21 @@ class Bill(ModelMixin):
         max_length=16,
         choices=DiscountTypeChoices.choices,
         default=DiscountTypeChoices.PERCENTAGE,
-        help_text="Type of discount calculation (percentage or fixed amount)"
+        help_text="Type of discount calculation (percentage or fixed amount)",
     )
 
     discount_value = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)"
+        help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)",
     )
 
     discount_total = models.DecimalField(
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Calculated discount amount"
+        help_text="Calculated discount amount",
     )
 
     # Total amount
@@ -166,25 +175,20 @@ class Bill(ModelMixin):
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Total amount (subtotal - discount + tax)"
+        help_text="Total amount (subtotal - discount + tax)",
     )
 
     # Bill dates
     bill_date = models.DateField(
-        auto_now_add=True,
-        help_text="Date when bill was created"
+        auto_now_add=True, help_text="Date when bill was created"
     )
-    due_date = models.DateField(
-        null=True,
-        blank=True,
-        help_text="Payment due date"
-    )
+    due_date = models.DateField(null=True, blank=True, help_text="Payment due date")
 
     # Additional information
     notes = models.TextField(
         blank=True,
         default="",
-        help_text="Additional notes or instructions for the client"
+        help_text="Additional notes or instructions for the client",
     )
 
     # Status tracking
@@ -192,49 +196,35 @@ class Bill(ModelMixin):
         max_length=32,
         choices=BillStatusChoices.choices,
         default=BillStatusChoices.DRAFT,
-        help_text="Current status of the bill"
+        help_text="Current status of the bill",
     )
 
     # Email tracking
     is_mailed = models.BooleanField(
-        default=False,
-        help_text="Whether bill has been emailed to client"
+        default=False, help_text="Whether bill has been emailed to client"
     )
     mailed_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When the bill was emailed to client"
+        null=True, blank=True, help_text="When the bill was emailed to client"
     )
 
     # Status timestamps
     draft_at = models.DateTimeField(
-        auto_now_add=True,
-        help_text="When bill was created as draft"
+        auto_now_add=True, help_text="When bill was created as draft"
     )
     approved_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When bill was approved"
+        null=True, blank=True, help_text="When bill was approved"
     )
     sent_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When bill was sent to client"
+        null=True, blank=True, help_text="When bill was sent to client"
     )
     paid_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When bill was marked as paid"
+        null=True, blank=True, help_text="When bill was marked as paid"
     )
     cancelled_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When bill was cancelled"
+        null=True, blank=True, help_text="When bill was cancelled"
     )
     overdue_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        help_text="When bill became overdue"
+        null=True, blank=True, help_text="When bill became overdue"
     )
 
     # Source tracking (for auto-generated bills from email)
@@ -242,7 +232,7 @@ class Bill(ModelMixin):
         max_length=20,
         choices=BillSourceChoices.choices,
         default=BillSourceChoices.MANUAL,
-        help_text="How this bill was created (manual or auto-generated from email)"
+        help_text="How this bill was created (manual or auto-generated from email)",
     )
     billing_email = models.ForeignKey(
         "integration.BillingEmail",
@@ -250,14 +240,14 @@ class Bill(ModelMixin):
         null=True,
         blank=True,
         related_name="generated_bills",
-        help_text="Billing email that generated this bill (if source=email)"
+        help_text="Billing email that generated this bill (if source=email)",
     )
 
     # PDF storage via GenericRelation to Asset model
     assets = GenericRelation(
         "library.Asset",
         related_query_name="bills",
-        help_text="Generated PDF bills and related documents"
+        help_text="Generated PDF bills and related documents",
     )
 
     def generate_code(self) -> str:
@@ -326,7 +316,7 @@ class Bill(ModelMixin):
             asset_type=AssetTypeChoices.BILL_INVOICE,
             file_type=FileTypeChoices.DOCUMENT,
             details=details,
-            tags=["invoice", "bill", self.code]
+            tags=["invoice", "bill", self.code],
         )
 
         return asset
@@ -349,8 +339,7 @@ class Bill(ModelMixin):
             BillVendorInvoice: Junction record
         """
         junction, created = BillVendorInvoice.objects.get_or_create(
-            bill=self,
-            asset=asset
+            bill=self, asset=asset
         )
         return junction
 
@@ -362,9 +351,8 @@ class Bill(ModelMixin):
             QuerySet of Asset instances
         """
         from library.models import Asset
-        return Asset.objects.filter(
-            billvendorinvoice__bill=self
-        ).distinct()
+
+        return Asset.objects.filter(billvendorinvoice__bill=self).distinct()
 
     def get_bill_pdfs(self):
         """
@@ -374,8 +362,9 @@ class Bill(ModelMixin):
             QuerySet of Asset instances
         """
         from library.models import Asset
+
         return self.assets.exclude(
-            id__in=self.get_vendor_invoices().values_list('id', flat=True)
+            id__in=self.get_vendor_invoices().values_list("id", flat=True)
         )
 
     class Meta:
@@ -403,14 +392,14 @@ class BillVendorInvoice(ModelMixin):
         Bill,
         on_delete=models.CASCADE,
         related_name="vendor_invoice_links",
-        help_text="Bill that uses data from this vendor invoice"
+        help_text="Bill that uses data from this vendor invoice",
     )
 
     asset = models.ForeignKey(
         "library.Asset",
         on_delete=models.CASCADE,
         related_name="billvendorinvoice",
-        help_text="Vendor invoice asset (PDF)"
+        help_text="Vendor invoice asset (PDF)",
     )
 
     class Meta:
@@ -424,3 +413,80 @@ class BillVendorInvoice(ModelMixin):
 
     def __str__(self):
         return f"{self.bill.code} <- Vendor Invoice (Asset #{self.asset.id})"
+
+
+class PayableBill(NameModelMixin):
+    """Model for bills that can be paid to vendors/other parties."""
+
+    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    object_id = models.PositiveIntegerField()
+
+    payee = GenericForeignKey(
+        ct_field="content_type",
+        fk_field="object_id",
+    )
+    line_items = models.JSONField(default=dict)
+    subtotal = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal(0),
+        help_text="Subtotal before tax and markup",
+    )
+    tax_type = models.CharField(
+        max_length=16,
+        choices=TaxTypeChoices.choices,
+        default=TaxTypeChoices.PERCENTAGE,
+        help_text="Type of tax calculation (percentage or fixed amount)",
+    )
+    tax_value = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal(0),
+        help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)",
+    )
+    tax_total = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal(0),
+        help_text="Calculated tax amount",
+    )
+    discount_type = models.CharField(
+        max_length=16,
+        choices=DiscountTypeChoices.choices,
+        default=DiscountTypeChoices.PERCENTAGE,
+        help_text="Type of discount calculation (percentage or fixed amount)",
+    )
+    discount_value = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=Decimal(0),
+        help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)",
+    )
+    discount_total = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal(0),
+        help_text="Calculated discount amount",
+    )
+    total_amount = models.GeneratedField(
+        expression=F("subtotal") + F("discount_total") - F("tax_total"),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+
+    bill_date = models.DateField(
+        auto_now_add=True, help_text="Date when bill was created"
+    )
+    due_date = models.DateField(null=True, blank=True, help_text="Payment due date")
+
+
+@dispatch.receiver(signal=signals.post_save, sender=Bill)
+def post_save_bill(sender, instance: Bill, created=False, **kwargs):
+    if instance.project:
+        if created:
+            instance.project.status = ProjectStatusChoices.BILLED
+        else:
+            if instance.status == BillStatusChoices.PAID:
+                instance.project.status = ProjectStatusChoices.PAID
+
+        instance.project.save()

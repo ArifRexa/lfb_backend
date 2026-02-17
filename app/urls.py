@@ -36,7 +36,7 @@ schema_urls = [
     ),
     path(
         "",
-        SpectacularElementsView.as_view(url_name="schema"),
+        SpectacularRapiDocView.as_view(url_name="schema"),
         name="elements",
     ),
     path(

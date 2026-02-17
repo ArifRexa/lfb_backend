@@ -46,7 +46,7 @@ class OrderItemViewSet(BaseModelViewSet):
     serializer_class = OrderItemSerializer
     queryset = (
         OrderItem.objects.annotate(order_code=F("order__code"))
-        .select_related("order", "product", "order__client")
+        .select_related("order", "product", "order__client", "order__project")
         .all()
     )
     filterset_class = OrderItemFilterSet
@@ -93,17 +93,56 @@ class ClientDetailsViewSet(ViewSet):
     @decorators.action(detail=True, methods=["get"], url_path="summary")
     def summary(self, request, pk=None):
         instance = self.get_object()
-        client_serializer = UserBasicInfoSerializer(instance, context={'request': request})
+        client_serializer = UserBasicInfoSerializer(
+            instance, context={"request": request}
+        )
 
         # 1 Request: Get all task stats at once
         task_stats = Task.objects.filter(project__client=instance).aggregate(
-            total_tasks=Count('id'),
-            top_level_tasks=Count(Case(When(parent__isnull=True, then=1), output_field=IntegerField())),
-            pending_tasks=Count(Case(When(parent__isnull=True, status=TaskStatusChoices.PENDING, then=1), output_field=IntegerField())),
-            in_progress_tasks=Count(Case(When(parent__isnull=True, status=TaskStatusChoices.IN_PROGRESS, then=1), output_field=IntegerField())),
-            awaiting_approval_tasks=Count(Case(When(parent__isnull=True, status=TaskStatusChoices.AWAITING_APPROVAL, then=1), output_field=IntegerField())),
-            review_tasks=Count(Case(When(parent__isnull=True, status=TaskStatusChoices.REVIEW, then=1), output_field=IntegerField())),
-            completed_tasks=Count(Case(When(parent__isnull=True, status=TaskStatusChoices.COMPLETED, then=1), output_field=IntegerField())),
+            total_tasks=Count("id"),
+            top_level_tasks=Count(
+                Case(When(parent__isnull=True, then=1), output_field=IntegerField())
+            ),
+            pending_tasks=Count(
+                Case(
+                    When(parent__isnull=True, status=TaskStatusChoices.PENDING, then=1),
+                    output_field=IntegerField(),
+                )
+            ),
+            in_progress_tasks=Count(
+                Case(
+                    When(
+                        parent__isnull=True,
+                        status=TaskStatusChoices.IN_PROGRESS,
+                        then=1,
+                    ),
+                    output_field=IntegerField(),
+                )
+            ),
+            awaiting_approval_tasks=Count(
+                Case(
+                    When(
+                        parent__isnull=True,
+                        status=TaskStatusChoices.AWAITING_APPROVAL,
+                        then=1,
+                    ),
+                    output_field=IntegerField(),
+                )
+            ),
+            review_tasks=Count(
+                Case(
+                    When(parent__isnull=True, status=TaskStatusChoices.REVIEW, then=1),
+                    output_field=IntegerField(),
+                )
+            ),
+            completed_tasks=Count(
+                Case(
+                    When(
+                        parent__isnull=True, status=TaskStatusChoices.COMPLETED, then=1
+                    ),
+                    output_field=IntegerField(),
+                )
+            ),
         )
 
         # 1 Request: Get project count
@@ -113,10 +152,10 @@ class ClientDetailsViewSet(ViewSet):
         order_count = Order.objects.filter(client=instance).count()
 
         summary_data = {
-            'client_info': client_serializer.data,
-            'project_count': project_count,
-            'order_count': order_count,
-            'task_summary': task_stats  # Use the aggregated dictionary directly
+            "client_info": client_serializer.data,
+            "project_count": project_count,
+            "order_count": order_count,
+            "task_summary": task_stats,  # Use the aggregated dictionary directly
         }
 
         return Response(summary_data)
@@ -124,9 +163,13 @@ class ClientDetailsViewSet(ViewSet):
 
 class ShipmentViewSet(BaseModelViewSet):
     serializer_class = ShipmentSerializer
-    queryset = Shipment.objects.select_related(
-        "ship_from_address", "ship_to_address", "return_to_address"
-    ).prefetch_related().all()
+    queryset = (
+        Shipment.objects.select_related(
+            "ship_from_address", "ship_to_address", "return_to_address"
+        )
+        .prefetch_related()
+        .all()
+    )
     search_fields = [
         "id",
         "tracking_number",

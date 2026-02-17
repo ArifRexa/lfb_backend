@@ -30,6 +30,7 @@ class OrderFilterSet(BaseModelFilterSet):
 
 class OrderItemFilterSet(BaseModelFilterSet):
     client = filters.NumberFilter(method="filter_by_client")
+    project = filters.NumberFilter(method="filter_by_project")
     is_order_completed = filters.BooleanFilter(method="filter_is_order_completed")
     product_supplier = filters.NumberFilter(method="filter_by_product_supplier")
 
@@ -48,6 +49,10 @@ class OrderItemFilterSet(BaseModelFilterSet):
     def filter_by_client(self, queryset, name, value):
         if value:
             return queryset.filter(Q(order__client=value))
+
+    def filter_by_project(self, queryset, name, value):
+        if value:
+            return queryset.filter(Q(order__project=value))
 
     class Meta:
         model = OrderItem

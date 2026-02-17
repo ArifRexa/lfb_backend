@@ -1,15 +1,17 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from billing.models import Bill, BillVendorInvoice
+from billing.models import Bill, BillVendorInvoice, PayableBill
 from client.constants import ClientBillingTypeChoices
 from project.models import Project
+from project.serializers import ProjectMiniSerializer
 from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
-from typing import List
 
 
 class BillSerializer(BaseModelSerializer):
     """Full Bill serializer with all fields."""
+
+    representor_serializers = {"project": ProjectMiniSerializer}
 
     client_details = UserBasicInfoSerializer(source="client", read_only=True)
     ship_to_address_details = AddressSerializer(
@@ -279,3 +281,13 @@ class BillableProjectSerializer(BaseModelSerializer):
             "billing_type",
             "billing_type_display",
         ]
+
+
+class PayableBillSerializer(BaseModelSerializer):
+    total_amount = serializers.DecimalField(
+        max_digits=16, decimal_places=2, read_only=True
+    )
+
+    class Meta:
+        model = PayableBill
+        fields = "__all__"

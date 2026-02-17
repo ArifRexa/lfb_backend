@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import Q
 from drf_spectacular.utils import extend_schema, OpenApiResponse
 from app.utils.views import BaseListView, BaseModelViewSet
-from billing.models import Bill
+from billing.models import Bill, PayableBill
 from billing.filters import BillFilterSet
 from billing.permissions import BillPermission
 from billing.constants import BillStatusChoices
@@ -18,6 +18,7 @@ from billing.serializers import (
     BulkCreateBillsRequestSerializer,
     BulkCreateBillsResponseSerializer,
     BulkCreateBillsErrorResponseSerializer,
+    PayableBillSerializer,
     VendorInvoiceAssetSerializer,
 )
 from project.constants import ProjectStatusChoices
@@ -41,7 +42,7 @@ SUPPORTED_INVOICE_EXTENSIONS = {
 }
 
 
-class BillViewSet(BaseModelViewSet):
+class InvoiceViewSet(BaseModelViewSet):
     """
     ViewSet for Bill CRUD operations with role-based access control.
 
@@ -794,3 +795,8 @@ class BillableProjectViewSet(BaseModelViewSet):
     filterset_class = ProjectFilterSet
     serializer_class = BillableProjectSerializer
     http_method_names = ["get"]
+
+
+class BillViewSet(BaseModelViewSet):
+    queryset = PayableBill.objects.all()
+    serializer_class = PayableBillSerializer
