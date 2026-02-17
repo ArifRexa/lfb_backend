@@ -23,6 +23,7 @@ searchable_attributes = [
     "body_text",
     "sender_name",
     "sender_email",
+    "attachment_names",
 ]
 
 options = {
@@ -126,6 +127,8 @@ def search_emails(
             "received_at",
             "has_attachments",
             "attachments_count",
+            "attachment_names",
+            "attachment_asset_ids",
         ],
         "filter": dict_to_filter(filter or {}),
         "attributesToCrop": ["body_text"],

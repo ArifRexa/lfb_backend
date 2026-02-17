@@ -73,6 +73,11 @@ def should_use_deep_analysis(asset) -> bool:
         if asset.file.size < 5 * 1024 * 1024:  # < 5MB
             return True
 
+    # Email attachment PDFs get deep analysis for text extraction
+    if asset.asset_type == AssetTypeChoices.EMAIL_ATTACHMENT:
+        if asset.file_type == FileTypeChoices.DOCUMENT and asset.file.size < 10 * 1024 * 1024:  # < 10MB
+            return True
+
     # Check file size - large files use standard to save costs
     if asset.file.size > 10 * 1024 * 1024:  # > 10MB
         return False

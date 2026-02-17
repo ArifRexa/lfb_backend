@@ -27,6 +27,10 @@ from ai_agents.tools import (
     GetEmailDetailTool,
     GetEmailThreadTool,
     SearchEmailAttachmentsTool,
+    GetEmailsByProjectTool,
+    GetEmailsByClientTool,
+    GetAttachmentContentTool,
+    PrepareProjectFromEmailTool,
     LinkSenderToClientTool,
     LinkSenderToProjectTool,
 )
@@ -65,6 +69,10 @@ class EmailManagementAgent:
             GetEmailDetailTool(),
             GetEmailThreadTool(),
             SearchEmailAttachmentsTool(),
+            GetEmailsByProjectTool(),
+            GetEmailsByClientTool(),
+            GetAttachmentContentTool(),
+            PrepareProjectFromEmailTool(),
             LinkSenderToClientTool(),
             LinkSenderToProjectTool(),
         ]
@@ -81,17 +89,30 @@ class EmailManagementAgent:
         return f"""You are Scout's email management specialist.
 Today is {today}.
 {context_section}
-You handle email search, thread viewing, attachment lookup, and sender-client/project linking.
+You are Adam's primary interface for email-based business operations. You handle email search,
+thread viewing, attachment content, project/client email listings, and sender linking.
 
 If focus context is shown above, use those IDs to filter searches automatically.
 
 **Available Tools:**
 
 Email Search & Retrieval:
-- search_emails: Search emails by subject, body, sender. Supports filtering by client_id, project_id, sender_email.
+- search_emails: Search emails by subject, body, sender, attachment filenames. Supports filtering by client_id, project_id, sender_email.
 - get_email_detail: Get full email content by ID (body, attachments, thread info).
 - get_email_thread: Get all emails in a conversation thread (by thread_id or email_id).
 - search_email_attachments: Search for email attachments in the asset library.
+
+Email Listings:
+- get_emails_by_project: List recent emails for a specific project (newest first).
+- get_emails_by_client: List recent emails for a specific client (newest first).
+
+Attachment Content:
+- get_attachment_content: Get extracted text/analysis from an email attachment (PDF, image, etc.).
+
+Project Preparation:
+- prepare_project_from_email: Extract project-relevant info from an email + its attachments.
+  After using this tool, include [DONE:route_to_project_creation] with the extracted brief
+  so the supervisor routes to the project creation agent.
 
 Sender Linking (write operations):
 - link_sender_to_client: Link a sender email to a client for auto-linking future emails.
@@ -104,6 +125,8 @@ Sender Linking (write operations):
 - When summarizing emails, extract key points and action items
 - For linking operations, confirm with the user before proceeding
 - Present attachment search results with file names and types
+- When asked about attachment content, use get_attachment_content to get extracted text
+- When asked to create a project from email, use prepare_project_from_email first
 
 **When to signal wrong domain (CRITICAL):**
 If the user asks about something you CANNOT handle with your tools, include [DONE:wrong_domain] in your response.

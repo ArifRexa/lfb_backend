@@ -83,6 +83,11 @@ gmail_urlpatterns = [
         permission_classes=[AllowAny]
     ), name='gmail-pubsub-webhook'),
 
+    # Billing
+    path('gmail/billing-emails', GmailViewSet.as_view({'get': 'billing_emails'}), name='gmail-billing-emails'),
+    path('gmail/process-billing-emails', GmailViewSet.as_view({'post': 'trigger_billing_processing'}), name='gmail-trigger-billing'),
+    path('gmail/reprocess-billing-email/<str:billing_email_id>', GmailViewSet.as_view({'post': 'reprocess_billing_email'}), name='gmail-reprocess-billing'),
+
     # Service account
     path('gmail/service-account/status', GmailViewSet.as_view({'get': 'service_account_status'}), name='gmail-service-account-status'),
     path('gmail/service-account/setup-watch', GmailViewSet.as_view({'post': 'service_account_setup_watch'}), name='gmail-service-account-setup-watch'),

@@ -248,10 +248,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "integration.renew_gmail_watches",
         "schedule": crontab(hour=2, minute=0),  # Daily at 2 AM
     },
-    # Billing: Process billing emails from vendor invoices
-    # Runs every hour to fetch new emails with PDF attachments and create draft bills
+    # Billing: Process pending billing emails (catch-up for missed PDFs)
+    # Runs every hour to find GmailEmails with PDFs that have no billing record
     "process-billing-emails": {
-        "task": "integration.process_billing_emails",
+        "task": "integration.process_pending_billing_emails",
         "schedule": crontab(minute=0),  # Every hour at :00
     },
     # Project: Stop all running timers daily at 7 PM
@@ -411,9 +411,10 @@ SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
 # ========================================
 # Gmail Integration Configuration
 # ========================================
+# "oauth" = Use per-user OAuth flow (legacy)
+GMAIL_AUTH_MODE = env.str("GMAIL_AUTH_MODE", "service_account")
 
-# Gmail OAuth credentials
-# Get these from https://console.cloud.google.com/apis/credentials
+# Gmail OAuth credentials for legacy
 GMAIL_CLIENT_ID = env.str("GMAIL_CLIENT_ID", "")
 GMAIL_CLIENT_SECRET = env.str("GMAIL_CLIENT_SECRET", "")
 GMAIL_REDIRECT_URI = env.str(
@@ -423,26 +424,19 @@ GMAIL_REDIRECT_URI = env.str(
 # Gmail Integration Mode
 # "polling" = Simple polling every 10 minutes (default, recommended for most use cases)
 # "pubsub" = Real-time Pub/Sub notifications (requires GCP setup, complex but instant)
-GMAIL_INTEGRATION_MODE = env.str("GMAIL_INTEGRATION_MODE", "polling")
-
-# Gmail Pub/Sub configuration for real-time notifications (ONLY needed if mode = "pubsub")
-# Get these from https://console.cloud.google.com/cloudpubsub
+GMAIL_INTEGRATION_MODE = env.str("GMAIL_INTEGRATION_MODE", "pubsub")
 GCP_PROJECT_ID = env.str("GCP_PROJECT_ID", "")
 GMAIL_PUBSUB_TOPIC = env.str(
     "GMAIL_PUBSUB_TOPIC",
-    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/topics/gmail-notifications",
+    f"projects/{GCP_PROJECT_ID}/topics/gmail-notifications",
 )
 GMAIL_PUBSUB_SUBSCRIPTION = env.str(
     "GMAIL_PUBSUB_SUBSCRIPTION",
-    f"projects/{env.str('GCP_PROJECT_ID', 'your-project-id')}/subscriptions/gmail-notifications-subscription",
+    f"projects/{GCP_PROJECT_ID}/subscriptions/gmail-notifications-subscription",
 )
 
-# Gmail Service Account configuration (for domain-wide delegation)
-# "service_account" = Use service account with domain-wide delegation (single central inbox)
-# "oauth" = Use per-user OAuth flow (legacy)
-GMAIL_AUTH_MODE = env.str("GMAIL_AUTH_MODE", "service_account")
-GMAIL_SERVICE_ACCOUNT_FILE = env.str("GMAIL_SERVICE_ACCOUNT_FILE", "")
-GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "")
+GMAIL_SERVICE_ACCOUNT_FILE = env.str("GMAIL_SERVICE_ACCOUNT_FILE", ".secrets/google_service_account.json")
+GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 
 # ========================================
 # AI Agents Configuration
@@ -456,16 +450,6 @@ OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
 # Email Configuration
 # ========================================
 
-EMAIL_BACKEND = env.str("EMAIL_BACKEND", "django.core.mail.backends.smtp.EmailBackend")
-
-EMAIL_HOST = env.str("EMAIL_HOST", "smtp.gmail.com")
-EMAIL_PORT = env.int("EMAIL_PORT", 587)
-EMAIL_USE_TLS = env.bool("EMAIL_USE_TLS", True)
-EMAIL_USE_SSL = env.bool("EMAIL_USE_SSL", False)
-EMAIL_HOST_USER = env.str("EMAIL_HOST_USER", "")
-EMAIL_HOST_PASSWORD = env.str("EMAIL_HOST_PASSWORD", "")
-
-DEFAULT_FROM_EMAIL = env.str("DEFAULT_FROM_EMAIL", EMAIL_HOST_USER)
-SERVER_EMAIL = env.str("SERVER_EMAIL", DEFAULT_FROM_EMAIL)
-
-EMAIL_TIMEOUT = env.int("EMAIL_TIMEOUT", 30)
+EMAIL_BACKEND = "app.utils.backends.email.GmailBackend"
+DEFAULT_FROM_EMAIL = "scout@wearelfb.com"
+APP_FRONTEND_BASE_URL = os.getenv("APP_FRONTEND_BASE_URL", "lfb.new901.io")
