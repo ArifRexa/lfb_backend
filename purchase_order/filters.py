@@ -1,5 +1,5 @@
 from app.utils.filters import BaseModelFilterSet
-from purchase_order.models import Vendor
+from purchase_order.models import OrderVendorService, Vendor
 from purchase_order.models.vendor import VendorService
 from purchase_order.models.order import Order
 
@@ -27,3 +27,9 @@ class VendorFilterSet(BaseModelFilterSet):
     class Meta:
         model = Vendor
         fields = ["vendor_type"]
+
+
+class OrderVendorServiceFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = OrderVendorService
+        fields = ["project"]
