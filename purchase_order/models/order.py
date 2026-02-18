@@ -115,6 +115,13 @@ class Order(ModelMixin):
         help_text="the order id from integration (think thread, sanmar, etc.) after the order is placed on the vendor",
     )
 
+    shipping_cost = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+    tax_amount = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+
     assets = GenericRelation("library.Asset", related_query_name="purchase_order")
 
     @classmethod
