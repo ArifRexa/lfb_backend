@@ -316,7 +316,7 @@ class BillableOrderItemSerializer(BaseModelSerializer):
             validators = []
             ref_name = "bill_purchase_order_item"
 
-    purchase_order_item = POItemSerializer()
+    purchase_order_items = POItemSerializer(many=True)
     product = MiniProductSerializer()
 
     class Meta:

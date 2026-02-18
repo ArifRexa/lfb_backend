@@ -5,6 +5,7 @@ from rest_framework import decorators, response, status, parsers
 from django.db import transaction
 from django.db.models import Q
 from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
+from rest_framework.exceptions import ValidationError
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
 from billing.models import Bill, Invoice, PayableBill
@@ -1038,7 +1039,6 @@ class InvoiceViewSet(BaseModelViewSet):
                 location=OpenApiParameter.QUERY,
             )
         ],
-        responses=BillableOrderItemSerializer(many=True),
     )
     @decorators.action(
         methods=["get"],
@@ -1047,9 +1047,12 @@ class InvoiceViewSet(BaseModelViewSet):
         pagination_class=None,
     )
     def get_project_co_items(self, request, *args, **kwargs):
+        project_id = request.query_params.get("project")
+        if not project_id:
+            raise ValidationError("'project' missing in query params")
         qs = (
             OrderItem.objects.select_related("product", "product__parent")
-            .filter(order__project=request.query_params.get("project"))
+            .filter(order__project=project_id)
             .order_by("id")
         )
         serializer = self.get_serializer(qs, many=True)
