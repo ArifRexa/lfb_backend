@@ -1,3 +1,4 @@
+from django.core.validators import MaxValueValidator, MinValueValidator
 from client.constants import ClientBillingTypeChoices
 from project.constants import ShippingMethodChoices
 from decimal import Decimal
@@ -170,6 +171,12 @@ class Project(ModelMixin):
         null=True,
         blank=True,
         help_text="adhoc/proposal amount",
+    )
+    billing_cycle_day = models.PositiveSmallIntegerField(
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(1), MaxValueValidator(28)],
+        help_text="Day of the month when the invoice is generated (1–28).",
     )
 
     objects: ProjectModelManager = ProjectModelManager()

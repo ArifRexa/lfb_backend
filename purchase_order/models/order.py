@@ -209,12 +209,13 @@ class OrderItem(ModelMixin):
         help_text="Client for whom the product is procured. If not set, defaults to the order's client (if any).",
     )
 
-    client_order_item = models.ForeignKey(
+    client_order_item = models.OneToOneField(
         "client.OrderItem",
         on_delete=models.PROTECT,
-        null=True,
-        blank=True,
+        # null=True,
+        # blank=True,
         help_text="Client order item for which the product is procured.",
+        related_name="purchase_order_item",
     )
 
     color = models.CharField(max_length=255, blank=True, default="")

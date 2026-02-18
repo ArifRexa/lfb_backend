@@ -483,6 +483,11 @@ class PayableBill(NameModelMixin):
     due_date = models.DateField(null=True, blank=True, help_text="Payment due date")
 
 
+class Invoice(Bill):
+    class Meta:
+        proxy = True
+
+
 @dispatch.receiver(signal=signals.post_save, sender=Bill)
 def post_save_bill(sender, instance: Bill, created=False, **kwargs):
     if instance.project:

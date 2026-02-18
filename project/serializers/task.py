@@ -1,7 +1,6 @@
 from django.core.exceptions import ValidationError
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
-from billing.serializers import BillMiniSerializer
 from library.serializers import AssetSerializer
 from project.constants import TaskStatusChoices
 from project.models import (
@@ -72,6 +71,8 @@ class TaskMiniSerializer(BaseModelSerializer):
 
 
 class TaskSerializer(BaseModelSerializer):
+    from billing.serializers import BillMiniSerializer
+
     representor_serializers = {
         "assignee": UserBasicInfoSerializer,
         "assigned_by": UserBasicInfoSerializer,
