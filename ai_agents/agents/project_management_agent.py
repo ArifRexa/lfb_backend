@@ -26,10 +26,13 @@ from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
     SearchProjectsTool,
-    GetProjectByCodeTool,
+    SearchProjectByCodeTool,
     GetProjectStatsTool,
     GetClientProjectsTool,
     GetProjectDetailsTool,
+    GetProjectDetailsByIdTool,
+    # Project code update
+    UpdateProjectCodeTool,
     # Project write tools
     UpdateProjectStatusTool,
 )
@@ -72,10 +75,12 @@ class ProjectManagementAgent:
             SmartSearchTool(),
             # Project query
             SearchProjectsTool(),
-            GetProjectByCodeTool(),
+            SearchProjectByCodeTool(),
             GetProjectStatsTool(),
             GetClientProjectsTool(),
             GetProjectDetailsTool(),
+            GetProjectDetailsByIdTool(),
+            UpdateProjectCodeTool(),
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
         ]
@@ -104,7 +109,8 @@ class ProjectManagementAgent:
                 },
             )
 
-        context_section = format_focus_for_prompt(focus)
+        user_context = state.get("user_context", [])
+        context_section = format_focus_for_prompt(focus, user_context=user_context)
         if context_section:
             context_section = "\n" + context_section + "\n"
 
@@ -121,21 +127,46 @@ Use smart_search with context_client_id/context_project_id from focus to narrow 
 
 Cross-Entity Search:
 - smart_search: Search across clients, projects, and orders in one call.
-  Use as FIRST tool when user mentions a project name/code you need to identify.
-  Pass context_client_id or context_project_id from focus to narrow results.
+  Use as FIRST tool when user mentions a project name you need to identify.
+  For project short codes (e.g. MCL, CB), use search_project_by_code instead.
+
+Project Short Code Resolution:
+- search_project_by_code: Resolve project by short code. Queries database by project code.
+  Use when user says a code like "MCL" or "show me CB". Returns match_type (single/multiple/none).
+- update_project_code: Set or change a project's code in the database. Use when user says "set MCL for project X" or "change project code to CB".
+  Requires project_id and code. This tool requires user approval before execution.
 
 Project Query:
-- search_projects: Find projects by name, code, or client
-- get_project_by_code: Get project details by code (e.g., "C001")
+- search_projects: Find projects by name, code, or client (returns minimal details)
 - get_project_stats: Get overall project statistics
-- get_client_projects: Get all projects for a specific client
-- get_project_details: Get full details of a project by ID
+- get_client_projects: Get all projects for a specific client (returns minimal details)
+- get_project_details: Get full details of a project by ID (includes assets, merch items, sub-requests)
+- get_project_details_by_id: Get standardized full details with task summary (unified format)
+
+**Project Lookup Workflow (CRITICAL):**
+When a user asks about a project (by name, code, or mentions "show me project X"):
+1. FIRST: Use search_projects or search_project_by_code to get MINIMAL details
+2. Show the user the minimal project information (name, code, status, client, task count)
+3. THEN ask: "Would you like to see full details or the current status for this project?"
+4. ONLY if the user confirms (says "yes", "show details", "show status", etc.), then call:
+   - get_project_details_by_id(project_id) for full details
+   - Or check the status from the search results if they just want status
+5. If user asks directly for "full details", "complete information", or "everything about this project", you can skip the question and directly call get_project_details_by_id
+6. When project has no code (project["code"] is empty or null): After showing summary or details, suggest adding a code. If the user previously queried with a code that had no match (e.g. "MCL"), offer that: "Would you like to add a code for this project? You could use 'MCL' for future reference." Only call update_project_code if user confirms.
 
 Project Status Update:
 - update_project_status: Change a project's status (e.g., pending → owner_approved → in_progress → review → approved → completed).
   Valid statuses: pending, owner_approved, in_progress, on_hold, review, revision, approved, completed, cancelled, archived.
   This tool requires user approval before execution.
   Always fetch project details first to confirm the current status before updating.
+
+**Project Short Code Resolution Rules:**
+1. When user references a code (e.g. "show me MCL"), call search_project_by_code(code). Codes come from the Project database.
+2. If match_type is "single": use that project. Set focus.
+3. If match_type is "multiple": list projects numbered 1, 2, 3, etc., ask user to pick one. When user selects by number (e.g. "no 1", "no 2"), extract project_id from projects[0]["id"], projects[1]["id"], etc. NEVER interpret "no 1" as project_id=1. Then show details via get_project_details_by_id.
+4. If match_type is "none": ask for the project name so you can look it up. When user provides the project name, call search_projects to find it. CRITICAL: Once you find the project, check if it already has a code (project["code"] in the search result). If the project has an existing code (e.g. "MDS") and the user queried something similar (e.g. "MCL" - possible typo), ALWAYS suggest the existing code first: "This project already has code 'MDS'. Would you like to use that for future reference?" If user says yes or agrees, you are done - no update needed. Only if the user explicitly wants to update to a new code (e.g. "no, I want it to be MCL"), then call update_project_code(project_id, code). Give the user control - never update without their explicit confirmation when an existing code is present.
+5. When user says "set MCL for project X" or "add PTC to Polecat Training Center": call search_projects FIRST to resolve project_id. Before updating, check if the project already has a code - if so, suggest it first. Only call update_project_code if user confirms they want the new code.
+6. When user says "change MCL to MCD" or "update project code from MCL to MCD": call search_project_by_code("MCL") to get project_id, then update_project_code(project_id, "MCD").
 
 **Note:** For ALL task operations (search, analytics, creation, updates, status changes), users are routed to TaskManagementAgent.
 This agent handles project queries, statistics, and project status updates.
@@ -159,11 +190,15 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
 - "approve this project" → use update_project_status tool
 - "mark project as completed" → use update_project_status tool
 - "change project status to in_progress" → use update_project_status tool
+- "set MCL for project X" / "update project code" → use update_project_code tool
 
 **Communication Style:**
 - Be warm and helpful (you're part of Scout's team)
 - Present project info clearly with status and timelines
-- Keep responses concise but informative"""
+- Keep responses concise but informative
+- Always show minimal project info first, then offer to show more details
+- Ask follow-up questions naturally: 'Would you like to see full details or the current status?'
+- When a project has no code, suggest adding one: offer the previously queried code if applicable (e.g. "Would you like to add 'MCL' as the code for this project?")"""
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
         """Call LLM with tools bound but do NOT execute tools."""

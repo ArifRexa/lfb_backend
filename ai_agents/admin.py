@@ -12,6 +12,7 @@ from ai_agents.models import (
     BusinessSession,
     BusinessMessage,
     BusinessOperation,
+    UserContext,
 )
 
 
@@ -187,3 +188,10 @@ class BusinessOperationAdmin(admin.ModelAdmin):
     def session_short(self, obj):
         return obj.session.session_id[:8] + "..."
     session_short.short_description = "Session"
+
+
+@admin.register(UserContext)
+class UserContextAdmin(admin.ModelAdmin):
+    list_display = ["id", "user", "updated_at"]
+    search_fields = ["user__username", "user__email"]
+    raw_id_fields = ["user"]

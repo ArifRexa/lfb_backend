@@ -18,6 +18,7 @@ TOOLS_REQUIRE_APPROVAL = [
     "create_project",
     "update_project_status",
     "cancel_project",
+    "update_project_code",
 
     # Task operations
     "create_task",
@@ -56,7 +57,8 @@ TOOLS_AUTO_APPROVE = [
     "get_task_details",
     "search_products",
     "search_projects",
-    "get_project_by_code",
+    "search_project_by_code",
+    "get_project_details_by_id",
     "get_project_stats",
     "get_client_projects",
     "search_tasks",
@@ -281,6 +283,17 @@ TOOL_FIELD_SCHEMAS = {
         "read_only": ["project_id"],
     },
 
+    "update_project_code": {
+        "editable": {
+            "code": {
+                "type": "text",
+                "required": True,
+                "label": "Project Code",
+            },
+        },
+        "read_only": ["project_id"],
+    },
+
     "update_order_status": {
         "editable": {
             "new_status": {
@@ -317,12 +330,13 @@ HITL_CONFIG = {
 }
 
 
-def requires_approval(tool_name: str) -> bool:
+def requires_approval(tool_name: str, tool_args: dict = None) -> bool:
     """
     Check if a tool requires human approval.
 
     Args:
         tool_name: Name of the tool (e.g., "create_task")
+        tool_args: Optional tool arguments (used for conditional approval)
 
     Returns:
         True if approval is required
@@ -332,7 +346,7 @@ def requires_approval(tool_name: str) -> bool:
     if normalized.endswith("tool"):
         normalized = normalized[:-4]
 
-    # Check explicit lists
+    # Check explicit lists first
     if normalized in TOOLS_AUTO_APPROVE:
         return False
 

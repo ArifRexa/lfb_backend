@@ -450,3 +450,27 @@ class BusinessOperation(ModelMixin):
     def __str__(self):
         name = self.tool_name or self.agent_name
         return f"{self.operation_type}: {name}"
+
+
+class UserContext(ModelMixin):
+    """
+    Per-user context store. One row per user; all key-value pairs in context_data.
+    Persists across sessions. Used for any user-related context usable in any session.
+    Keys are freeform (e.g. 'project_codes', 'default_filters').
+    """
+    user = models.OneToOneField(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="context_store",
+    )
+    context_data = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Key-value store for any user context. Keys are freeform (e.g. 'project_codes', 'default_filters').",
+    )
+
+    class Meta:
+        verbose_name_plural = "User context stores"
+
+    def __str__(self):
+        return f"UserContext for {self.user_id}"

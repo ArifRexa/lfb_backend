@@ -136,10 +136,13 @@ class SmartSearchTool(BaseTool):
                         "client_id": p.get("client_id"),
                     }
                     if p.get("client_id") and p.get("client_name"):
-                        context_update.setdefault("client", {
-                            "id": p["client_id"],
-                            "name": p["client_name"],
-                        })
+                        context_update.setdefault(
+                            "client",
+                            {
+                                "id": p["client_id"],
+                                "name": p["client_name"],
+                            },
+                        )
                     if not context_project_id:
                         context_project_id = p["id"]
 
@@ -181,9 +184,7 @@ class SmartSearchTool(BaseTool):
             response["message"] = f"No results found for '{query}'"
 
         # Hint for disambiguation when multiple matches exist in any category
-        ambiguous = {
-            k: len(v) for k, v in results.items() if len(v) > 1
-        }
+        ambiguous = {k: len(v) for k, v in results.items() if len(v) > 1}
         if ambiguous and not context_update:
             response["disambiguation_needed"] = True
             response["disambiguation_hint"] = (
@@ -198,6 +199,7 @@ class SmartSearchTool(BaseTool):
     # ------------------------------------------------------------------
 
     def _search_clients(self, query: str, limit: int) -> List[Dict]:
+        """Search for clients."""
         qs = (
             User.objects.filter(role=UserRoleChoices.CLIENT)
             .filter(
@@ -208,7 +210,7 @@ class SmartSearchTool(BaseTool):
                 | Q(client_profile__company_name__icontains=query)
             )
             .annotate(
-                project_count=Count("assigned_projects", distinct=True),
+                project_count=Count("project", distinct=True),
                 order_count=Count("customer_orders", distinct=True),
             )
         )
@@ -221,15 +223,17 @@ class SmartSearchTool(BaseTool):
                     company = c.client_profile.company_name
             except Exception:
                 pass
-            results.append({
-                "id": c.id,
-                "name": c.name,
-                "email": c.email,
-                "code": c.code,
-                "company": company,
-                "project_count": c.project_count,
-                "order_count": c.order_count,
-            })
+            results.append(
+                {
+                    "id": c.id,
+                    "name": c.name,
+                    "email": c.email,
+                    "code": c.code,
+                    "company": company,
+                    "project_count": c.project_count,
+                    "order_count": c.order_count,
+                }
+            )
         return results
 
     def _search_projects(
@@ -249,15 +253,17 @@ class SmartSearchTool(BaseTool):
 
         results = []
         for p in qs.order_by("-created_at")[:limit]:
-            results.append({
-                "id": p.id,
-                "name": p.name[:50],
-                "code": p.code,
-                "status": p.status,
-                "client_id": p.client_id,
-                "client_name": p.client.name[:30] if p.client else None,
-                "task_count": p.tasks.count(),
-            })
+            results.append(
+                {
+                    "id": p.id,
+                    "name": p.name[:50],
+                    "code": p.code,
+                    "status": p.status,
+                    "client_id": p.client_id,
+                    "client_name": p.client.name[:30] if p.client else None,
+                    "task_count": p.tasks.count(),
+                }
+            )
         return results
 
     def _search_orders(
@@ -269,10 +275,7 @@ class SmartSearchTool(BaseTool):
     ) -> List[Dict]:
         qs = Order.objects.select_related("client", "project")
 
-        search_q = (
-            Q(client__name__icontains=query)
-            | Q(project__name__icontains=query)
-        )
+        search_q = Q(client__name__icontains=query) | Q(project__name__icontains=query)
         if query.isdigit():
             search_q |= Q(code=int(query)) | Q(id=int(query))
 
@@ -284,16 +287,18 @@ class SmartSearchTool(BaseTool):
 
         results = []
         for o in qs.order_by("-created_at")[:limit]:
-            results.append({
-                "id": o.id,
-                "code": o.code,
-                "status": o.status,
-                "client_id": o.client_id,
-                "client_name": o.client.name if o.client else None,
-                "project_id": o.project_id,
-                "project_name": o.project.name[:30] if o.project else None,
-                "item_count": o.items.count(),
-            })
+            results.append(
+                {
+                    "id": o.id,
+                    "code": o.code,
+                    "status": o.status,
+                    "client_id": o.client_id,
+                    "client_name": o.client.name if o.client else None,
+                    "project_id": o.project_id,
+                    "project_name": o.project.name[:30] if o.project else None,
+                    "item_count": o.items.count(),
+                }
+            )
         return results
 
     def _search_tasks(
@@ -314,13 +319,15 @@ class SmartSearchTool(BaseTool):
 
         results = []
         for t in qs.order_by("-created_at")[:limit]:
-            results.append({
-                "id": t.id,
-                "name": t.name[:60],
-                "status": t.status,
-                "priority": t.priority,
-                "project_code": t.project.code if t.project else None,
-                "project_name": t.project.name[:30] if t.project else None,
-                "assignee": t.assignee.name if t.assignee else None,
-            })
+            results.append(
+                {
+                    "id": t.id,
+                    "name": t.name[:60],
+                    "status": t.status,
+                    "priority": t.priority,
+                    "project_code": t.project.code if t.project else None,
+                    "project_name": t.project.name[:30] if t.project else None,
+                    "assignee": t.assignee.name if t.assignee else None,
+                }
+            )
         return results
