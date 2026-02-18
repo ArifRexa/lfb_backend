@@ -4,6 +4,7 @@ from django.utils import timezone
 from inventory.constants import MovementTypeChoices
 from typing import Any
 from inventory.models import Product
+from project.models import Project
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models.vendor import Vendor, VendorService
 from django.db import models
@@ -21,24 +22,10 @@ class Order(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
-    project = models.ForeignKey(
-        "project.Project",
-        on_delete=models.CASCADE,
-        related_name="purchase_orders",
-        null=True,
-        blank=True,
-    )
     vendor = models.ForeignKey(
         "Vendor",
         on_delete=models.CASCADE,
         related_name="purchase_orders",
-    )
-    client = models.ForeignKey(
-        "user.User",
-        on_delete=models.SET_NULL,
-        limit_choices_to={"role": UserRoleChoices.CLIENT},
-        null=True,
-        blank=True,
     )
     sale_order = models.ForeignKey(
         "client.order",
@@ -170,6 +157,9 @@ class OrderVendorService(ModelMixin):
         Order,
         on_delete=models.CASCADE,
         related_name="vendor_services",
+    )
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE, related_name="vendor_service_items"
     )
     vendor_service = models.ForeignKey(
         VendorService,

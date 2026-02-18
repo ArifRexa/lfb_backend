@@ -16,7 +16,11 @@ class VendorServiceFilterSet(BaseModelFilterSet):
 class OrderFilterSet(BaseModelFilterSet):
     class Meta:
         model = Order
-        fields = ["client", "project", "vendor"]
+        fields = [
+            # "client",
+            # "project",
+            "vendor",
+        ]
 
 
 class VendorFilterSet(BaseModelFilterSet):

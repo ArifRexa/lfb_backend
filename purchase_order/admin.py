@@ -2,6 +2,7 @@ from django.contrib import admin
 from purchase_order.models import Order, OrderItem, Vendor, OrderVendorService
 from purchase_order.models.vendor import VendorService, VendorServicePricing
 
+
 @admin.register(Vendor)
 class VendorAdmin(admin.ModelAdmin):
     list_display = ("id", "name", "email", "phone_number", "vendor_type")
@@ -51,13 +52,12 @@ class OrderItemAdmin(admin.ModelAdmin):
 
 @admin.register(Order)
 class OrderAdmin(admin.ModelAdmin):
-    list_display = ("id", "code", "project", "vendor", "created_at", "updated_at")
-    search_fields = ("code", "project__name", "vendor__name")
+    list_display = ("id", "code", "vendor", "created_at", "updated_at")
+    search_fields = ("code", "vendor__name")
     list_filter = ("created_at", "updated_at")
-    list_select_related = ["project", "vendor", "client"]
-    autocomplete_fields = ["project", "vendor", "client", "sale_order"]
+    autocomplete_fields = ["vendor", "sale_order"]
     inlines = [OrderVendorServiceInline, OrderItemInline]
 
     def get_queryset(self, request):
         qs = super().get_queryset(request)
-        return qs.select_related("project", "vendor", "client")
+        return qs.select_related("vendor")

@@ -1105,3 +1105,14 @@ class InvoiceViewSet(BaseModelViewSet):
             )
 
         return response.Response(response_data)
+
+    @decorators.action(methods=["get"], detail=False, url_path="billable-projects")
+    def get_billable_projects(self, request, *args, **kwargs):
+        queryset = Project.objects.select_related(
+            "client",
+        ).filter(
+            ~Q(client__billing_type="")
+            | Q(status=ProjectStatusChoices.BILLABLE)
+            | Q(status=ProjectStatusChoices.BILLED)
+            | Q(status=ProjectStatusChoices.PAID)
+        )
