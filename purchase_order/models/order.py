@@ -4,6 +4,7 @@ from django.utils import timezone
 from inventory.constants import MovementTypeChoices
 from typing import Any
 from inventory.models import Product
+from project.models import Project
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models.vendor import Vendor, VendorService
 from django.db import models
@@ -21,24 +22,10 @@ class Order(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
-    project = models.ForeignKey(
-        "project.Project",
-        on_delete=models.CASCADE,
-        related_name="purchase_orders",
-        null=True,
-        blank=True,
-    )
     vendor = models.ForeignKey(
         "Vendor",
         on_delete=models.CASCADE,
         related_name="purchase_orders",
-    )
-    client = models.ForeignKey(
-        "user.User",
-        on_delete=models.SET_NULL,
-        limit_choices_to={"role": UserRoleChoices.CLIENT},
-        null=True,
-        blank=True,
     )
     sale_order = models.ForeignKey(
         "client.order",
@@ -115,6 +102,13 @@ class Order(ModelMixin):
         help_text="the order id from integration (think thread, sanmar, etc.) after the order is placed on the vendor",
     )
 
+    shipping_cost = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+    tax_amount = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+
     assets = GenericRelation("library.Asset", related_query_name="purchase_order")
 
     @classmethod
@@ -164,6 +158,9 @@ class OrderVendorService(ModelMixin):
         on_delete=models.CASCADE,
         related_name="vendor_services",
     )
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE, related_name="vendor_service_items"
+    )
     vendor_service = models.ForeignKey(
         VendorService,
         on_delete=models.PROTECT,
@@ -212,9 +209,10 @@ class OrderItem(ModelMixin):
     client_order_item = models.ForeignKey(
         "client.OrderItem",
         on_delete=models.PROTECT,
-        null=True,
-        blank=True,
+        # null=True,
+        # blank=True,
         help_text="Client order item for which the product is procured.",
+        related_name="purchase_order_items",
     )
 
     color = models.CharField(max_length=255, blank=True, default="")

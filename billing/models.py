@@ -74,7 +74,7 @@ class Bill(ModelMixin):
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
-        related_name="bills",
+        related_name="invoices",
         help_text="Optional: Project this bill is for",
     )
 
@@ -481,6 +481,11 @@ class PayableBill(NameModelMixin):
         auto_now_add=True, help_text="Date when bill was created"
     )
     due_date = models.DateField(null=True, blank=True, help_text="Payment due date")
+
+
+class Invoice(Bill):
+    class Meta:
+        proxy = True
 
 
 @dispatch.receiver(signal=signals.post_save, sender=Bill)

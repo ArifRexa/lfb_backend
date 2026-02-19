@@ -307,6 +307,7 @@ class OrderItem(ModelMixin):
     pending_at = models.DateTimeField(auto_now_add=True, editable=False)
     confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
     in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)
+    incomplete_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     in_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
     billed_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -314,13 +315,13 @@ class OrderItem(ModelMixin):
     cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
-    class Meta:
-        constraints = [
-            constraints.UniqueConstraint(
-                fields=["product", "order", "color"],
-                name="unique_color_variant_for_customer_order_item",
-            )
-        ]
+    # class Meta:
+    #     constraints = [
+    #         constraints.UniqueConstraint(
+    #             fields=["product", "order", "color"],
+    #             name="unique_color_variant_for_customer_order_item",
+    #         )
+    #     ]
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):

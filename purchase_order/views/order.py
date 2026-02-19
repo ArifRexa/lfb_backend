@@ -1,9 +1,12 @@
 from rest_framework import decorators, status
-from purchase_order.filters import OrderFilterSet
+from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from app.utils.views import BaseModelViewSet
-from purchase_order.models import Order
+from purchase_order.models import Order, OrderVendorService
 from purchase_order.serializers import OrderSerializer
-from purchase_order.serializers.order import OrderReceiveShipmentSerializer
+from purchase_order.serializers.order import (
+    OrderReceiveShipmentSerializer,
+    OrderVendorServiceSerializer,
+)
 from rest_framework import response
 from rest_framework.parsers import MultiPartParser, FormParser
 from drf_spectacular.utils import extend_schema, OpenApiResponse
@@ -12,7 +15,7 @@ from purchase_order.services.invoice_matching import InvoiceMatchingService
 
 class OrderViewSet(BaseModelViewSet):
     queryset = (
-        Order.objects.select_related("client", "vendor", "project")
+        Order.objects.select_related("vendor")
         .prefetch_related(
             "items",
             "items__product__parent",
@@ -139,3 +142,10 @@ class OrderViewSet(BaseModelViewSet):
                 {"success": False, "error": f"Matching failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+
+class OrderVendorServiceViewSet(BaseModelViewSet):
+    queryset = OrderVendorService.objects.all()
+    serializer_class = OrderVendorServiceSerializer
+    filterset_class = OrderVendorServiceFilterSet
+    http_method_names = ["get"]  # other methods will be available later

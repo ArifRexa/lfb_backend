@@ -85,8 +85,6 @@ class SectionAdmin(admin.ModelAdmin):
     readonly_fields = ["created_at", "updated_at"]
     list_filter = ("name", "project", "priority")
     search_fields = ("name", "project__name")
-    
-
 
 
 class TaskAssetInline(admin.TabularInline):
@@ -166,7 +164,18 @@ class ProjectAdmin(admin.ModelAdmin):
     fieldsets = (
         (
             "Basic Information",
-            {"fields": ("name", "code", "client", "parent", "description")},
+            {
+                "fields": (
+                    "name",
+                    "code",
+                    "client",
+                    "parent",
+                    "description",
+                    "billing_type",
+                    "billing_amount",
+                    "billing_cycle_day",
+                )
+            },
         ),
         ("Dates", {"fields": ("start_date", "est_end_date", "desired_due_date")}),
         (
@@ -258,7 +267,10 @@ class TaskAdmin(admin.ModelAdmin):
     inlines = [TaskAssetInline, TaskTaggedObjectInline]
 
     fieldsets = (
-        ("Basic Information", {"fields": ("name", "description", "section","project", "parent")}),
+        (
+            "Basic Information",
+            {"fields": ("name", "description", "section", "project", "parent")},
+        ),
         ("Assignment", {"fields": ("assignee", "assigned_by", "priority", "status")}),
         (
             "Dependencies",

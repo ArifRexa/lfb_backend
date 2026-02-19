@@ -6,6 +6,7 @@ class OrderStatusChoices(models.TextChoices):
     CONFIRMED = "confirmed", "Confirmed"
     IN_PROGRESS = "in_progress", "In-Progress"
     IN_DELIVERY = "in_delivery", "In Delivery"
+    INCOMPLETE = "incomplete", "Incomplete"  # partial delivery
     DELIVERED = "delivered", "Delivered"
     BILLED = "billed", "Billed"
     PAID = "paid", "Paid"

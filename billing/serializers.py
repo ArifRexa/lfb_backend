@@ -2,6 +2,9 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from billing.models import Bill, BillVendorInvoice, PayableBill
 from client.constants import ClientBillingTypeChoices
+from client.models import OrderItem
+from inventory.serializers import MiniProductSerializer, ProductSerializer
+from purchase_order.models import OrderItem as POItem
 from project.models import Project
 from project.serializers import ProjectMiniSerializer
 from user.serializers import UserBasicInfoSerializer
@@ -290,4 +293,32 @@ class PayableBillSerializer(BaseModelSerializer):
 
     class Meta:
         model = PayableBill
+        fields = "__all__"
+
+
+class BillableOrderItemSerializer(BaseModelSerializer):
+    class POItemSerializer(BaseModelSerializer):
+        amount = serializers.DecimalField(
+            max_digits=10, decimal_places=2, read_only=True
+        )
+        representor_serializers = {
+            # "product": MiniProductSerializer,
+            # "client_order_item": ClientOrderItemSerializer,
+            # "client": MiniUserSerializer,
+        }
+
+        class Meta:
+            model = POItem
+            fields = "__all__"
+            extra_kwargs = {
+                "order": {"required": False},
+            }
+            validators = []
+            ref_name = "bill_purchase_order_item"
+
+    purchase_order_items = POItemSerializer(many=True)
+    product = MiniProductSerializer()
+
+    class Meta:
+        model = OrderItem
         fields = "__all__"
