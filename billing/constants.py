@@ -23,3 +23,8 @@ class DiscountTypeChoices(TextChoices):
 class BillSourceChoices(TextChoices):
     MANUAL = "manual", "Manual"
     EMAIL = "email", "Email (Auto-generated)"
+
+
+class PayableBillStatusChoices(TextChoices):
+    PENDING = "pending", "Pending"
+    PAID = "paid", "Paid"
