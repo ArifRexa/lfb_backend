@@ -1059,7 +1059,7 @@ class InvoiceViewSet(BaseModelViewSet):
                 Prefetch(
                     "purchase_order_items",
                     queryset=PurchaseOrderItem.objects.filter(
-                        vendor__vendor_type=VendorTypeChoices.PRODUCT
+                        order__vendor__vendor_type=VendorTypeChoices.PRODUCT
                     ),
                 )
             )
