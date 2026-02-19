@@ -24,6 +24,7 @@ from billing.serializers import (
     PayableBillSerializer,
     VendorInvoiceAssetSerializer,
     BillableOrderItemSerializer,
+    InvoiceSerializer,
 )
 from client.models import OrderItem
 from project.constants import ProjectStatusChoices
@@ -1028,6 +1029,7 @@ class BillViewSet(BaseModelViewSet):
 class InvoiceViewSet(BaseModelViewSet):
     queryset = Invoice.objects.all()
     action_serializers = {"get_project_co_items": BillableOrderItemSerializer}
+    serializer_class = InvoiceSerializer
 
     @extend_schema(
         parameters=[
