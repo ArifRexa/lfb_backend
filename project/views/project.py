@@ -1,3 +1,4 @@
+import os
 import tempfile
 import traceback
 from pathlib import Path
@@ -8,11 +9,13 @@ from django.http import JsonResponse
 from django.utils.timezone import timedelta
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, extend_schema
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, response, status
+from rest_framework import parsers
 from rest_framework.parsers import MultiPartParser
 
 
+from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.filters import (
     AudienceFilter,
     ExtendedSearchFilter,
@@ -545,3 +548,111 @@ class ProjectAdditionalFeeViewSet(BaseModelViewSet):
     queryset = ProjectAdditionalFee.objects.all()
     serializer_class = ProjectAdditionalFeeSerializer
     filterset_class = AdditionalFeeFilterSet
+
+    @extend_schema(
+        operation_id="aggregate_invoices_for_billing",
+        summary="Aggregate Multiple Vendor Invoices for Client Billing",
+        description="""
+            Upload multiple vendor invoices (PDF or images) to extract and aggregate data for billing.
+
+            **Supported File Types:**
+            - PDF files (.pdf)
+            - Images: PNG, JPG, JPEG, WebP, GIF, BMP
+
+            **Process:**
+            1. Extract structured data from each file using AI (GPT-4o-mini vision)
+            2. Find the matching Purchase Order for each invoice
+            3. Match line items to PO items using SKU, product name, color/size
+            4. Back-track to Sell Orders and Clients
+            5. Group all products by Client
+
+            **Response Structure:**
+            - Grouped by client, then by sell order, then by product
+            - Each product shows ALL invoices it appeared in with pricing
+            - Totals calculated per product and per client
+
+            **Use Case:**
+            Preview aggregated invoice data before creating client bills.
+            This endpoint does NOT create Bill records - it only returns JSON for visualization.
+            """,
+        request={
+            "multipart/form-data": {
+                "type": "object",
+                "properties": {
+                    "files": {
+                        "type": "array",
+                        "items": {"type": "string", "format": "binary"},
+                        "description": "Multiple vendor invoice files (PDF or images: PNG, JPG, JPEG, WebP, GIF, BMP)",
+                    }
+                },
+                "required": ["files"],
+            }
+        },
+        responses={
+            200: OpenApiResponse(
+                description="Successfully processed and aggregated invoices"
+            ),
+            400: OpenApiResponse(
+                description="Bad request - no files or invalid file type"
+            ),
+            500: OpenApiResponse(description="Server error during processing"),
+        },
+        tags=["Bills - Invoice Aggregation"],
+    )
+    @decorators.action(
+        methods=["post"],
+        detail=False,
+        url_path="extract-general-invoice",
+        url_name="extract_general_invoice",
+        parser_classes=[parsers.MultiPartParser, parsers.FormParser],
+    )
+    def extract_general_invoice(self, request, *args, **kwargs):
+        """
+        Extract billing data from any invoice (PDF or image).
+
+        This is a general-purpose invoice extractor that works with ANY invoice type,
+        not just vendor invoices tied to Purchase Orders.
+
+        Supports: PDF, PNG, JPG, JPEG, WebP, GIF, BMP
+
+        Returns extracted line items that can be added to bills as additional services.
+        """
+        file = request.FILES.get("file")
+
+        if not file:
+            return response.Response(
+                {
+                    "success": False,
+                    "error": "No file provided. Upload a PDF or image file.",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        file_ext = os.path.splitext(file.name.lower())[1]
+        if file_ext not in {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}:
+            return response.Response(
+                {
+                    "success": False,
+                    "error": f"Invalid file type: {file.name}. Supported types: PDF, PNG, JPG, JPEG, WebP, GIF, BMP",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            service = GeneralInvoiceExtractionService()
+            result = service.extract_from_file_object(file, file.name)
+
+            # Convert Pydantic model to dict for JSON response
+            return response.Response(
+                {
+                    "success": True,
+                    "data": result.model_dump(mode="json"),
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        except Exception as e:
+            return response.Response(
+                {"success": False, "error": f"Extraction failed: {str(e)}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
