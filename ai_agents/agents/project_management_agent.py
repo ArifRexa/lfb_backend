@@ -8,6 +8,7 @@ Conforms to the unified agent contract:
 - get_tool_by_name(name) -> BaseTool | None
 """
 
+import logging
 from datetime import date
 
 from django.conf import settings
@@ -35,7 +36,10 @@ from ai_agents.tools import (
     UpdateProjectCodeTool,
     # Project write tools
     UpdateProjectStatusTool,
+    RememberPreferenceTool,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ProjectManagementAgent:
@@ -83,6 +87,7 @@ class ProjectManagementAgent:
             UpdateProjectCodeTool(),
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
+            RememberPreferenceTool(),
         ]
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -286,7 +291,9 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
             if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
                 done = True
                 done_reason = "wrong_domain"
-                print(f"[{self.agent_name}] Implicit wrong_domain detected in response")
+                logger.debug(
+                    "[%s] Implicit wrong_domain detected in response", self.agent_name
+                )
 
         if done:
             response_type = "done"

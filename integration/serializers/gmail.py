@@ -21,6 +21,7 @@ class GmailAccountSerializer(serializers.ModelSerializer):
             'id',
             'email_address',
             'is_watching',
+            'is_service_account',
             'token_expiry',
             'watch_expiration',
             'created_at',
@@ -316,6 +317,11 @@ class CreateSenderMappingSerializer(serializers.Serializer):
     sender_email = serializers.EmailField(required=True)
     client_id = serializers.IntegerField(required=False, allow_null=True)
     project_id = serializers.IntegerField(required=False, allow_null=True)
+    gmail_account_id = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        help_text="ID of the GmailAccount (service or OAuth) to use for historical email backfill",
+    )
 
     def validate(self, data):
         if not data.get('client_id') and not data.get('project_id'):

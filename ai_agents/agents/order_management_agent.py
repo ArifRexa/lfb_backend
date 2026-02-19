@@ -10,6 +10,7 @@ Conforms to the unified agent contract:
 - get_tool_by_name(name) -> BaseTool | None
 """
 
+import logging
 from datetime import date
 
 from django.conf import settings
@@ -32,7 +33,11 @@ from ai_agents.tools import (
     GetOrderStatsTool,
     CreateSalesOrderTool,
     AddOrderItemTool,
+    RememberPreferenceTool,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class OrderManagementAgent:
@@ -75,6 +80,7 @@ class OrderManagementAgent:
             GetOrderStatsTool(),
             CreateSalesOrderTool(),
             AddOrderItemTool(),
+            RememberPreferenceTool(),
         ]
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -84,7 +90,13 @@ class OrderManagementAgent:
 
         # Backward compat: check old-style flat fields
         if not focus.get("client") and agent_context.get("client_id"):
-            focus.setdefault("client", {"id": agent_context["client_id"], "name": agent_context.get("client_name", "")})
+            focus.setdefault(
+                "client",
+                {
+                    "id": agent_context["client_id"],
+                    "name": agent_context.get("client_name", ""),
+                },
+            )
         if not focus.get("order") and agent_context.get("order_id"):
             focus.setdefault("order", {"id": agent_context["order_id"]})
 
@@ -154,7 +166,9 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
 
         return self._classify_response(ai_message, updated_state)
 
-    def continue_with_tool_results(self, tool_results: list[ToolMessage], state: dict) -> dict:
+    def continue_with_tool_results(
+        self, tool_results: list[ToolMessage], state: dict
+    ) -> dict:
         """Inject tool results and call LLM again."""
         messages = list(state.get("messages", []))
         messages.extend(tool_results)
@@ -216,7 +230,9 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
             if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
                 done = True
                 done_reason = "wrong_domain"
-                print(f"[{self.agent_name}] Implicit wrong_domain detected in response")
+                logger.debug(
+                    "[%s] Implicit wrong_domain detected in response", self.agent_name
+                )
 
         if done:
             response_type = "done"

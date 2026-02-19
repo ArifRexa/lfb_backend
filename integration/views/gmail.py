@@ -2,6 +2,10 @@
 API views for Gmail integration.
 Provides endpoints for OAuth flow, account management, sender management, and email access.
 """
+
+import base64
+import json
+
 from drf_spectacular.utils import extend_schema, OpenApiParameter, inline_serializer
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import serializers, status, viewsets
@@ -13,13 +17,18 @@ from django.conf import settings
 from django.db.models import Q
 from urllib.parse import urlencode
 import logging
-import asyncio
 import jwt
 import time
+from asgiref.sync import async_to_sync
 
 from integration.models import (
-    GmailAccount, GmailEmail, BillingEmail,
-    EmailThread, SenderClientMapping, SenderProjectMapping, ServiceAccountConfig,
+    GmailAccount,
+    GmailEmail,
+    BillingEmail,
+    EmailThread,
+    SenderClientMapping,
+    SenderProjectMapping,
+    ServiceAccountConfig,
 )
 from integration.serializers import (
     GmailAccountSerializer,
@@ -34,10 +43,20 @@ from integration.serializers import (
     CreateSenderMappingSerializer,
     ServiceAccountStatusSerializer,
 )
-from integration.services import GmailOAuthService, GmailMessageFetcherService
+from integration.services import (
+    GmailOAuthService,
+    GmailMessageFetcherService,
+    GmailWatchService,
+)
 from project.models import Project
 from user.models import User
 from user.constants import UserRoleChoices
+
+from integration.tasks import (
+    process_service_account_pubsub_task,
+    process_gmail_pubsub_notification_task,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +66,7 @@ class GmailViewSet(viewsets.ViewSet):
     ViewSet for Gmail integration endpoints.
     Handles OAuth flow, account management, sender management, and email access.
     """
+
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
@@ -56,23 +76,29 @@ class GmailViewSet(viewsets.ViewSet):
                 description="Project ID to link after Gmail authorization",
                 required=False,
                 type=OpenApiTypes.INT,
-                location=OpenApiParameter.QUERY
+                location=OpenApiParameter.QUERY,
             )
         ],
         responses={
             200: {
                 "type": "object",
                 "properties": {
-                    "authorization_url": {"type": "string", "example": "https://accounts.google.com/o/oauth2/v2/auth?..."},
+                    "authorization_url": {
+                        "type": "string",
+                        "example": "https://accounts.google.com/o/oauth2/v2/auth?...",
+                    },
                     "user_id": {"type": "integer", "example": 1},
                     "project_id": {"type": "integer", "example": 123},
                     "existing_accounts": {"type": "array", "items": {"type": "object"}},
-                    "message": {"type": "string", "example": "Please visit the authorization_url to connect your Gmail account"}
-                }
+                    "message": {
+                        "type": "string",
+                        "example": "Please visit the authorization_url to connect your Gmail account",
+                    },
+                },
             }
-        }
+        },
     )
-    @action(detail=False, methods=['get'], url_path='connect')
+    @action(detail=False, methods=["get"], url_path="connect")
     def connect(self, request):
         """
         Get Gmail OAuth authorization URL with project context.
@@ -96,13 +122,10 @@ class GmailViewSet(viewsets.ViewSet):
             }
         """
         user = request.user
-        project_id = request.query_params.get('project_id')
+        project_id = request.query_params.get("project_id")
 
         # Create JWT state with user_id and optional project_id
-        payload = {
-            "user_id": user.id,
-            "exp": int(time.time()) + 1800  # 30 minutes expiry
-        }
+        payload = {"user_id": user.id, "exp": int(time.time()) + 1800}
 
         if project_id:
             try:
@@ -111,33 +134,33 @@ class GmailViewSet(viewsets.ViewSet):
                 payload["project_id"] = int(project_id)
             except (Project.DoesNotExist, ValueError):
                 return Response(
-                    {"error": "Invalid project_id"},
-                    status=status.HTTP_400_BAD_REQUEST
+                    {"error": "Invalid project_id"}, status=status.HTTP_400_BAD_REQUEST
                 )
 
-        secret_key = getattr(settings, 'SECRET_KEY', 'default-secret')
+        secret_key = getattr(settings, "SECRET_KEY", "default-secret")
         state = jwt.encode(payload, secret_key, algorithm="HS256")
 
         auth_url = GmailOAuthService.get_authorization_url(state=state)
-        logger.info(f"Generated Gmail OAuth URL for user: {user.email}, project_id: {project_id}")
+        logger.info(
+            f"Generated Gmail OAuth URL for user: {user.email}, project_id: {project_id}"
+        )
 
         # Get existing Gmail accounts
         existing_accounts = GmailAccount.objects.filter(
-            user=user,
-            is_active=True
-        ).order_by('-created_at')
+            user=user, is_active=True
+        ).order_by("-created_at")
 
         accounts_serializer = GmailAccountWithAuthSerializer(
             existing_accounts,
             many=True,
-            context={'request': request, 'project_id': project_id}
+            context={"request": request, "project_id": project_id},
         )
 
         response_data = {
             "authorization_url": auth_url,
             "user_id": user.id,
             "existing_accounts": accounts_serializer.data,
-            "message": "Please visit the authorization_url to connect your Gmail account"
+            "message": "Please visit the authorization_url to connect your Gmail account",
         }
 
         if project_id:
@@ -145,8 +168,13 @@ class GmailViewSet(viewsets.ViewSet):
 
         return Response(response_data)
 
-    @action(detail=False, methods=['get'], url_path='callback', authentication_classes=[],
-            permission_classes=[AllowAny])
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="callback",
+        authentication_classes=[],
+        permission_classes=[AllowAny],
+    )
     def callback(self, request):
         """
         Handle Gmail OAuth callback with redirect to frontend.
@@ -161,9 +189,9 @@ class GmailViewSet(viewsets.ViewSet):
         Response:
             Redirects to frontend with query parameters indicating success/failure
         """
-        code = request.query_params.get('code')
-        state = request.query_params.get('state')
-        frontend_url = getattr(settings, 'FRONTEND_URL', 'http://localhost:5173')
+        code = request.query_params.get("code")
+        state = request.query_params.get("state")
+        frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:5173")
 
         # Initialize variables
         project_id = None
@@ -175,7 +203,7 @@ class GmailViewSet(viewsets.ViewSet):
                 project_id=project_id,
                 success=False,
                 error="Missing authorization code",
-                email_address=email_address
+                email_address=email_address,
             )
 
         if not state:
@@ -184,13 +212,12 @@ class GmailViewSet(viewsets.ViewSet):
                 project_id=project_id,
                 success=False,
                 error="Invalid or missing state parameter",
-                email_address=email_address
+                email_address=email_address,
             )
 
         try:
             # Decode JWT state
-            from user.models import User
-            secret_key = getattr(settings, 'SECRET_KEY', 'default-secret')
+            secret_key = getattr(settings, "SECRET_KEY", "default-secret")
 
             try:
                 payload = jwt.decode(state, secret_key, algorithms=["HS256"])
@@ -202,7 +229,7 @@ class GmailViewSet(viewsets.ViewSet):
                     project_id=project_id,
                     success=False,
                     error="Authorization expired. Please try again.",
-                    email_address=email_address
+                    email_address=email_address,
                 )
             except jwt.InvalidTokenError:
                 return self._redirect_to_frontend(
@@ -210,18 +237,13 @@ class GmailViewSet(viewsets.ViewSet):
                     project_id=project_id,
                     success=False,
                     error="Invalid authorization token.",
-                    email_address=email_address
+                    email_address=email_address,
                 )
 
             user = User.objects.get(id=user_id)
 
             # Exchange code for token
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            oauth_data = loop.run_until_complete(
-                GmailOAuthService.exchange_code_for_token(code)
-            )
-            loop.close()
+            oauth_data = async_to_sync(GmailOAuthService.exchange_code_for_token)(code)
 
             # Save account
             account = GmailOAuthService.save_gmail_account(user, oauth_data)
@@ -229,27 +251,29 @@ class GmailViewSet(viewsets.ViewSet):
             # Update email address
             email_address = account.email_address
 
-            logger.info(f"Successfully connected Gmail account: {account.email_address}")
+            logger.info(
+                f"Successfully connected Gmail account: {account.email_address}"
+            )
 
             # Set up Gmail watch for real-time notifications (ONLY if using Pub/Sub mode)
-            integration_mode = getattr(settings, 'GMAIL_INTEGRATION_MODE', 'polling')
+            integration_mode = getattr(settings, "GMAIL_INTEGRATION_MODE", "polling")
 
-            if integration_mode == 'pubsub':
+            if integration_mode == "pubsub":
                 from integration.services import GmailWatchService
+
                 try:
-                    loop = asyncio.new_event_loop()
-                    asyncio.set_event_loop(loop)
-                    watch_result = loop.run_until_complete(
-                        GmailWatchService.setup_watch(account)
+                    watch_result = async_to_sync(GmailWatchService.setup_watch)(account)
+                    logger.info(
+                        f"Gmail watch set up successfully for {account.email_address} (Pub/Sub mode)"
                     )
-                    loop.close()
-                    logger.info(f"Gmail watch set up successfully for {account.email_address} (Pub/Sub mode)")
                 except Exception as watch_error:
-                    # Log error but don't fail the connection
-                    logger.error(f"Failed to set up Gmail watch: {watch_error}", exc_info=True)
-                    # Watch can be set up later manually or by renewal task
+                    logger.error(
+                        f"Failed to set up Gmail watch: {watch_error}", exc_info=True
+                    )
             else:
-                logger.info(f"Gmail watch skipped for {account.email_address} (Polling mode)")
+                logger.info(
+                    f"Gmail watch skipped for {account.email_address} (Polling mode)"
+                )
 
             # Redirect to frontend with success parameters
             return self._redirect_to_frontend(
@@ -257,7 +281,7 @@ class GmailViewSet(viewsets.ViewSet):
                 project_id=project_id,
                 success=True,
                 message=f"Successfully connected to {account.email_address}",
-                email_address=email_address
+                email_address=email_address,
             )
 
         except Exception as e:
@@ -267,15 +291,11 @@ class GmailViewSet(viewsets.ViewSet):
                 project_id=project_id,
                 success=False,
                 error=str(e),
-                email_address=email_address
+                email_address=email_address,
             )
 
-    @extend_schema(
-        responses={
-            200: GmailAccountSerializer(many=True)
-        }
-    )
-    @action(detail=False, methods=['get'], url_path='accounts')
+    @extend_schema(responses={200: GmailAccountSerializer(many=True)})
+    @action(detail=False, methods=["get"], url_path="accounts")
     def accounts(self, request):
         """
         Get all connected Gmail accounts for the authenticated user.
@@ -297,9 +317,8 @@ class GmailViewSet(viewsets.ViewSet):
             ]
         """
         accounts = GmailAccount.objects.filter(
-            user=request.user,
-            is_active=True
-        ).order_by('-created_at')
+            Q(user=request.user) | Q(is_service_account=True), is_active=True
+        ).order_by("-created_at")
 
         serializer = GmailAccountSerializer(accounts, many=True)
         return Response(serializer.data)
@@ -311,7 +330,7 @@ class GmailViewSet(viewsets.ViewSet):
                 description="Gmail account email address",
                 required=True,
                 type=OpenApiTypes.STR,
-                location=OpenApiParameter.PATH
+                location=OpenApiParameter.PATH,
             )
         ],
         request=None,
@@ -319,12 +338,17 @@ class GmailViewSet(viewsets.ViewSet):
             200: {
                 "type": "object",
                 "properties": {
-                    "message": {"type": "string", "example": "Successfully disconnected Gmail account: user@gmail.com"}
-                }
+                    "message": {
+                        "type": "string",
+                        "example": "Successfully disconnected Gmail account: user@gmail.com",
+                    }
+                },
             }
-        }
+        },
     )
-    @action(detail=False, methods=['post'], url_path='disconnect/(?P<email_address>[^/.]+)')
+    @action(
+        detail=False, methods=["post"], url_path="disconnect/(?P<email_address>[^/.]+)"
+    )
     def disconnect(self, request, email_address=None):
         """
         Disconnect a Gmail account (soft delete and revoke OAuth access).
@@ -338,46 +362,42 @@ class GmailViewSet(viewsets.ViewSet):
             }
         """
         account = GmailAccount.objects.filter(
-            user=request.user,
-            email_address=email_address,
-            is_active=True
+            user=request.user, email_address=email_address, is_active=True
         ).first()
 
         if not account:
             return Response(
-                {"error": "Gmail account not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Gmail account not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         # Stop Gmail watch (if active and using Pub/Sub mode)
-        integration_mode = getattr(settings, 'GMAIL_INTEGRATION_MODE', 'polling')
+        integration_mode = getattr(settings, "GMAIL_INTEGRATION_MODE", "polling")
 
-        if integration_mode == 'pubsub' and account.is_watching:
+        if integration_mode == "pubsub" and account.is_watching:
             from integration.services import GmailWatchService
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
+
             try:
-                loop.run_until_complete(GmailWatchService.stop_watch(account))
+                async_to_sync(GmailWatchService.stop_watch)(account)
                 logger.info(f"Stopped Gmail watch for {email_address}")
             except Exception as e:
                 logger.error(f"Failed to stop watch for {email_address}: {e}")
-            loop.close()
 
         # Revoke OAuth access
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(GmailOAuthService.revoke_access(account))
-        loop.close()
+        async_to_sync(GmailOAuthService.revoke_access)(account)
 
         # Soft delete
         account.is_active = False
-        account.save(update_fields=['is_active'])
+        account.save(update_fields=["is_active"])
 
-        logger.info(f"Disconnected Gmail account: {email_address} (user: {request.user.email})")
+        logger.info(
+            f"Disconnected Gmail account: {email_address} (user: {request.user.email})"
+        )
 
-        return Response({
-            "message": f"Successfully disconnected Gmail account: {email_address}",
-        })
+        return Response(
+            {
+                "message": f"Successfully disconnected Gmail account: {email_address}",
+            }
+        )
 
     @extend_schema(
         parameters=[
@@ -386,14 +406,16 @@ class GmailViewSet(viewsets.ViewSet):
                 description="Project ID",
                 required=True,
                 type=OpenApiTypes.INT,
-                location=OpenApiParameter.PATH
+                location=OpenApiParameter.PATH,
             )
         ],
-        responses={
-            200: SenderProjectMappingSerializer(many=True)
-        }
+        responses={200: SenderProjectMappingSerializer(many=True)},
     )
-    @action(detail=False, methods=['get'], url_path='connected/senders/(?P<project_id>[^/.]+)')
+    @action(
+        detail=False,
+        methods=["get"],
+        url_path="connected/senders/(?P<project_id>[^/.]+)",
+    )
     def senders(self, request, project_id=None):
         """
         Get all sender-project mappings for a project.
@@ -418,164 +440,15 @@ class GmailViewSet(viewsets.ViewSet):
             project = Project.objects.get(id=project_id)
         except Project.DoesNotExist:
             return Response(
-                {"error": "Project not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         mappings = SenderProjectMapping.objects.filter(
-            project=project,
-            is_active=True
-        ).select_related('project', 'mapped_by')
+            project=project, is_active=True
+        ).select_related("project", "mapped_by")
 
         serializer = SenderProjectMappingSerializer(mappings, many=True)
         return Response(serializer.data)
-
-    @extend_schema(
-        request=CreateSenderMappingSerializer,
-        responses={
-            200: {
-                "type": "object",
-                "properties": {
-                    "message": {"type": "string", "example": "Successfully connected sender to project"},
-                    "project_id": {"type": "integer", "example": 123},
-                    "project_name": {"type": "string", "example": "Website Redesign"},
-                    "sender_email": {"type": "string", "example": "client@company.com"},
-                }
-            }
-        }
-    )
-    @action(detail=False, methods=['post'], url_path='connect-sender-to-project')
-    def connect_sender_to_project(self, request):
-        """
-        Connect a sender email to a project via SenderProjectMapping.
-        Optionally triggers initial email fetch if a Gmail account is connected (OAuth).
-
-        Request Body:
-            {
-                "sender_email": "client@company.com",
-                "project_id": 123,
-                "client_id": 1  // optional
-            }
-
-        Response:
-            {
-                "message": "Successfully connected sender to project",
-                "project_id": 123,
-                "project_name": "Website Redesign",
-                "sender_email": "client@company.com"
-            }
-        """
-        serializer = CreateSenderMappingSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-
-        sender_email = serializer.validated_data['sender_email'].lower()
-        project_id = serializer.validated_data.get('project_id')
-
-        if not project_id:
-            return Response(
-                {"error": "project_id is required"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        # Validate project exists
-        try:
-            project = Project.objects.get(id=project_id)
-        except Project.DoesNotExist:
-            return Response(
-                {"error": "Project not found"},
-                status=status.HTTP_404_NOT_FOUND
-            )
-
-        # Create or update sender-project mapping
-        mapping, created = SenderProjectMapping.objects.update_or_create(
-            sender_email=sender_email,
-            project=project,
-            defaults={
-                'mapped_by': request.user,
-                'is_active': True,
-            }
-        )
-
-        action_text = "connected" if created else "updated"
-        logger.info(
-            f"Successfully {action_text} sender {sender_email} to project {project.name}"
-        )
-
-        # Trigger initial email fetch if user has an OAuth Gmail account
-        gmail_account = GmailAccount.objects.filter(
-            user=request.user,
-            is_active=True,
-        ).first()
-
-        fetch_status = "No Gmail account connected for email fetch"
-        if gmail_account:
-            from integration.tasks import fetch_emails_for_sender_task
-            fetch_emails_for_sender_task.delay(gmail_account.id, sender_email)
-            fetch_status = "Initial email fetch queued in background"
-
-        return Response({
-            "message": f"Successfully {action_text} sender to project",
-            "project_id": project.id,
-            "project_name": project.name,
-            "sender_email": sender_email,
-            "status": fetch_status,
-        })
-
-    @extend_schema(
-        parameters=[
-            OpenApiParameter(
-                name="sender_id",
-                description="Sender-Project Mapping ID",
-                required=True,
-                type=OpenApiTypes.INT,
-                location=OpenApiParameter.PATH
-            )
-        ],
-        request=None,
-        responses={
-            200: {
-                "type": "object",
-                "properties": {
-                    "message": {"type": "string", "example": "Successfully disconnected sender from project"}
-                }
-            }
-        }
-    )
-    @action(detail=False, methods=['delete'], url_path='disconnect-sender/(?P<sender_id>[^/.]+)')
-    def disconnect_sender(self, request, sender_id=None):
-        """
-        Disconnect a sender from a project (soft-delete the SenderProjectMapping).
-
-        Example:
-            DELETE /api/v1/integration/gmail/disconnect-sender/1
-
-        Response:
-            {
-                "message": "Successfully disconnected sender from project"
-            }
-        """
-        try:
-            mapping = SenderProjectMapping.objects.select_related('project').get(
-                id=sender_id,
-                is_active=True
-            )
-        except SenderProjectMapping.DoesNotExist:
-            return Response(
-                {"error": "Sender-project mapping not found"},
-                status=status.HTTP_404_NOT_FOUND
-            )
-
-        # Soft delete
-        mapping.is_active = False
-        mapping.save(update_fields=['is_active'])
-
-        logger.info(
-            f"Disconnected sender {mapping.sender_email} from project {mapping.project.name}"
-        )
-
-        return Response({
-            "message": "Successfully disconnected sender from project"
-        })
 
     @extend_schema(
         parameters=[
@@ -584,7 +457,7 @@ class GmailViewSet(viewsets.ViewSet):
                 description="Project ID",
                 required=True,
                 type=OpenApiTypes.INT,
-                location=OpenApiParameter.PATH
+                location=OpenApiParameter.PATH,
             ),
             OpenApiParameter(
                 name="limit",
@@ -592,14 +465,12 @@ class GmailViewSet(viewsets.ViewSet):
                 required=False,
                 type=OpenApiTypes.INT,
                 location=OpenApiParameter.QUERY,
-                default=50
-            )
+                default=50,
+            ),
         ],
-        responses={
-            200: GmailEmailListSerializer(many=True)
-        }
+        responses={200: GmailEmailListSerializer(many=True)},
     )
-    @action(detail=False, methods=['get'], url_path='emails/(?P<project_id>[^/.]+)')
+    @action(detail=False, methods=["get"], url_path="emails/(?P<project_id>[^/.]+)")
     def emails(self, request, project_id=None):
         """
         Get emails for a project (directly linked via GmailEmail.project).
@@ -627,21 +498,19 @@ class GmailViewSet(viewsets.ViewSet):
                 }
             ]
         """
-        limit = int(request.query_params.get('limit', 50))
+        limit = int(request.query_params.get("limit", 50))
 
         try:
             project = Project.objects.get(id=project_id)
         except Project.DoesNotExist:
             return Response(
-                {"error": "Project not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Project not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         # Get emails directly linked to this project
-        emails = GmailEmail.objects.filter(
-            project=project,
-            is_active=True
-        ).order_by('-received_at')[:limit]
+        emails = GmailEmail.objects.filter(project=project, is_active=True).order_by(
+            "-received_at"
+        )[:limit]
 
         serializer = GmailEmailListSerializer(emails, many=True)
         return Response(serializer.data)
@@ -653,14 +522,12 @@ class GmailViewSet(viewsets.ViewSet):
                 description="Gmail Email ID",
                 required=True,
                 type=OpenApiTypes.INT,
-                location=OpenApiParameter.PATH
+                location=OpenApiParameter.PATH,
             )
         ],
-        responses={
-            200: GmailEmailDetailSerializer
-        }
+        responses={200: GmailEmailDetailSerializer},
     )
-    @action(detail=False, methods=['get'], url_path='email/(?P<email_id>[^/.]+)')
+    @action(detail=False, methods=["get"], url_path="email/(?P<email_id>[^/.]+)")
     def email_detail(self, request, email_id=None):
         """
         Get full details for a specific email.
@@ -683,17 +550,12 @@ class GmailViewSet(viewsets.ViewSet):
             }
         """
         try:
-            email = GmailEmail.objects.select_related(
-                'gmail_account', 'project'
-            ).get(
-                id=email_id,
-                gmail_account__user=request.user,
-                is_active=True
+            email = GmailEmail.objects.select_related("gmail_account", "project").get(
+                id=email_id, gmail_account__user=request.user, is_active=True
             )
         except GmailEmail.DoesNotExist:
             return Response(
-                {"error": "Email not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Email not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         serializer = GmailEmailDetailSerializer(email)
@@ -706,7 +568,7 @@ class GmailViewSet(viewsets.ViewSet):
                 description="Gmail Email ID",
                 required=True,
                 type=OpenApiTypes.INT,
-                location=OpenApiParameter.PATH
+                location=OpenApiParameter.PATH,
             )
         ],
         request=None,
@@ -714,13 +576,18 @@ class GmailViewSet(viewsets.ViewSet):
             200: {
                 "type": "object",
                 "properties": {
-                    "message": {"type": "string", "example": "Email queued for AI reprocessing"},
-                    "email_id": {"type": "integer", "example": 1}
-                }
+                    "message": {
+                        "type": "string",
+                        "example": "Email queued for AI reprocessing",
+                    },
+                    "email_id": {"type": "integer", "example": 1},
+                },
             }
-        }
+        },
     )
-    @action(detail=False, methods=['post'], url_path='reprocess-email/(?P<email_id>[^/.]+)')
+    @action(
+        detail=False, methods=["post"], url_path="reprocess-email/(?P<email_id>[^/.]+)"
+    )
     def reprocess_email(self, request, email_id=None):
         """
         Manually trigger AI agent to reprocess an email.
@@ -736,29 +603,76 @@ class GmailViewSet(viewsets.ViewSet):
         """
         try:
             email = GmailEmail.objects.get(
-                id=email_id,
-                gmail_account__user=request.user,
-                is_active=True
+                id=email_id, gmail_account__user=request.user, is_active=True
             )
         except GmailEmail.DoesNotExist:
             return Response(
-                {"error": "Email not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Email not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         # Queue email for AI processing
         from integration.tasks import process_email_with_ai_task
+
         process_email_with_ai_task.delay(email.id)
 
         logger.info(f"Queued email {email_id} for AI reprocessing")
 
-        return Response({
-            "message": "Email queued for AI reprocessing",
-            "email_id": email.id
-        })
+        return Response(
+            {"message": "Email queued for AI reprocessing", "email_id": email.id}
+        )
 
     @staticmethod
-    def _redirect_to_frontend(frontend_url, project_id=None, success=False, message=None, error=None, **kwargs):
+    def _trigger_sender_backfill(
+        sender_email: str, gmail_account_id=None, request_user=None
+    ) -> str:
+        """
+        Trigger a historical email backfill for the given sender, using the specified
+        Gmail account (service or OAuth). Falls back to auto-detection when no account is given.
+
+        Returns a human-readable status string included in the API response.
+        """
+        # Resolve which GmailAccount to use
+        gmail_account = None
+        if gmail_account_id:
+            gmail_account = GmailAccount.objects.filter(
+                id=gmail_account_id,
+                is_active=True,
+            ).first()
+
+        if gmail_account is None:
+            # Auto-detect: prefer service account when GMAIL_AUTH_MODE is set, else user OAuth
+            auth_mode = getattr(settings, "GMAIL_AUTH_MODE", "oauth")
+            if auth_mode == "service_account":
+                gmail_account = GmailAccount.objects.filter(
+                    is_service_account=True,
+                    is_active=True,
+                ).first()
+            else:
+                if request_user:
+                    gmail_account = GmailAccount.objects.filter(
+                        user=request_user,
+                        is_service_account=False,
+                        is_active=True,
+                    ).first()
+
+        if gmail_account is None:
+            return "No Gmail account available for email backfill"
+
+        if gmail_account.is_service_account:
+            from integration.tasks import fetch_emails_for_sender_service_account_task
+
+            fetch_emails_for_sender_service_account_task.delay(sender_email)
+            return "Initial email backfill queued (service account)"
+        else:
+            from integration.tasks import fetch_emails_for_sender_task
+
+            fetch_emails_for_sender_task.delay(gmail_account.id, sender_email)
+            return "Initial email backfill queued (OAuth)"
+
+    @staticmethod
+    def _redirect_to_frontend(
+        frontend_url, project_id=None, success=False, message=None, error=None, **kwargs
+    ):
         """
         Build redirect URL to frontend with query parameters.
 
@@ -781,14 +695,14 @@ class GmailViewSet(viewsets.ViewSet):
 
         # Build query parameters
         params = {
-            'gmail_oauth': 'true',
-            'success': 'true' if success else 'false',
+            "gmail_oauth": "true",
+            "success": "true" if success else "false",
         }
 
         if message:
-            params['message'] = message
+            params["message"] = message
         if error:
-            params['error'] = error
+            params["error"] = error
 
         # Add any additional parameters
         for key, value in kwargs.items():
@@ -808,26 +722,37 @@ class GmailViewSet(viewsets.ViewSet):
                 "message": {
                     "type": "object",
                     "properties": {
-                        "data": {"type": "string", "description": "Base64-encoded notification data"},
+                        "data": {
+                            "type": "string",
+                            "description": "Base64-encoded notification data",
+                        },
                         "messageId": {"type": "string"},
-                        "publishTime": {"type": "string"}
-                    }
+                        "publishTime": {"type": "string"},
+                    },
                 },
-                "subscription": {"type": "string"}
-            }
+                "subscription": {"type": "string"},
+            },
         },
         responses={
             200: {
                 "type": "object",
                 "properties": {
                     "status": {"type": "string", "example": "success"},
-                    "message": {"type": "string", "example": "Notification queued for processing"}
-                }
+                    "message": {
+                        "type": "string",
+                        "example": "Notification queued for processing",
+                    },
+                },
             }
-        }
+        },
     )
-    @action(detail=False, methods=['post'], url_path='pubsub/webhook',
-            authentication_classes=[], permission_classes=[AllowAny])
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="pubsub/webhook",
+        authentication_classes=[],
+        permission_classes=[AllowAny],
+    )
     def pubsub_webhook(self, request):
         """
         Handle Gmail Pub/Sub push notifications (webhook).
@@ -861,47 +786,45 @@ class GmailViewSet(viewsets.ViewSet):
                 "message": "Notification queued for processing"
             }
         """
-        import base64
-        import json
 
         try:
             # Extract message from request
-            message = request.data.get('message', {})
-            encoded_data = message.get('data')
+            message = request.data.get("message", {})
+            encoded_data = message.get("data")
 
             if not encoded_data:
                 logger.warning("Pub/Sub notification missing data field")
                 return Response(
                     {"status": "error", "message": "Missing data field"},
-                    status=status.HTTP_400_BAD_REQUEST
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             # Decode base64 data
             try:
                 decoded_bytes = base64.b64decode(encoded_data)
-                decoded_str = decoded_bytes.decode('utf-8')
+                decoded_str = decoded_bytes.decode("utf-8")
                 notification_data = json.loads(decoded_str)
             except Exception as e:
                 logger.error(f"Failed to decode Pub/Sub message data: {e}")
                 return Response(
                     {"status": "error", "message": "Invalid message format"},
-                    status=status.HTTP_400_BAD_REQUEST
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             # Extract email address and history ID
-            email_address = notification_data.get('emailAddress')
-            history_id = notification_data.get('historyId')
+            email_address = notification_data.get("emailAddress")
+            history_id = notification_data.get("historyId")
 
             if not email_address or not history_id:
                 logger.warning(f"Invalid notification data: {notification_data}")
                 return Response(
                     {"status": "error", "message": "Missing emailAddress or historyId"},
-                    status=status.HTTP_400_BAD_REQUEST
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
-            auth_mode = getattr(settings, 'GMAIL_AUTH_MODE', 'service_account')
+            auth_mode = getattr(settings, "GMAIL_AUTH_MODE", "service_account")
 
-            if auth_mode == 'service_account':
+            if auth_mode == "service_account":
                 try:
                     sa_config = ServiceAccountConfig.objects.get(
                         delegated_user_email=email_address,
@@ -909,45 +832,53 @@ class GmailViewSet(viewsets.ViewSet):
                         is_watching=True,
                     )
                 except ServiceAccountConfig.DoesNotExist:
-                    # Auto-create from env vars if the delegated user matches
-                    delegated_user = getattr(settings, 'GMAIL_DELEGATED_USER', '')
-                    sa_file = getattr(settings, 'GMAIL_SERVICE_ACCOUNT_FILE', '')
+                    delegated_user = getattr(settings, "GMAIL_DELEGATED_USER", "")
+                    sa_file = getattr(settings, "GMAIL_SERVICE_ACCOUNT_FILE", "")
 
                     if email_address == delegated_user and sa_file:
                         import json as json_lib
+
                         try:
                             with open(sa_file) as f:
                                 creds_data = json_lib.load(f)
 
                             sa_config = ServiceAccountConfig.objects.create(
-                                service_account_email=creds_data.get('client_email', ''),
+                                service_account_email=creds_data.get(
+                                    "client_email", ""
+                                ),
                                 credentials_json=json_lib.dumps(creds_data),
                                 delegated_user_email=email_address,
                                 is_active=True,
                                 is_watching=True,
                                 history_id=history_id,
                                 scopes=[
-                                    'https://www.googleapis.com/auth/gmail.readonly',
-                                    'https://www.googleapis.com/auth/gmail.modify',
+                                    "https://www.googleapis.com/auth/gmail.readonly",
+                                    "https://www.googleapis.com/auth/gmail.modify",
                                 ],
                             )
                             logger.info(
                                 f"Auto-created ServiceAccountConfig for {email_address} from env vars"
                             )
                         except Exception as e:
-                            logger.error(f"Failed to auto-create ServiceAccountConfig: {e}")
+                            logger.error(
+                                f"Failed to auto-create ServiceAccountConfig: {e}"
+                            )
                             return Response(
-                                {"status": "success", "message": "Config creation failed"},
+                                {
+                                    "status": "success",
+                                    "message": "Config creation failed",
+                                },
                                 status=status.HTTP_200_OK,
                             )
                     else:
-                        logger.info(f"No active service account config for {email_address}. Ignoring.")
+                        logger.info(
+                            f"No active service account config for {email_address}. Ignoring."
+                        )
                         return Response(
                             {"status": "success", "message": "Account not monitored"},
                             status=status.HTTP_200_OK,
                         )
 
-                from integration.tasks import process_service_account_pubsub_task
                 process_service_account_pubsub_task.delay(sa_config.id, history_id)
 
                 logger.info(
@@ -958,9 +889,7 @@ class GmailViewSet(viewsets.ViewSet):
                 # OAuth mode: look up GmailAccount
                 try:
                     gmail_account = GmailAccount.objects.get(
-                        email_address=email_address,
-                        is_active=True,
-                        is_watching=True
+                        email_address=email_address, is_active=True, is_watching=True
                     )
                 except GmailAccount.DoesNotExist:
                     logger.info(
@@ -968,13 +897,11 @@ class GmailViewSet(viewsets.ViewSet):
                     )
                     return Response(
                         {"status": "success", "message": "Account not monitored"},
-                        status=status.HTTP_200_OK
+                        status=status.HTTP_200_OK,
                     )
 
-                from integration.tasks import process_gmail_pubsub_notification_task
                 process_gmail_pubsub_notification_task.delay(
-                    gmail_account.id,
-                    history_id
+                    gmail_account.id, history_id
                 )
 
                 logger.info(
@@ -983,22 +910,21 @@ class GmailViewSet(viewsets.ViewSet):
                 )
 
             # Return 200 OK immediately (Google requires fast response)
-            return Response({
-                "status": "success",
-                "message": "Notification queued for processing"
-            })
+            return Response(
+                {"status": "success", "message": "Notification queued for processing"}
+            )
 
         except Exception as e:
             # Log error but still return 200 to avoid Google retries
             logger.error(f"Error processing Pub/Sub webhook: {e}", exc_info=True)
 
             # Return 200 anyway to prevent Google from retrying
-            # (We don't want to DOS ourselves with retries if there's a bug)
-            return Response({
-                "status": "error",
-                "message": "Internal error occurred",
-                "error": str(e)
-            })
+            return Response(
+                {
+                    "status": "error",
+                    "message": "Internal error occurred",
+                }
+            )
 
     # =========================================================================
     # Billing Email Endpoints
@@ -1011,12 +937,12 @@ class GmailViewSet(viewsets.ViewSet):
                 "properties": {
                     "success": {"type": "boolean"},
                     "message": {"type": "string"},
-                    "task_id": {"type": "string"}
-                }
+                    "task_id": {"type": "string"},
+                },
             }
         }
     )
-    @action(detail=False, methods=['post'], url_path='process-billing-emails')
+    @action(detail=False, methods=["post"], url_path="process-billing-emails")
     def trigger_billing_processing(self, request):
         """
         Manually trigger billing email processing catch-up.
@@ -1035,15 +961,18 @@ class GmailViewSet(viewsets.ViewSet):
             }
         """
         from integration.tasks import process_pending_billing_emails_task
+
         task = process_pending_billing_emails_task.delay()
 
         logger.info("Triggered billing email processing catch-up")
 
-        return Response({
-            "success": True,
-            "message": "Billing email processing started",
-            "task_id": task.id
-        })
+        return Response(
+            {
+                "success": True,
+                "message": "Billing email processing started",
+                "task_id": task.id,
+            }
+        )
 
     @extend_schema(
         parameters=[
@@ -1053,7 +982,7 @@ class GmailViewSet(viewsets.ViewSet):
                 required=False,
                 type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
-                enum=['pending', 'processing', 'completed', 'failed', 'skipped']
+                enum=["pending", "processing", "completed", "failed", "skipped"],
             ),
             OpenApiParameter(
                 name="limit",
@@ -1061,8 +990,8 @@ class GmailViewSet(viewsets.ViewSet):
                 required=False,
                 type=OpenApiTypes.INT,
                 location=OpenApiParameter.QUERY,
-                default=50
-            )
+                default=50,
+            ),
         ],
         responses={
             200: {
@@ -1080,15 +1009,15 @@ class GmailViewSet(viewsets.ViewSet):
                                 "received_at": {"type": "string"},
                                 "processing_status": {"type": "string"},
                                 "bills_created": {"type": "array"},
-                                "attachments_count": {"type": "integer"}
-                            }
-                        }
-                    }
-                }
+                                "attachments_count": {"type": "integer"},
+                            },
+                        },
+                    },
+                },
             }
-        }
+        },
     )
-    @action(detail=False, methods=['get'], url_path='billing-emails')
+    @action(detail=False, methods=["get"], url_path="billing-emails")
     def billing_emails(self, request):
         """
         Get billing email processing history.
@@ -1100,44 +1029,55 @@ class GmailViewSet(viewsets.ViewSet):
         Example:
             GET /api/v1/integration/gmail/billing-emails?status=completed&limit=20
         """
-        queryset = BillingEmail.objects.filter(
-            is_active=True
-        ).select_related('gmail_email').order_by('-created_at')
+        queryset = (
+            BillingEmail.objects.filter(is_active=True)
+            .select_related("gmail_email")
+            .order_by("-created_at")
+        )
 
-        processing_status = request.query_params.get('status')
+        processing_status = request.query_params.get("status")
         if processing_status:
             queryset = queryset.filter(processing_status=processing_status)
 
-        limit = int(request.query_params.get('limit', 50))
+        limit = int(request.query_params.get("limit", 50))
         billing_emails = queryset[:limit]
 
         billing_emails_data = []
         for record in billing_emails:
             bills_created = []
             result = record.processing_result or {}
-            if result.get('bills_created') and result.get('bill_codes'):
-                for bill_id, bill_code in zip(result['bills_created'], result.get('bill_codes', [])):
+            if result.get("bills_created") and result.get("bill_codes"):
+                for bill_id, bill_code in zip(
+                    result["bills_created"], result.get("bill_codes", [])
+                ):
                     bills_created.append({"id": bill_id, "code": bill_code})
 
             gmail_email = record.gmail_email
-            billing_emails_data.append({
-                "id": record.id,
-                "gmail_email_id": gmail_email.id if gmail_email else None,
-                "sender_email": gmail_email.sender_email if gmail_email else None,
-                "sender_name": gmail_email.sender_name if gmail_email else None,
-                "subject": gmail_email.subject if gmail_email else None,
-                "received_at": gmail_email.received_at.isoformat() if gmail_email and gmail_email.received_at else None,
-                "processing_status": record.processing_status,
-                "processed_at": record.processed_at.isoformat() if record.processed_at else None,
-                "bills_created": bills_created,
-                "attachments_count": gmail_email.attachments_count if gmail_email else 0,
-                "processing_result": record.processing_result,
-            })
+            billing_emails_data.append(
+                {
+                    "id": record.id,
+                    "gmail_email_id": gmail_email.id if gmail_email else None,
+                    "sender_email": gmail_email.sender_email if gmail_email else None,
+                    "sender_name": gmail_email.sender_name if gmail_email else None,
+                    "subject": gmail_email.subject if gmail_email else None,
+                    "received_at": gmail_email.received_at.isoformat()
+                    if gmail_email and gmail_email.received_at
+                    else None,
+                    "processing_status": record.processing_status,
+                    "processed_at": record.processed_at.isoformat()
+                    if record.processed_at
+                    else None,
+                    "bills_created": bills_created,
+                    "attachments_count": gmail_email.attachments_count
+                    if gmail_email
+                    else 0,
+                    "processing_result": record.processing_result,
+                }
+            )
 
-        return Response({
-            "count": len(billing_emails_data),
-            "billing_emails": billing_emails_data
-        })
+        return Response(
+            {"count": len(billing_emails_data), "billing_emails": billing_emails_data}
+        )
 
     @extend_schema(
         parameters=[
@@ -1146,7 +1086,7 @@ class GmailViewSet(viewsets.ViewSet):
                 description="Billing Email ID",
                 required=True,
                 type=OpenApiTypes.INT,
-                location=OpenApiParameter.PATH
+                location=OpenApiParameter.PATH,
             )
         ],
         responses={
@@ -1154,12 +1094,16 @@ class GmailViewSet(viewsets.ViewSet):
                 "type": "object",
                 "properties": {
                     "success": {"type": "boolean"},
-                    "message": {"type": "string"}
-                }
+                    "message": {"type": "string"},
+                },
             }
-        }
+        },
     )
-    @action(detail=False, methods=['post'], url_path='reprocess-billing-email/(?P<billing_email_id>[^/.]+)')
+    @action(
+        detail=False,
+        methods=["post"],
+        url_path="reprocess-billing-email/(?P<billing_email_id>[^/.]+)",
+    )
     def reprocess_billing_email(self, request, billing_email_id=None):
         """
         Reprocess a billing email (retry failed processing).
@@ -1177,32 +1121,34 @@ class GmailViewSet(viewsets.ViewSet):
         """
         try:
             billing_email = BillingEmail.objects.get(
-                id=billing_email_id,
-                is_active=True
+                id=billing_email_id, is_active=True
             )
         except BillingEmail.DoesNotExist:
             return Response(
-                {"error": "Billing email not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Billing email not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         # Reset status to pending
         billing_email.processing_status = BillingEmail.PENDING
         billing_email.processing_result = {}
         billing_email.processed_at = None
-        billing_email.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+        billing_email.save(
+            update_fields=["processing_status", "processing_result", "processed_at"]
+        )
 
         # Queue for immediate reprocessing
         if billing_email.gmail_email_id:
             from integration.tasks import process_billing_for_email_task
+
             process_billing_for_email_task.delay(billing_email.gmail_email_id)
 
-        logger.info(f"Reset and queued billing email {billing_email_id} for reprocessing")
+        logger.info(
+            f"Reset and queued billing email {billing_email_id} for reprocessing"
+        )
 
-        return Response({
-            "success": True,
-            "message": "Billing email queued for reprocessing"
-        })
+        return Response(
+            {"success": True, "message": "Billing email queued for reprocessing"}
+        )
 
     # =========================================================================
     # Email Thread Endpoints
@@ -1234,26 +1180,30 @@ class GmailViewSet(viewsets.ViewSet):
         ],
         responses={200: EmailThreadListSerializer(many=True)},
     )
-    @action(detail=False, methods=['get'], url_path='threads')
+    @action(detail=False, methods=["get"], url_path="threads")
     def threads(self, request):
         """
         List email threads with optional filters.
 
         GET /api/v1/integration/gmail/threads?client_id=1&limit=20
         """
-        queryset = EmailThread.objects.filter(
-            is_active=True,
-        ).select_related('client', 'project').order_by('-last_message_at')
+        queryset = (
+            EmailThread.objects.filter(
+                is_active=True,
+            )
+            .select_related("client", "project")
+            .order_by("-last_message_at")
+        )
 
-        client_id = request.query_params.get('client_id')
+        client_id = request.query_params.get("client_id")
         if client_id:
             queryset = queryset.filter(client_id=client_id)
 
-        project_id = request.query_params.get('project_id')
+        project_id = request.query_params.get("project_id")
         if project_id:
             queryset = queryset.filter(project_id=project_id)
 
-        limit = int(request.query_params.get('limit', 50))
+        limit = int(request.query_params.get("limit", 50))
         queryset = queryset[:limit]
 
         serializer = EmailThreadListSerializer(queryset, many=True)
@@ -1271,7 +1221,7 @@ class GmailViewSet(viewsets.ViewSet):
         ],
         responses={200: EmailThreadDetailSerializer},
     )
-    @action(detail=False, methods=['get'], url_path='threads/(?P<thread_id>[^/.]+)')
+    @action(detail=False, methods=["get"], url_path="threads/(?P<thread_id>[^/.]+)")
     def thread_detail(self, request, thread_id=None):
         """
         Get email thread with all emails.
@@ -1280,7 +1230,9 @@ class GmailViewSet(viewsets.ViewSet):
         """
         try:
             thread = EmailThread.objects.select_related(
-                'client', 'project', 'linked_by',
+                "client",
+                "project",
+                "linked_by",
             ).get(id=thread_id, is_active=True)
         except EmailThread.DoesNotExist:
             return Response(
@@ -1312,7 +1264,9 @@ class GmailViewSet(viewsets.ViewSet):
             }
         },
     )
-    @action(detail=False, methods=['post'], url_path='threads/(?P<thread_id>[^/.]+)/link')
+    @action(
+        detail=False, methods=["post"], url_path="threads/(?P<thread_id>[^/.]+)/link"
+    )
     def link_thread(self, request, thread_id=None):
         """
         Link a thread to a client and/or project.
@@ -1331,8 +1285,8 @@ class GmailViewSet(viewsets.ViewSet):
         serializer = LinkThreadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        client_id = serializer.validated_data.get('client_id')
-        project_id = serializer.validated_data.get('project_id')
+        client_id = serializer.validated_data.get("client_id")
+        project_id = serializer.validated_data.get("project_id")
 
         if client_id is not None:
             if client_id:
@@ -1362,17 +1316,19 @@ class GmailViewSet(viewsets.ViewSet):
 
         thread.auto_linked = False
         thread.linked_by = request.user
-        thread.save(update_fields=['client', 'project', 'auto_linked', 'linked_by'])
+        thread.save(update_fields=["client", "project", "auto_linked", "linked_by"])
 
         logger.info(
             f"Thread {thread_id} linked: client={thread.client_id}, project={thread.project_id} "
             f"by {request.user.email}"
         )
 
-        return Response({
-            "success": True,
-            "message": "Thread linked successfully",
-        })
+        return Response(
+            {
+                "success": True,
+                "message": "Thread linked successfully",
+            }
+        )
 
     # =========================================================================
     # Sender Mapping Endpoints
@@ -1381,62 +1337,80 @@ class GmailViewSet(viewsets.ViewSet):
     @extend_schema(
         responses={
             200: inline_serializer(
-                name='SenderMappingsResponse',
+                name="SenderMappingsResponse",
                 fields={
-                    'client_mappings': SenderClientMappingSerializer(many=True),
-                    'project_mappings': SenderProjectMappingSerializer(many=True),
+                    "client_mappings": SenderClientMappingSerializer(many=True),
+                    "project_mappings": SenderProjectMappingSerializer(many=True),
                 },
             )
         },
     )
-    @action(detail=False, methods=['get'], url_path='sender-mappings')
+    @action(detail=False, methods=["get"], url_path="sender-mappings")
     def sender_mappings(self, request):
         """
         List all sender-client and sender-project mappings.
 
         GET /api/v1/integration/gmail/sender-mappings
         """
-        client_mappings = SenderClientMapping.objects.filter(
-            is_active=True,
-        ).select_related('client', 'mapped_by').order_by('sender_email')
+        client_mappings = (
+            SenderClientMapping.objects.filter(
+                is_active=True,
+            )
+            .select_related("client", "mapped_by")
+            .order_by("sender_email")
+        )
 
-        project_mappings = SenderProjectMapping.objects.filter(
-            is_active=True,
-        ).select_related('project', 'mapped_by').order_by('sender_email')
+        project_mappings = (
+            SenderProjectMapping.objects.filter(
+                is_active=True,
+            )
+            .select_related("project", "mapped_by")
+            .order_by("sender_email")
+        )
 
-        return Response({
-            "client_mappings": SenderClientMappingSerializer(client_mappings, many=True).data,
-            "project_mappings": SenderProjectMappingSerializer(project_mappings, many=True).data,
-        })
+        return Response(
+            {
+                "client_mappings": SenderClientMappingSerializer(
+                    client_mappings, many=True
+                ).data,
+                "project_mappings": SenderProjectMappingSerializer(
+                    project_mappings, many=True
+                ).data,
+            }
+        )
 
     @extend_schema(
         request=CreateSenderMappingSerializer,
         responses={
             201: inline_serializer(
-                name='CreateSenderMappingResponse',
+                name="CreateSenderMappingResponse",
                 fields={
-                    'success': serializers.BooleanField(),
-                    'message': serializers.CharField(),
-                    'client_mapping': SenderClientMappingSerializer(required=False),
-                    'project_mapping': SenderProjectMappingSerializer(required=False),
+                    "success": serializers.BooleanField(),
+                    "message": serializers.CharField(),
+                    "client_mapping": SenderClientMappingSerializer(required=False),
+                    "project_mapping": SenderProjectMappingSerializer(required=False),
                 },
             )
         },
     )
-    @action(detail=False, methods=['post'], url_path='sender-mappings/create')
+    @action(detail=False, methods=["post"], url_path="sender-mappings/create")
     def create_sender_mapping(self, request):
         """
         Create a sender-client and/or sender-project mapping.
+        When project_id is provided, triggers a historical email backfill for the sender
+        using the specified Gmail account (service or OAuth). If gmail_account_id is omitted,
+        the account is auto-detected from GMAIL_AUTH_MODE or the requesting user's OAuth accounts.
 
         POST /api/v1/integration/gmail/sender-mappings/create
-        Body: {"sender_email": "john@acme.com", "client_id": 1, "project_id": 2}
+        Body: {"sender_email": "john@acme.com", "client_id": 1, "project_id": 2, "gmail_account_id": 3}
         """
         serializer = CreateSenderMappingSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        sender_email = serializer.validated_data['sender_email'].lower()
-        client_id = serializer.validated_data.get('client_id')
-        project_id = serializer.validated_data.get('project_id')
+        sender_email = serializer.validated_data["sender_email"].lower()
+        client_id = serializer.validated_data.get("client_id")
+        project_id = serializer.validated_data.get("project_id")
+        gmail_account_id = serializer.validated_data.get("gmail_account_id")
 
         result = {"success": True}
         messages = []
@@ -1453,10 +1427,10 @@ class GmailViewSet(viewsets.ViewSet):
             mapping, created = SenderClientMapping.objects.update_or_create(
                 sender_email=sender_email,
                 defaults={
-                    'client': client,
-                    'mapped_by': request.user,
-                    'is_auto_mapped': False,
-                    'is_active': True,
+                    "client": client,
+                    "mapped_by": request.user,
+                    "is_auto_mapped": False,
+                    "is_active": True,
                 },
             )
             result["client_mapping"] = SenderClientMappingSerializer(mapping).data
@@ -1475,12 +1449,20 @@ class GmailViewSet(viewsets.ViewSet):
                 sender_email=sender_email,
                 project=project,
                 defaults={
-                    'mapped_by': request.user,
-                    'is_active': True,
+                    "mapped_by": request.user,
+                    "is_active": True,
                 },
             )
             result["project_mapping"] = SenderProjectMappingSerializer(mapping).data
             messages.append(f"{'Created' if created else 'Updated'} project mapping")
+
+            # Trigger historical email backfill for the selected account
+            fetch_status = self._trigger_sender_backfill(
+                sender_email=sender_email,
+                gmail_account_id=gmail_account_id,
+                request_user=request.user,
+            )
+            result["fetch_status"] = fetch_status
 
         result["message"] = "; ".join(messages)
         logger.info(f"Sender mapping created: {sender_email} by {request.user.email}")
@@ -1514,21 +1496,25 @@ class GmailViewSet(viewsets.ViewSet):
             }
         },
     )
-    @action(detail=False, methods=['delete'], url_path='sender-mappings/(?P<mapping_id>[^/.]+)')
+    @action(
+        detail=False,
+        methods=["delete"],
+        url_path="sender-mappings/(?P<mapping_id>[^/.]+)",
+    )
     def delete_sender_mapping(self, request, mapping_id=None):
         """
         Delete a sender mapping (soft delete).
 
         DELETE /api/v1/integration/gmail/sender-mappings/1?type=client
         """
-        mapping_type = request.query_params.get('type')
-        if mapping_type not in ('client', 'project'):
+        mapping_type = request.query_params.get("type")
+        if mapping_type not in ("client", "project"):
             return Response(
                 {"error": "Query param 'type' must be 'client' or 'project'"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if mapping_type == 'client':
+        if mapping_type == "client":
             model = SenderClientMapping
         else:
             model = SenderProjectMapping
@@ -1542,26 +1528,24 @@ class GmailViewSet(viewsets.ViewSet):
             )
 
         mapping.is_active = False
-        mapping.save(update_fields=['is_active'])
+        mapping.save(update_fields=["is_active"])
 
         logger.info(
             f"Deleted {mapping_type} sender mapping {mapping_id} "
             f"by {request.user.email}"
         )
 
-        return Response({
-            "success": True,
-            "message": f"Sender {mapping_type} mapping removed",
-        })
-
-    # =========================================================================
-    # Service Account Endpoints
-    # =========================================================================
+        return Response(
+            {
+                "success": True,
+                "message": f"Sender {mapping_type} mapping removed",
+            }
+        )
 
     @extend_schema(
         responses={200: ServiceAccountStatusSerializer},
     )
-    @action(detail=False, methods=['get'], url_path='service-account/status')
+    @action(detail=False, methods=["get"], url_path="service-account/status")
     def service_account_status(self, request):
         """
         Get service account health/status.
@@ -1591,7 +1575,7 @@ class GmailViewSet(viewsets.ViewSet):
             }
         },
     )
-    @action(detail=False, methods=['post'], url_path='service-account/setup-watch')
+    @action(detail=False, methods=["post"], url_path="service-account/setup-watch")
     def service_account_setup_watch(self, request):
         """
         Manually trigger Gmail watch setup for the service account.
@@ -1605,22 +1589,21 @@ class GmailViewSet(viewsets.ViewSet):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        from integration.services import GmailWatchService
         try:
-            loop = asyncio.new_event_loop()
-            asyncio.set_event_loop(loop)
-            result = loop.run_until_complete(
-                GmailWatchService.setup_watch_service_account(config)
+            result = async_to_sync(GmailWatchService.setup_watch_service_account)(
+                config
             )
-            loop.close()
-
             logger.info(f"Service account watch set up: {result}")
 
-            return Response({
-                "success": True,
-                "message": "Watch set up successfully",
-                "watch_expiration": config.watch_expiration.isoformat() if config.watch_expiration else None,
-            })
+            return Response(
+                {
+                    "success": True,
+                    "message": "Watch set up successfully",
+                    "watch_expiration": config.watch_expiration.isoformat()
+                    if config.watch_expiration
+                    else None,
+                }
+            )
         except Exception as e:
             logger.error(f"Failed to set up service account watch: {e}", exc_info=True)
             return Response(

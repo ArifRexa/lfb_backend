@@ -4,11 +4,14 @@ based on client and management comments.
 
 This is a simple agent that takes formatted data and generates a description without tool calls.
 """
+
+import logging
 from typing import Any, Dict
 from langchain_openai import ChatOpenAI
 from django.conf import settings
-
 from ai_agents.prompts import TASK_REVISION_DESCRIPTION_PROMPT
+
+logger = logging.getLogger(__name__)
 
 
 class TaskRevisionDescriptionAgent:
@@ -66,7 +69,7 @@ class TaskRevisionDescriptionAgent:
         project_type: str,
         project_brief: str,
         original_description: str,
-        comments_data: Dict[str, Any]
+        comments_data: Dict[str, Any],
     ) -> Dict[str, Any]:
         """
         Generate a comprehensive revision description based on comments.
@@ -95,30 +98,23 @@ class TaskRevisionDescriptionAgent:
                 project_type,
                 project_brief,
                 original_description,
-                comments_data
+                comments_data,
             )
 
             # Create messages
             messages = [
                 {"role": "system", "content": TASK_REVISION_DESCRIPTION_PROMPT},
-                {"role": "user", "content": user_prompt}
+                {"role": "user", "content": user_prompt},
             ]
 
             # Get AI response
             response = self.llm.invoke(messages)
             description = response.content.strip()
 
-            return {
-                "success": True,
-                "description": description
-            }
+            return {"success": True, "description": description}
 
         except Exception as e:
-            return {
-                "success": False,
-                "error": str(e),
-                "description": None
-            }
+            return {"success": False, "error": str(e), "description": None}
 
     def _format_input(
         self,
@@ -127,12 +123,12 @@ class TaskRevisionDescriptionAgent:
         project_type: str,
         project_brief: str,
         original_description: str,
-        comments_data: Dict[str, Any]
+        comments_data: Dict[str, Any],
     ) -> str:
         """Format input data into a prompt for the AI."""
 
         # Get revision history
-        revision_history = comments_data.get('revision_history', [])
+        revision_history = comments_data.get("revision_history", [])
 
         # Format revision history section
         revision_section = ""
@@ -144,30 +140,32 @@ class TaskRevisionDescriptionAgent:
             revision_section += "\n---\n\n"
 
         # Format client comments
-        client_comments = comments_data.get('client_comments', [])
+        client_comments = comments_data.get("client_comments", [])
         client_section = ""
         if client_comments:
             client_section = "**CLIENT COMMENTS (on latest revision/task):**\n"
             for i, comment in enumerate(client_comments, 1):
-                author = comment.get('author', 'Client')
-                content = comment.get('comment', '')
-                created = comment.get('created_at', '')
+                author = comment.get("author", "Client")
+                content = comment.get("comment", "")
+                created = comment.get("created_at", "")
                 client_section += f"{i}. [{author}] ({created}):\n   {content}\n\n"
         else:
             client_section = "**CLIENT COMMENTS:**\nNo client comments yet.\n\n"
 
         # Format management comments
-        management_comments = comments_data.get('management_comments', [])
+        management_comments = comments_data.get("management_comments", [])
         mgmt_section = ""
         if management_comments:
             mgmt_section = "**MANAGEMENT/TEAM COMMENTS (on latest revision/task):**\n"
             for i, comment in enumerate(management_comments, 1):
-                author = comment.get('author', 'Management')
-                content = comment.get('comment', '')
-                created = comment.get('created_at', '')
+                author = comment.get("author", "Management")
+                content = comment.get("comment", "")
+                created = comment.get("created_at", "")
                 mgmt_section += f"{i}. [{author}] ({created}):\n   {content}\n\n"
         else:
-            mgmt_section = "**MANAGEMENT/TEAM COMMENTS:**\nNo management comments yet.\n\n"
+            mgmt_section = (
+                "**MANAGEMENT/TEAM COMMENTS:**\nNo management comments yet.\n\n"
+            )
 
         prompt = f"""
 **PROJECT CONTEXT:**
@@ -211,8 +209,7 @@ This description should:
 
 # Convenience function for easy usage
 def generate_revision_description(
-    task_id: int,
-    model_name: str = None
+    task_id: int, model_name: str = None
 ) -> Dict[str, Any]:
     """
     Convenience function to generate revision description for a task.
@@ -253,12 +250,13 @@ def generate_revision_description(
 
     try:
         # Get the task with related data
-        task = Task.objects.select_related('project').get(id=task_id)
+        task = Task.objects.select_related("project").get(id=task_id)
 
         # Get project information
         project = task.project
         project_type = project.work_type if project.work_type else "general"
         project_brief = project.brief if project.brief else ""
+
         # Follow the revision chain to get ALL nested revisions in order
         def get_revision_chain(start_task):
             """
@@ -294,29 +292,35 @@ def generate_revision_description(
         revision_history = []
 
         if not has_revisions:
-            comments = TaskComment.objects.filter(
-                task=task
-            ).select_related('created_by').order_by('created_at')
+            comments = (
+                TaskComment.objects.filter(task=task)
+                .select_related("created_by")
+                .order_by("created_at")
+            )
         else:
             for i, revision in enumerate(revision_chain, 1):
-                revision_history.append({
-                    'number': i,
-                    'name': revision.name,
-                    'description': revision.description
-                })
+                revision_history.append(
+                    {
+                        "number": i,
+                        "name": revision.name,
+                        "description": revision.description,
+                    }
+                )
 
             latest_revision = revision_chain[-1]
 
-            comments = TaskComment.objects.filter(
-                task=latest_revision
-            ).select_related('created_by').order_by('created_at')
+            comments = (
+                TaskComment.objects.filter(task=latest_revision)
+                .select_related("created_by")
+                .order_by("created_at")
+            )
 
         # Separate comments by author role
         for comment in comments:
             comment_data = {
-                'author': comment.created_by.name if comment.created_by else 'Unknown',
-                'comment': comment.comment,
-                'created_at': comment.created_at.strftime('%Y-%m-%d %H:%M')
+                "author": comment.created_by.name if comment.created_by else "Unknown",
+                "comment": comment.comment,
+                "created_at": comment.created_at.strftime("%Y-%m-%d %H:%M"),
             }
 
             # Categorize by user role
@@ -337,30 +341,26 @@ def generate_revision_description(
             project_brief=project_brief,
             original_description=task.description,
             comments_data={
-                'client_comments': client_comments,
-                'management_comments': management_comments,
-                'revision_history': revision_history
-            }
+                "client_comments": client_comments,
+                "management_comments": management_comments,
+                "revision_history": revision_history,
+            },
         )
 
         # Add context to result
-        result['task_id'] = task_id
-        result['task_name'] = task.name
-        result['project_name'] = project.name
-        result['has_revisions'] = has_revisions
-        result['revision_count'] = revision_count
+        result["task_id"] = task_id
+        result["task_name"] = task.name
+        result["project_name"] = project.name
+        result["has_revisions"] = has_revisions
+        result["revision_count"] = revision_count
 
         return result
 
     except Task.DoesNotExist:
         return {
-            'success': False,
-            'error': f'Task with ID {task_id} not found',
-            'description': None
+            "success": False,
+            "error": f"Task with ID {task_id} not found",
+            "description": None,
         }
     except Exception as e:
-        return {
-            'success': False,
-            'error': str(e),
-            'description': None
-        }
+        return {"success": False, "error": str(e), "description": None}

@@ -8,6 +8,7 @@ Conforms to the unified agent contract:
 - get_tool_by_name(name) -> BaseTool | None
 """
 
+import logging
 from datetime import date
 
 from django.conf import settings
@@ -33,7 +34,11 @@ from ai_agents.tools import (
     PrepareProjectFromEmailTool,
     LinkSenderToClientTool,
     LinkSenderToProjectTool,
+    RememberPreferenceTool,
+    GetRecentEmailsTool,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class EmailManagementAgent:
@@ -75,6 +80,8 @@ class EmailManagementAgent:
             PrepareProjectFromEmailTool(),
             LinkSenderToClientTool(),
             LinkSenderToProjectTool(),
+            GetRecentEmailsTool(),
+            RememberPreferenceTool(),
         ]
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -114,9 +121,15 @@ Project Preparation:
   After using this tool, include [DONE:route_to_project_creation] with the extracted brief
   so the supervisor routes to the project creation agent.
 
+Recent Emails:
+- get_recent_emails: Get the most recent emails across all projects (newest first).
+
 Sender Linking (write operations):
 - link_sender_to_client: Link a sender email to a client for auto-linking future emails.
 - link_sender_to_project: Link a sender email to a project.
+
+Memory:
+- remember_preference: Save a user preference for future sessions (e.g. preferred formats, defaults).
 
 **Guidelines:**
 - When searching, use hybrid search for best results
@@ -158,7 +171,9 @@ NEVER say "I can't help" WITHOUT also including [DONE:wrong_domain].
 
         return self._classify_response(ai_message, updated_state)
 
-    def continue_with_tool_results(self, tool_results: list[ToolMessage], state: dict) -> dict:
+    def continue_with_tool_results(
+        self, tool_results: list[ToolMessage], state: dict
+    ) -> dict:
         """Inject tool results and call LLM again."""
         messages = list(state.get("messages", []))
         messages.extend(tool_results)

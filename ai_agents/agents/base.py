@@ -5,14 +5,15 @@ This is a simplified base class focused on agent execution without tracking over
 Migrated to LangChain 1.0.1 using the new create_agent API.
 """
 
-import traceback
+import logging
 from abc import ABC, abstractmethod
 from typing import Any, Dict, List, Optional
-
 from django.conf import settings
 from langchain_openai import ChatOpenAI
 from langchain.agents import create_agent
 from langchain_core.tools import BaseTool
+
+logger = logging.getLogger(__name__)
 
 
 class BaseAgent(ABC):
@@ -30,7 +31,7 @@ class BaseAgent(ABC):
     default_model: str = "gpt-4o"
     default_temperature: float = 0.1
     default_max_tokens: int = 4000
-    default_recursion_limit: int = 50  # High enough for multi-task creation
+    default_recursion_limit: int = 50
 
     def __init__(
         self, model_name: str = None, temperature: float = None, max_tokens: int = None
@@ -127,7 +128,12 @@ class BaseAgent(ABC):
 
             # Get tools
             tools = self.get_tools()
-            print(f"🔧 [{self.agent_name}] Loading {len(tools)} tools: {[t.name for t in tools]}")
+            logger.debug(
+                "[%s] Loading %d tools: %s",
+                self.agent_name,
+                len(tools),
+                [t.name for t in tools],
+            )
 
             # Explicitly bind tools to the model
             # This ensures the LLM knows to use tool calling format
@@ -135,10 +141,16 @@ class BaseAgent(ABC):
             if self.agent_name == "product_order_generator" and tools:
                 # Force OpenAI to call at least one tool on first response
                 model_with_tools = self.llm.bind_tools(tools, tool_choice="required")
-                print(f"🤖 [{self.agent_name}] Tools bound to model with tool_choice='required': {self.model_name}")
+                logger.debug(
+                    "[%s] Tools bound to model with tool_choice='required': %s",
+                    self.agent_name,
+                    self.model_name,
+                )
             else:
                 model_with_tools = self.llm.bind_tools(tools)
-                print(f"🤖 [{self.agent_name}] Tools bound to model: {self.model_name}")
+                logger.debug(
+                    "[%s] Tools bound to model: %s", self.agent_name, self.model_name
+                )
 
             # Create agent using LangChain 1.0 API
             # The new create_agent replaces create_openai_tools_agent + AgentExecutor
@@ -148,15 +160,19 @@ class BaseAgent(ABC):
                 system_prompt=self.get_system_prompt(),
                 debug=True,
             )
-            print(f"✅ [{self.agent_name}] Agent graph created successfully")
+            logger.debug("[%s] Agent graph created successfully", self.agent_name)
 
             # Execute agent - invoke returns a dictionary with 'messages' key
-            print(f"🚀 [{self.agent_name}] Invoking agent with recursion_limit={self.default_recursion_limit}...")
+            logger.debug(
+                "[%s] Invoking agent with recursion_limit=%d...",
+                self.agent_name,
+                self.default_recursion_limit,
+            )
             result = agent.invoke(
                 {"messages": [{"role": "user", "content": user_prompt}]},
                 config={"recursion_limit": self.default_recursion_limit},
             )
-            print(f"✅ [{self.agent_name}] Agent completed")
+            logger.info("[%s] Agent completed", self.agent_name)
 
             # Extract the final message content
             messages = result.get("messages", [])
@@ -164,10 +180,10 @@ class BaseAgent(ABC):
             if messages:
                 # The last message should be the AI's response
                 last_message = messages[-1]
-                if hasattr(last_message, 'content'):
+                if hasattr(last_message, "content"):
                     output = last_message.content
                 elif isinstance(last_message, dict):
-                    output = last_message.get('content', '')
+                    output = last_message.get("content", "")
 
             # Extract metrics from messages (tool calls are now in message content)
             metrics = self._extract_metrics_from_messages(messages)
@@ -180,13 +196,16 @@ class BaseAgent(ABC):
             }
 
         except Exception as e:
-            error_msg = f"{str(e)}\n{traceback.format_exc()}"
-            print(f"❌ Agent execution failed: {error_msg}")
+            logger.error(
+                "[%s] Agent execution failed: %s", self.agent_name, e, exc_info=True
+            )
+
+            import traceback as tb
 
             return {
                 "success": False,
                 "error": str(e),
-                "traceback": traceback.format_exc(),
+                "traceback": tb.format_exc(),
             }
 
     def _extract_metrics_from_messages(self, messages: List) -> Dict[str, Any]:
@@ -202,18 +221,25 @@ class BaseAgent(ABC):
 
         for message in messages:
             # Check for tool calls in the message
-            if hasattr(message, 'tool_calls') and message.tool_calls:
+            if hasattr(message, "tool_calls") and message.tool_calls:
                 for tool_call in message.tool_calls:
-                    tool_name = tool_call.get('name', 'unknown') if isinstance(tool_call, dict) else getattr(tool_call, 'name', 'unknown')
+                    tool_name = (
+                        tool_call.get("name", "unknown")
+                        if isinstance(tool_call, dict)
+                        else getattr(tool_call, "name", "unknown")
+                    )
                     tool_calls.append(tool_name)
 
             # Check for ToolMessage (tool results)
-            if hasattr(message, '__class__') and message.__class__.__name__ == 'ToolMessage':
+            if (
+                hasattr(message, "__class__")
+                and message.__class__.__name__ == "ToolMessage"
+            ):
                 # Try to parse the content as it might contain result info
-                content = message.content if hasattr(message, 'content') else ''
+                content = message.content if hasattr(message, "content") else ""
 
                 # Check if the message has tool_call_id to trace back to the tool
-                if hasattr(message, 'name'):
+                if hasattr(message, "name"):
                     tool_name = message.name
 
                     # Parse content for task operations
@@ -221,15 +247,21 @@ class BaseAgent(ABC):
                         try:
                             # Try to parse as JSON if it looks like a dict
                             import json
-                            if content.strip().startswith('{'):
+
+                            if content.strip().startswith("{"):
                                 result = json.loads(content)
 
-                                if tool_name == 'create_task' and isinstance(result, dict):
-                                    if result.get('success'):
-                                        tasks_created.append(result.get('task_id'))
-                                elif tool_name in ['update_task', 'update_task_status'] and isinstance(result, dict):
-                                    if result.get('success'):
-                                        tasks_updated.append(result.get('task_id'))
+                                if tool_name == "create_task" and isinstance(
+                                    result, dict
+                                ):
+                                    if result.get("success"):
+                                        tasks_created.append(result.get("task_id"))
+                                elif tool_name in [
+                                    "update_task",
+                                    "update_task_status",
+                                ] and isinstance(result, dict):
+                                    if result.get("success"):
+                                        tasks_updated.append(result.get("task_id"))
                         except:
                             pass
 
