@@ -3,7 +3,7 @@ import os
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import decorators, response, status, parsers
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, Prefetch
 from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 from rest_framework.exceptions import ValidationError
 from app.utils.pagination import DummyPagination
@@ -30,13 +30,14 @@ from client.models import OrderItem
 from project.constants import ProjectStatusChoices
 from project.filters import ProjectFilterSet
 from project.models import Project
+from purchase_order.constants import VendorTypeChoices
 from user.constants import UserRoleChoices
 from billing.services.invoice_aggregation import InvoiceAggregationService
 from billing.tasks import send_bill_email_task
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 import requests
 from billing.integrations.quickbooks import get_valid_access_token
-
+from purchase_order.models import OrderItem as PurchaseOrderItem
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -1054,6 +1055,14 @@ class InvoiceViewSet(BaseModelViewSet):
             raise ValidationError("'project' missing in query params")
         qs = (
             OrderItem.objects.select_related("product", "product__parent")
+            .prefetch_related(
+                Prefetch(
+                    "purchase_order_items",
+                    queryset=PurchaseOrderItem.objects.filter(
+                        vendor__vendor_type=VendorTypeChoices.PRODUCT
+                    ),
+                )
+            )
             .filter(order__project=project_id)
             .order_by("id")
         )

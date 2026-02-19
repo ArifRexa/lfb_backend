@@ -7,6 +7,7 @@ from .project import (
     ProjectSerializer,
     ProjectStatusTrackingSerializer,
     ProjectStatusUpdateSerializer,
+    ProjectAdditionalFeeSerializer,
 )
 from .task import (
     AcceptAISuggestionSerializer,
@@ -53,4 +54,5 @@ __all__ = [
     # Section serializers
     "SectionSerializer",
     "SectionMiniSerializer",
+    "ProjectAdditionalFeeSerializer",
 ]

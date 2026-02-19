@@ -22,7 +22,11 @@ from app.utils.views import AudienceFilterFn, BaseModelViewSet
 from library.serializers import AssetSerializer
 from ai_agents.agents import generate_tasks_for_project
 from project.constants import TaskStatusChoices
-from project.filters import ProjectFilterSet, ProjectProposalFilterSet
+from project.filters import (
+    AdditionalFeeFilterSet,
+    ProjectFilterSet,
+    ProjectProposalFilterSet,
+)
 from project.models import (
     MerchandiseOrder,
     Project,
@@ -33,7 +37,7 @@ from project.models import (
     Task,
 )
 
-from project.models.project import ArchivedProject
+from project.models.project import ArchivedProject, ProjectAdditionalFee
 from project.serializers import (
     MerchandiseOrderSerializer,
     ProjectAssetSerializer,
@@ -44,6 +48,7 @@ from project.serializers import (
     ProjectStatusTrackingSerializer,
     ProjectStatusUpdateSerializer,
     TaskSerializer,
+    ProjectAdditionalFeeSerializer,
 )
 from project.serializers.project import (
     ProjectMerchItemSerializer,
@@ -534,3 +539,9 @@ class ArchivedProjectViewSet(ProjectViewSet):
 class MerchandiseOrderViewSet(ProjectViewSet):
     queryset = MerchandiseOrder.objects.all()
     serializer_class = MerchandiseOrderSerializer
+
+
+class ProjectAdditionalFeeViewSet(BaseModelViewSet):
+    queryset = ProjectAdditionalFee.objects.all()
+    serializer_class = ProjectAdditionalFeeSerializer
+    filterset_class = AdditionalFeeFilterSet

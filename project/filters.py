@@ -6,6 +6,7 @@ from app.utils.filters import BaseModelFilterSet
 from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
+from project.models.project import ProjectAdditionalFee
 from project.models.task import Section
 from user.models import UserRoleChoices
 
@@ -272,4 +273,10 @@ class WorkTypeFilterSet(BaseModelFilterSet):
 class SectionFilterSet(BaseModelFilterSet):
     class Meta:
         model = Section
+        fields = ["project"]
+
+
+class AdditionalFeeFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectAdditionalFee
         fields = ["project"]

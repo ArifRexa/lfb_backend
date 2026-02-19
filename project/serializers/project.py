@@ -10,7 +10,7 @@ from project.models import (
     ProjectProposal,
     ProjectStatusTracking,
 )
-from project.models.project import ProjectMerchItem
+from project.models.project import ProjectAdditionalFee, ProjectMerchItem
 from project.serializers.catalog import (
     DecorationMethodSerializer,
     DeliveryMethodSerializer,
@@ -398,3 +398,11 @@ class UploadAsanaProjectSerializer(serializers.Serializer):
         )
         import_asana_excel(file_path=file, project=project)
         return project
+
+
+class ProjectAdditionalFeeSerializer(BaseModelSerializer):
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2)
+
+    class Meta:
+        model = ProjectAdditionalFee
+        fields = "__all__"
