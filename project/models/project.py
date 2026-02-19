@@ -1,4 +1,5 @@
 from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db.models import F
 from client.constants import ClientBillingTypeChoices
 from project.constants import ShippingMethodChoices
 from decimal import Decimal
@@ -10,7 +11,7 @@ from django.db import models, transaction
 from django.utils import timezone
 
 
-from app.utils.mixins.models import ModelManager, ModelMixin
+from app.utils.mixins.models import ModelManager, ModelMixin, NameModelMixin
 from library.models import Asset
 from library.constants import FileTypeChoices
 
@@ -176,8 +177,10 @@ class Project(ModelMixin):
         null=True,
         blank=True,
         validators=[MinValueValidator(1), MaxValueValidator(28)],
-        help_text="Day of the month when the invoice is generated (1–28).",
+        help_text="Day of the month when the invoice is generated (1-28).",
     )
+    last_billing_date = models.DateField(null=True, blank=True)
+    next_billing_date = models.DateField(null=True, blank=True)
 
     objects: ProjectModelManager = ProjectModelManager()
 
@@ -365,3 +368,22 @@ class ArchivedProject(Project):
 
     class Meta:
         proxy = True
+
+
+class ProjectAdditionalFee(NameModelMixin):
+    """
+    additional costs outside of PO Item, PO Vendor Service Item that contributes to the project cost- i.e. some service
+    charges that had to be paid (i.e. chatgpt/facebook marketing) and/or Shipping Charges (both PO/CO)
+    """
+
+    project = models.ForeignKey(
+        Project, related_name="additional_fees", on_delete=models.CASCADE
+    )
+    details = models.TextField(blank=True, default="")
+    unit_price = models.DecimalField(max_digits=16, decimal_places=2)
+    quantity = models.PositiveSmallIntegerField(default=1)
+    amount = models.GeneratedField(
+        expression=F("quantity") * F("unit_price"),
+        db_persist=True,
+        output_field=models.DecimalField(max_digits=16, decimal_places=2),
+    )

@@ -1,3 +1,4 @@
+from drf_spectacular.types import OpenApiTypes
 from rest_framework import decorators, status
 from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from app.utils.views import BaseModelViewSet
@@ -9,7 +10,7 @@ from purchase_order.serializers.order import (
 )
 from rest_framework import response
 from rest_framework.parsers import MultiPartParser, FormParser
-from drf_spectacular.utils import extend_schema, OpenApiResponse
+from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 from purchase_order.services.invoice_matching import InvoiceMatchingService
 
 
@@ -142,6 +143,27 @@ class OrderViewSet(BaseModelViewSet):
                 {"success": False, "error": f"Matching failed: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="project",
+                description="Project ID",
+                required=False,
+                type=OpenApiTypes.INT,
+            ),
+        ]
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="vendor-service-items")
+    def vendor_service_items(self, request, pk=None):
+        qs = OrderVendorServiceFilterSet(
+            data=request.GET,
+            request=request,
+            queryset=OrderVendorService.objects.all(),
+        ).qs
+        page = self.paginate_queryset(qs)
+        serializer = OrderVendorServiceSerializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class OrderVendorServiceViewSet(BaseModelViewSet):

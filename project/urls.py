@@ -16,6 +16,7 @@ from project.views import (
 )
 
 from project.views.catalog import DeliveryMethodViewSet
+from project.views.project import ProjectAdditionalFeeViewSet
 
 
 app_name = "project"
@@ -41,6 +42,9 @@ router.register(
 )
 router.register(
     "catalog/delivery-methods", DeliveryMethodViewSet, basename="delivery-method"
+)
+router.register(
+    "additional-fees", ProjectAdditionalFeeViewSet, basename="project-additional-fee"
 )
 
 urlpatterns = router.urls

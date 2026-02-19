@@ -11,6 +11,7 @@ import re
 from app.utils.mixins.models import ModelMixin, NameModelMixin
 from billing.constants import (
     BillStatusChoices,
+    PayableBillStatusChoices,
     TaxTypeChoices,
     DiscountTypeChoices,
     BillSourceChoices,
@@ -421,14 +422,21 @@ class BillVendorInvoice(ModelMixin):
 class PayableBill(NameModelMixin):
     """Model for bills that can be paid to vendors/other parties."""
 
-    content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
+    content_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.CASCADE,
+        limit_choices_to={
+            "app_label__in": ["user", "purchase_order"],
+            "model__in": ["user", "vendor"],
+        },
+    )
     object_id = models.PositiveIntegerField()
 
     payee = GenericForeignKey(
         ct_field="content_type",
         fk_field="object_id",
     )
-    line_items = models.JSONField(default=dict)
+    line_items = models.JSONField(default=dict, blank=True)
     subtotal = models.DecimalField(
         max_digits=16,
         decimal_places=2,
@@ -478,9 +486,29 @@ class PayableBill(NameModelMixin):
     )
 
     bill_date = models.DateField(
-        auto_now_add=True, help_text="Date when bill was created"
+        auto_now_add=True, help_text="Date when bill was created", db_index=True
     )
     due_date = models.DateField(null=True, blank=True, help_text="Payment due date")
+
+    status = models.CharField(
+        max_length=32,
+        choices=PayableBillStatusChoices.choices,
+        default=PayableBillStatusChoices.PENDING,
+        help_text="Current status of the bill",
+        db_index=True,
+    )
+    pending_at = models.DateTimeField(
+        auto_now_add=True, help_text="When bill was created as pending"
+    )
+    paid_at = models.DateTimeField(
+        null=True, blank=True, help_text="When bill was marked as paid"
+    )
+
+    class Meta:
+        ordering = ["-bill_date", "-created_at"]
+        indexes = [
+            models.Index(fields=["content_type", "object_id"]),
+        ]
 
 
 class Invoice(Bill):

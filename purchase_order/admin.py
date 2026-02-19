@@ -61,3 +61,10 @@ class OrderAdmin(admin.ModelAdmin):
     def get_queryset(self, request):
         qs = super().get_queryset(request)
         return qs.select_related("vendor")
+
+
+@admin.register(OrderVendorService)
+class OrderVendorServiceAdmin(admin.ModelAdmin):
+    list_display = ("id", "order", "vendor_service")
+    search_fields = ("order__code", "vendor_service__name")
+    autocomplete_fields = ["order", "vendor_service"]
