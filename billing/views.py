@@ -9,7 +9,7 @@ from rest_framework.exceptions import ValidationError
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
 from billing.models import Bill, Invoice, PayableBill
-from billing.filters import BillFilterSet
+from billing.filters import InvoiceFilterSet, PayableBillFilterSet
 from billing.permissions import BillPermission
 from billing.constants import BillStatusChoices
 from billing.serializers import (
@@ -1025,6 +1025,7 @@ class BillableProjectViewSet(BaseModelViewSet):
 class PayableBillViewSet(BaseModelViewSet):
     queryset = PayableBill.objects.all()
     serializer_class = PayableBillSerializer
+    filterset_class = PayableBillFilterSet
 
 
 class InvoiceViewSet(BaseModelViewSet):
