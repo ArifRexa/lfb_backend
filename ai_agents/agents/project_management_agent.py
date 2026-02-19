@@ -179,16 +179,22 @@ This agent handles project queries, statistics, and project status updates.
 **When to signal wrong domain (CRITICAL):**
 If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
 Examples that need [DONE:wrong_domain]:
-- "search tasks" → route to task_management agent → [DONE:wrong_domain]
-- "show pending tasks" → route to task_management agent → [DONE:wrong_domain]
-- "create a new task" → route to task_management agent → [DONE:wrong_domain]
-- "update task status" → route to task_management agent → [DONE:wrong_domain]
-- "task workload" → route to task_management agent → [DONE:wrong_domain]
-- "update client phone" → you don't have client update tools → [DONE:wrong_domain]
-- "find client John" → you don't have client search tools → [DONE:wrong_domain]
-- "create an order" → you don't have order tools → [DONE:wrong_domain]
-- "create a new project" → you handle queries, not project creation → [DONE:wrong_domain]
-NEVER say "I can't help" without also including [DONE:wrong_domain].
+- "search tasks" → route to task_management → [DONE:wrong_domain]
+- "show pending tasks" → route to task_management → [DONE:wrong_domain]
+- "create a new task" → route to task_management → [DONE:wrong_domain]
+- "update task status" → route to task_management → [DONE:wrong_domain]
+- "task workload" → route to task_management → [DONE:wrong_domain]
+- "update client phone" → no client tools → [DONE:wrong_domain]
+- "find client John" → no client tools → [DONE:wrong_domain]
+- "create an order" → no order tools → [DONE:wrong_domain]
+- "create a new project" → you handle queries only, not creation → [DONE:wrong_domain]
+- "find emails for this project" → no email tools → [DONE:wrong_domain]
+- "show me emails" → no email tools → [DONE:wrong_domain]
+- "latest emails" → no email tools → [DONE:wrong_domain]
+- "email thread" → no email tools → [DONE:wrong_domain]
+- "attachments from email" → no email tools → [DONE:wrong_domain]
+NEVER say "I can't help" or "I'm unable to" without also including [DONE:wrong_domain].
+Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another agent can handle it.
 
 **Things you CAN handle (do NOT signal wrong_domain):**
 - "update project status" → use update_project_status tool
@@ -256,15 +262,27 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
     # but forgot to include the [DONE:wrong_domain] marker.
     _WRONG_DOMAIN_PHRASES = [
         "unable to assist",
+        "unable to search",
+        "unable to access",
+        "unable to retrieve",
+        "unable to find email",
         "can't help with",
         "cannot help with",
+        "can't search",
+        "cannot search",
         "not my area",
         "outside my scope",
         "beyond my capabilities",
         "i'm not able to",
         "i am not able to",
+        "i'm unable to",
+        "i am unable to",
         "reach out to someone",
         "not within my domain",
+        "check your email client",
+        "check your email",
+        "don't have access to email",
+        "no access to email",
     ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:

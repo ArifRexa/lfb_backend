@@ -6,6 +6,7 @@ from django.db import models
 from django.conf import settings
 from app.utils.mixins.models import ModelMixin
 from project.models import Project
+from user.constants import UserRoleChoices
 
 
 class ProcessingStatus(models.TextChoices):
@@ -207,7 +208,7 @@ class GmailEmail(ModelMixin):
         blank=True,
         null=True,
         related_name="gmail_emails",
-        limit_choices_to={"role": "CLIENT"},
+        limit_choices_to={"role": UserRoleChoices.CLIENT},
         help_text="Client linked to this email",
     )
     project = models.ForeignKey(

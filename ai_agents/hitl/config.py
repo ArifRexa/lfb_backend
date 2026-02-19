@@ -42,6 +42,10 @@ TOOLS_REQUIRE_APPROVAL = [
     # Client operations
     "create_client",
     "update_client",
+
+    # Email write operations
+    "link_sender_to_client",
+    "link_sender_to_project",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -78,6 +82,18 @@ TOOLS_AUTO_APPROVE = [
     # Timer operations - low risk
     "start_timer",
     "stop_timer",
+
+    # Email read operations
+    "search_emails",
+    "get_email_detail",
+    "get_email_thread",
+    "search_email_attachments",
+    "get_emails_by_project",
+    "get_emails_by_client",
+    "get_attachment_content",
+    "get_recent_emails",
+    "prepare_project_from_email",
+    "remember_preference",
 ]
 
 

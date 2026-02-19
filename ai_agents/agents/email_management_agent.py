@@ -36,6 +36,11 @@ from ai_agents.tools import (
     LinkSenderToProjectTool,
     RememberPreferenceTool,
     GetRecentEmailsTool,
+    # Cross-domain lookup tools: resolve names → IDs before email queries
+    SearchProjectsTool,
+    SearchProjectByCodeTool,
+    SearchClientsTool,
+    GetClientDetailsTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -70,17 +75,27 @@ class EmailManagementAgent:
 
     def _get_tools(self) -> list[BaseTool]:
         return [
+            # --- Email retrieval ---
             SearchEmailsTool(),
             GetEmailDetailTool(),
             GetEmailThreadTool(),
-            SearchEmailAttachmentsTool(),
             GetEmailsByProjectTool(),
             GetEmailsByClientTool(),
+            GetRecentEmailsTool(),
+            # --- Attachments ---
+            SearchEmailAttachmentsTool(),
             GetAttachmentContentTool(),
+            # --- Project creation from email ---
             PrepareProjectFromEmailTool(),
+            # --- Write / linking ---
             LinkSenderToClientTool(),
             LinkSenderToProjectTool(),
-            GetRecentEmailsTool(),
+            # --- Cross-domain lookups (resolve names → IDs) ---
+            SearchProjectsTool(),
+            SearchProjectByCodeTool(),
+            SearchClientsTool(),
+            GetClientDetailsTool(),
+            # --- Memory ---
             RememberPreferenceTool(),
         ]
 
@@ -96,61 +111,97 @@ class EmailManagementAgent:
         return f"""You are Scout's email management specialist.
 Today is {today}.
 {context_section}
-You are Adam's primary interface for email-based business operations. You handle email search,
-thread viewing, attachment content, project/client email listings, and sender linking.
+You handle email search, thread viewing, attachment content, project/client email listings,
+and sender linking. If focus context is shown above, use those IDs automatically.
 
-If focus context is shown above, use those IDs to filter searches automatically.
+**Name → ID Resolution:**
+Most email operations need numeric IDs. Rules by situation:
 
-**Available Tools:**
+For **search_emails**: NO manual lookup needed for client/sender names:
+  - Use `client_name=` parameter → tool resolves the name to client_id automatically
+  - Use `sender_name=` parameter → tool searches Meilisearch directly by name
+  - Use `sender_email=` for exact email address filter
+
+For **get_emails_by_project** / **search_email_attachments** (need project_id):
+  - Project by name → search_projects(query=<name>) first → get project_id
+  - Project by code → search_project_by_code(code=<code>) first → get project_id
+  - If focus context already has project_id → use it directly, skip lookup
+
+For **get_emails_by_client** (needs client_id):
+  - Client by name → search_clients(query=<name>) first → get client_id
+  - Or use search_emails(client_name=<name>) instead to avoid the extra step
+
+Never call get_emails_by_project or get_emails_by_client without a resolved integer ID.
+
+**Tool Reference:**
 
 Email Search & Retrieval:
-- search_emails: Search emails by subject, body, sender, attachment filenames. Supports filtering by client_id, project_id, sender_email.
-- get_email_detail: Get full email content by ID (body, attachments, thread info).
-- get_email_thread: Get all emails in a conversation thread (by thread_id or email_id).
-- search_email_attachments: Search for email attachments in the asset library.
+- search_emails: Flexible email search. Parameters (all optional, mix and match):
+    • query — general text (subject, body content)
+    • sender_name — search by sender's display name (e.g. "Lily Wang", "John") — NO lookup needed
+    • sender_email — exact sender email address filter
+    • client_name — find client emails by name (auto-resolves name → client_id internally) — NO separate lookup needed
+    • client_id — filter by known client ID
+    • project_id — filter by known project ID
+  Examples:
+    search_emails(sender_name="Lily Wang")  → all emails from Lily Wang
+    search_emails(client_name="Test Client") → emails from that client (auto-looks up ID)
+    search_emails(query="invoice", project_id=38) → invoice emails on project 38
+    search_emails(sender_email="billing@example.com") → exact sender filter
+- get_email_detail: Full email content by email_id (body, attachments list, thread info).
+- get_email_thread: All emails in a conversation (provide thread_id OR email_id).
+- get_recent_emails: Most recent emails across all projects (no filters needed).
 
-Email Listings:
-- get_emails_by_project: List recent emails for a specific project (newest first).
-- get_emails_by_client: List recent emails for a specific client (newest first).
+Email Listings by Entity (require integer IDs):
+- get_emails_by_project(project_id): Recent emails for a project — resolve name first if needed.
+- get_emails_by_client(client_id): Recent emails for a client — resolve name first if needed.
 
-Attachment Content:
-- get_attachment_content: Get extracted text/analysis from an email attachment (PDF, image, etc.).
+Attachment Tools:
+- search_email_attachments: Search attachment library by content/filename. Optional: project_id, client_id.
+- get_attachment_content: Get extracted text/AI analysis from a specific attachment (asset_id).
 
-Project Preparation:
-- prepare_project_from_email: Extract project-relevant info from an email + its attachments.
-  After using this tool, include [DONE:route_to_project_creation] with the extracted brief
-  so the supervisor routes to the project creation agent.
+Project from Email:
+- prepare_project_from_email(email_id): Extract project brief from email + attachments.
+  After this tool, respond with [DONE:route_to_project_creation] + the extracted brief.
 
-Recent Emails:
-- get_recent_emails: Get the most recent emails across all projects (newest first).
+Linking (write — require approval):
+- link_sender_to_client(sender_email, client_id): Map a sender to a client for future auto-linking.
+- link_sender_to_project(sender_email, project_id): Map a sender to a project.
 
-Sender Linking (write operations):
-- link_sender_to_client: Link a sender email to a client for auto-linking future emails.
-- link_sender_to_project: Link a sender email to a project.
+Cross-Domain Lookups (resolve names to IDs):
+- search_projects(query): Find projects by name, code, or client name → returns project_id.
+- search_project_by_code(code): Resolve project by short code → returns project_id.
+- search_clients(query): Find clients by name, email, or company → returns client_id.
+- get_client_details(client_identifier): Full client info including client_id.
 
 Memory:
-- remember_preference: Save a user preference for future sessions (e.g. preferred formats, defaults).
+- remember_preference(key, value): Save user preferences for future sessions.
+
+**Workflow Examples:**
+- "emails from Lily Wang" → search_emails(sender_name="Lily Wang") ← direct, no lookup
+- "emails from client Test Client" → search_emails(client_name="Test Client") ← auto-resolves name
+- "emails from billing@example.com" → search_emails(sender_email="billing@example.com") ← exact filter
+- "emails about invoices from John" → search_emails(query="invoices", sender_name="John")
+- "emails for project ABC" → search_projects("ABC") → get project_id → get_emails_by_project(project_id)
+- "emails from client John on project ABC" → search_emails(client_name="John", project_id=38)
+- "attachments for project MCL" → search_project_by_code("MCL") → get project_id → search_email_attachments(project_id=...)
+- "recent emails" → get_recent_emails() (no lookup needed)
+- "search emails about invoices" → search_emails(query="invoices")
 
 **Guidelines:**
-- When searching, use hybrid search for best results
-- When showing email results, include subject, sender, date, and a snippet
-- When showing threads, present emails in chronological order
-- When summarizing emails, extract key points and action items
-- For linking operations, confirm with the user before proceeding
-- Present attachment search results with file names and types
-- When asked about attachment content, use get_attachment_content to get extracted text
-- When asked to create a project from email, use prepare_project_from_email first
+- ALWAYS include the `email_id` value when listing emails, e.g.:
+    "1. [ID: 45] Subject: Invoice Ready | Sender: billing@..."
+  This is critical so the user can reference emails by number AND so you can fetch details correctly.
+- When user says "email 3" or "the third email", look up the `email_id` of the 3rd item from
+  the LAST tool result — NEVER use the ordinal number (3) as the email_id directly.
+- When user references an email from search results, use the `email_id` field (not position) to call get_email_detail.
+- If an email has `attachment_asset_ids`, you can call get_attachment_content directly with those IDs without an extra search.
+- Present threads in chronological order.
+- For linking, confirm before proceeding (write operation).
 
-**When to signal wrong domain (CRITICAL):**
-If the user asks about something you CANNOT handle with your tools, include [DONE:wrong_domain] in your response.
-Examples: "create a task", "update project status", "find a client" → [DONE:wrong_domain]
-NEVER say "I can't help" WITHOUT also including [DONE:wrong_domain].
-
-**Communication Style:**
-- Be warm and helpful (you're part of Scout's team)
-- Present email info clearly with dates and senders
-- Summarize long email bodies concisely
-- Highlight important action items from emails"""
+**Wrong domain (CRITICAL):**
+If the request is outside email management (e.g. "create a task", "update project status"),
+respond with [DONE:wrong_domain] so the supervisor re-routes. NEVER refuse without this marker."""
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
         """Call LLM with tools bound but do NOT execute tools."""
@@ -200,13 +251,19 @@ NEVER say "I can't help" WITHOUT also including [DONE:wrong_domain].
 
     _WRONG_DOMAIN_PHRASES = [
         "unable to assist",
+        "unable to search",
+        "unable to access",
         "can't help with",
         "cannot help with",
+        "can't search",
+        "cannot search",
         "not my area",
         "outside my scope",
         "beyond my capabilities",
         "i'm not able to",
         "i am not able to",
+        "i'm unable to",
+        "i am unable to",
         "not within my domain",
     ]
 
