@@ -173,6 +173,8 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
                 ProjectStatusChoices.ARCHIVED,
                 ProjectStatusChoices.REVISION,
                 ProjectStatusChoices.APPROVED,
+                ProjectStatusChoices.BILLABLE,
+                ProjectStatusChoices.BILLED,
             ],
             UserRoleChoices.PROJECT_MANAGER: [
                 ProjectStatusChoices.IN_PROGRESS,
@@ -180,36 +182,39 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
                 ProjectStatusChoices.REVIEW,
                 ProjectStatusChoices.COMPLETED,
                 ProjectStatusChoices.ARCHIVED,
+                ProjectStatusChoices.BILLABLE,
+                ProjectStatusChoices.BILLED,
+                # ProjectStatusChoices.PAID,
             ],
         }
-        status_prerequisites = {
-            ProjectStatusChoices.IN_PROGRESS: [
-                ProjectStatusChoices.APPROVED_BY_OWNER,
-            ],
-            ProjectStatusChoices.ON_HOLD: [
-                ProjectStatusChoices.APPROVED_BY_OWNER,
-            ],
-            ProjectStatusChoices.REVIEW: [
-                ProjectStatusChoices.APPROVED_BY_OWNER,
-                ProjectStatusChoices.IN_PROGRESS,
-            ],
-            ProjectStatusChoices.REVISION: [
-                ProjectStatusChoices.APPROVED_BY_OWNER,
-                ProjectStatusChoices.IN_PROGRESS,
-                ProjectStatusChoices.REVIEW,
-            ],
-            ProjectStatusChoices.APPROVED: [
-                ProjectStatusChoices.APPROVED_BY_OWNER,
-                ProjectStatusChoices.IN_PROGRESS,
-                ProjectStatusChoices.REVIEW,
-            ],
-            ProjectStatusChoices.COMPLETED: [
-                ProjectStatusChoices.APPROVED_BY_OWNER,
-                ProjectStatusChoices.IN_PROGRESS,
-                ProjectStatusChoices.REVIEW,
-                ProjectStatusChoices.APPROVED,
-            ],
-        }
+        # status_prerequisites = {
+        #     ProjectStatusChoices.IN_PROGRESS: [
+        #         ProjectStatusChoices.APPROVED_BY_OWNER,
+        #     ],
+        #     ProjectStatusChoices.ON_HOLD: [
+        #         ProjectStatusChoices.APPROVED_BY_OWNER,
+        #     ],
+        #     ProjectStatusChoices.REVIEW: [
+        #         ProjectStatusChoices.APPROVED_BY_OWNER,
+        #         ProjectStatusChoices.IN_PROGRESS,
+        #     ],
+        #     ProjectStatusChoices.REVISION: [
+        #         ProjectStatusChoices.APPROVED_BY_OWNER,
+        #         ProjectStatusChoices.IN_PROGRESS,
+        #         ProjectStatusChoices.REVIEW,
+        #     ],
+        #     ProjectStatusChoices.APPROVED: [
+        #         ProjectStatusChoices.APPROVED_BY_OWNER,
+        #         ProjectStatusChoices.IN_PROGRESS,
+        #         ProjectStatusChoices.REVIEW,
+        #     ],
+        #     ProjectStatusChoices.COMPLETED: [
+        #         ProjectStatusChoices.APPROVED_BY_OWNER,
+        #         ProjectStatusChoices.IN_PROGRESS,
+        #         ProjectStatusChoices.REVIEW,
+        #         ProjectStatusChoices.APPROVED,
+        #     ],
+        # }
 
         if value != instance._old_status:
             if role := self.context["request"].user.role:
@@ -220,15 +225,15 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
                     raise serializers.ValidationError(
                         "You dont have the permission to set this status."
                     )
-            if value in status_prerequisites and not all(
-                [
-                    getattr(instance, f"{status}_at")
-                    for status in status_prerequisites[value]
-                ]
-            ):
-                raise serializers.ValidationError(
-                    f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
-                )
+            # if value in status_prerequisites and not all(
+            #     [
+            #         getattr(instance, f"{status}_at")
+            #         for status in status_prerequisites[value]
+            #     ]
+            # ):
+            #     raise serializers.ValidationError(
+            #         f"Sorry, you cannot set this status until all {', '.join(status_prerequisites[value])} statuses have been completed."
+            #     )
 
         return value
 
