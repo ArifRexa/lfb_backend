@@ -61,22 +61,34 @@ class ProjectFilterSet(BaseModelFilterSet):
         if value:
             # >= 2/3 completed: completed_tasks * 3 >= total_tasks * 2
             return queryset.filter(
-                Q(billed_at__isnull=True)
-                | Q(
+                Q(
                     status__in=[
                         ProjectStatusChoices.BILLABLE,
                         ProjectStatusChoices.BILLED,
+                        ProjectStatusChoices.PAID,
                     ]
                 )
                 | Q(billable_at__isnull=False)
+                | Q(billed_at__isnull=True)
+                | Q(paid_at__isnull=True)
+                | Q(
+                    latest_invoice__status__in=[
+                        BillStatusChoices.DRAFT,
+                        BillStatusChoices.SENT,
+                        BillStatusChoices.APPROVED,
+                        BillStatusChoices.CANCELLED,
+                        BillStatusChoices.OVERDUE,
+                        BillStatusChoices.PAID,
+                    ]
+                )
             ).filter(
                 total_tasks__gt=0,
-                completed_tasks__gte=F("total_tasks") * 2 / 3,
+                completed_tasks__gte=F("total_tasks") * (2 / 3),
             )
         elif value is False:
             # < 2/3 completed
             return queryset.filter(
-                Q(total_tasks=0) | Q(completed_tasks__lt=F("total_tasks") * 2 / 3)
+                Q(total_tasks=0) | Q(completed_tasks__lt=F("total_tasks") * (2 / 3))
             )
         return value
 
