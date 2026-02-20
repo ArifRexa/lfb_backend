@@ -1,10 +1,22 @@
 """
 Gmail integration models for storing account connections, sender associations, and emails.
 """
+
 from django.db import models
 from django.conf import settings
 from app.utils.mixins.models import ModelMixin
 from project.models import Project
+from user.constants import UserRoleChoices
+
+
+class ProcessingStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    PROCESSING = "processing", "Processing"
+    COMPLETED = "completed", "Completed"
+    FAILED = "failed", "Failed"
+    NO_MATCH = "no_match", "No match"
+    SKIPPED = "skipped", "Skipped"
+    SUCCESS = "success", "Success"
 
 
 class ServiceAccountConfig(ModelMixin):
@@ -12,6 +24,7 @@ class ServiceAccountConfig(ModelMixin):
     Stores Google Workspace service account configuration for domain-wide delegation.
     Singleton-like: only one active config at a time.
     """
+
     service_account_email = models.EmailField(
         help_text="Service account email (e.g. myapp@project.iam.gserviceaccount.com)"
     )
@@ -26,32 +39,30 @@ class ServiceAccountConfig(ModelMixin):
         db_index=True,
     )
     scopes = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="Gmail API scopes for service account"
+        default=list, blank=True, help_text="Gmail API scopes for service account"
     )
     watch_expiration = models.DateTimeField(
         blank=True,
         null=True,
-        help_text="When the Gmail push notification watch expires (max 7 days)"
+        help_text="When the Gmail push notification watch expires (max 7 days)",
     )
     history_id = models.CharField(
         max_length=255,
         blank=True,
         null=True,
-        help_text="Last processed Gmail history ID for incremental sync"
+        help_text="Last processed Gmail history ID for incremental sync",
     )
     is_watching = models.BooleanField(
         default=False,
         db_index=True,
-        help_text="Whether Gmail push notifications are active"
+        help_text="Whether Gmail push notifications are active",
     )
 
     class Meta:
-        db_table = 'integration_service_account_configs'
-        verbose_name = 'Service Account Config'
-        verbose_name_plural = 'Service Account Configs'
-        ordering = ['-created_at']
+        db_table = "integration_service_account_configs"
+        verbose_name = "Service Account Config"
+        verbose_name_plural = "Service Account Configs"
+        ordering = ["-created_at"]
 
     def __str__(self):
         return f"ServiceAccount: {self.delegated_user_email} ({'active' if self.is_active else 'inactive'})"
@@ -62,56 +73,56 @@ class GmailAccount(ModelMixin):
     Gmail account - stores OAuth connection info for a user's Gmail account.
     Links a user to their Gmail account with encrypted access and refresh tokens.
     """
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name='gmail_accounts',
-        help_text="User who connected this Gmail account"
+        related_name="gmail_accounts",
+        help_text="User who connected this Gmail account",
     )
     email_address = models.EmailField(
-        db_index=True,
-        help_text="User's Gmail email address"
+        db_index=True, help_text="User's Gmail email address"
     )
-    access_token = models.TextField(
-        help_text="Encrypted Gmail API access token"
-    )
-    refresh_token = models.TextField(
-        help_text="Encrypted Gmail API refresh token"
-    )
+    access_token = models.TextField(help_text="Encrypted Gmail API access token")
+    refresh_token = models.TextField(help_text="Encrypted Gmail API refresh token")
     token_expiry = models.DateTimeField(
         help_text="When the access token expires (typically 1 hour)"
     )
     token_type = models.CharField(
-        max_length=50,
-        default="Bearer",
-        help_text="OAuth token type"
+        max_length=50, default="Bearer", help_text="OAuth token type"
     )
     watch_expiration = models.DateTimeField(
         blank=True,
         null=True,
-        help_text="When the Gmail push notification watch expires (max 7 days)"
+        help_text="When the Gmail push notification watch expires (max 7 days)",
     )
     history_id = models.CharField(
         max_length=255,
         blank=True,
         null=True,
-        help_text="Last processed Gmail history ID for incremental sync"
+        help_text="Last processed Gmail history ID for incremental sync",
     )
     is_watching = models.BooleanField(
         default=False,
         db_index=True,
-        help_text="Whether Gmail push notifications are active for this account"
+        help_text="Whether Gmail push notifications are active for this account",
     )
+    is_service_account = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Sentinel account for service account mode (not a real OAuth account)",
+    )
+
     class Meta:
-        db_table = 'integration_gmail_accounts'
-        verbose_name = 'Gmail Account'
-        verbose_name_plural = 'Gmail Accounts'
-        unique_together = [['user', 'email_address']]
-        ordering = ['-created_at']
+        db_table = "integration_gmail_accounts"
+        verbose_name = "Gmail Account"
+        verbose_name_plural = "Gmail Accounts"
+        unique_together = [["user", "email_address"]]
+        ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=['user', 'email_address']),
-            models.Index(fields=['email_address']),
-            models.Index(fields=['is_watching']),
+            models.Index(fields=["user", "email_address"]),
+            models.Index(fields=["email_address"]),
+            models.Index(fields=["is_watching"]),
         ]
 
     def __str__(self):
@@ -124,149 +135,117 @@ class GmailEmail(ModelMixin):
     Captures email content, metadata, and AI processing status.
     """
 
-    # Processing status choices
-    PENDING = 'pending'
-    PROCESSING = 'processing'
-    COMPLETED = 'completed'
-    FAILED = 'failed'
-
-    PROCESSING_STATUS_CHOICES = [
-        (PENDING, 'Pending'),
-        (PROCESSING, 'Processing'),
-        (COMPLETED, 'Completed'),
-        (FAILED, 'Failed'),
-    ]
-
     gmail_account = models.ForeignKey(
         GmailAccount,
         on_delete=models.CASCADE,
-        related_name='emails',
-        help_text="Gmail account this email belongs to"
+        related_name="emails",
+        help_text="Gmail account this email belongs to",
     )
     sender_email = models.EmailField(
-        db_index=True,
-        help_text="Email address of the sender (from field)"
+        db_index=True, help_text="Email address of the sender (from field)"
     )
     sender_name = models.CharField(
-        max_length=255,
-        blank=True,
-        null=True,
-        help_text="Display name of the sender"
+        max_length=255, blank=True, null=True, help_text="Display name of the sender"
     )
     subject = models.CharField(
-        max_length=500,
-        blank=True,
-        null=True,
-        help_text="Email subject line"
+        max_length=500, blank=True, null=True, help_text="Email subject line"
     )
     body_text = models.TextField(
-        blank=True,
-        null=True,
-        help_text="Plain text version of email body"
+        blank=True, null=True, help_text="Plain text version of email body"
     )
     body_html = models.TextField(
-        blank=True,
-        null=True,
-        help_text="HTML version of email body"
+        blank=True, null=True, help_text="HTML version of email body"
     )
     message_id = models.CharField(
-        max_length=255,
-        db_index=True,
-        help_text="Gmail message ID (unique identifier)"
+        max_length=255, db_index=True, help_text="Gmail message ID (unique identifier)"
     )
     thread_id = models.CharField(
         max_length=255,
         db_index=True,
-        help_text="Gmail thread ID (for grouping related emails)"
+        help_text="Gmail thread ID (for grouping related emails)",
     )
     received_at = models.DateTimeField(
-        db_index=True,
-        help_text="When the email was received"
+        db_index=True, help_text="When the email was received"
     )
     gmail_labels = models.JSONField(
         default=list,
         blank=True,
-        help_text="Array of Gmail label IDs (INBOX, SENT, etc.)"
+        help_text="Array of Gmail label IDs (INBOX, SENT, etc.)",
     )
     raw_headers = models.JSONField(
-        default=dict,
-        blank=True,
-        help_text="Full email headers for reference"
+        default=dict, blank=True, help_text="Full email headers for reference"
     )
     attachments_count = models.IntegerField(
-        default=0,
-        help_text="Number of attachments in this email"
+        default=0, help_text="Number of attachments in this email"
     )
     is_processed_by_ai = models.BooleanField(
         default=False,
         db_index=True,
-        help_text="Whether AI agent has analyzed this email"
+        help_text="Whether AI agent has analyzed this email",
     )
     processing_status = models.CharField(
         max_length=20,
-        choices=PROCESSING_STATUS_CHOICES,
-        default=PENDING,
+        choices=ProcessingStatus,
+        default=ProcessingStatus.PENDING,
         db_index=True,
-        help_text="Current AI processing status"
+        help_text="Current AI processing status",
     )
     ai_processing_result = models.JSONField(
         default=dict,
         blank=True,
-        help_text="Result from AI agent processing (tasks created, errors, etc.)"
+        help_text="Result from AI agent processing (tasks created, errors, etc.)",
     )
     # Threading + linking fields
     email_thread = models.ForeignKey(
-        'EmailThread',
+        "EmailThread",
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
-        related_name='emails',
-        db_column='email_thread_id',
-        help_text="Email thread this message belongs to"
+        related_name="emails",
+        db_column="email_thread_id",
+        help_text="Email thread this message belongs to",
     )
     client = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
-        related_name='gmail_emails',
-        limit_choices_to={'role': 'CLIENT'},
-        help_text="Client linked to this email"
+        related_name="gmail_emails",
+        limit_choices_to={"role": UserRoleChoices.CLIENT},
+        help_text="Client linked to this email",
     )
     project = models.ForeignKey(
         Project,
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
-        related_name='gmail_emails',
-        help_text="Project linked to this email"
+        related_name="gmail_emails",
+        help_text="Project linked to this email",
     )
     attachments_metadata = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="Attachment details with asset IDs"
+        default=list, blank=True, help_text="Attachment details with asset IDs"
     )
     is_indexed = models.BooleanField(
         default=False,
         db_index=True,
-        help_text="Whether this email is indexed in Meilisearch"
+        help_text="Whether this email is indexed in Meilisearch",
     )
 
     class Meta:
-        db_table = 'integration_gmail_emails'
-        verbose_name = 'Gmail Email'
-        verbose_name_plural = 'Gmail Emails'
-        unique_together = [['gmail_account', 'message_id']]
-        ordering = ['-received_at']
+        db_table = "integration_gmail_emails"
+        verbose_name = "Gmail Email"
+        verbose_name_plural = "Gmail Emails"
+        unique_together = [["gmail_account", "message_id"]]
+        ordering = ["-received_at"]
         indexes = [
-            models.Index(fields=['gmail_account', 'message_id']),
-            models.Index(fields=['message_id']),
-            models.Index(fields=['thread_id']),
-            models.Index(fields=['sender_email']),
-            models.Index(fields=['is_processed_by_ai']),
-            models.Index(fields=['processing_status']),
-            models.Index(fields=['received_at']),
-            models.Index(fields=['gmail_account', 'sender_email']),
+            models.Index(fields=["gmail_account", "message_id"]),
+            models.Index(fields=["message_id"]),
+            models.Index(fields=["thread_id"]),
+            models.Index(fields=["sender_email"]),
+            models.Index(fields=["is_processed_by_ai"]),
+            models.Index(fields=["processing_status"]),
+            models.Index(fields=["received_at"]),
+            models.Index(fields=["gmail_account", "sender_email"]),
         ]
 
     def __str__(self):
@@ -287,37 +266,21 @@ class BillingEmail(ModelMixin):
     Tracks processing status and results for emails with PDF invoice attachments.
     """
 
-    # Processing status choices
-    PENDING = 'pending'
-    PROCESSING = 'processing'
-    COMPLETED = 'completed'
-    FAILED = 'failed'
-    SKIPPED = 'skipped'
-
-    PROCESSING_STATUS_CHOICES = [
-        (PENDING, 'Pending'),
-        (PROCESSING, 'Processing'),
-        (COMPLETED, 'Completed'),
-        (FAILED, 'Failed'),
-        (SKIPPED, 'Skipped'),
-    ]
-
     gmail_email = models.OneToOneField(
-        'GmailEmail',
+        "GmailEmail",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
-        related_name='billing_record',
-        help_text="The GmailEmail this billing record tracks"
+        related_name="billing_record",
+        help_text="The GmailEmail this billing record tracks",
     )
 
-    # Processing status
     processing_status = models.CharField(
         max_length=20,
-        choices=PROCESSING_STATUS_CHOICES,
-        default=PENDING,
+        choices=ProcessingStatus,
+        default=ProcessingStatus.PENDING,
         db_index=True,
-        help_text="Current processing status"
+        help_text="Current processing status",
     )
     processing_result = models.JSONField(
         default=dict,
@@ -330,26 +293,24 @@ class BillingEmail(ModelMixin):
             "warnings": [...],
             "unmatched_items": [...],
             "error": "..." (if failed)
-        }"""
+        }""",
     )
     processed_at = models.DateTimeField(
-        blank=True,
-        null=True,
-        help_text="When processing was completed"
+        blank=True, null=True, help_text="When processing was completed"
     )
 
     class Meta:
-        db_table = 'integration_billing_emails'
-        verbose_name = 'Billing Email'
-        verbose_name_plural = 'Billing Emails'
-        ordering = ['-created_at']
+        db_table = "integration_billing_emails"
+        verbose_name = "Billing Email"
+        verbose_name_plural = "Billing Emails"
+        ordering = ["-created_at"]
         indexes = [
-            models.Index(fields=['processing_status']),
+            models.Index(fields=["processing_status"]),
         ]
 
     def __str__(self):
         if self.gmail_email:
-            subject = (self.gmail_email.subject or '')[:50] or "No subject"
+            subject = (self.gmail_email.subject or "")[:50] or "No subject"
             return f"Billing: {self.gmail_email.sender_email} - {subject}"
         return f"Billing #{self.pk} (no linked email)"
 
@@ -358,9 +319,10 @@ class BillingEmail(ModelMixin):
         if not self.gmail_email:
             return []
         return [
-            a for a in (self.gmail_email.attachments_metadata or [])
-            if a.get('mime_type') == 'application/pdf'
-            or a.get('filename', '').lower().endswith('.pdf')
+            a
+            for a in (self.gmail_email.attachments_metadata or [])
+            if a.get("mime_type") == "application/pdf"
+            or a.get("filename", "").lower().endswith(".pdf")
         ]
 
     def get_asset_ids(self):
@@ -368,111 +330,112 @@ class BillingEmail(ModelMixin):
         if not self.gmail_email:
             return []
         return [
-            a.get('asset_id')
+            a.get("asset_id")
             for a in (self.gmail_email.attachments_metadata or [])
-            if a.get('asset_id')
+            if a.get("asset_id")
         ]
 
     def mark_processing(self):
         """Mark email as processing."""
         self.processing_status = self.PROCESSING
-        self.save(update_fields=['processing_status'])
+        self.save(update_fields=["processing_status"])
 
     def mark_completed(self, result: dict):
         """Mark email as completed with result."""
         from django.utils import timezone
-        self.processing_status = self.COMPLETED
+
+        self.processing_status = ProcessingStatus.COMPLETED
         self.processing_result = result
         self.processed_at = timezone.now()
-        self.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+        self.save(
+            update_fields=["processing_status", "processing_result", "processed_at"]
+        )
 
     def mark_failed(self, error: str):
         """Mark email as failed with error."""
         from django.utils import timezone
-        self.processing_status = self.FAILED
+
+        self.processing_status = ProcessingStatus.FAILED
         self.processing_result = {"status": "error", "error": error}
         self.processed_at = timezone.now()
-        self.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+        self.save(
+            update_fields=["processing_status", "processing_result", "processed_at"]
+        )
 
     def mark_skipped(self, reason: str):
         """Mark email as skipped with reason."""
         from django.utils import timezone
+
         self.processing_status = self.SKIPPED
         self.processing_result = {"status": "skipped", "reason": reason}
         self.processed_at = timezone.now()
-        self.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
+        self.save(
+            update_fields=["processing_status", "processing_result", "processed_at"]
+        )
 
 
 class EmailThread(ModelMixin):
     """
     Groups emails by Gmail thread ID. Supports client/project linking.
     """
+
     gmail_thread_id = models.CharField(
-        max_length=255,
-        unique=True,
-        db_index=True,
-        help_text="Gmail thread ID"
+        max_length=255, unique=True, db_index=True, help_text="Gmail thread ID"
     )
     subject = models.CharField(
         max_length=500,
         blank=True,
         null=True,
-        help_text="Subject of the first email in thread"
+        help_text="Subject of the first email in thread",
     )
     last_message_at = models.DateTimeField(
-        blank=True,
-        null=True,
-        help_text="Timestamp of most recent email in thread"
+        blank=True, null=True, help_text="Timestamp of most recent email in thread"
     )
     message_count = models.IntegerField(
-        default=0,
-        help_text="Number of emails in this thread"
+        default=0, help_text="Number of emails in this thread"
     )
     client = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
-        related_name='email_threads',
-        limit_choices_to={'role': 'CLIENT'},
-        help_text="Client linked to this thread"
+        related_name="email_threads",
+        limit_choices_to={"role": "CLIENT"},
+        help_text="Client linked to this thread",
     )
     project = models.ForeignKey(
         Project,
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
-        related_name='email_threads',
-        help_text="Project linked to this thread"
+        related_name="email_threads",
+        help_text="Project linked to this thread",
     )
     auto_linked = models.BooleanField(
-        default=False,
-        help_text="Whether client/project was auto-linked"
+        default=False, help_text="Whether client/project was auto-linked"
     )
     linked_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
-        related_name='linked_email_threads',
-        help_text="Admin who manually linked this thread"
+        related_name="linked_email_threads",
+        help_text="Admin who manually linked this thread",
     )
     participants = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="List of email addresses in this thread"
+        default=list, blank=True, help_text="List of email addresses in this thread"
     )
 
     class Meta:
-        db_table = 'integration_email_threads'
-        verbose_name = 'Email Thread'
-        verbose_name_plural = 'Email Threads'
-        ordering = ['-last_message_at']
+        db_table = "integration_email_threads"
+        verbose_name = "Email Thread"
+        verbose_name_plural = "Email Threads"
+        ordering = ["-last_message_at"]
         indexes = [
-            models.Index(fields=['gmail_thread_id']),
-            models.Index(fields=['client']),
-            models.Index(fields=['project']),
-            models.Index(fields=['last_message_at']),
+            models.Index(fields=["gmail_thread_id"]),
+            models.Index(fields=["client"]),
+            models.Index(fields=["project"]),
+            models.Index(fields=["last_message_at"]),
         ]
 
     def __str__(self):
@@ -484,38 +447,36 @@ class SenderClientMapping(ModelMixin):
     """
     Maps a sender email to a client for auto-linking incoming emails.
     """
+
     sender_email = models.EmailField(
-        db_index=True,
-        unique=True,
-        help_text="Sender email address"
+        db_index=True, unique=True, help_text="Sender email address"
     )
     client = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name='sender_mappings',
-        limit_choices_to={'role': 'CLIENT'},
-        help_text="Client this sender maps to"
+        related_name="sender_mappings",
+        limit_choices_to={"role": "CLIENT"},
+        help_text="Client this sender maps to",
     )
     mapped_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
-        related_name='created_sender_mappings',
-        help_text="Admin who created this mapping (null = auto-mapped)"
+        related_name="created_sender_mappings",
+        help_text="Admin who created this mapping (null = auto-mapped)",
     )
     is_auto_mapped = models.BooleanField(
-        default=False,
-        help_text="Whether this mapping was created automatically"
+        default=False, help_text="Whether this mapping was created automatically"
     )
 
     class Meta:
-        db_table = 'integration_sender_client_mappings'
-        verbose_name = 'Sender-Client Mapping'
-        verbose_name_plural = 'Sender-Client Mappings'
-        ordering = ['sender_email']
+        db_table = "integration_sender_client_mappings"
+        verbose_name = "Sender-Client Mapping"
+        verbose_name_plural = "Sender-Client Mappings"
+        ordering = ["sender_email"]
         indexes = [
-            models.Index(fields=['sender_email']),
+            models.Index(fields=["sender_email"]),
         ]
 
     def __str__(self):
@@ -526,34 +487,32 @@ class SenderProjectMapping(ModelMixin):
     """
     Maps a sender email to a project for auto-linking incoming emails.
     """
-    sender_email = models.EmailField(
-        db_index=True,
-        help_text="Sender email address"
-    )
+
+    sender_email = models.EmailField(db_index=True, help_text="Sender email address")
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
-        related_name='sender_mappings',
-        help_text="Project this sender maps to"
+        related_name="sender_mappings",
+        help_text="Project this sender maps to",
     )
     mapped_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
-        related_name='created_sender_project_mappings',
-        help_text="Admin who created this mapping"
+        related_name="created_sender_project_mappings",
+        help_text="Admin who created this mapping",
     )
 
     class Meta:
-        db_table = 'integration_sender_project_mappings'
-        verbose_name = 'Sender-Project Mapping'
-        verbose_name_plural = 'Sender-Project Mappings'
-        unique_together = [['sender_email', 'project']]
-        ordering = ['sender_email']
+        db_table = "integration_sender_project_mappings"
+        verbose_name = "Sender-Project Mapping"
+        verbose_name_plural = "Sender-Project Mappings"
+        unique_together = [["sender_email", "project"]]
+        ordering = ["sender_email"]
         indexes = [
-            models.Index(fields=['sender_email']),
-            models.Index(fields=['sender_email', 'project']),
+            models.Index(fields=["sender_email"]),
+            models.Index(fields=["sender_email", "project"]),
         ]
 
     def __str__(self):

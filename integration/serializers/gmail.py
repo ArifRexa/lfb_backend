@@ -1,6 +1,7 @@
 """
 Serializers for Gmail integration models.
 """
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from integration.models import (
     GmailAccount,
@@ -21,6 +22,7 @@ class GmailAccountSerializer(serializers.ModelSerializer):
             'id',
             'email_address',
             'is_watching',
+            'is_service_account',
             'token_expiry',
             'watch_expiration',
             'created_at',
@@ -52,13 +54,13 @@ class GmailEmailListSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at']
 
-    def get_project_name(self, obj):
+    def get_project_name(self, obj) -> str | None:
         """Get project name if email is linked to a project."""
         if obj.project:
             return obj.project.name
         return None
 
-    def get_body_preview(self, obj):
+    def get_body_preview(self, obj) -> str:
         """Get preview of email body (first 200 characters)."""
         return obj.get_body_preview(max_length=200)
 
@@ -96,11 +98,11 @@ class GmailEmailDetailSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 
-    def get_project_id(self, obj):
+    def get_project_id(self, obj) -> int | None:
         """Get project ID if email is linked to a project."""
         return obj.project_id
 
-    def get_project_name(self, obj):
+    def get_project_name(self, obj) -> str | None:
         """Get project name if email is linked to a project."""
         if obj.project:
             return obj.project.name
@@ -183,10 +185,10 @@ class EmailThreadListSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at']
 
-    def get_client_name(self, obj):
+    def get_client_name(self, obj) -> str | None:
         return obj.client.name if obj.client else None
 
-    def get_project_name(self, obj):
+    def get_project_name(self, obj) -> str | None:
         return obj.project.name if obj.project else None
 
 
@@ -220,16 +222,17 @@ class EmailThreadDetailSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at', 'updated_at']
 
-    def get_client_name(self, obj):
+    def get_client_name(self, obj) -> str | None:
         return obj.client.name if obj.client else None
 
-    def get_project_name(self, obj):
+    def get_project_name(self, obj) -> str | None:
         return obj.project.name if obj.project else None
 
-    def get_linked_by_email(self, obj):
+    def get_linked_by_email(self, obj) -> str | None:
         return obj.linked_by.email if obj.linked_by else None
 
-    def get_emails(self, obj):
+    @extend_schema_field(serializers.ListField(child=serializers.DictField()))
+    def get_emails(self, obj) -> list[dict]:
         emails = obj.emails.filter(is_active=True).order_by('received_at')
         return [
             {
@@ -277,10 +280,10 @@ class SenderClientMappingSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at']
 
-    def get_client_name(self, obj):
+    def get_client_name(self, obj) -> str | None:
         return obj.client.name if obj.client else None
 
-    def get_mapped_by_email(self, obj):
+    def get_mapped_by_email(self, obj) -> str | None:
         return obj.mapped_by.email if obj.mapped_by else None
 
 
@@ -303,10 +306,10 @@ class SenderProjectMappingSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['id', 'created_at']
 
-    def get_project_name(self, obj):
+    def get_project_name(self, obj) -> str | None:
         return obj.project.name if obj.project else None
 
-    def get_mapped_by_email(self, obj):
+    def get_mapped_by_email(self, obj) -> str | None:
         return obj.mapped_by.email if obj.mapped_by else None
 
 
@@ -316,6 +319,11 @@ class CreateSenderMappingSerializer(serializers.Serializer):
     sender_email = serializers.EmailField(required=True)
     client_id = serializers.IntegerField(required=False, allow_null=True)
     project_id = serializers.IntegerField(required=False, allow_null=True)
+    gmail_account_id = serializers.IntegerField(
+        required=False,
+        allow_null=True,
+        help_text="ID of the GmailAccount (service or OAuth) to use for historical email backfill",
+    )
 
     def validate(self, data):
         if not data.get('client_id') and not data.get('project_id'):

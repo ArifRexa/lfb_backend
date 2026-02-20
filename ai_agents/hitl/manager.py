@@ -31,9 +31,9 @@ class HITLManager:
         # When user responds -> handled by session manager's resolve_approval()
     """
 
-    def needs_approval(self, tool_name: str) -> bool:
+    def needs_approval(self, tool_name: str, tool_args: dict = None) -> bool:
         """Check if tool requires approval."""
-        return requires_approval(tool_name)
+        return requires_approval(tool_name, tool_args)
 
     def generate_editable_fields(
         self, tool_name: str, tool_args: dict
@@ -95,8 +95,13 @@ class HITLManager:
         return editable_fields, read_only_fields
 
     def create_pending_db(
-        self, session, tool_name: str, tool_args: dict, tool_call_id: str,
-        user=None, agent_name: str = "supervisor",
+        self,
+        session,
+        tool_name: str,
+        tool_args: dict,
+        tool_call_id: str,
+        user=None,
+        agent_name: str = "supervisor",
     ):
         """
         Create a BusinessOperation record with PENDING approval status.

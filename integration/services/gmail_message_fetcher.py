@@ -451,6 +451,105 @@ class GmailMessageFetcherService:
         return stored_count
 
     @staticmethod
+    async def fetch_and_store_emails_for_sender_service_account(
+        config: ServiceAccountConfig,
+        sender_email: str,
+        max_results: int = 50,
+    ) -> int:
+        """
+        Fetch and store historical emails from a specific sender using service account credentials.
+        Mirrors fetch_and_store_emails_for_sender but authenticates via service account delegation.
+
+        Args:
+            config: ServiceAccountConfig instance
+            sender_email: Sender email address to search for
+            max_results: Maximum number of emails to fetch
+
+        Returns:
+            Number of emails fetched and stored
+        """
+        from asgiref.sync import sync_to_async
+        from django.utils import timezone as tz
+        from integration.services.gmail_service_account import get_access_token_for_auth_mode_async
+
+        access_token = await get_access_token_for_auth_mode_async()
+        query = f"from:{sender_email}"
+        message_ids = []
+
+        async with httpx.AsyncClient() as client:
+            params = {"q": query, "maxResults": min(max_results, 100)}
+            response = await client.get(
+                GmailMessageFetcherService.MESSAGES_LIST_URL,
+                headers={"Authorization": f"Bearer {access_token}"},
+                params=params,
+                timeout=30.0,
+            )
+            response.raise_for_status()
+            data = response.json()
+            message_ids = [m["id"] for m in data.get("messages", [])]
+
+        if not message_ids:
+            logger.info(f"No emails found from {sender_email} via service account")
+            return 0
+
+        # Get or create the sentinel GmailAccount that represents the service account inbox
+        @sync_to_async
+        def get_sentinel_account():
+            from user.models import User
+            from user.constants import UserRoleChoices
+            admin_user = (
+                User.objects.filter(role=UserRoleChoices.SUPER_ADMIN).first()
+                or User.objects.filter(role=UserRoleChoices.ADMIN).first()
+                or User.objects.first()
+            )
+            sentinel, _ = GmailAccount.objects.get_or_create(
+                email_address=config.delegated_user_email,
+                is_service_account=True,
+                defaults={
+                    "user": admin_user,
+                    "access_token": "service_account",
+                    "refresh_token": "service_account",
+                    "token_expiry": tz.now(),
+                    "is_watching": True,
+                },
+            )
+            return sentinel
+
+        sentinel_account = await get_sentinel_account()
+        stored_count = 0
+
+        async with httpx.AsyncClient() as client:
+            for msg_id in message_ids:
+                try:
+                    response = await client.get(
+                        GmailMessageFetcherService.MESSAGE_GET_URL.format(id=msg_id),
+                        headers={"Authorization": f"Bearer {access_token}"},
+                        params={"format": "full"},
+                        timeout=30.0,
+                    )
+                    response.raise_for_status()
+                    email_data = response.json()
+
+                    parsed_data = GmailMessageFetcherService.parse_email_data(email_data)
+
+                    @sync_to_async
+                    def store(acc=sentinel_account, pd=parsed_data):
+                        return GmailMessageFetcherService.store_email_with_linking(acc, pd)
+
+                    await store()
+                    stored_count += 1
+                except Exception as e:
+                    logger.error(
+                        f"Failed to fetch/store message {msg_id} via service account: {e}",
+                        exc_info=True,
+                    )
+
+        logger.info(
+            f"Service account: fetched and stored {stored_count} emails from {sender_email}"
+        )
+        return stored_count
+
+    @staticmethod
     async def fetch_all_monitored_senders() -> int:
         """
         Fetch emails from all monitored sender-project mappings (OAuth mode).
@@ -633,11 +732,13 @@ class GmailMessageFetcherService:
             def get_sender_project_lookup():
                 mappings = SenderProjectMapping.objects.filter(
                     is_active=True,
-                ).select_related('project')
-                return {
-                    m.sender_email.lower(): m.project
-                    for m in mappings
-                }
+                ).select_related('project').order_by('sender_email', '-created_at')
+                lookup = {}
+                for m in mappings:
+                    key = m.sender_email.lower()
+                    if key not in lookup:
+                        lookup[key] = m.project
+                return lookup
 
             sender_project_lookup = await get_sender_project_lookup()
 
@@ -742,7 +843,7 @@ class GmailMessageFetcherService:
             if received_at and (thread.last_message_at is None or received_at > thread.last_message_at):
                 thread.last_message_at = received_at
 
-            thread.message_count = thread.emails.count() + 1
+            thread.message_count = (thread.message_count or 0) + 1
 
             sender = parsed_data.get("sender_email", "")
             participants = thread.participants or []
@@ -999,6 +1100,7 @@ class GmailMessageFetcherService:
                         "refresh_token": "service_account",
                         "token_expiry": timezone.now(),
                         "is_watching": True,
+                        "is_service_account": True,
                     }
                 )
                 return account

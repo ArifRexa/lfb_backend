@@ -68,7 +68,7 @@ class SearchClientsTool(BaseTool):
 
         # Annotate with counts
         queryset = queryset.annotate(
-            project_count=Count("assigned_projects", distinct=True),
+            project_count=Count("project", distinct=True),
             order_count=Count("customer_orders", distinct=True),
         )
 
@@ -84,16 +84,18 @@ class SearchClientsTool(BaseTool):
             except Exception:
                 pass
 
-            clients.append({
-                "id": client.id,
-                "name": client.name,
-                "email": client.email,
-                "phone": client.phone or "N/A",
-                "company": company_name or "N/A",
-                "code": client.code,
-                "project_count": client.project_count,
-                "order_count": client.order_count,
-            })
+            clients.append(
+                {
+                    "id": client.id,
+                    "name": client.name,
+                    "email": client.email,
+                    "phone": client.phone or "N/A",
+                    "company": company_name or "N/A",
+                    "code": client.code,
+                    "project_count": client.project_count,
+                    "order_count": client.order_count,
+                }
+            )
 
         if not clients:
             return {"message": f"No clients found matching '{query}'", "count": 0}
@@ -153,29 +155,25 @@ class GetClientDetailsTool(BaseTool):
         # Try as ID first (exact)
         if client_identifier.isdigit():
             client = User.objects.filter(
-                id=int(client_identifier),
-                role=UserRoleChoices.CLIENT
+                id=int(client_identifier), role=UserRoleChoices.CLIENT
             ).first()
 
         # Try as email (exact, case-insensitive)
         if not client:
             client = User.objects.filter(
-                email__iexact=client_identifier,
-                role=UserRoleChoices.CLIENT
+                email__iexact=client_identifier, role=UserRoleChoices.CLIENT
             ).first()
 
         # Try as code (exact, case-insensitive)
         if not client:
             client = User.objects.filter(
-                code__iexact=client_identifier,
-                role=UserRoleChoices.CLIENT
+                code__iexact=client_identifier, role=UserRoleChoices.CLIENT
             ).first()
 
         # Try as name (partial match) - with disambiguation
         if not client:
             name_matches = User.objects.filter(
-                name__icontains=client_identifier,
-                role=UserRoleChoices.CLIENT
+                name__icontains=client_identifier, role=UserRoleChoices.CLIENT
             ).order_by("-created_at")[:5]
 
             if name_matches.count() == 1:
@@ -190,13 +188,15 @@ class GetClientDetailsTool(BaseTool):
                             company = c.client_profile.company_name
                     except Exception:
                         pass
-                    candidates.append({
-                        "id": c.id,
-                        "name": c.name,
-                        "email": c.email,
-                        "code": c.code,
-                        "company": company or "N/A",
-                    })
+                    candidates.append(
+                        {
+                            "id": c.id,
+                            "name": c.name,
+                            "email": c.email,
+                            "code": c.code,
+                            "company": company or "N/A",
+                        }
+                    )
                 return {
                     "multiple_matches": True,
                     "query": client_identifier,
@@ -408,12 +408,10 @@ class UpdateClientTool(BaseTool):
 class GetClientOrdersInput(BaseModel):
     """Input schema for GetClientOrdersTool."""
 
-    client_identifier: str = Field(
-        description="Client ID, email, code, or name"
-    )
+    client_identifier: str = Field(description="Client ID, email, code, or name")
     status_filter: Optional[str] = Field(
         default=None,
-        description="Filter by order status: pending, confirmed, in_progress, in_delivery, delivered, billed, paid, cancelled"
+        description="Filter by order status: pending, confirmed, in_progress, in_delivery, delivered, billed, paid, cancelled",
     )
     limit: int = Field(default=10, description="Maximum orders to return")
 
@@ -464,31 +462,27 @@ class GetClientOrdersTool(BaseTool):
 
         if client_identifier.isdigit():
             client = User.objects.filter(
-                id=int(client_identifier),
-                role=UserRoleChoices.CLIENT
+                id=int(client_identifier), role=UserRoleChoices.CLIENT
             ).first()
 
         # Try email or code (exact, case-insensitive)
         if not client:
             client = User.objects.filter(
-                Q(email__iexact=client_identifier)
-                | Q(code__iexact=client_identifier),
-                role=UserRoleChoices.CLIENT
+                Q(email__iexact=client_identifier) | Q(code__iexact=client_identifier),
+                role=UserRoleChoices.CLIENT,
             ).first()
 
         # Try name (partial) - with disambiguation
         if not client:
             name_matches = User.objects.filter(
-                name__icontains=client_identifier,
-                role=UserRoleChoices.CLIENT
+                name__icontains=client_identifier, role=UserRoleChoices.CLIENT
             ).order_by("-created_at")[:5]
 
             if name_matches.count() == 1:
                 client = name_matches.first()
             elif name_matches.count() > 1:
                 candidates = [
-                    {"id": c.id, "name": c.name, "code": c.code}
-                    for c in name_matches
+                    {"id": c.id, "name": c.name, "code": c.code} for c in name_matches
                 ]
                 return {
                     "multiple_matches": True,
@@ -521,16 +515,18 @@ class GetClientOrdersTool(BaseTool):
 
         orders = []
         for order in queryset.order_by("-created_at")[:limit]:
-            orders.append({
-                "id": order.id,
-                "code": order.code,
-                "status": order.status,
-                "project": order.project.name[:30] if order.project else None,
-                "project_code": order.project.code if order.project else None,
-                "item_count": order.items.count(),
-                "created_at": str(order.created_at.date()),
-                "is_ai_generated": order.is_ai_generated,
-            })
+            orders.append(
+                {
+                    "id": order.id,
+                    "code": order.code,
+                    "status": order.status,
+                    "project": order.project.name[:30] if order.project else None,
+                    "project_code": order.project.code if order.project else None,
+                    "item_count": order.items.count(),
+                    "created_at": str(order.created_at.date()),
+                    "is_ai_generated": order.is_ai_generated,
+                }
+            )
 
         return {
             "client": {
@@ -583,13 +579,19 @@ class GetClientStatsTool(BaseTool):
 
         # Clients with recent activity (last 30 days)
         cutoff = timezone.now() - timedelta(days=30)
-        with_recent_projects = Project.objects.filter(
-            created_at__gte=cutoff
-        ).values("client_id").distinct().count()
+        with_recent_projects = (
+            Project.objects.filter(created_at__gte=cutoff)
+            .values("client_id")
+            .distinct()
+            .count()
+        )
 
-        with_recent_orders = Order.objects.filter(
-            created_at__gte=cutoff
-        ).values("client_id").distinct().count()
+        with_recent_orders = (
+            Order.objects.filter(created_at__gte=cutoff)
+            .values("client_id")
+            .distinct()
+            .count()
+        )
 
         # New clients in last 30 days
         new_clients = clients.filter(created_at__gte=cutoff).count()

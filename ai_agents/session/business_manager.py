@@ -65,6 +65,9 @@ class BusinessSessionManager:
 
         return self._session
 
+    # Agents truncate to ~20-30 messages anyway, so loading more from DB is wasteful
+    MAX_MESSAGES_TO_LOAD = 40
+
     def load_state(self, user) -> dict[str, Any]:
         """
         Load conversation state from database.
@@ -73,10 +76,12 @@ class BusinessSessionManager:
         """
         session = self.get_or_create_session(user)
 
-        # Load messages and convert to LangChain format
-        db_messages = BusinessMessage.objects.filter(
-            session=session
-        ).order_by("sequence_number")
+        # Load only recent messages (agents truncate to 20-30 anyway)
+        db_messages = list(
+            BusinessMessage.objects.filter(session=session)
+            .order_by("-sequence_number")[:self.MAX_MESSAGES_TO_LOAD]
+        )
+        db_messages.reverse()
 
         messages = []
         for db_msg in db_messages:

@@ -488,6 +488,7 @@ class GmailAccountAdmin(admin.ModelAdmin):
         'email_address',
         'user_link',
         'is_watching',
+        'is_service_account',
         'watch_status_badge',
         'email_stats',
         'is_active',
@@ -496,6 +497,7 @@ class GmailAccountAdmin(admin.ModelAdmin):
 
     list_filter = [
         'is_watching',
+        'is_service_account',
         'is_active',
         'token_expiry',
         'watch_expiration',

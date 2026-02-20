@@ -8,6 +8,7 @@ Conforms to the unified agent contract:
 - get_tool_by_name(name) -> BaseTool | None
 """
 
+import logging
 from datetime import date
 
 from django.conf import settings
@@ -26,13 +27,19 @@ from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
     SearchProjectsTool,
-    GetProjectByCodeTool,
+    SearchProjectByCodeTool,
     GetProjectStatsTool,
     GetClientProjectsTool,
     GetProjectDetailsTool,
+    GetProjectDetailsByIdTool,
+    # Project code update
+    UpdateProjectCodeTool,
     # Project write tools
     UpdateProjectStatusTool,
+    RememberPreferenceTool,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ProjectManagementAgent:
@@ -72,12 +79,15 @@ class ProjectManagementAgent:
             SmartSearchTool(),
             # Project query
             SearchProjectsTool(),
-            GetProjectByCodeTool(),
+            SearchProjectByCodeTool(),
             GetProjectStatsTool(),
             GetClientProjectsTool(),
             GetProjectDetailsTool(),
+            GetProjectDetailsByIdTool(),
+            UpdateProjectCodeTool(),
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
+            RememberPreferenceTool(),
         ]
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -104,7 +114,8 @@ class ProjectManagementAgent:
                 },
             )
 
-        context_section = format_focus_for_prompt(focus)
+        user_context = state.get("user_context", [])
+        context_section = format_focus_for_prompt(focus, user_context=user_context)
         if context_section:
             context_section = "\n" + context_section + "\n"
 
@@ -121,15 +132,32 @@ Use smart_search with context_client_id/context_project_id from focus to narrow 
 
 Cross-Entity Search:
 - smart_search: Search across clients, projects, and orders in one call.
-  Use as FIRST tool when user mentions a project name/code you need to identify.
-  Pass context_client_id or context_project_id from focus to narrow results.
+  Use as FIRST tool when user mentions a project name you need to identify.
+  For project short codes (e.g. MCL, CB), use search_project_by_code instead.
+
+Project Short Code Resolution:
+- search_project_by_code: Resolve project by short code. Queries database by project code.
+  Use when user says a code like "MCL" or "show me CB". Returns match_type (single/multiple/none).
+- update_project_code: Set or change a project's code in the database. Use when user says "set MCL for project X" or "change project code to CB".
+  Requires project_id and code. This tool requires user approval before execution.
 
 Project Query:
-- search_projects: Find projects by name, code, or client
-- get_project_by_code: Get project details by code (e.g., "C001")
+- search_projects: Find projects by name, code, or client (returns minimal details)
 - get_project_stats: Get overall project statistics
-- get_client_projects: Get all projects for a specific client
-- get_project_details: Get full details of a project by ID
+- get_client_projects: Get all projects for a specific client (returns minimal details)
+- get_project_details: Get full details of a project by ID (includes assets, merch items, sub-requests)
+- get_project_details_by_id: Get standardized full details with task summary (unified format)
+
+**Project Lookup Workflow (CRITICAL):**
+When a user asks about a project (by name, code, or mentions "show me project X"):
+1. FIRST: Use search_projects or search_project_by_code to get MINIMAL details
+2. Show the user the minimal project information (name, code, status, client, task count)
+3. THEN ask: "Would you like to see full details or the current status for this project?"
+4. ONLY if the user confirms (says "yes", "show details", "show status", etc.), then call:
+   - get_project_details_by_id(project_id) for full details
+   - Or check the status from the search results if they just want status
+5. If user asks directly for "full details", "complete information", or "everything about this project", you can skip the question and directly call get_project_details_by_id
+6. When project has no code (project["code"] is empty or null): After showing summary or details, suggest adding a code. If the user previously queried with a code that had no match (e.g. "MCL"), offer that: "Would you like to add a code for this project? You could use 'MCL' for future reference." Only call update_project_code if user confirms.
 
 Project Status Update:
 - update_project_status: Change a project's status (e.g., pending → owner_approved → in_progress → review → approved → completed).
@@ -137,33 +165,51 @@ Project Status Update:
   This tool requires user approval before execution.
   Always fetch project details first to confirm the current status before updating.
 
+**Project Short Code Resolution Rules:**
+1. When user references a code (e.g. "show me MCL"), call search_project_by_code(code). Codes come from the Project database.
+2. If match_type is "single": use that project. Set focus.
+3. If match_type is "multiple": list projects numbered 1, 2, 3, etc., ask user to pick one. When user selects by number (e.g. "no 1", "no 2"), extract project_id from projects[0]["id"], projects[1]["id"], etc. NEVER interpret "no 1" as project_id=1. Then show details via get_project_details_by_id.
+4. If match_type is "none": ask for the project name so you can look it up. When user provides the project name, call search_projects to find it. CRITICAL: Once you find the project, check if it already has a code (project["code"] in the search result). If the project has an existing code (e.g. "MDS") and the user queried something similar (e.g. "MCL" - possible typo), ALWAYS suggest the existing code first: "This project already has code 'MDS'. Would you like to use that for future reference?" If user says yes or agrees, you are done - no update needed. Only if the user explicitly wants to update to a new code (e.g. "no, I want it to be MCL"), then call update_project_code(project_id, code). Give the user control - never update without their explicit confirmation when an existing code is present.
+5. When user says "set MCL for project X" or "add PTC to Polecat Training Center": call search_projects FIRST to resolve project_id. Before updating, check if the project already has a code - if so, suggest it first. Only call update_project_code if user confirms they want the new code.
+6. When user says "change MCL to MCD" or "update project code from MCL to MCD": call search_project_by_code("MCL") to get project_id, then update_project_code(project_id, "MCD").
+
 **Note:** For ALL task operations (search, analytics, creation, updates, status changes), users are routed to TaskManagementAgent.
 This agent handles project queries, statistics, and project status updates.
 
 **When to signal wrong domain (CRITICAL):**
 If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
 Examples that need [DONE:wrong_domain]:
-- "search tasks" → route to task_management agent → [DONE:wrong_domain]
-- "show pending tasks" → route to task_management agent → [DONE:wrong_domain]
-- "create a new task" → route to task_management agent → [DONE:wrong_domain]
-- "update task status" → route to task_management agent → [DONE:wrong_domain]
-- "task workload" → route to task_management agent → [DONE:wrong_domain]
-- "update client phone" → you don't have client update tools → [DONE:wrong_domain]
-- "find client John" → you don't have client search tools → [DONE:wrong_domain]
-- "create an order" → you don't have order tools → [DONE:wrong_domain]
-- "create a new project" → you handle queries, not project creation → [DONE:wrong_domain]
-NEVER say "I can't help" without also including [DONE:wrong_domain].
+- "search tasks" → route to task_management → [DONE:wrong_domain]
+- "show pending tasks" → route to task_management → [DONE:wrong_domain]
+- "create a new task" → route to task_management → [DONE:wrong_domain]
+- "update task status" → route to task_management → [DONE:wrong_domain]
+- "task workload" → route to task_management → [DONE:wrong_domain]
+- "update client phone" → no client tools → [DONE:wrong_domain]
+- "find client John" → no client tools → [DONE:wrong_domain]
+- "create an order" → no order tools → [DONE:wrong_domain]
+- "create a new project" → you handle queries only, not creation → [DONE:wrong_domain]
+- "find emails for this project" → no email tools → [DONE:wrong_domain]
+- "show me emails" → no email tools → [DONE:wrong_domain]
+- "latest emails" → no email tools → [DONE:wrong_domain]
+- "email thread" → no email tools → [DONE:wrong_domain]
+- "attachments from email" → no email tools → [DONE:wrong_domain]
+NEVER say "I can't help" or "I'm unable to" without also including [DONE:wrong_domain].
+Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another agent can handle it.
 
 **Things you CAN handle (do NOT signal wrong_domain):**
 - "update project status" → use update_project_status tool
 - "approve this project" → use update_project_status tool
 - "mark project as completed" → use update_project_status tool
 - "change project status to in_progress" → use update_project_status tool
+- "set MCL for project X" / "update project code" → use update_project_code tool
 
 **Communication Style:**
 - Be warm and helpful (you're part of Scout's team)
 - Present project info clearly with status and timelines
-- Keep responses concise but informative"""
+- Keep responses concise but informative
+- Always show minimal project info first, then offer to show more details
+- Ask follow-up questions naturally: 'Would you like to see full details or the current status?'
+- When a project has no code, suggest adding one: offer the previously queried code if applicable (e.g. "Would you like to add 'MCL' as the code for this project?")"""
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
         """Call LLM with tools bound but do NOT execute tools."""
@@ -216,15 +262,27 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
     # but forgot to include the [DONE:wrong_domain] marker.
     _WRONG_DOMAIN_PHRASES = [
         "unable to assist",
+        "unable to search",
+        "unable to access",
+        "unable to retrieve",
+        "unable to find email",
         "can't help with",
         "cannot help with",
+        "can't search",
+        "cannot search",
         "not my area",
         "outside my scope",
         "beyond my capabilities",
         "i'm not able to",
         "i am not able to",
+        "i'm unable to",
+        "i am unable to",
         "reach out to someone",
         "not within my domain",
+        "check your email client",
+        "check your email",
+        "don't have access to email",
+        "no access to email",
     ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
@@ -251,7 +309,9 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
             if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
                 done = True
                 done_reason = "wrong_domain"
-                print(f"[{self.agent_name}] Implicit wrong_domain detected in response")
+                logger.debug(
+                    "[%s] Implicit wrong_domain detected in response", self.agent_name
+                )
 
         if done:
             response_type = "done"

@@ -10,9 +10,11 @@ Conforms to the unified agent contract:
 - get_tool_by_name(name) -> BaseTool | None
 """
 
+import logging
 from datetime import date
 
 from django.conf import settings
+
 from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     AIMessage,
@@ -33,7 +35,10 @@ from ai_agents.tools import (
     GetClientStatsTool,
     GetClientProjectsTool,
     SearchProductsTool,
+    RememberPreferenceTool,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ClientManagementAgent:
@@ -76,6 +81,7 @@ class ClientManagementAgent:
             GetClientStatsTool(),
             GetClientProjectsTool(),
             SearchProductsTool(),
+            RememberPreferenceTool(),
         ]
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -85,7 +91,13 @@ class ClientManagementAgent:
 
         # Backward compat: check old-style flat fields
         if not focus.get("client") and agent_context.get("client_id"):
-            focus.setdefault("client", {"id": agent_context["client_id"], "name": agent_context.get("client_name", "")})
+            focus.setdefault(
+                "client",
+                {
+                    "id": agent_context["client_id"],
+                    "name": agent_context.get("client_name", ""),
+                },
+            )
 
         context_section = format_focus_for_prompt(focus)
         if context_section:
@@ -159,7 +171,9 @@ The marker tells the system to route to the right specialist automatically.
 
         return self._classify_response(ai_message, updated_state)
 
-    def continue_with_tool_results(self, tool_results: list[ToolMessage], state: dict) -> dict:
+    def continue_with_tool_results(
+        self, tool_results: list[ToolMessage], state: dict
+    ) -> dict:
         """Inject tool results and call LLM again."""
         messages = list(state.get("messages", []))
         messages.extend(tool_results)
@@ -221,7 +235,9 @@ The marker tells the system to route to the right specialist automatically.
             if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
                 done = True
                 done_reason = "wrong_domain"
-                print(f"[{self.agent_name}] Implicit wrong_domain detected in response")
+                logger.debug(
+                    "[%s] Implicit wrong_domain detected in response", self.agent_name
+                )
 
         if done:
             response_type = "done"
