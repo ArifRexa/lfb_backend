@@ -52,7 +52,7 @@ class ProjectFilterSet(BaseModelFilterSet):
 
         if value:
             # >= 2/3 completed: completed_tasks * 3 >= total_tasks * 2
-            return queryset.filter(
+            return queryset.exclude(billed_at__isnull=False).filter(
                 total_tasks__gt=0,
                 completed_tasks__gte=F("total_tasks") * 2 / 3,
             )
