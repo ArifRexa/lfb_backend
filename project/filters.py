@@ -94,27 +94,23 @@ class ProjectFilterSet(BaseModelFilterSet):
 
     def filter_by_status(self, queryset, name, value):
         if value:
-            if value in [ProjectStatusChoices.BILLED, ProjectStatusChoices.PAID]:
-                if value == ProjectStatusChoices.BILLED:
+            if value in [
+                ProjectStatusChoices.BILLABLE,
+                ProjectStatusChoices.BILLED,
+                ProjectStatusChoices.PAID,
+            ]:
+                if value == ProjectStatusChoices.BILLABLE:
                     return queryset.exclude(
-                        Q(latest_invoice__status__in=[BillStatusChoices.PAID])
-                        | Q(status=ProjectStatusChoices.PAID)
-                    ).filter(
-                        Q(status=ProjectStatusChoices.BILLED)
-                        | Q(
-                            latest_invoice__status__in=[
-                                BillStatusChoices.DRAFT,
-                                BillStatusChoices.SENT,
-                                BillStatusChoices.APPROVED,
-                                BillStatusChoices.CANCELLED,
-                                BillStatusChoices.OVERDUE,
-                            ]
-                        )
+                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
+                        | Q(latest_invoice__status=BillStatusChoices.PAID)
+                    ).filter(Q(status=ProjectStatusChoices.BILLABLE))
+                elif value == ProjectStatusChoices.BILLED:
+                    return queryset.filter(
+                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
                     )
                 elif value == ProjectStatusChoices.PAID:
                     return queryset.filter(
-                        Q(status=ProjectStatusChoices.PAID)
-                        | Q(latest_invoice__status=BillStatusChoices.PAID)
+                        Q(latest_invoice__status=BillStatusChoices.PAID)
                     )
             status_list = [status.strip() for status in value.split(",")]
             return queryset.filter(status__in=status_list)
