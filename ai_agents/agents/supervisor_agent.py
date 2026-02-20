@@ -11,6 +11,7 @@ Design Principles:
 - Handles greetings and general chat directly
 """
 
+import logging
 from typing import Any
 from datetime import date
 
@@ -24,6 +25,8 @@ from langchain_core.messages import (
 
 from ai_agents.utils.messages import sanitize_messages, limit_message_history
 from ai_agents.context.focus import format_focus_for_prompt
+
+logger = logging.getLogger(__name__)
 
 
 # -----------------------------------------------------------------------------
@@ -241,7 +244,7 @@ Rules:
             self._agents[agent_name] = agent_class()
             return self._agents[agent_name]
         except Exception as e:
-            print(f"Failed to load agent {agent_name}: {e}")
+            logger.error("Failed to load agent %s: %s", agent_name, e)
             return None
 
     def generate_greeting(self) -> str:

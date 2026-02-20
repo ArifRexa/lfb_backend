@@ -73,43 +73,76 @@ def merge_context_update(
     return focus
 
 
-def format_focus_for_prompt(focus: dict) -> str:
-    """
-    Render focus context as a readable string for agent system prompts.
+def _humanize_key(key: str) -> str:
+    """Convert key to human-readable label (e.g. project_codes -> Project codes)."""
+    return key.replace("_", " ").title()
 
-    Returns empty string if no focus is set.
+
+def format_user_context_for_prompt(user_context: list) -> str:
     """
-    if not focus:
+    Render user context for agent system prompts. Generic for all context keys.
+    Minimal, token-efficient format.
+    """
+    if not user_context:
         return ""
-
     lines = []
-
-    if "client" in focus:
-        c = focus["client"]
-        parts = [f"ID: {c['id']}", f"Name: {c['name']}"]
-        if c.get("code"):
-            parts.append(f"Code: {c['code']}")
-        lines.append(f"  Client: {', '.join(parts)}")
-
-    if "project" in focus:
-        p = focus["project"]
-        parts = [f"ID: {p['id']}", f"Name: {p['name']}"]
-        if p.get("code"):
-            parts.append(f"Code: {p['code']}")
-        if p.get("status"):
-            parts.append(f"Status: {p['status']}")
-        lines.append(f"  Project: {', '.join(parts)}")
-
-    if "order" in focus:
-        o = focus["order"]
-        parts = [f"ID: {o['id']}"]
-        if o.get("code"):
-            parts.append(f"Code: {o['code']}")
-        if o.get("status"):
-            parts.append(f"Status: {o['status']}")
-        lines.append(f"  Order: {', '.join(parts)}")
-
+    for item in user_context:
+        if not isinstance(item, dict):
+            continue
+        t = item.get("type")
+        data = item.get("data")
+        if not t:
+            continue
+        label = _humanize_key(t)
+        if isinstance(data, dict) and data:
+            pairs = [f"{k}→{v}" for k, v in list(data.items())[:10]]
+            lines.append(f"  {label}: {', '.join(pairs)}")
+        elif data is not None and data != "":
+            lines.append(f"  {label}: {data}")
     if not lines:
         return ""
+    return "**User Context (persisted):**\n" + "\n".join(lines)
 
-    return "**Current Focus (shared context):**\n" + "\n".join(lines)
+
+def format_focus_for_prompt(focus: dict, user_context: list | None = None) -> str:
+    """
+    Render focus context as a readable string for agent system prompts.
+    Optionally include user_context (persisted user preferences, etc.).
+
+    Returns empty string if no focus and no user_context is set.
+    """
+    focus_lines = []
+    if focus:
+        if "client" in focus:
+            c = focus["client"]
+            parts = [f"ID: {c['id']}", f"Name: {c['name']}"]
+            if c.get("code"):
+                parts.append(f"Code: {c['code']}")
+            focus_lines.append(f"  Client: {', '.join(parts)}")
+
+        if "project" in focus:
+            p = focus["project"]
+            parts = [f"ID: {p['id']}", f"Name: {p['name']}"]
+            if p.get("code"):
+                parts.append(f"Code: {p['code']}")
+            if p.get("status"):
+                parts.append(f"Status: {p['status']}")
+            focus_lines.append(f"  Project: {', '.join(parts)}")
+
+        if "order" in focus:
+            o = focus["order"]
+            parts = [f"ID: {o['id']}"]
+            if o.get("code"):
+                parts.append(f"Code: {o['code']}")
+            if o.get("status"):
+                parts.append(f"Status: {o['status']}")
+            focus_lines.append(f"  Order: {', '.join(parts)}")
+
+    uc_section = format_user_context_for_prompt(user_context or [])
+
+    parts = []
+    if focus_lines:
+        parts.append("**Current Focus (shared context):**\n" + "\n".join(focus_lines))
+    if uc_section:
+        parts.append(uc_section)
+    return "\n\n".join(parts) if parts else ""

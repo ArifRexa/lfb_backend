@@ -16,12 +16,114 @@ from langchain_core.tools import BaseTool
 from django.db.models import Q
 from django.utils import timezone
 
-from project.models import Project, Task
+from project.models import Project
 from project.constants import ProjectStatusChoices, TaskStatusChoices
+
+# =============================================================================
+# UNIFIED PROJECT DETAILS FORMATTER
+# =============================================================================
+
+
+def format_project_details(
+    project: Project,
+    detail_level: str = "minimal",
+    include_context: bool = False,
+) -> Dict[str, Any]:
+    """
+    Unified helper function to format project details consistently.
+
+    Args:
+        project: Project instance
+        detail_level: "minimal" for search results, "full" for detailed views
+        include_context: Whether to include _context_update for focus management
+
+    Returns:
+        Dict with standardized project details
+    """
+    # Base fields (always included)
+    details = {
+        "id": project.id,
+        "name": project.name,
+        "code": project.code,
+        "status": project.status,
+        "priority": project.priority,
+    }
+
+    # Minimal level: basic fields only (for search results)
+    if detail_level == "minimal":
+        details["task_count"] = project.tasks.count()
+        if project.client:
+            details["client"] = project.client.name
+        return details
+
+    # Full level: all fields + task summary
+    details["status_display"] = project.get_status_display()
+
+    # Client info
+    if project.client:
+        details["client"] = project.client.name
+        details["client_id"] = project.client.id
+        details["client_code"] = project.client.code
+
+    # Work type
+    if project.work_type:
+        details["work_type"] = project.work_type.name
+
+    # Dates
+    if project.desired_due_date:
+        details["due_date"] = str(project.desired_due_date)
+    if project.est_end_date:
+        details["est_end_date"] = str(project.est_end_date)
+    if project.start_date:
+        details["start_date"] = str(project.start_date)
+    details["created_at"] = str(project.created_at.date())
+
+    # Task summary
+    all_tasks = project.tasks.all()
+    main_tasks = all_tasks.filter(parent__isnull=True)
+
+    task_status = {}
+    for status in [
+        TaskStatusChoices.PENDING,
+        TaskStatusChoices.IN_PROGRESS,
+        TaskStatusChoices.COMPLETED,
+        TaskStatusChoices.AWAITING_APPROVAL,
+    ]:
+        count = main_tasks.filter(status=status).count()
+        if count > 0:
+            task_status[status] = count
+
+    details["task_summary"] = {
+        "total": all_tasks.count(),
+        "main_tasks": main_tasks.count(),
+        "subtasks": all_tasks.count() - main_tasks.count(),
+        "by_status": task_status,
+    }
+
+    # Context update for focus management
+    if include_context:
+        ctx = {
+            "project": {
+                "id": project.id,
+                "name": project.name,
+                "code": project.code,
+                "status": project.status,
+                "client_id": project.client_id if project.client else None,
+            },
+        }
+        if project.client:
+            ctx["client"] = {
+                "id": project.client.id,
+                "name": project.client.name,
+                "code": project.client.code,
+            }
+        details["_context_update"] = ctx
+
+    return details
 
 
 # =============================================================================
-# PROJECT SEARCH & QUERY TOOLS
+# PROJECT SEARCH TOOLS (Minimal Details)
 # =============================================================================
 
 
@@ -41,13 +143,15 @@ class SearchProjectsInput(BaseModel):
 class SearchProjectsTool(BaseTool):
     """
     Search for projects by name, code, or client name.
-    Use this to find specific projects when user mentions project name or code.
+    Returns minimal project details for search results.
+    Use get_project_details_by_id with project_id for full details when user asks for complete information.
     """
 
     name: str = "search_projects"
     description: str = """
     Search for projects by name, code, or client name.
-    Returns concise list of matching projects (max 5-10).
+    Returns concise list with minimal project details (max 5-10).
+    For full project details, use get_project_details_by_id with the project_id.
     """
     args_schema: Type[BaseModel] = SearchProjectsInput
 
@@ -84,17 +188,7 @@ class SearchProjectsTool(BaseTool):
 
         projects = []
         for project in queryset.order_by("-created_at")[:limit]:
-            projects.append(
-                {
-                    "id": project.id,
-                    "name": project.name[:50],
-                    "code": project.code,
-                    "status": project.status,
-                    "client": project.client.name[:30] if project.client else None,
-                    "priority": project.priority,
-                    "task_count": project.tasks.count(),
-                }
-            )
+            projects.append(format_project_details(project, detail_level="minimal"))
 
         if not projects:
             return {"message": f"No projects found matching '{query}'", "count": 0}
@@ -108,119 +202,236 @@ class SearchProjectsTool(BaseTool):
 
         # Auto-set focus when exactly one match
         if total == 1:
-            p = projects[0]
-            ctx: Dict[str, Any] = {
-                "project": {
-                    "id": p["id"],
-                    "name": p["name"],
-                    "code": p["code"],
-                    "status": p.get("status"),
-                },
-            }
-            # Resolve client from the project queryset
             proj_obj = queryset.first()
-            if proj_obj and proj_obj.client:
-                ctx["project"]["client_id"] = proj_obj.client_id
-                ctx["client"] = {
-                    "id": proj_obj.client.id,
-                    "name": proj_obj.client.name,
-                    "code": proj_obj.client.code,
+            if proj_obj:
+                ctx: Dict[str, Any] = {
+                    "project": {
+                        "id": proj_obj.id,
+                        "name": proj_obj.name,
+                        "code": proj_obj.code,
+                        "status": proj_obj.status,
+                    },
                 }
-            result["_context_update"] = ctx
+                if proj_obj.client:
+                    ctx["project"]["client_id"] = proj_obj.client_id
+                    ctx["client"] = {
+                        "id": proj_obj.client.id,
+                        "name": proj_obj.client.name,
+                        "code": proj_obj.client.code,
+                    }
+                result["_context_update"] = ctx
 
         return result
 
 
-class GetProjectByCodeInput(BaseModel):
-    """Input schema for GetProjectByCodeTool."""
+class SearchProjectByCodeInput(BaseModel):
+    """Input schema for SearchProjectByCodeTool."""
 
-    code: str = Field(description="Project code (e.g., 'PRJ001', 'C001')")
+    code: str = Field(description="Project short code (e.g., 'MCL', 'CB')")
 
 
-class GetProjectByCodeTool(BaseTool):
+class SearchProjectByCodeTool(BaseTool):
     """
-    Get project details by project code.
-    Use this when user provides a specific project code.
+    Search project by short code. Queries Project DB by code.
+    Returns minimal details for search/disambiguation.
+    Use get_project_details_by_id with project_id for full details when user asks for complete information.
     """
 
-    name: str = "get_project_by_code"
+    name: str = "search_project_by_code"
     description: str = """
-    Get project information by its code (e.g., 'PRJ001', 'C001').
-    Returns: Project details with task summary (not full task list).
+    Resolve project by short code. Queries database by project code.
+    Use when user says a project code like 'MCL' or 'CB'.
+    Returns: match_type (single/multiple/none), project or projects list with minimal details.
+    For full project details, use get_project_details_by_id with the project_id.
     """
-    args_schema: Type[BaseModel] = GetProjectByCodeInput
+    args_schema: Type[BaseModel] = SearchProjectByCodeInput
 
     def _run(self, code: str) -> Dict[str, Any]:
-        return self._get_project_sync(code)
+        return self._search_sync(code)
 
     async def _arun(self, code: str) -> Dict[str, Any]:
-        return await sync_to_async(self._get_project_sync)(code)
+        return await sync_to_async(self._search_sync)(code)
 
-    def _get_project_sync(self, code: str) -> Dict[str, Any]:
-        """Execute lookup - concise result."""
-        try:
-            project = Project.objects.select_related("client", "work_type").get(
-                code__iexact=code
-            )
+    def _search_sync(self, code: str) -> Dict[str, Any]:
+        normalized = (code or "").strip().upper()
+        if not normalized:
+            return {"match_type": "none", "code": code, "count": 0}
 
-            # Get task counts only (not full tasks)
-            all_tasks = project.tasks.all()
-            main_tasks = all_tasks.filter(parent__isnull=True)
+        qs = Project.objects.select_related("client", "work_type").filter(
+            code__iexact=normalized
+        )
+        count = qs.count()
 
-            # Status counts
-            task_status = {}
-            for status in [
-                TaskStatusChoices.PENDING,
-                TaskStatusChoices.IN_PROGRESS,
-                TaskStatusChoices.COMPLETED,
-                TaskStatusChoices.AWAITING_APPROVAL,
-            ]:
-                count = main_tasks.filter(status=status).count()
-                if count > 0:
-                    task_status[status] = count
+        if count == 0:
+            return {
+                "match_type": "none",
+                "code": normalized,
+                "count": 0,
+            }
+        if count == 1:
+            project = qs.first()
+            if project:
+                return self._format_single_match(project)
 
-            result = {
+        # Multiple matches - return minimal details
+        projects = []
+        for p in qs[:10]:
+            projects.append(format_project_details(p, detail_level="minimal"))
+        return {
+            "match_type": "multiple",
+            "multiple_matches": True,
+            "code": normalized,
+            "count": count,
+            "projects": projects,
+        }
+
+    def _format_single_match(self, project: Project) -> Dict[str, Any]:
+        """Format single match with minimal details."""
+        project_details = format_project_details(project, detail_level="minimal")
+
+        result = {
+            "match_type": "single",
+            "count": 1,
+            "project": project_details,
+        }
+
+        # Add context update
+        ctx = {
+            "project": {
                 "id": project.id,
                 "name": project.name,
                 "code": project.code,
                 "status": project.status,
-                "status_display": project.get_status_display(),
-                "client": project.client.name if project.client else None,
-                "work_type": project.work_type.name if project.work_type else None,
-                "priority": project.priority,
-                "due_date": str(project.desired_due_date)
-                if project.desired_due_date
-                else None,
-                "task_summary": {
-                    "total": all_tasks.count(),
-                    "main_tasks": main_tasks.count(),
-                    "subtasks": all_tasks.count() - main_tasks.count(),
-                    "by_status": task_status,
-                },
-                "created_at": str(project.created_at.date()),
+                "client_id": project.client_id,
+            },
+        }
+        if project.client:
+            ctx["client"] = {
+                "id": project.client.id,
+                "name": project.client.name,
+                "code": project.client.code,
+            }
+        result["_context_update"] = ctx
+        return result
+
+
+class GetClientProjectsInput(BaseModel):
+    """Input schema for GetClientProjectsTool."""
+
+    client_name: str = Field(description="Client name or email to search for")
+    status_filter: Optional[str] = Field(default=None, description="Filter by status")
+    limit: int = Field(default=5, description="Maximum results (default 5)")
+
+
+class GetClientProjectsTool(BaseTool):
+    """
+    Get all projects for a specific client.
+    Returns minimal project details for list view.
+    Use get_project_details_by_id with project_id for full details of individual projects.
+    """
+
+    name: str = "get_client_projects"
+    description: str = """
+    Get projects for a specific client.
+    Returns: Concise list with minimal project details (max 5-10).
+    For full project details, use get_project_details_by_id with the project_id.
+    """
+    args_schema: Type[BaseModel] = GetClientProjectsInput
+
+    def _run(
+        self, client_name: str, status_filter: Optional[str] = None, limit: int = 5
+    ) -> Dict[str, Any]:
+        return self._get_client_projects_sync(
+            client_name, status_filter, min(limit, 10)
+        )
+
+    async def _arun(
+        self, client_name: str, status_filter: Optional[str] = None, limit: int = 5
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._get_client_projects_sync)(
+            client_name, status_filter, min(limit, 10)
+        )
+
+    def _get_client_projects_sync(
+        self, client_name: str, status_filter: Optional[str] = None, limit: int = 5
+    ) -> Dict[str, Any]:
+        """Execute client project lookup - returns minimal details."""
+        queryset = Project.objects.select_related("client").filter(
+            Q(client__name__icontains=client_name)
+            | Q(client__email__icontains=client_name)
+        )
+
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+
+        total = queryset.count()
+
+        projects = []
+        for project in queryset.order_by("-created_at")[:limit]:
+            projects.append(format_project_details(project, detail_level="minimal"))
+
+        if not projects:
+            return {
+                "message": f"No projects found for client '{client_name}'",
+                "count": 0,
             }
 
-            # Set focus context
-            ctx = {
-                "project": {
-                    "id": project.id,
-                    "name": project.name,
-                    "code": project.code,
-                    "status": project.status,
-                    "client_id": project.client_id,
-                },
-            }
-            if project.client:
-                ctx["client"] = {
-                    "id": project.client.id,
-                    "name": project.client.name,
-                    "code": project.client.code,
-                }
-            result["_context_update"] = ctx
-            return result
+        return {
+            "client": client_name,
+            "total_projects": total,
+            "showing": len(projects),
+            "projects": projects,
+        }
 
+
+# =============================================================================
+# PROJECT DETAIL TOOLS (Full Details)
+# =============================================================================
+
+
+class GetProjectDetailsByIdInput(BaseModel):
+    """Input schema for GetProjectDetailsByIdTool."""
+
+    project_id: int = Field(description="Project ID to get full details for")
+
+
+class GetProjectDetailsByIdTool(BaseTool):
+    """
+    Get FULL project details by project ID.
+    Use this when user explicitly asks for project details, complete information, or full project view.
+    Returns comprehensive project information including task summary using the unified formatter.
+    """
+
+    name: str = "get_project_details_by_id"
+    description: str = """
+    Get FULL project details by project ID.
+    Use when user asks for "project details", "full information", "complete details", or "show me everything about this project".
+    Returns: Complete project information with task summary, dates, client info, and all fields using standardized format.
+    """
+    args_schema: Type[BaseModel] = GetProjectDetailsByIdInput
+
+    def _run(self, project_id: int) -> Dict[str, Any]:
+        return self._get_project_details_sync(project_id)
+
+    async def _arun(self, project_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._get_project_details_sync)(project_id)
+
+    def _get_project_details_sync(self, project_id: int) -> Dict[str, Any]:
+        """Execute lookup - returns full details using unified formatter."""
+        try:
+            project = Project.objects.select_related("client", "work_type").get(
+                id=project_id
+            )
+            return format_project_details(
+                project, detail_level="full", include_context=True
+            )
         except Project.DoesNotExist:
-            return {"error": f"Project with code '{code}' not found"}
+            return {"error": f"Project with ID '{project_id}' not found"}
+
+
+# =============================================================================
+# PROJECT STATISTICS TOOLS
+# =============================================================================
 
 
 class GetProjectStatsInput(BaseModel):
@@ -305,77 +516,48 @@ class GetProjectStatsTool(BaseTool):
         }
 
 
-class GetClientProjectsInput(BaseModel):
-    """Input schema for GetClientProjectsTool."""
-
-    client_name: str = Field(description="Client name or email to search for")
-    status_filter: Optional[str] = Field(default=None, description="Filter by status")
-    limit: int = Field(default=5, description="Maximum results (default 5)")
+# =============================================================================
+# PROJECT CODE UPDATE TOOL
+# =============================================================================
 
 
-class GetClientProjectsTool(BaseTool):
+class UpdateProjectCodeInput(BaseModel):
+    """Input schema for UpdateProjectCodeTool."""
+
+    project_id: int = Field(description="Project ID to update")
+    code: str = Field(description="New project code (e.g. 'MCL', 'CB')")
+
+
+class UpdateProjectCodeTool(BaseTool):
     """
-    Get all projects for a specific client.
-    Use this when user asks about projects for a particular client.
+    Update a project's code field directly in the database.
+    Use when user wants to set or change a project's short code.
     """
 
-    name: str = "get_client_projects"
+    name: str = "update_project_code"
     description: str = """
-    Get projects for a specific client.
-    Returns: Concise list of projects (max 5-10).
+    Update a project's code field directly in the database.
+    Use when user wants to set or change a project's short code (e.g. 'MCL', 'CB').
+    Requires project_id and the new code value.
     """
-    args_schema: Type[BaseModel] = GetClientProjectsInput
+    args_schema: Type[BaseModel] = UpdateProjectCodeInput
 
-    def _run(
-        self, client_name: str, status_filter: Optional[str] = None, limit: int = 5
-    ) -> Dict[str, Any]:
-        return self._get_client_projects_sync(
-            client_name, status_filter, min(limit, 10)
-        )
+    def _run(self, project_id: int, code: str) -> Dict[str, Any]:
+        normalized_code = (code or "").strip().upper()
+        if not normalized_code:
+            return {"error": "Code cannot be empty", "success": False}
 
-    async def _arun(
-        self, client_name: str, status_filter: Optional[str] = None, limit: int = 5
-    ) -> Dict[str, Any]:
-        return await sync_to_async(self._get_client_projects_sync)(
-            client_name, status_filter, min(limit, 10)
-        )
+        project = Project.objects.filter(id=project_id).first()
+        if not project:
+            return {"error": f"Project {project_id} not found", "success": False}
 
-    def _get_client_projects_sync(
-        self, client_name: str, status_filter: Optional[str] = None, limit: int = 5
-    ) -> Dict[str, Any]:
-        """Execute client project lookup - concise."""
-        queryset = Project.objects.select_related("client").filter(
-            Q(client__name__icontains=client_name)
-            | Q(client__email__icontains=client_name)
-        )
-
-        if status_filter:
-            queryset = queryset.filter(status=status_filter)
-
-        total = queryset.count()
-
-        projects = []
-        for project in queryset.order_by("-created_at")[:limit]:
-            projects.append(
-                {
-                    "id": project.id,
-                    "name": project.name[:40],
-                    "code": project.code,
-                    "status": project.status,
-                    "priority": project.priority,
-                    "task_count": project.tasks.count(),
-                }
-            )
-
-        if not projects:
-            return {
-                "message": f"No projects found for client '{client_name}'",
-                "count": 0,
-            }
-
+        project.code = normalized_code
+        project.save(update_fields=["code"])
         return {
-            "client": client_name,
-            "total_projects": total,
-            "showing": len(projects),
-            "projects": projects,
+            "success": True,
+            "project_id": project_id,
+            "code": normalized_code,
         }
+
+    async def _arun(self, project_id: int, code: str) -> Dict[str, Any]:
+        return await sync_to_async(self._run)(project_id, code)

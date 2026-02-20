@@ -7,12 +7,15 @@ Provides comprehensive tools for:
 - Creating, updating, and managing tasks
 """
 
+import logging
 from typing import Any, Dict, Optional, Type
 from datetime import datetime
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
 from django.utils import timezone
 from asgiref.sync import sync_to_async
+
+logger = logging.getLogger(__name__)
 from ai_agents.utils import clean_html
 from project.models import Task, Project, TaskComment
 from project.constants import TaskStatusChoices
@@ -566,7 +569,7 @@ class GetTaskDetailsTool(BaseTool):
                 .get(id=task_id)
             )
 
-            print(f"Task: {task.name}")
+            logger.debug("Task: %s", task.name)
 
             # Clean HTML from description
             description_clean = clean_html(task.description)

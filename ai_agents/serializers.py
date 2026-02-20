@@ -190,7 +190,7 @@ class BusinessSessionListSerializer(BaseModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_display_title(self, obj):
+    def get_display_title(self, obj) -> str:
         """
         Get display title: custom title if set, otherwise auto-generated.
         """
@@ -198,7 +198,7 @@ class BusinessSessionListSerializer(BaseModelSerializer):
             return obj.title
         return obj.generate_title_from_first_message()
 
-    def get_first_user_message(self, obj):
+    def get_first_user_message(self, obj) -> str | None:
         """Get the first user message (for context)."""
         first_user_msg = obj.messages.filter(role="user").order_by("sequence_number").first()
         if first_user_msg and first_user_msg.content:
@@ -206,7 +206,7 @@ class BusinessSessionListSerializer(BaseModelSerializer):
             return content + "..." if len(first_user_msg.content) > 100 else content
         return None
 
-    def get_last_message_preview(self, obj):
+    def get_last_message_preview(self, obj) -> str | None:
         """Get preview of last message."""
         last_message = obj.messages.order_by("-sequence_number").first()
         if last_message and last_message.content:
@@ -260,7 +260,7 @@ class BusinessSessionDetailSerializer(BaseModelSerializer):
         ]
         read_only_fields = fields
 
-    def get_display_title(self, obj):
+    def get_display_title(self, obj) -> str:
         """Get display title: custom title if set, otherwise auto-generated."""
         if obj.title:
             return obj.title

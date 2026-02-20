@@ -9,10 +9,12 @@ generates an HTML brief, and persists the project to the database.
 """
 
 import json
+import logging
 import re
-import traceback
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
 
 from langchain_core.messages import (
     AIMessage,
@@ -66,18 +68,14 @@ class ProjectCreationService:
         # Step 1: Extract structured data
         extracted = self._extract_project_data(messages, conversation_text)
 
-        print(f"[ProjectCreationService] Extracted: {extracted.project_name}")
-        print(f"  Type: {extracted.work_type_name} (ID: {extracted.work_type_id})")
-        print(f"  Category: {extracted.work_type_category}")
-        print(f"  Is Merchandise: {extracted.is_merchandise}")
-        print(f"  Merch Items: {len(extracted.merchandise_items)}")
-        for item in extracted.merchandise_items:
-            print(
-                f"    - {item.item_name} (ID: {item.item_id}) "
-                f"Qty: {item.quantity}, Decoration: {item.decoration_method} (ID: {item.decoration_method_id})"
-            )
-        print(f"  Deadline: {extracted.deadline_mentioned}")
-        print(f"  Delivery: {extracted.delivery_method_mentioned} (ID: {extracted.delivery_method_id})")
+        logger.info(
+            "Extracted: %s | Type: %s (ID: %s) | Category: %s | "
+            "Merchandise: %s (%d items) | Deadline: %s | Delivery: %s (ID: %s)",
+            extracted.project_name, extracted.work_type_name, extracted.work_type_id,
+            extracted.work_type_category, extracted.is_merchandise,
+            len(extracted.merchandise_items), extracted.deadline_mentioned,
+            extracted.delivery_method_mentioned, extracted.delivery_method_id,
+        )
 
         # Step 2: Generate HTML brief
         html_brief = self._generate_html_brief(extracted, conversation_text)
@@ -88,7 +86,7 @@ class ProjectCreationService:
         # Step 4: Save to database
         project = self._save_project(extracted, html_brief, description, user, client_id)
 
-        print(f"[ProjectCreationService] Project created: {project.code} (ID: {project.id})")
+        logger.info("Project created: %s (ID: %s)", project.code, project.id)
 
         return {
             "project_id": project.id,
@@ -233,12 +231,11 @@ Generate the complete HTML brief now:"""
             html_content = response.content if hasattr(response, "content") else str(response)
             html_content = self._clean_html_content(html_content)
 
-            print(f"[ProjectCreationService] Generated HTML brief ({len(html_content)} chars)")
+            logger.debug("Generated HTML brief (%d chars)", len(html_content))
             return html_content
 
         except Exception as e:
-            print(f"[ProjectCreationService] Error generating HTML brief: {e}")
-            traceback.print_exc()
+            logger.error("Error generating HTML brief: %s", e, exc_info=True)
             return self._generate_fallback_brief(extracted)
 
     def _build_merch_section(self, extracted: ComprehensiveProjectExtraction) -> str:
@@ -342,7 +339,7 @@ Generate the complete HTML brief now:"""
             return description
 
         except Exception as e:
-            print(f"[ProjectCreationService] Error generating description: {e}")
+            logger.error("Error generating description: %s", e)
             return extracted.short_description or f"Project request for {extracted.work_type_name}"
 
     # -------------------------------------------------------------------------
@@ -440,7 +437,7 @@ Generate the complete HTML brief now:"""
                     ).first()
 
                 if not merch_item:
-                    print(f"[ProjectCreationService] Could not find merch item: {item_data.item_name}")
+                    logger.warning("Could not find merch item: %s", item_data.item_name)
                     continue
 
                 # Resolve decoration method - prefer ID, fallback to name
@@ -462,14 +459,10 @@ Generate the complete HTML brief now:"""
                     sizes=item_data.sizes or "",
                     decoration_method=decoration_method,
                 )
-                print(
-                    f"[ProjectCreationService] Added merch item: {item_data.item_name} "
-                    f"(qty: {item_data.quantity})"
-                )
+                logger.debug("Added merch item: %s (qty: %s)", item_data.item_name, item_data.quantity)
 
             except Exception as e:
-                print(f"[ProjectCreationService] Error creating merch item {item_data.item_name}: {e}")
-                traceback.print_exc()
+                logger.error("Error creating merch item %s: %s", item_data.item_name, e, exc_info=True)
 
     # -------------------------------------------------------------------------
     # Resolution Helpers
@@ -483,7 +476,7 @@ Generate the complete HTML brief now:"""
         if work_type_id:
             wt = WorkType.objects.filter(id=work_type_id, is_active=True).first()
             if wt:
-                print(f"[ProjectCreationService] Work type by ID={work_type_id}: {wt.name}")
+                logger.debug("Work type by ID=%s: %s", work_type_id, wt.name)
                 return wt
 
         if not name:
@@ -526,15 +519,15 @@ Generate the complete HTML brief now:"""
         if matched_name:
             wt = WorkType.objects.filter(name__iexact=matched_name, is_active=True).first()
             if wt:
-                print(f"[ProjectCreationService] Work type by mapping '{name}' -> {wt.name}")
+                logger.debug("Work type by mapping '%s' -> %s", name, wt.name)
                 return wt
 
         # Direct match fallback
         wt = WorkType.objects.filter(name__icontains=name, is_active=True).first()
         if wt:
-            print(f"[ProjectCreationService] Work type by direct match: {wt.name}")
+            logger.debug("Work type by direct match: %s", wt.name)
         else:
-            print(f"[ProjectCreationService] Could not resolve work type: '{name}'")
+            logger.warning("Could not resolve work type: '%s'", name)
         return wt
 
     def _resolve_delivery_method(self, name: Optional[str], delivery_method_id: Optional[int]):
@@ -545,7 +538,7 @@ Generate the complete HTML brief now:"""
         if delivery_method_id:
             dm = DeliveryMethod.objects.filter(id=delivery_method_id, is_active=True).first()
             if dm:
-                print(f"[ProjectCreationService] Delivery method by ID={delivery_method_id}: {dm.name}")
+                logger.debug("Delivery method by ID=%s: %s", delivery_method_id, dm.name)
                 return dm
 
         if not name:
@@ -562,7 +555,7 @@ Generate the complete HTML brief now:"""
         if any(kw in name_lower for kw in shipping_keywords):
             dm = DeliveryMethod.objects.filter(is_active=True).first()
             if dm:
-                print(f"[ProjectCreationService] Delivery method by keyword '{name}' -> {dm.name}")
+                logger.debug("Delivery method by keyword '%s' -> %s", name, dm.name)
                 return dm
 
         if "pickup" in name_lower or "pick up" in name_lower:
@@ -570,7 +563,7 @@ Generate the complete HTML brief now:"""
             if dm:
                 return dm
 
-        print(f"[ProjectCreationService] Could not resolve delivery method: '{name}'")
+        logger.warning("Could not resolve delivery method: '%s'", name)
         return None
 
     def _resolve_client(self, extracted: ComprehensiveProjectExtraction):
@@ -605,7 +598,7 @@ Generate the complete HTML brief now:"""
             client_id = int(identifier)
             client = base_qs.filter(id=client_id).first()
             if client:
-                print(f"[ProjectCreationService] Client by ID={client_id}: {client.name}")
+                logger.debug("Client by ID=%s: %s", client_id, client.name)
                 return client
         except (ValueError, TypeError):
             pass
@@ -613,13 +606,13 @@ Generate the complete HTML brief now:"""
         # Try as email (exact, case-insensitive)
         client = base_qs.filter(email__iexact=identifier).first()
         if client:
-            print(f"[ProjectCreationService] Client by email: {client.name}")
+            logger.debug("Client by email: %s", client.name)
             return client
 
         # Try as client code
         client = base_qs.filter(code__iexact=identifier).first()
         if client:
-            print(f"[ProjectCreationService] Client by code: {client.name}")
+            logger.debug("Client by code: %s", client.name)
             return client
 
         # Try as name (partial match)
@@ -629,17 +622,14 @@ Generate the complete HTML brief now:"""
         )
         if clients.count() == 1:
             client = clients.first()
-            print(f"[ProjectCreationService] Client by name '{identifier}': {client.name}")
+            logger.debug("Client by name '%s': %s", identifier, client.name)
             return client
         elif clients.count() > 1:
             names = ", ".join(c.name for c in clients[:5])
-            print(
-                f"[ProjectCreationService] Multiple clients match '{identifier}': {names}. "
-                f"Using first match."
-            )
+            logger.warning("Multiple clients match '%s': %s. Using first match.", identifier, names)
             return clients.first()
 
-        print(f"[ProjectCreationService] Could not resolve client: '{identifier}'")
+        logger.warning("Could not resolve client: '%s'", identifier)
         return None
 
     def _parse_deadline(self, deadline_text: Optional[str], urgency_level: str) -> Optional[date]:
@@ -652,7 +642,7 @@ Generate the complete HTML brief now:"""
         # Strategy 1: Relative date parsing
         parsed = self._parse_relative_date(deadline_text)
         if parsed:
-            print(f"[ProjectCreationService] Parsed relative date '{deadline_text}' -> {parsed}")
+            logger.debug("Parsed relative date '%s' -> %s", deadline_text, parsed)
             return parsed
 
         # Strategy 2: Absolute date parsing
@@ -660,7 +650,7 @@ Generate the complete HTML brief now:"""
             import dateutil.parser
             parsed_dt = dateutil.parser.parse(deadline_text, fuzzy=True, default=datetime.now())
             result = parsed_dt.date()
-            print(f"[ProjectCreationService] Parsed absolute date '{deadline_text}' -> {result}")
+            logger.debug("Parsed absolute date '%s' -> %s", deadline_text, result)
             return result
         except Exception:
             pass
@@ -669,7 +659,7 @@ Generate the complete HTML brief now:"""
         fallback_days = {"urgent": 3, "high": 7, "medium": 14, "low": 21}
         days = fallback_days.get(urgency_level.lower(), 14)
         result = today + timedelta(days=days)
-        print(f"[ProjectCreationService] Using urgency fallback ({urgency_level}): {result}")
+        logger.debug("Using urgency fallback (%s): %s", urgency_level, result)
         return result
 
     def _parse_relative_date(self, text: str) -> Optional[date]:

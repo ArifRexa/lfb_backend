@@ -2,6 +2,7 @@
 Celery tasks for integration app.
 Handles periodic message fetching and other background tasks.
 """
+
 from celery import shared_task
 import asyncio
 import logging
@@ -15,7 +16,8 @@ logger = logging.getLogger(__name__)
 # Slack Tasks
 # ============================================================================
 
-@shared_task(name='integration.fetch_slack_messages')
+
+@shared_task(name="integration.fetch_slack_messages")
 def fetch_slack_messages_task():
     """
     Periodic Celery task to fetch messages from all active Slack channels.
@@ -45,19 +47,19 @@ def fetch_slack_messages_task():
 
         logger.info(f"Celery task completed: fetched {total_messages} messages")
         return {
-            'status': 'success',
-            'messages_fetched': total_messages,
+            "status": "success",
+            "messages_fetched": total_messages,
         }
 
     except Exception as e:
         logger.error(f"Celery task failed: {e}", exc_info=True)
         return {
-            'status': 'error',
-            'error': str(e),
+            "status": "error",
+            "error": str(e),
         }
 
 
-@shared_task(name='integration.fetch_channel_messages')
+@shared_task(name="integration.fetch_channel_messages")
 def fetch_channel_messages_task(channel_id: int):
     """
     Fetch messages for a specific channel.
@@ -69,12 +71,13 @@ def fetch_channel_messages_task(channel_id: int):
     from integration.models import SlackChannel
     from integration.services import SlackMessageFetcherService
 
-    logger.info(f"Starting Celery task: fetch_channel_messages for channel_id={channel_id}")
+    logger.info(
+        f"Starting Celery task: fetch_channel_messages for channel_id={channel_id}"
+    )
 
     try:
-        channel = SlackChannel.objects.select_related('account').get(
-            id=channel_id,
-            is_active=True
+        channel = SlackChannel.objects.select_related("account").get(
+            id=channel_id, is_active=True
         )
 
         # Run async function in event loop
@@ -95,23 +98,23 @@ def fetch_channel_messages_task(channel_id: int):
             f"from channel {channel.channel_name}"
         )
         return {
-            'status': 'success',
-            'channel_id': channel_id,
-            'channel_name': channel.channel_name,
-            'messages_fetched': messages_count,
+            "status": "success",
+            "channel_id": channel_id,
+            "channel_name": channel.channel_name,
+            "messages_fetched": messages_count,
         }
 
     except SlackChannel.DoesNotExist:
         logger.error(f"Channel with id={channel_id} not found")
         return {
-            'status': 'error',
-            'error': f'Channel with id={channel_id} not found',
+            "status": "error",
+            "error": f"Channel with id={channel_id} not found",
         }
     except Exception as e:
         logger.error(f"Celery task failed: {e}", exc_info=True)
         return {
-            'status': 'error',
-            'error': str(e),
+            "status": "error",
+            "error": str(e),
         }
 
 
@@ -119,7 +122,8 @@ def fetch_channel_messages_task(channel_id: int):
 # Gmail Tasks
 # ============================================================================
 
-@shared_task(name='integration.fetch_gmail_messages')
+
+@shared_task(name="integration.fetch_gmail_messages")
 def fetch_gmail_messages_task():
     """
     Periodic Celery task to fetch emails from all monitored senders.
@@ -151,10 +155,9 @@ def fetch_gmail_messages_task():
 
         # Queue full pipeline for new unprocessed emails (attachments + Meilisearch + AI)
         from integration.models import GmailEmail
+
         new_emails = GmailEmail.objects.filter(
-            is_processed_by_ai=False,
-            is_indexed=False,
-            is_active=True
+            is_processed_by_ai=False, is_indexed=False, is_active=True
         )
 
         pipeline_count = 0
@@ -165,21 +168,103 @@ def fetch_gmail_messages_task():
         logger.info(f"Queued {pipeline_count} emails for full pipeline processing")
 
         return {
-            'status': 'success',
-            'emails_fetched': total_emails,
-            'pipeline_queued': pipeline_count,
+            "status": "success",
+            "emails_fetched": total_emails,
+            "pipeline_queued": pipeline_count,
         }
 
     except Exception as e:
         logger.error(f"Celery task failed: {e}", exc_info=True)
         return {
-            'status': 'error',
-            'error': str(e),
+            "status": "error",
+            "error": str(e),
         }
 
 
-@shared_task(name='integration.fetch_emails_for_sender')
-def fetch_emails_for_sender_task(gmail_account_id: int, sender_email: str, max_results: int = 50):
+@shared_task(name="integration.fetch_emails_for_sender_service_account")
+def fetch_emails_for_sender_service_account_task(
+    sender_email: str, max_results: int = 50
+):
+    """
+    Fetch historical emails for a specific sender via service account credentials.
+    Triggered when a new sender-project mapping is created using the service account.
+
+    Args:
+        sender_email: Sender email address to fetch from
+        max_results: Maximum number of emails to fetch
+    """
+    from integration.models import ServiceAccountConfig
+    from integration.services import GmailMessageFetcherService
+
+    logger.info(
+        f"Starting Celery task: fetch_emails_for_sender_service_account "
+        f"for sender={sender_email}"
+    )
+
+    try:
+        config = ServiceAccountConfig.objects.get(is_active=True)
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        emails_count = loop.run_until_complete(
+            GmailMessageFetcherService.fetch_and_store_emails_for_sender_service_account(
+                config,
+                sender_email,
+                max_results=max_results,
+            )
+        )
+
+        loop.close()
+
+        logger.info(
+            f"Service account sender fetch completed: {emails_count} emails "
+            f"from {sender_email}"
+        )
+
+        # Queue full pipeline for newly stored emails
+        from integration.models import GmailEmail
+
+        new_emails = GmailEmail.objects.filter(
+            sender_email__iexact=sender_email,
+            is_processed_by_ai=False,
+            is_indexed=False,
+            is_active=True,
+        )
+
+        pipeline_count = 0
+        for email_obj in new_emails:
+            process_new_email_pipeline_task.delay(email_obj.id)
+            pipeline_count += 1
+
+        return {
+            "status": "success",
+            "sender_email": sender_email,
+            "emails_fetched": emails_count,
+            "pipeline_queued": pipeline_count,
+        }
+
+    except ServiceAccountConfig.DoesNotExist:
+        logger.error("No active ServiceAccountConfig found for sender backfill")
+        return {
+            "status": "error",
+            "error": "No active service account configured",
+        }
+    except Exception as e:
+        logger.error(
+            f"Service account sender fetch failed for {sender_email}: {e}",
+            exc_info=True,
+        )
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+@shared_task(name="integration.fetch_emails_for_sender")
+def fetch_emails_for_sender_task(
+    gmail_account_id: int, sender_email: str, max_results: int = 50
+):
     """
     Fetch emails for a specific sender via OAuth.
     Triggered when a new sender-project mapping is created.
@@ -192,13 +277,12 @@ def fetch_emails_for_sender_task(gmail_account_id: int, sender_email: str, max_r
     from integration.models import GmailAccount
     from integration.services import GmailMessageFetcherService
 
-    logger.info(f"Starting Celery task: fetch_emails_for_sender for account={gmail_account_id}, sender={sender_email}")
+    logger.info(
+        f"Starting Celery task: fetch_emails_for_sender for account={gmail_account_id}, sender={sender_email}"
+    )
 
     try:
-        gmail_account = GmailAccount.objects.get(
-            id=gmail_account_id,
-            is_active=True
-        )
+        gmail_account = GmailAccount.objects.get(id=gmail_account_id, is_active=True)
 
         # Run async function in event loop
         loop = asyncio.new_event_loop()
@@ -221,6 +305,7 @@ def fetch_emails_for_sender_task(gmail_account_id: int, sender_email: str, max_r
 
         # Queue full pipeline for new unprocessed emails
         from integration.models import GmailEmail
+
         new_emails = GmailEmail.objects.filter(
             sender_email__iexact=sender_email,
             is_processed_by_ai=False,
@@ -234,28 +319,28 @@ def fetch_emails_for_sender_task(gmail_account_id: int, sender_email: str, max_r
             pipeline_count += 1
 
         return {
-            'status': 'success',
-            'gmail_account_id': gmail_account_id,
-            'sender_email': sender_email,
-            'emails_fetched': emails_count,
-            'pipeline_queued': pipeline_count,
+            "status": "success",
+            "gmail_account_id": gmail_account_id,
+            "sender_email": sender_email,
+            "emails_fetched": emails_count,
+            "pipeline_queued": pipeline_count,
         }
 
     except GmailAccount.DoesNotExist:
         logger.error(f"GmailAccount with id={gmail_account_id} not found")
         return {
-            'status': 'error',
-            'error': f'GmailAccount with id={gmail_account_id} not found',
+            "status": "error",
+            "error": f"GmailAccount with id={gmail_account_id} not found",
         }
     except Exception as e:
         logger.error(f"Celery task failed: {e}", exc_info=True)
         return {
-            'status': 'error',
-            'error': str(e),
+            "status": "error",
+            "error": str(e),
         }
 
 
-@shared_task(name='integration.process_email_with_ai')
+@shared_task(name="integration.process_email_with_ai")
 def process_email_with_ai_task(email_id: int):
     """
     Process a Gmail email with AI agents:
@@ -265,7 +350,7 @@ def process_email_with_ai_task(email_id: int):
     Args:
         email_id: Database ID of the GmailEmail to process
     """
-    from integration.models import GmailEmail
+    from integration.models import GmailEmail, ProcessingStatus
     from ai_agents.agents.gmail_project_task_agent import run_gmail_task_agent
     from ai_agents.agents.gmail_sales_order_agent import run_gmail_sales_order_agent
     from project.models import Task
@@ -274,51 +359,52 @@ def process_email_with_ai_task(email_id: int):
 
     try:
         email = GmailEmail.objects.select_related(
-            'gmail_account', 'client', 'project',
-        ).get(
-            id=email_id,
-            is_active=True
-        )
+            "gmail_account",
+            "client",
+            "project",
+        ).get(id=email_id, is_active=True)
 
         # Resolve project from direct link
         project = email.project
 
         if not project:
-            logger.warning(f"Email {email_id} is not linked to a project. Skipping AI processing.")
+            logger.warning(
+                f"Email {email_id} is not linked to a project. Skipping AI processing."
+            )
             return {
-                'status': 'skipped',
-                'reason': 'Email not linked to project',
+                "status": "skipped",
+                "reason": "Email not linked to project",
             }
 
         # Resolve client: direct link or via project
-        client = email.client or getattr(project, 'client', None)
+        client = email.client or getattr(project, "client", None)
 
         # Mark email as processing
-        email.processing_status = GmailEmail.PROCESSING
-        email.save(update_fields=['processing_status'])
+        email.processing_status = ProcessingStatus.PROCESSING
+        email.save(update_fields=["processing_status"])
 
         # Get existing tasks for the project (with dependency information)
         existing_tasks = Task.objects.filter(
             project=project,
-        ).order_by('-created_at')
+        ).order_by("-created_at")
 
         # Format tasks with dependency information
         formatted_tasks = []
         for task in existing_tasks:
             task_data = {
-                'id': task.id,
-                'name': task.name,
-                'description': task.description,
-                'status': task.status,
-                'priority': task.priority,
-                'is_ai_generated': task.is_ai_generated,
-                'depends_on_task_id': task.depends_on.id if task.depends_on else None,
-                'dependent_status': task.dependent_status if task.depends_on else None,
+                "id": task.id,
+                "name": task.name,
+                "description": task.description,
+                "status": task.status,
+                "priority": task.priority,
+                "is_ai_generated": task.is_ai_generated,
+                "depends_on_task_id": task.depends_on.id if task.depends_on else None,
+                "dependent_status": task.dependent_status if task.depends_on else None,
             }
 
             # Add dependency task details
             if task.depends_on:
-                task_data['depends_on_task'] = {
+                task_data["depends_on_task"] = {
                     "id": task.depends_on.id,
                     "name": task.depends_on.name,
                     "status": task.depends_on.status,
@@ -326,7 +412,7 @@ def process_email_with_ai_task(email_id: int):
 
             # Add parent task details (for subtasks)
             if task.parent:
-                task_data['parent_task'] = {
+                task_data["parent_task"] = {
                     "id": task.parent.id,
                     "name": task.parent.name,
                     "status": task.parent.status,
@@ -336,11 +422,11 @@ def process_email_with_ai_task(email_id: int):
 
         # Prepare email data for agents
         email_data = {
-            'user': email.sender_name or email.sender_email,
-            'email': email.sender_email,
-            'subject': email.subject,
-            'body': email.body_text or email.body_html or '',
-            'received_at': email.received_at.isoformat() if email.received_at else None,
+            "user": email.sender_name or email.sender_email,
+            "email": email.sender_email,
+            "subject": email.subject,
+            "body": email.body_text or email.body_html or "",
+            "received_at": email.received_at.isoformat() if email.received_at else None,
         }
 
         # ==================================================
@@ -357,7 +443,11 @@ def process_email_with_ai_task(email_id: int):
         # ==================================================
         # AGENT 2: Sales Order Agent (requires client)
         # ==================================================
-        sales_order_result = {"success": False, "skipped": True, "reason": "No client linked"}
+        sales_order_result = {
+            "success": False,
+            "skipped": True,
+            "reason": "No client linked",
+        }
         if client:
             logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
             sales_order_result = run_gmail_sales_order_agent(
@@ -368,21 +458,29 @@ def process_email_with_ai_task(email_id: int):
                 email_id=email.id,
             )
         else:
-            logger.info(f"Skipping sales order agent for email {email_id} (no client linked)")
+            logger.info(
+                f"Skipping sales order agent for email {email_id} (no client linked)"
+            )
 
         # ==================================================
         # Combine Results
         # ==================================================
         combined_result = {
-            'task_agent': task_agent_result,
-            'sales_order_agent': sales_order_result,
+            "task_agent": task_agent_result,
+            "sales_order_agent": sales_order_result,
         }
 
         # Mark email as completed and store result
-        email.processing_status = GmailEmail.COMPLETED
+        email.processing_status = ProcessingStatus.COMPLETED
         email.is_processed_by_ai = True
         email.ai_processing_result = combined_result
-        email.save(update_fields=['processing_status', 'is_processed_by_ai', 'ai_processing_result'])
+        email.save(
+            update_fields=[
+                "processing_status",
+                "is_processed_by_ai",
+                "ai_processing_result",
+            ]
+        )
 
         logger.info(
             f"AI processing completed for email {email_id}: "
@@ -391,20 +489,20 @@ def process_email_with_ai_task(email_id: int):
         )
 
         return {
-            'status': 'success',
-            'email_id': email_id,
-            'project_id': project.id,
-            'project_name': project.name,
-            'task_agent_success': task_agent_result.get('success', False),
-            'sales_order_agent_success': sales_order_result.get('success', False),
-            'result': combined_result,
+            "status": "success",
+            "email_id": email_id,
+            "project_id": project.id,
+            "project_name": project.name,
+            "task_agent_success": task_agent_result.get("success", False),
+            "sales_order_agent_success": sales_order_result.get("success", False),
+            "result": combined_result,
         }
 
     except GmailEmail.DoesNotExist:
         logger.error(f"Email with id={email_id} not found")
         return {
-            'status': 'error',
-            'error': f'Email with id={email_id} not found',
+            "status": "error",
+            "error": f"Email with id={email_id} not found",
         }
     except Exception as e:
         logger.error(f"AI processing failed for email {email_id}: {e}", exc_info=True)
@@ -412,22 +510,22 @@ def process_email_with_ai_task(email_id: int):
         # Mark email as failed
         try:
             email = GmailEmail.objects.get(id=email_id)
-            email.processing_status = GmailEmail.FAILED
+            email.processing_status = ProcessingStatus.FAILED
             email.ai_processing_result = {
-                'error': str(e),
-                'error_type': type(e).__name__,
+                "error": str(e),
+                "error_type": type(e).__name__,
             }
-            email.save(update_fields=['processing_status', 'ai_processing_result'])
-        except:
-            pass
+            email.save(update_fields=["processing_status", "ai_processing_result"])
+        except Exception as save_err:
+            logger.error("Failed to mark email %d as failed: %s", email_id, save_err)
 
         return {
-            'status': 'error',
-            'error': str(e),
+            "status": "error",
+            "error": str(e),
         }
 
 
-@shared_task(name='integration.process_gmail_pubsub_notification')
+@shared_task(name="integration.process_gmail_pubsub_notification")
 def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id: str):
     """
     Process Gmail Pub/Sub notification.
@@ -446,10 +544,7 @@ def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id
     )
 
     try:
-        gmail_account = GmailAccount.objects.get(
-            id=gmail_account_id,
-            is_active=True
-        )
+        gmail_account = GmailAccount.objects.get(id=gmail_account_id, is_active=True)
 
         # Run async function in event loop
         loop = asyncio.new_event_loop()
@@ -457,8 +552,7 @@ def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id
 
         result = loop.run_until_complete(
             GmailMessageFetcherService.process_pubsub_notification(
-                gmail_account,
-                new_history_id
+                gmail_account, new_history_id
             )
         )
 
@@ -476,25 +570,25 @@ def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id
         )
 
         return {
-            'status': 'success',
-            'gmail_account': gmail_account.email_address,
-            'new_messages': result['new_messages'],
-            'matched_senders': result['matched_senders'],
-            'emails_stored': result['emails_stored'],
-            'ai_processing_queued': len(result['emails_queued_for_ai']),
+            "status": "success",
+            "gmail_account": gmail_account.email_address,
+            "new_messages": result["new_messages"],
+            "matched_senders": result["matched_senders"],
+            "emails_stored": result["emails_stored"],
+            "ai_processing_queued": len(result["emails_queued_for_ai"]),
         }
 
     except GmailAccount.DoesNotExist:
         logger.error(f"Gmail account with id={gmail_account_id} not found")
         return {
-            'status': 'error',
-            'error': f'Gmail account with id={gmail_account_id} not found',
+            "status": "error",
+            "error": f"Gmail account with id={gmail_account_id} not found",
         }
     except Exception as e:
         logger.error(f"Pub/Sub notification processing failed: {e}", exc_info=True)
         return {
-            'status': 'error',
-            'error': str(e),
+            "status": "error",
+            "error": str(e),
         }
 
 
@@ -502,7 +596,8 @@ def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id
 # Billing Email Processing Tasks
 # ============================================================================
 
-@shared_task(name='integration.process_billing_for_email')
+
+@shared_task(name="integration.process_billing_for_email")
 def process_billing_for_email_task(email_id: int):
     """
     Process billing for a single GmailEmail with PDF attachments.
@@ -514,30 +609,40 @@ def process_billing_for_email_task(email_id: int):
     from integration.models import GmailEmail
     from billing.services.billing_email_processor import BillingEmailProcessorService
 
-    logger.info(f"Starting Celery task: process_billing_for_email for email_id={email_id}")
+    logger.info(
+        f"Starting Celery task: process_billing_for_email for email_id={email_id}"
+    )
 
     try:
         email = GmailEmail.objects.get(id=email_id, is_active=True)
 
         # Skip if already has a completed/processing billing record
-        if hasattr(email, 'billing_record') and email.billing_record.processing_status in ('completed', 'processing'):
-            logger.info(f"Email {email_id} already has billing record with status={email.billing_record.processing_status}. Skipping.")
-            return {'status': 'skipped', 'reason': 'already_processed'}
+        if hasattr(
+            email, "billing_record"
+        ) and email.billing_record.processing_status in ("completed", "processing"):
+            logger.info(
+                f"Email {email_id} already has billing record with status={email.billing_record.processing_status}. Skipping."
+            )
+            return {"status": "skipped", "reason": "already_processed"}
 
         result = BillingEmailProcessorService().process_email(email)
 
-        logger.info(f"Billing processing completed for email {email_id}: {result.get('status')}")
+        logger.info(
+            f"Billing processing completed for email {email_id}: {result.get('status')}"
+        )
         return result
 
     except GmailEmail.DoesNotExist:
         logger.error(f"Email with id={email_id} not found")
-        return {'status': 'error', 'error': f'Email with id={email_id} not found'}
+        return {"status": "error", "error": f"Email with id={email_id} not found"}
     except Exception as e:
-        logger.error(f"Billing processing failed for email {email_id}: {e}", exc_info=True)
-        return {'status': 'error', 'error': str(e)}
+        logger.error(
+            f"Billing processing failed for email {email_id}: {e}", exc_info=True
+        )
+        return {"status": "error", "error": str(e)}
 
 
-@shared_task(name='integration.process_pending_billing_emails')
+@shared_task(name="integration.process_pending_billing_emails")
 def process_pending_billing_emails_task():
     """
     Hourly catch-up: find GmailEmails with PDFs that have no billing record
@@ -556,13 +661,17 @@ def process_pending_billing_emails_task():
     logger.info("Starting Celery task: process_pending_billing_emails")
 
     try:
-        unprocessed = GmailEmail.objects.filter(
-            attachments_count__gt=0,
-            is_active=True,
-        ).filter(
-            Q(billing_record__isnull=True) |
-            Q(billing_record__processing_status='pending')
-        ).values_list('id', flat=True)[:100]
+        unprocessed = (
+            GmailEmail.objects.filter(
+                attachments_count__gt=0,
+                is_active=True,
+            )
+            .filter(
+                Q(billing_record__isnull=True)
+                | Q(billing_record__processing_status="pending")
+            )
+            .values_list("id", flat=True)[:100]
+        )
 
         queued = 0
         for eid in unprocessed:
@@ -572,19 +681,19 @@ def process_pending_billing_emails_task():
         logger.info(f"Queued {queued} emails for billing processing")
 
         return {
-            'status': 'success',
-            'emails_queued': queued,
+            "status": "success",
+            "emails_queued": queued,
         }
 
     except Exception as e:
         logger.error(f"Pending billing emails task failed: {e}", exc_info=True)
         return {
-            'status': 'error',
-            'error': str(e),
+            "status": "error",
+            "error": str(e),
         }
 
 
-@shared_task(name='integration.process_new_email_pipeline')
+@shared_task(name="integration.process_new_email_pipeline")
 def process_new_email_pipeline_task(email_id: int):
     """
     Full processing pipeline for a new email:
@@ -601,7 +710,10 @@ def process_new_email_pipeline_task(email_id: int):
 
     try:
         email = GmailEmail.objects.select_related(
-            'gmail_account', 'client', 'project', 'email_thread',
+            "gmail_account",
+            "client",
+            "project",
+            "email_thread",
         ).get(id=email_id, is_active=True)
 
         # Step 1: Download attachments and save as Assets
@@ -626,22 +738,15 @@ def process_new_email_pipeline_task(email_id: int):
                 loop.close()
 
                 email.attachments_metadata = saved_attachments
-                email.save(update_fields=['attachments_metadata'])
-                logger.info(f"Saved {len(saved_attachments)} attachments for email {email_id}")
+                email.save(update_fields=["attachments_metadata"])
+                logger.info(
+                    f"Saved {len(saved_attachments)} attachments for email {email_id}"
+                )
             except Exception as e:
-                logger.error(f"Attachment download failed for email {email_id}: {e}", exc_info=True)
-
-        # Step 1.5: If email has PDF attachments, queue billing processing
-        if email.attachments_count > 0:
-            meta = email.attachments_metadata or []
-            has_pdf = any(
-                a.get('mime_type') == 'application/pdf'
-                or a.get('filename', '').lower().endswith('.pdf')
-                for a in meta if a.get('asset_id')
-            )
-            if has_pdf:
-                process_billing_for_email_task.delay(email_id)
-                logger.info(f"Queued billing processing for email {email_id} (has PDFs)")
+                logger.error(
+                    f"Attachment download failed for email {email_id}: {e}",
+                    exc_info=True,
+                )
 
         # Step 2: Index email content in Meilisearch
         try:
@@ -651,7 +756,9 @@ def process_new_email_pipeline_task(email_id: int):
                 a.get("filename", "") for a in attachments_metadata if a.get("filename")
             )
             attachment_types = [
-                a.get("mime_type", "") for a in attachments_metadata if a.get("mime_type")
+                a.get("mime_type", "")
+                for a in attachments_metadata
+                if a.get("mime_type")
             ]
             attachment_asset_ids = [
                 a["asset_id"] for a in attachments_metadata if a.get("asset_id")
@@ -679,34 +786,53 @@ def process_new_email_pipeline_task(email_id: int):
             )
             add_or_update_email_document(doc)
             email.is_indexed = True
-            email.save(update_fields=['is_indexed'])
+            email.save(update_fields=["is_indexed"])
             logger.info(f"Indexed email {email_id} in Meilisearch")
         except Exception as e:
-            logger.error(f"Meilisearch indexing failed for email {email_id}: {e}", exc_info=True)
+            logger.error(
+                f"Meilisearch indexing failed for email {email_id}: {e}", exc_info=True
+            )
 
-        # Step 3: Queue AI processing if project-linked
+        # Todo: temporary close it after complete billing need to fix this part
+        # # Step 3: Queue billing processing if email has PDF attachments
+        # # (runs after attachments are saved so metadata is available)
+        # if email.attachments_count > 0:
+        #     meta = email.attachments_metadata or []
+        #     has_pdf = any(
+        #         a.get("mime_type") == "application/pdf"
+        #         or a.get("filename", "").lower().endswith(".pdf")
+        #         for a in meta
+        #         if a.get("asset_id")
+        #     )
+        #     if has_pdf:
+        #         process_billing_for_email_task.delay(email_id)
+        #         logger.info(
+        #             f"Queued billing processing for email {email_id} (has PDFs)"
+        #         )
+
+        # Step 4: Queue AI processing if project-linked
         project = email.project
         if project:
             process_email_with_ai_task.delay(email_id)
             logger.info(f"Queued AI processing for email {email_id}")
 
         return {
-            'status': 'success',
-            'email_id': email_id,
-            'attachments_saved': len(email.attachments_metadata),
-            'indexed': email.is_indexed,
-            'ai_queued': project is not None,
+            "status": "success",
+            "email_id": email_id,
+            "attachments_saved": len(email.attachments_metadata or []),
+            "indexed": email.is_indexed,
+            "ai_queued": project is not None,
         }
 
     except GmailEmail.DoesNotExist:
         logger.error(f"Email {email_id} not found for pipeline")
-        return {'status': 'error', 'error': f'Email {email_id} not found'}
+        return {"status": "error", "error": f"Email {email_id} not found"}
     except Exception as e:
         logger.error(f"Email pipeline failed for {email_id}: {e}", exc_info=True)
-        return {'status': 'error', 'error': str(e)}
+        return {"status": "error", "error": str(e)}
 
 
-@shared_task(name='integration.process_service_account_pubsub')
+@shared_task(name="integration.process_service_account_pubsub")
 def process_service_account_pubsub_task(config_id: int, new_history_id: str):
     """
     Process Gmail Pub/Sub notification for service account mode.
@@ -743,19 +869,19 @@ def process_service_account_pubsub_task(config_id: int, new_history_id: str):
         )
 
         return {
-            'status': 'success',
+            "status": "success",
             **result,
         }
 
     except ServiceAccountConfig.DoesNotExist:
         logger.error(f"ServiceAccountConfig {config_id} not found")
-        return {'status': 'error', 'error': f'Config {config_id} not found'}
+        return {"status": "error", "error": f"Config {config_id} not found"}
     except Exception as e:
         logger.error(f"Service account pubsub failed: {e}", exc_info=True)
-        return {'status': 'error', 'error': str(e)}
+        return {"status": "error", "error": str(e)}
 
 
-@shared_task(name='integration.renew_gmail_watches')
+@shared_task(name="integration.renew_gmail_watches")
 def renew_gmail_watches_task():
     """
     Renew expiring Gmail watches.
@@ -789,16 +915,16 @@ def renew_gmail_watches_task():
         )
 
         return {
-            'status': 'success',
-            'total': result['total'],
-            'renewed': result['renewed'],
-            'failed': result['failed'],
-            'errors': result['errors'],
+            "status": "success",
+            "total": result["total"],
+            "renewed": result["renewed"],
+            "failed": result["failed"],
+            "errors": result["errors"],
         }
 
     except Exception as e:
         logger.error(f"Watch renewal task failed: {e}", exc_info=True)
         return {
-            'status': 'error',
-            'error': str(e),
+            "status": "error",
+            "error": str(e),
         }

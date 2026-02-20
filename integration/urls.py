@@ -58,8 +58,6 @@ gmail_urlpatterns = [
 
     # Sender management
     path('gmail/connected/senders/<str:project_id>', GmailViewSet.as_view({'get': 'senders'}), name='gmail-senders'),
-    path('gmail/connect-sender-to-project', GmailViewSet.as_view({'post': 'connect_sender_to_project'}), name='gmail-connect-sender'),
-    path('gmail/disconnect-sender/<str:sender_id>', GmailViewSet.as_view({'delete': 'disconnect_sender'}), name='gmail-disconnect-sender'),
 
     # Email access
     path('gmail/emails/<str:project_id>', GmailViewSet.as_view({'get': 'emails'}), name='gmail-emails'),

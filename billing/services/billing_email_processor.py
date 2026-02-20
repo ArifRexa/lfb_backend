@@ -19,6 +19,7 @@ from billing.services.invoice_aggregation import InvoiceAggregationService
 from billing.models import Bill
 from billing.constants import BillStatusChoices, BillSourceChoices
 from integration.models import BillingEmail, GmailEmail
+from integration.models.gmail import ProcessingStatus
 from integration.services.gmail_attachment_service import GmailAttachmentService
 
 logger = logging.getLogger(__name__)
@@ -49,7 +50,7 @@ class BillingEmailProcessorService:
         # 1. Get or create BillingEmail tracking record
         billing_record, created = BillingEmail.objects.get_or_create(
             gmail_email=gmail_email,
-            defaults={'processing_status': BillingEmail.PROCESSING}
+            defaults={'processing_status': ProcessingStatus.PROCESSING}
         )
         if not created:
             billing_record.mark_processing()
@@ -79,7 +80,7 @@ class BillingEmailProcessorService:
 
             if not aggregation_result.get("clients"):
                 billing_record.mark_completed({
-                    "status": "no_match",
+                    "status": ProcessingStatus.NO_MATCH,
                     "warnings": aggregation_result.get("warnings", []),
                     "unmatched_items": aggregation_result.get("unmatched_items", []),
                     "summary": aggregation_result.get("summary"),
@@ -98,7 +99,7 @@ class BillingEmailProcessorService:
 
             # 6. Mark completed
             billing_record.mark_completed({
-                "status": "success",
+                "status": ProcessingStatus.SUCCESS,
                 "bills_created": [b.id for b in bills],
                 "bill_codes": [b.code for b in bills],
                 "summary": aggregation_result.get("summary"),
