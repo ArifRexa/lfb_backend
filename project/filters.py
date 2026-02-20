@@ -6,6 +6,7 @@ from app.utils.filters import BaseModelFilterSet
 from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
+from project.models.project import ProjectAdditionalFee
 from project.models.task import Section, TimeTracker
 from user.models import UserRoleChoices
 
@@ -51,7 +52,7 @@ class ProjectFilterSet(BaseModelFilterSet):
 
         if value:
             # >= 2/3 completed: completed_tasks * 3 >= total_tasks * 2
-            return queryset.filter(
+            return queryset.exclude(billed_at__isnull=False).filter(
                 total_tasks__gt=0,
                 completed_tasks__gte=F("total_tasks") * 2 / 3,
             )
@@ -272,6 +273,12 @@ class WorkTypeFilterSet(BaseModelFilterSet):
 class SectionFilterSet(BaseModelFilterSet):
     class Meta:
         model = Section
+        fields = ["project"]
+
+
+class AdditionalFeeFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = ProjectAdditionalFee
         fields = ["project"]
 
 

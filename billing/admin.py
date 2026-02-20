@@ -2,7 +2,7 @@ from django.contrib import admin
 from django.contrib.contenttypes.admin import GenericTabularInline
 from django.utils.html import format_html
 
-from billing.models import Bill, BillVendorInvoice
+from billing.models import Bill, BillVendorInvoice, PayableBill
 from library.models import Asset
 from library.constants import AssetTypeChoices
 
@@ -37,8 +37,7 @@ class AssetInline(GenericTabularInline):
     def file_link(self, obj):
         if obj.file:
             return format_html(
-                '<a href="{}" target="_blank">Download</a>',
-                obj.file.url
+                '<a href="{}" target="_blank">Download</a>', obj.file.url
             )
         return "-"
 
@@ -78,8 +77,7 @@ class BillVendorInvoiceInline(admin.TabularInline):
     def asset_file(self, obj):
         if obj.asset and obj.asset.file:
             return format_html(
-                '<a href="{}" target="_blank">Download</a>',
-                obj.asset.file.url
+                '<a href="{}" target="_blank">Download</a>', obj.asset.file.url
             )
         return "-"
 
@@ -115,7 +113,7 @@ class BillAdmin(admin.ModelAdmin):
 
     def purchase_orders_display(self, obj):
         """Display purchase order codes as comma-separated list."""
-        po_codes = obj.purchase_orders.values_list('code', flat=True)
+        po_codes = obj.purchase_orders.values_list("code", flat=True)
         return ", ".join(str(code) for code in po_codes) if po_codes else "-"
 
     purchase_orders_display.short_description = "Purchase Orders"
@@ -155,55 +153,68 @@ class BillAdmin(admin.ModelAdmin):
     )
 
     fieldsets = (
-        ("Reference Information", {
-            "fields": (
-                "client",
-                "project",
-                "order",
-                "purchase_orders",
-                "code",
-            )
-        }),
-        ("Line Items", {
-            "fields": ("line_items",)
-        }),
-        ("Financial Details", {
-            "fields": (
-                "subtotal",
-                "discount_type",
-                "discount_value",
-                "discount_total",
-                "tax_type",
-                "tax_value",
-                "tax_total",
-                "total_amount",
-            )
-        }),
-        ("Dates", {
-            "fields": (
-                "bill_date",
-                "due_date",
-            )
-        }),
-        ("Status & Tracking", {
-            "fields": (
-                "status",
-                "is_mailed",
-                "mailed_at",
-                "draft_at",
-                "approved_at",
-                "sent_at",
-                "paid_at",
-                "cancelled_at",
-                "overdue_at",
-            )
-        }),
-        ("Additional Information", {
-            "fields": ("notes",)
-        }),
+        (
+            "Reference Information",
+            {
+                "fields": (
+                    "client",
+                    "project",
+                    "order",
+                    "purchase_orders",
+                    "code",
+                )
+            },
+        ),
+        ("Line Items", {"fields": ("line_items",)}),
+        (
+            "Financial Details",
+            {
+                "fields": (
+                    "subtotal",
+                    "discount_type",
+                    "discount_value",
+                    "discount_total",
+                    "tax_type",
+                    "tax_value",
+                    "tax_total",
+                    "total_amount",
+                )
+            },
+        ),
+        (
+            "Dates",
+            {
+                "fields": (
+                    "bill_date",
+                    "due_date",
+                )
+            },
+        ),
+        (
+            "Status & Tracking",
+            {
+                "fields": (
+                    "status",
+                    "is_mailed",
+                    "mailed_at",
+                    "draft_at",
+                    "approved_at",
+                    "sent_at",
+                    "paid_at",
+                    "cancelled_at",
+                    "overdue_at",
+                )
+            },
+        ),
+        ("Additional Information", {"fields": ("notes",)}),
     )
 
     inlines = (
-        AssetInline,              # Bill PDFs
+        AssetInline,  # Bill PDFs
         BillVendorInvoiceInline,  # Vendor invoices
     )
+
+
+@admin.register(PayableBill)
+class PayableBillAdmin(admin.ModelAdmin):
+    pass

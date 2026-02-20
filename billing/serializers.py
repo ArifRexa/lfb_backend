@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from billing.models import Bill, BillVendorInvoice, PayableBill
+from billing.models import Bill, BillVendorInvoice, Invoice, PayableBill
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
 from inventory.serializers import MiniProductSerializer, ProductSerializer
@@ -321,4 +321,10 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
     class Meta:
         model = OrderItem
+        fields = "__all__"
+
+
+class InvoiceSerializer(BaseModelSerializer):
+    class Meta:
+        model = Invoice
         fields = "__all__"
