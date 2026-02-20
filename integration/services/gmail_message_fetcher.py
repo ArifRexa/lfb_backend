@@ -568,8 +568,8 @@ class GmailMessageFetcherService:
                 is_active=True,
             ).select_related('project'))
 
-            # Get all active OAuth Gmail accounts
-            accounts = list(GmailAccount.objects.filter(is_active=True))
+            # Get all active OAuth Gmail accounts (exclude service account sentinels)
+            accounts = list(GmailAccount.objects.filter(is_active=True, is_service_account=False))
 
             return mappings, accounts
 

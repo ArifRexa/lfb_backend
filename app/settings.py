@@ -248,12 +248,13 @@ CELERY_BEAT_SCHEDULE = {
         "task": "integration.renew_gmail_watches",
         "schedule": crontab(hour=2, minute=0),  # Daily at 2 AM
     },
-    # Billing: Process pending billing emails (catch-up for missed PDFs)
-    # Runs every hour to find GmailEmails with PDFs that have no billing record
-    "process-billing-emails": {
-        "task": "integration.process_pending_billing_emails",
-        "schedule": crontab(minute=0),  # Every hour at :00
-    },
+    # ToDo: temporary stop
+    # # Billing: Process pending billing emails (catch-up for missed PDFs)
+    # # Runs every hour to find GmailEmails with PDFs that have no billing record
+    # "process-billing-emails": {
+    #     "task": "integration.process_pending_billing_emails",
+    #     "schedule": crontab(minute=0),  # Every hour at :00
+    # },
     # Project: Stop all running timers daily at 7 PM
     "stop-all-running-timers": {
         "task": "project.tasks.stop_all_running_timers",
