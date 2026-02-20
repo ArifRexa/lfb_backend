@@ -1,4 +1,5 @@
 from decimal import Decimal
+import json
 from typing import Any
 from django import dispatch
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
@@ -532,6 +533,104 @@ def post_save_invoice(sender, instance: Invoice, created=False, **kwargs):
                     instance.project.status = ProjectStatusChoices.PAID
         instance.project.latest_invoice = instance
         instance.project.save()
+    if instance.status == BillStatusChoices.PAID:
+        from purchase_order.models import OrderItem, OrderVendorService
+
+        po_item_ids = set(
+            [
+                pid
+                for item in instance.line_items.get("products", [])
+                for pid in item.get("po_item_ids", [])
+            ]
+        )
+        vendor_service_ids = set(
+            [
+                item.get("order_service_id")
+                for item in instance.line_items.get("vendor_services", [])
+                if item.get("order_service_id") is not None
+            ]
+        )
+        vendors = {}
+        for i in OrderItem.objects.select_related(
+            "order", "order__vendor", "product"
+        ).filter(id__in=po_item_ids):
+            order = i.order
+            if order.vendor not in vendors:
+                vendors[order.vendor] = {
+                    "products": [],
+                    "services": [],
+                    "subtotal": Decimal(0),
+                    "tax_orders": set(),
+                    "shipping_orders": set(),
+                }
+            vendors[order.vendor]["products"].append(
+                {
+                    "product": i.product.parent_id,
+                    "variant": i.product_id,
+                    "color": i.color,
+                    "unit_cost": i.unit_cost,
+                    "quantity": i.quantity,
+                    "received_quantity": i.received_quantity,
+                    "total_cost": i.unit_cost * i.received_quantity,
+                }
+            )
+            if i.order not in vendors[order.vendor]["tax_orders"]:
+                vendors[order.vendor]["tax_orders"].add(i.order)
+            if i.order not in vendors[order.vendor]["shipping_orders"]:
+                vendors[order.vendor]["shipping_orders"].add(i.order)
+            vendors[order.vendor]["subtotal"] += i.unit_cost * i.received_quantity
+        for i in OrderVendorService.objects.select_related(
+            "order", "order__vendor"
+        ).filter(id__in=vendor_service_ids):
+            order = i.order
+            if order.vendor not in vendors:
+                vendors[order.vendor] = {
+                    "products": [],
+                    "services": [],
+                    "subtotal": Decimal(0),
+                    "tax_orders": set(),
+                    "shipping_orders": set(),
+                }
+            vendors[order.vendor]["services"].append(
+                {
+                    "name": i.vendor_service.name,
+                    "description": i.description,
+                    "amount": i.amount,
+                }
+            )
+            if i.order not in vendors[order.vendor]["tax_orders"]:
+                vendors[order.vendor]["tax_orders"].add(i.order)
+            if i.order not in vendors[order.vendor]["shipping_orders"]:
+                vendors[order.vendor]["shipping_orders"].add(i.order)
+            vendors[order.vendor]["subtotal"] += i.amount
+
+        from billing.constants import TaxTypeChoices
+        from billing.models import PayableBill
+
+        for i, j in vendors.items():
+            subtotal = j["subtotal"] + sum(
+                [i.shipping_cost or 0 for i in j["shipping_orders"]]
+            )
+            tax_value = sum([i.tax_amount or 0 for i in j["tax_orders"]])
+            total = subtotal + tax_value
+            payable = PayableBill(
+                name=f"Bill for {i.name}",
+                payee=i,
+                subtotal=j["subtotal"],
+                tax_type=TaxTypeChoices.AMOUNT,
+                tax_value=tax_value,
+                line_items=json.loads(
+                    json.dumps(
+                        {
+                            "products": j.get("products", []),
+                            "services": j.get("services", []),
+                        },
+                        default=str,
+                    )
+                ),
+            )
+
+            payable.save()
 
 
 # @receiver(post_save, sender=Bill)

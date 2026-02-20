@@ -31,8 +31,8 @@ class ProjectStatusChoices(models.TextChoices):
     CANCELLED = "cancelled", "Cancelled"
     ARCHIVED = "archived", "Archived"  # finalized and stored (optional final state)
 
-    BILLABLE = "billable", "Billable"
-    BILLED = "billed", "Ready to Bill"
+    BILLABLE = "billable", "Ready to Bill"
+    BILLED = "billed", "Billed"
     PAID = "paid", "Bill Paid"
 
 

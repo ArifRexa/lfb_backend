@@ -7,7 +7,8 @@ from inventory.serializers import MiniProductSerializer, ProductSerializer
 from purchase_order.models import OrderItem as POItem
 from project.models import Project
 from project.serializers import ProjectMiniSerializer
-from user.serializers import UserBasicInfoSerializer
+from purchase_order.serializers.order import VendorMiniSerializer
+from user.serializers import MiniUserSerializer, UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
 
 
@@ -312,11 +313,18 @@ class BillableOrderItemSerializer(BaseModelSerializer):
         class Meta:
             model = POItem
             fields = "__all__"
-            extra_kwargs = {
-                "order": {"required": False},
-            }
+            extra_kwargs = {"order": {"required": False}}
             validators = []
             ref_name = "bill_purchase_order_item"
+
+        def to_representation(self, instance):
+            data = super().to_representation(instance)
+            data["vendor"] = (
+                VendorMiniSerializer(instance.order.vendor).data
+                if instance.order and instance.order.vendor
+                else None
+            )
+            return data
 
     purchase_order_items = POItemSerializer(many=True)
     product = MiniProductSerializer()
