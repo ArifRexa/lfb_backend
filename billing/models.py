@@ -16,6 +16,7 @@ from billing.constants import (
     DiscountTypeChoices,
     BillSourceChoices,
 )
+from client.constants import ClientBillingTypeChoices
 from project.constants import ProjectStatusChoices
 from user.constants import UserRoleChoices
 from django.db.models.signals import post_save
@@ -518,7 +519,11 @@ class Invoice(Bill):
 
 @dispatch.receiver(signal=signals.post_save, sender=Bill)
 def post_save_bill(sender, instance: Bill, created=False, **kwargs):
-    if instance.project:
+    # if bill is linked to a project with adhoc or proposal billing, update project status
+    if instance.project and instance.project.billing_type in [
+        ClientBillingTypeChoices.ADHOC,
+        ClientBillingTypeChoices.PROPOSAL,
+    ]:
         if created:
             instance.project.status = ProjectStatusChoices.BILLED
         else:

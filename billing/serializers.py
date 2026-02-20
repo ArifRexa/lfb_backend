@@ -262,16 +262,18 @@ class BillMiniSerializer(BaseModelSerializer):
 
 class BillableProjectSerializer(BaseModelSerializer):
     client = UserBasicInfoSerializer()
-    billing_type = serializers.ReadOnlyField(source="client.billing_type")
+    billing_type = serializers.ReadOnlyField(source="computed_billing_type")
     billing_type_display = serializers.SerializerMethodField()
-    billable_amount = serializers.SerializerMethodField()
+    billable_amount = serializers.SerializerMethodField(
+        source="computed_billing_amount"
+    )
 
     def get_billable_amount(self, obj):
         if obj.client.billing_type == ClientBillingTypeChoices.RETAINER:
             return obj.client.retainer_amount
 
     def get_billing_type_display(self, obj):
-        return obj.client.get_billing_type_display()
+        return obj.get_billing_type_display() or obj.client.get_billing_type_display()
 
     class Meta:
         model = Project
@@ -280,6 +282,7 @@ class BillableProjectSerializer(BaseModelSerializer):
             "code",
             "name",
             "client",
+            "billing_amount",
             "billable_amount",
             "billing_type",
             "billing_type_display",
@@ -325,6 +328,10 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
 
 class InvoiceSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "project": ProjectMiniSerializer,
+    }
+
     class Meta:
         model = Invoice
         fields = "__all__"
