@@ -16,6 +16,48 @@ from asgiref.sync import sync_to_async
 
 
 # =============================================================================
+# SHARED HELPERS
+# =============================================================================
+
+
+def _format_size(size_bytes: int) -> str:
+    """Format bytes as human-readable string."""
+    if not size_bytes:
+        return ""
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    elif size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes / (1024 * 1024):.1f} MB"
+
+
+def _get_asset_url_map(asset_ids: list) -> dict:
+    """Fetch Asset S3/storage file URLs. Returns {asset_id: url}."""
+    if not asset_ids:
+        return {}
+    from library.models import Asset
+    try:
+        assets = Asset.objects.filter(id__in=asset_ids, is_active=True).only("id", "file")
+        return {a.id: a.file.url for a in assets if a.file}
+    except Exception:
+        return {}
+
+
+def _format_attachment(att: dict, asset_url_map: dict) -> dict:
+    """Format a single attachment metadata dict for display."""
+    asset_id = att.get("asset_id")
+    # Prefer the S3 URL from the Asset model; fall back to stored file_url
+    file_url = asset_url_map.get(asset_id) or att.get("file_url", "")
+    return {
+        "filename": att.get("filename", ""),
+        "asset_id": asset_id,
+        "mime_type": att.get("mime_type", ""),
+        "size_human": _format_size(att.get("size", 0)),
+        "file_url": file_url,
+    }
+
+
+# =============================================================================
 # SEARCH & QUERY TOOLS
 # =============================================================================
 
@@ -163,25 +205,43 @@ class SearchEmailsTool(BaseTool):
                     or sender_lower in (h.get("sender_email") or "").lower()
                 ]
 
+            # Enrich emails that have attachments with full metadata + S3 URLs
+            email_ids_with_attachments = [h.get("id") for h in hits if h.get("has_attachments")]
+            attachments_by_email: dict = {}
+            all_asset_ids: list = []
+            if email_ids_with_attachments:
+                from integration.models import GmailEmail as GmailEmailModel
+                for em in GmailEmailModel.objects.filter(
+                    id__in=email_ids_with_attachments, is_active=True
+                ).only("id", "attachments_metadata"):
+                    meta = em.attachments_metadata or []
+                    attachments_by_email[em.id] = meta
+                    all_asset_ids.extend(a["asset_id"] for a in meta if a.get("asset_id"))
+
+            asset_url_map = _get_asset_url_map(all_asset_ids)
+
+            emails_list = []
+            for h in hits:
+                email_id = h.get("id")
+                att_meta = attachments_by_email.get(email_id, [])
+                emails_list.append({
+                    "email_id": email_id,
+                    "subject": h.get("subject", ""),
+                    "sender_email": h.get("sender_email", ""),
+                    "sender_name": h.get("sender_name", ""),
+                    "client_name": h.get("client_name", ""),
+                    "project_name": h.get("project_name", ""),
+                    "received_at": h.get("received_at", ""),
+                    "has_attachments": h.get("has_attachments", False),
+                    "snippet": (h.get("body_text", "") or "")[:200],
+                    "attachments": [_format_attachment(att, asset_url_map) for att in att_meta],
+                })
+
             response = {
                 "query": effective_query,
                 "total_hits": result.get("estimatedTotalHits", 0),
-                "showing": len(hits),
-                "emails": [
-                    {
-                        "email_id": h.get("id"),   # DB primary key — use this for get_email_detail
-                        "subject": h.get("subject", ""),
-                        "sender_email": h.get("sender_email", ""),
-                        "sender_name": h.get("sender_name", ""),
-                        "client_name": h.get("client_name", ""),
-                        "project_name": h.get("project_name", ""),
-                        "received_at": h.get("received_at", ""),
-                        "has_attachments": h.get("has_attachments", False),
-                        "attachment_asset_ids": h.get("attachment_asset_ids", []),
-                        "snippet": (h.get("body_text", "") or "")[:200],
-                    }
-                    for h in hits
-                ],
+                "showing": len(emails_list),
+                "emails": emails_list,
             }
 
             # Surface resolution info so the agent can confirm to the user
@@ -226,6 +286,12 @@ class GetEmailDetailTool(BaseTool):
         except GmailEmail.DoesNotExist:
             return {"error": f"Email with ID {email_id} not found"}
 
+        # Enrich attachments with S3 URLs from Asset model
+        raw_attachments = email.attachments_metadata or []
+        asset_ids = [a.get("asset_id") for a in raw_attachments if a.get("asset_id")]
+        asset_url_map = _get_asset_url_map(asset_ids)
+        formatted_attachments = [_format_attachment(att, asset_url_map) for att in raw_attachments]
+
         return {
             "id": email.id,
             "subject": email.subject,
@@ -238,7 +304,7 @@ class GetEmailDetailTool(BaseTool):
             "client": {"id": email.client.id, "name": email.client.name} if email.client else None,
             "project": {"id": email.project.id, "name": email.project.name} if email.project else None,
             "attachments_count": email.attachments_count,
-            "attachments": email.attachments_metadata or [],
+            "attachments": formatted_attachments,
             "is_processed_by_ai": email.is_processed_by_ai,
         }
 
@@ -381,11 +447,12 @@ class SearchEmailAttachmentsTool(BaseTool):
                 "total_hits": result.get("estimatedTotalHits", 0),
                 "attachments": [
                     {
-                        "id": h.get("id"),
-                        "name": h.get("name", ""),
-                        "file": h.get("file", ""),
+                        "asset_id": h.get("id"),
+                        "filename": h.get("name", ""),
+                        "file_url": h.get("file", ""),
                         "file_type": h.get("file_type", ""),
-                        "file_size": h.get("file_size", ""),
+                        "size_human": h.get("file_size", ""),
+                        "description": h.get("description", ""),
                         "tags": h.get("tags", []),
                     }
                     for h in hits
@@ -488,19 +555,32 @@ class GetEmailsByProjectTool(BaseTool):
         ).order_by("-received_at")[:limit]
 
         emails_list = list(emails)
+
+        # Collect all asset IDs for batch URL lookup
+        all_asset_ids = []
+        for e in emails_list:
+            for att in (e.attachments_metadata or []):
+                if att.get("asset_id"):
+                    all_asset_ids.append(att["asset_id"])
+        asset_url_map = _get_asset_url_map(all_asset_ids)
+
         return {
             "project_id": project.id,
             "project_name": project.name,
             "total": len(emails_list),
             "emails": [
                 {
-                    "email_id": e.id,   # DB primary key — use this for get_email_detail
+                    "email_id": e.id,
                     "subject": e.subject,
                     "sender_email": e.sender_email,
                     "sender_name": e.sender_name,
                     "received_at": e.received_at.isoformat() if e.received_at else None,
                     "has_attachments": e.attachments_count > 0,
                     "snippet": (e.body_text or "")[:200],
+                    "attachments": [
+                        _format_attachment(att, asset_url_map)
+                        for att in (e.attachments_metadata or [])
+                    ],
                 }
                 for e in emails_list
             ],
@@ -544,13 +624,22 @@ class GetEmailsByClientTool(BaseTool):
         ).order_by("-received_at")[:limit]
 
         emails_list = list(emails.select_related("project"))
+
+        # Collect all asset IDs for batch URL lookup
+        all_asset_ids = []
+        for e in emails_list:
+            for att in (e.attachments_metadata or []):
+                if att.get("asset_id"):
+                    all_asset_ids.append(att["asset_id"])
+        asset_url_map = _get_asset_url_map(all_asset_ids)
+
         return {
             "client_id": client.id,
             "client_name": client.name,
             "total": len(emails_list),
             "emails": [
                 {
-                    "email_id": e.id,   # DB primary key — use this for get_email_detail
+                    "email_id": e.id,
                     "subject": e.subject,
                     "sender_email": e.sender_email,
                     "sender_name": e.sender_name,
@@ -558,6 +647,10 @@ class GetEmailsByClientTool(BaseTool):
                     "has_attachments": e.attachments_count > 0,
                     "project_name": e.project.name if e.project else None,
                     "snippet": (e.body_text or "")[:200],
+                    "attachments": [
+                        _format_attachment(att, asset_url_map)
+                        for att in (e.attachments_metadata or [])
+                    ],
                 }
                 for e in emails_list
             ],

@@ -14,6 +14,9 @@ class ProcessingStatus(models.TextChoices):
     PROCESSING = "processing", "Processing"
     COMPLETED = "completed", "Completed"
     FAILED = "failed", "Failed"
+    NO_MATCH = "no_match", "No match"
+    SKIPPED = "skipped", "Skipped"
+    SUCCESS = "success", "Success"
 
 
 class ServiceAccountConfig(ModelMixin):
@@ -341,7 +344,7 @@ class BillingEmail(ModelMixin):
         """Mark email as completed with result."""
         from django.utils import timezone
 
-        self.processing_status = self.COMPLETED
+        self.processing_status = ProcessingStatus.COMPLETED
         self.processing_result = result
         self.processed_at = timezone.now()
         self.save(
@@ -352,7 +355,7 @@ class BillingEmail(ModelMixin):
         """Mark email as failed with error."""
         from django.utils import timezone
 
-        self.processing_status = self.FAILED
+        self.processing_status = ProcessingStatus.FAILED
         self.processing_result = {"status": "error", "error": error}
         self.processed_at = timezone.now()
         self.save(

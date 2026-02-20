@@ -6,7 +6,7 @@ Provides endpoints for OAuth flow, account management, sender management, and em
 import base64
 import json
 
-from drf_spectacular.utils import extend_schema, OpenApiParameter, inline_serializer
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter, inline_serializer
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
@@ -61,13 +61,15 @@ from integration.tasks import (
 logger = logging.getLogger(__name__)
 
 
-class GmailViewSet(viewsets.ViewSet):
+@extend_schema_view()
+class GmailViewSet(viewsets.GenericViewSet):
     """
     ViewSet for Gmail integration endpoints.
     Handles OAuth flow, account management, sender management, and email access.
     """
 
     permission_classes = [IsAuthenticated]
+    serializer_class = serializers.Serializer
 
     @extend_schema(
         parameters=[
@@ -716,34 +718,32 @@ class GmailViewSet(viewsets.ViewSet):
         return redirect(redirect_url)
 
     @extend_schema(
-        request={
-            "type": "object",
-            "properties": {
-                "message": {
-                    "type": "object",
-                    "properties": {
-                        "data": {
-                            "type": "string",
-                            "description": "Base64-encoded notification data",
-                        },
-                        "messageId": {"type": "string"},
-                        "publishTime": {"type": "string"},
+        request=inline_serializer(
+            name="PubSubNotification",
+            fields={
+                "message": inline_serializer(
+                    name="PubSubMessage",
+                    fields={
+                        "data": serializers.CharField(
+                            help_text="Base64-encoded notification data"
+                        ),
+                        "messageId": serializers.CharField(),
+                        "publishTime": serializers.CharField(),
                     },
-                },
-                "subscription": {"type": "string"},
+                ),
+                "subscription": serializers.CharField(),
             },
-        },
+        ),
         responses={
-            200: {
-                "type": "object",
-                "properties": {
-                    "status": {"type": "string", "example": "success"},
-                    "message": {
-                        "type": "string",
-                        "example": "Notification queued for processing",
-                    },
+            200: inline_serializer(
+                name="PubSubWebhookResponse",
+                fields={
+                    "status": serializers.CharField(default="success"),
+                    "message": serializers.CharField(
+                        default="Notification queued for processing"
+                    ),
                 },
-            }
+            )
         },
     )
     @action(
@@ -1335,6 +1335,22 @@ class GmailViewSet(viewsets.ViewSet):
     # =========================================================================
 
     @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="project_id",
+                description="Filter by project ID",
+                required=False,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+            ),
+            OpenApiParameter(
+                name="client_id",
+                description="Filter by client ID",
+                required=False,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+            ),
+        ],
         responses={
             200: inline_serializer(
                 name="SenderMappingsResponse",
@@ -1348,33 +1364,41 @@ class GmailViewSet(viewsets.ViewSet):
     @action(detail=False, methods=["get"], url_path="sender-mappings")
     def sender_mappings(self, request):
         """
-        List all sender-client and sender-project mappings.
+        List sender-client and sender-project mappings.
+
+        Supports optional filtering by project_id or client_id query params.
 
         GET /api/v1/integration/gmail/sender-mappings
+        GET /api/v1/integration/gmail/sender-mappings?project_id=5
+        GET /api/v1/integration/gmail/sender-mappings?client_id=3
         """
-        client_mappings = (
-            SenderClientMapping.objects.filter(
-                is_active=True,
-            )
-            .select_related("client", "mapped_by")
-            .order_by("sender_email")
+        project_id = request.query_params.get("project_id")
+        client_id = request.query_params.get("client_id")
+
+        client_qs = SenderClientMapping.objects.filter(is_active=True).select_related(
+            "client", "mapped_by"
+        )
+        project_qs = SenderProjectMapping.objects.filter(is_active=True).select_related(
+            "project", "mapped_by"
         )
 
-        project_mappings = (
-            SenderProjectMapping.objects.filter(
-                is_active=True,
-            )
-            .select_related("project", "mapped_by")
-            .order_by("sender_email")
-        )
+        if project_id:
+            project_qs = project_qs.filter(project_id=project_id)
+            sender_emails = project_qs.values_list("sender_email", flat=True)
+            client_qs = client_qs.filter(sender_email__in=sender_emails)
+
+        if client_id:
+            client_qs = client_qs.filter(client_id=client_id)
+            sender_emails = client_qs.values_list("sender_email", flat=True)
+            project_qs = project_qs.filter(sender_email__in=sender_emails)
 
         return Response(
             {
                 "client_mappings": SenderClientMappingSerializer(
-                    client_mappings, many=True
+                    client_qs.order_by("sender_email"), many=True
                 ).data,
                 "project_mappings": SenderProjectMappingSerializer(
-                    project_mappings, many=True
+                    project_qs.order_by("sender_email"), many=True
                 ).data,
             }
         )

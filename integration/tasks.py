@@ -793,21 +793,22 @@ def process_new_email_pipeline_task(email_id: int):
                 f"Meilisearch indexing failed for email {email_id}: {e}", exc_info=True
             )
 
-        # Step 3: Queue billing processing if email has PDF attachments
-        # (runs after attachments are saved so metadata is available)
-        if email.attachments_count > 0:
-            meta = email.attachments_metadata or []
-            has_pdf = any(
-                a.get("mime_type") == "application/pdf"
-                or a.get("filename", "").lower().endswith(".pdf")
-                for a in meta
-                if a.get("asset_id")
-            )
-            if has_pdf:
-                process_billing_for_email_task.delay(email_id)
-                logger.info(
-                    f"Queued billing processing for email {email_id} (has PDFs)"
-                )
+        # Todo: temporary close it after complete billing need to fix this part
+        # # Step 3: Queue billing processing if email has PDF attachments
+        # # (runs after attachments are saved so metadata is available)
+        # if email.attachments_count > 0:
+        #     meta = email.attachments_metadata or []
+        #     has_pdf = any(
+        #         a.get("mime_type") == "application/pdf"
+        #         or a.get("filename", "").lower().endswith(".pdf")
+        #         for a in meta
+        #         if a.get("asset_id")
+        #     )
+        #     if has_pdf:
+        #         process_billing_for_email_task.delay(email_id)
+        #         logger.info(
+        #             f"Queued billing processing for email {email_id} (has PDFs)"
+        #         )
 
         # Step 4: Queue AI processing if project-linked
         project = email.project

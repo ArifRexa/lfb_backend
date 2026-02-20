@@ -68,7 +68,7 @@ class EmailManagementAgent:
         self.llm = ChatOpenAI(
             model=model_name,
             temperature=temperature,
-            max_tokens=1500,
+            max_tokens=2000,
             api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
@@ -188,14 +188,25 @@ Memory:
 - "recent emails" → get_recent_emails() (no lookup needed)
 - "search emails about invoices" → search_emails(query="invoices")
 
+**Email List Display:**
+The system renders email results as interactive cards automatically — you MUST NOT list emails
+in your text response (no numbered lists, no subject/date/attachment lines).
+
+After an email list tool returns results, write ONE short sentence only, e.g.:
+  "Found 5 emails from Lily Wang."
+  "Here are the recent emails for that project."
+  "Showing the 5 most recent emails."
+Do NOT repeat email subjects, dates, or attachment names — the cards display all of that.
+
+For a **single email detail** (get_email_detail), describe the content in plain text and mention
+any attachments by filename so the user knows what's available.
+
 **Guidelines:**
-- ALWAYS include the `email_id` value when listing emails, e.g.:
-    "1. [ID: 45] Subject: Invoice Ready | Sender: billing@..."
-  This is critical so the user can reference emails by number AND so you can fetch details correctly.
 - When user says "email 3" or "the third email", look up the `email_id` of the 3rd item from
   the LAST tool result — NEVER use the ordinal number (3) as the email_id directly.
 - When user references an email from search results, use the `email_id` field (not position) to call get_email_detail.
-- If an email has `attachment_asset_ids`, you can call get_attachment_content directly with those IDs without an extra search.
+- If an email in tool results has an `attachments` array with `asset_id`, you can call
+  get_attachment_content with those IDs to get extracted text without an extra search.
 - Present threads in chronological order.
 - For linking, confirm before proceeding (write operation).
 

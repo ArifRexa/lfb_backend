@@ -98,6 +98,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         self._is_new_session: bool = False
         self._reroute_depth: int = 0
         self._cached_user_context: list | None = None
+        self._pending_email_list: dict | None = None  # Set by email list tools, consumed in _finalize_response
 
     # -------------------------------------------------------------------------
     # Connection Lifecycle
@@ -353,6 +354,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         self._cancelled = False
         self._processing = True
         self._reroute_depth = 0
+        self._pending_email_list = None
 
         try:
             # Guard: block new messages while approvals are pending
@@ -534,6 +536,16 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                     )
                     if tc["name"] == "remember_preference":
                         self._cached_user_context = None
+
+                    # Capture email list results for consumer-side interactive rendering
+                    if (
+                        tc["name"] in self._EMAIL_LIST_TOOLS
+                        and isinstance(result, dict)
+                        and result.get("emails")
+                    ):
+                        self._pending_email_list = self._build_email_list_interactive(
+                            result, tc["name"]
+                        )
 
                 # Extract and persist focus context updates from tool results
                 if read_results:
@@ -1072,6 +1084,9 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
     TOOL_TIMEOUT_SECONDS = 30
     USER_CONTEXT_TOOLS = {"remember_preference"}
+    _EMAIL_LIST_TOOLS = frozenset(
+        {"search_emails", "get_emails_by_project", "get_emails_by_client", "get_recent_emails"}
+    )
 
     async def _execute_tool(self, name: str, args: dict):
         """Execute a tool by name via the active agent's tool registry."""
@@ -1099,6 +1114,32 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         except Exception as e:
             return {"error": str(e)}
 
+    def _build_email_list_interactive(self, tool_result: dict, tool_name: str) -> dict:
+        """
+        Build an email_list interactive payload from a raw tool result dict.
+
+        Called when email list tools (search_emails, get_recent_emails, etc.) return
+        results, so the consumer can render the interactive UI directly without relying
+        on the LLM to copy and format potentially large JSON (which gets truncated).
+        """
+        _TOOL_TITLES = {
+            "search_emails": "Email Search Results",
+            "get_emails_by_project": "Project Emails",
+            "get_emails_by_client": "Client Emails",
+            "get_recent_emails": "Recent Emails",
+        }
+        emails = tool_result.get("emails", [])
+        total = tool_result.get("total", len(emails))
+        title = tool_result.get("title") or _TOOL_TITLES.get(tool_name, "Emails")
+
+        return {
+            "type": "email_list",
+            "title": title,
+            "total": total,
+            "showing": len(emails),
+            "emails": emails,
+        }
+
     # -------------------------------------------------------------------------
     # Response Finalization
     # -------------------------------------------------------------------------
@@ -1118,7 +1159,25 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             agent_name=agent_name,
         )
 
-        # Parse for interactive UI elements
+        # Consumer-side email list: bypasses LLM JSON formatting entirely,
+        # preventing token-truncation failures on large result sets.
+        if self._pending_email_list:
+            interactive_data = self._pending_email_list
+            self._pending_email_list = None
+            # Only include a brief intro sentence — NOT the full markdown list the
+            # LLM may have written, which would duplicate the card display.
+            first_line = content.split("\n")[0].strip() if content else ""
+            if first_line and len(first_line) < 200 and not any(
+                c in first_line for c in ["**Subject:**", "1.", "- "]
+            ):
+                interactive_data["text_before"] = first_line
+            await self.send(
+                json.dumps({"type": "interactive", "data": interactive_data})
+            )
+            await self._send_status("complete")
+            return
+
+        # Parse for interactive UI elements (choice, form, confirmation, etc.)
         cleaned_text, interactive_data = self._parse_interactive_message(content)
 
         if interactive_data:
@@ -1168,6 +1227,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                     "multi_select",
                     "form",
                     "confirmation",
+                    "email_list",
                 ]:
                     cleaned_content = re.sub(
                         json_block_pattern, "", content, count=1, flags=re.DOTALL
