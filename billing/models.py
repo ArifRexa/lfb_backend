@@ -552,7 +552,7 @@ def post_save_invoice(sender, instance: Invoice, created=False, **kwargs):
         )
         vendors = {}
         for i in OrderItem.objects.select_related(
-            "order", "order__vendor", "product"
+            "order", "order__vendor", "product", "product__parent"
         ).filter(id__in=po_item_ids):
             order = i.order
             if order.vendor not in vendors:
@@ -565,8 +565,10 @@ def post_save_invoice(sender, instance: Invoice, created=False, **kwargs):
                 }
             vendors[order.vendor]["products"].append(
                 {
-                    "product": i.product.parent_id,
-                    "variant": i.product_id,
+                    "product_id": i.product.parent_id,
+                    "product_name": i.product.parent.name,
+                    "variant_id": i.product_id,
+                    "variant_name": i.product.name,
                     "color": i.color,
                     "unit_cost": i.unit_cost,
                     "quantity": i.quantity,
