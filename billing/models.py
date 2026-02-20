@@ -517,19 +517,20 @@ class Invoice(Bill):
         proxy = True
 
 
-@dispatch.receiver(signal=signals.post_save, sender=Bill)
-def post_save_bill(sender, instance: Bill, created=False, **kwargs):
+@dispatch.receiver(signal=signals.post_save, sender=Invoice)
+def post_save_invoice(sender, instance: Invoice, created=False, **kwargs):
     # if bill is linked to a project with adhoc or proposal billing, update project status
-    if instance.project and instance.project.billing_type in [
-        ClientBillingTypeChoices.ADHOC,
-        ClientBillingTypeChoices.PROPOSAL,
-    ]:
-        if created:
-            instance.project.status = ProjectStatusChoices.BILLED
-        else:
-            if instance.status == BillStatusChoices.PAID:
-                instance.project.status = ProjectStatusChoices.PAID
-
+    if instance.project:
+        if instance.project.billing_type in [
+            ClientBillingTypeChoices.ADHOC,
+            ClientBillingTypeChoices.PROPOSAL,
+        ]:
+            if created:
+                instance.project.status = ProjectStatusChoices.BILLED
+            else:
+                if instance.status == BillStatusChoices.PAID:
+                    instance.project.status = ProjectStatusChoices.PAID
+        instance.project.latest_invoice = instance
         instance.project.save()
 
 

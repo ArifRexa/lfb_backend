@@ -181,6 +181,14 @@ class Project(ModelMixin):
     )
     last_billing_date = models.DateField(null=True, blank=True)
     next_billing_date = models.DateField(null=True, blank=True)
+    latest_invoice = models.ForeignKey(
+        "billing.Invoice",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="The most recent invoice generated for this project, if any.",
+    )
 
     objects: ProjectModelManager = ProjectModelManager()
 

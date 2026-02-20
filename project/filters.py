@@ -3,7 +3,12 @@ from django.utils.timezone import now
 from django_filters import filters
 
 from app.utils.filters import BaseModelFilterSet
-from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
+from billing.models import BillStatusChoices
+from project.constants import (
+    ProjectProposalStatusChoices,
+    ProjectStatusChoices,
+    TaskStatusChoices,
+)
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
 from project.models.project import ProjectAdditionalFee
@@ -21,6 +26,9 @@ class ProjectFilterSet(BaseModelFilterSet):
         method="filter_proposal_status",
     )
     approaching_billing = filters.BooleanFilter(method="filter_approaching_billing")
+    status = filters.ChoiceFilter(
+        method="filter_by_status", choices=ProjectStatusChoices.choices
+    )
 
     def filter_proposal_status(self, queryset, name, value):
         return queryset.filter(proposal__status=value)
@@ -62,6 +70,31 @@ class ProjectFilterSet(BaseModelFilterSet):
                 Q(total_tasks=0) | Q(completed_tasks__lt=F("total_tasks") * 2 / 3)
             )
         return value
+
+    def filter_by_status(self, queryset, name, value):
+        if value:
+            if value in [ProjectStatusChoices.BILLED, ProjectStatusChoices.PAID]:
+                if value == ProjectStatusChoices.BILLED:
+                    return queryset.filter(
+                        Q(status=ProjectStatusChoices.BILLED)
+                        | Q(
+                            latest_invoice__status__in=[
+                                BillStatusChoices.DRAFT,
+                                BillStatusChoices.SENT,
+                                BillStatusChoices.APPROVED,
+                                BillStatusChoices.CANCELLED,
+                                BillStatusChoices.OVERDUE,
+                            ]
+                        )
+                    )
+                elif value == ProjectStatusChoices.PAID:
+                    return queryset.filter(
+                        Q(status=ProjectStatusChoices.PAID)
+                        | Q(latest_invoice__status=BillStatusChoices.PAID)
+                    )
+            status_list = [status.strip() for status in value.split(",")]
+            return queryset.filter(status__in=status_list)
+        return queryset
 
     class Meta:
         model = Project

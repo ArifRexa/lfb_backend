@@ -1151,6 +1151,32 @@ class InvoiceViewSet(BaseModelViewSet):
 
         return response.Response(response_data)
 
+    @decorators.action(
+        methods=["post"],
+        detail=True,
+        url_path="approve",
+        url_name="approve",
+    )
+    def approve(self, request, pk=None):
+        """Approve a draft bill."""
+        bill: Invoice = self.get_object()
+        if bill.status != BillStatusChoices.DRAFT:
+            raise ValidationError("Only draft bills can be approved")
+        if bill.total_amount <= 0:
+            raise ValidationError(
+                "Cannot approve bill with zero or negative total amount"
+            )
+        if not bill.ship_to_address or not bill.billing_address:
+            raise ValidationError(
+                "Bill must have both shipping and billing addresses to be approved"
+            )
+        bill.status = BillStatusChoices.APPROVED
+
+        bill.save()
+        return response.Response(
+            {"message": "Bill approved"}, status=status.HTTP_200_OK
+        )
+
     @decorators.action(methods=["get"], detail=False, url_path="billable-projects")
     def get_billable_projects(self, request, *args, **kwargs):
         queryset = Project.objects.select_related(

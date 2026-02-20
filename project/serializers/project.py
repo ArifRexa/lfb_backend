@@ -3,6 +3,7 @@ from django.core.validators import FileExtensionValidator
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 
+from library.serializers import AssetSerializer
 from project.constants import ProjectStatusChoices
 from project.models import (
     Project,
@@ -239,6 +240,8 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
 
 
 class ProjectAssetSerializer(BaseModelSerializer):
+    representor_serializers = {"asset": AssetSerializer}
+
     class Meta:
         model = ProjectAsset
         fields = "__all__"
