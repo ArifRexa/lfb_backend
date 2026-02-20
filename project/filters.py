@@ -96,7 +96,10 @@ class ProjectFilterSet(BaseModelFilterSet):
         if value:
             if value in [ProjectStatusChoices.BILLED, ProjectStatusChoices.PAID]:
                 if value == ProjectStatusChoices.BILLED:
-                    return queryset.filter(
+                    return queryset.exclude(
+                        Q(latest_invoice__status__in=[BillStatusChoices.PAID])
+                        | Q(status=ProjectStatusChoices.PAID)
+                    ).filter(
                         Q(status=ProjectStatusChoices.BILLED)
                         | Q(
                             latest_invoice__status__in=[
