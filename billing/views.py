@@ -1166,10 +1166,8 @@ class InvoiceViewSet(BaseModelViewSet):
             raise ValidationError(
                 "Cannot approve bill with zero or negative total amount"
             )
-        if not bill.ship_to_address or not bill.billing_address:
-            raise ValidationError(
-                "Bill must have both shipping and billing addresses to be approved"
-            )
+        if not bill.billing_address:
+            raise ValidationError("Bill must have billing address to be approved")
         bill.status = BillStatusChoices.APPROVED
 
         bill.save()
