@@ -7,7 +7,7 @@ from django.urls import reverse
 from django.utils.safestring import mark_safe
 from integration.models import (
     SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel,
-    GmailAccount, GmailEmail, BillingEmail,
+    GmailAccount, GmailEmail, BillingEmail, ProcessingStatus,
     ServiceAccountConfig, EmailThread, SenderClientMapping, SenderProjectMapping,
 )
 
@@ -1103,7 +1103,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
 
     def mark_as_completed(self, request, queryset):
         updated = queryset.update(
-            processing_status=GmailEmail.COMPLETED,
+            processing_status=ProcessingStatus.COMPLETED,
             is_processed_by_ai=True
         )
         self.message_user(request, f'{updated} email(s) marked as completed.')
@@ -1248,7 +1248,7 @@ class BillingEmailAdmin(admin.ModelAdmin):
         from integration.tasks import process_billing_for_email_task
         count = 0
         for billing_email in queryset:
-            billing_email.processing_status = BillingEmail.PENDING
+            billing_email.processing_status = ProcessingStatus.PENDING
             billing_email.processing_result = {}
             billing_email.processed_at = None
             billing_email.save(update_fields=['processing_status', 'processing_result', 'processed_at'])
@@ -1261,7 +1261,7 @@ class BillingEmailAdmin(admin.ModelAdmin):
     def mark_as_pending(self, request, queryset):
         """Bulk action to mark emails as pending."""
         updated = queryset.update(
-            processing_status=BillingEmail.PENDING,
+            processing_status=ProcessingStatus.PENDING,
             processing_result={},
             processed_at=None
         )

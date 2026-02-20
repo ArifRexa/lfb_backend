@@ -350,7 +350,7 @@ def process_email_with_ai_task(email_id: int):
     Args:
         email_id: Database ID of the GmailEmail to process
     """
-    from integration.models import GmailEmail
+    from integration.models import GmailEmail, ProcessingStatus
     from ai_agents.agents.gmail_project_task_agent import run_gmail_task_agent
     from ai_agents.agents.gmail_sales_order_agent import run_gmail_sales_order_agent
     from project.models import Task
@@ -380,7 +380,7 @@ def process_email_with_ai_task(email_id: int):
         client = email.client or getattr(project, "client", None)
 
         # Mark email as processing
-        email.processing_status = GmailEmail.PROCESSING
+        email.processing_status = ProcessingStatus.PROCESSING
         email.save(update_fields=["processing_status"])
 
         # Get existing tasks for the project (with dependency information)
@@ -471,7 +471,7 @@ def process_email_with_ai_task(email_id: int):
         }
 
         # Mark email as completed and store result
-        email.processing_status = GmailEmail.COMPLETED
+        email.processing_status = ProcessingStatus.COMPLETED
         email.is_processed_by_ai = True
         email.ai_processing_result = combined_result
         email.save(
@@ -510,7 +510,7 @@ def process_email_with_ai_task(email_id: int):
         # Mark email as failed
         try:
             email = GmailEmail.objects.get(id=email_id)
-            email.processing_status = GmailEmail.FAILED
+            email.processing_status = ProcessingStatus.FAILED
             email.ai_processing_result = {
                 "error": str(e),
                 "error_type": type(e).__name__,

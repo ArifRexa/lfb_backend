@@ -25,6 +25,7 @@ from integration.models import (
     GmailAccount,
     GmailEmail,
     BillingEmail,
+    ProcessingStatus,
     EmailThread,
     SenderClientMapping,
     SenderProjectMapping,
@@ -1129,7 +1130,7 @@ class GmailViewSet(viewsets.GenericViewSet):
             )
 
         # Reset status to pending
-        billing_email.processing_status = BillingEmail.PENDING
+        billing_email.processing_status = ProcessingStatus.PENDING
         billing_email.processing_result = {}
         billing_email.processed_at = None
         billing_email.save(

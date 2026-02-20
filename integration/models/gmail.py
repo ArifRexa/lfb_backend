@@ -337,7 +337,7 @@ class BillingEmail(ModelMixin):
 
     def mark_processing(self):
         """Mark email as processing."""
-        self.processing_status = self.PROCESSING
+        self.processing_status = ProcessingStatus.PROCESSING
         self.save(update_fields=["processing_status"])
 
     def mark_completed(self, result: dict):
@@ -366,7 +366,7 @@ class BillingEmail(ModelMixin):
         """Mark email as skipped with reason."""
         from django.utils import timezone
 
-        self.processing_status = self.SKIPPED
+        self.processing_status = ProcessingStatus.SKIPPED
         self.processing_result = {"status": "skipped", "reason": reason}
         self.processed_at = timezone.now()
         self.save(
