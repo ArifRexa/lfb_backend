@@ -183,12 +183,15 @@ class OrderSerializer(BaseModelSerializer):
             ):
                 existing_item.unit_cost = item.get("unit_cost")
                 existing_item.quantity = item.get("quantity")
+                existing_item.delivered_quantity = item.get("delivered_quantity")
                 to_update.append(existing_item)
                 existing_items.pop(existing_item.id)
             else:
                 to_create.append(OrderItem(**item | {"order": instance}))
         OrderItem.objects.bulk_create(to_create)
-        OrderItem.objects.bulk_update(to_update, fields=["unit_cost", "quantity"])
+        OrderItem.objects.bulk_update(
+            to_update, fields=["unit_cost", "quantity", "delivered_quantity"]
+        )
         OrderItem.objects.filter(id__in=existing_items.keys()).delete()
         return instance
 
