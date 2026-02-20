@@ -6,7 +6,7 @@ from app.utils.filters import BaseModelFilterSet
 from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
-from project.models.task import Section
+from project.models.task import Section, TimeTracker
 from user.models import UserRoleChoices
 
 
@@ -273,3 +273,9 @@ class SectionFilterSet(BaseModelFilterSet):
     class Meta:
         model = Section
         fields = ["project"]
+
+
+class TimeTrackerFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = TimeTracker
+        fields = ["user", "task", "date", "is_active"]
