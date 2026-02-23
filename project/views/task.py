@@ -17,6 +17,7 @@ from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
     TaskAssetFilterSet,
     TaskFilterSet,
+    TaskSearchFilter,
     TimeTrackerFilterSet,
 )
 from project.models import (
@@ -136,8 +137,7 @@ class TaskViewSet(BaseModelViewSet):
     filter_backends = [
         AudienceFilter,
         DjangoFilterBackend,
-        ExtendedSearchFilter,
-        AudienceFilter,
+        TaskSearchFilter,
         ProximityOrderingFilter,
     ]
     action_serializers = {
@@ -166,6 +166,7 @@ class TaskViewSet(BaseModelViewSet):
         "purchase_order__code",
         "purchase_order__vendor__name",
     ]
+    trigram_search_fields = ["name"]
 
     def get_queryset(self):
         user = self.request.user
