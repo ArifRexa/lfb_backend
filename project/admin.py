@@ -22,7 +22,7 @@ from project.models import (
 )
 from project.models import SubTask
 from project.models.catalog import DeliveryMethod, MerchItemBrandSuggestion
-from project.models.task import Section, TaskStatusTracking, TaskTaggedObject
+from project.models.task import Section, TaskStatusTracking, TaskTaggedObject, TimeTracker
 
 admin.site.register(
     [
@@ -335,6 +335,12 @@ class TaskAdmin(admin.ModelAdmin):
 @admin.register(SubTask)
 class SubTaskAdmin(admin.ModelAdmin):
     pass
+
+
+@admin.register(TimeTracker)
+class TimeTrackerAdmin(admin.ModelAdmin):
+    list_display = ("date", "user", "total_minutes")
+    list_filter = ("date", "user")
 
 
 @admin.register(MerchandiseOrder)

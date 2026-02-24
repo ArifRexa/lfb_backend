@@ -17,6 +17,8 @@ from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
     TaskAssetFilterSet,
     TaskFilterSet,
+    TaskSearchFilter,
+    TimeTrackerFilterSet,
 )
 from project.models import (
     SubTask,
@@ -25,7 +27,7 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
-from project.models.task import TaskArchive, TaskStatusTracking
+from project.models.task import TaskArchive, TaskStatusTracking, TimeTracker
 from project.serializers import (
     AcceptAISuggestionSerializer,
     TaskAssetSerializer,
@@ -36,7 +38,7 @@ from project.serializers import (
     TaskSerializer,
     TaskUpdateStatusSerializer,
 )
-from project.serializers.task import TaskStatusTrackingSerializer
+from project.serializers.task import TaskStatusTrackingSerializer, TimeTrackerSerializer
 from user.constants import UserRoleChoices
 
 
@@ -135,8 +137,7 @@ class TaskViewSet(BaseModelViewSet):
     filter_backends = [
         AudienceFilter,
         DjangoFilterBackend,
-        ExtendedSearchFilter,
-        AudienceFilter,
+        TaskSearchFilter,
         ProximityOrderingFilter,
     ]
     action_serializers = {
@@ -165,6 +166,7 @@ class TaskViewSet(BaseModelViewSet):
         "purchase_order__code",
         "purchase_order__vendor__name",
     ]
+    trigram_search_fields = ["name"]
 
     def get_queryset(self):
         user = self.request.user
@@ -577,6 +579,16 @@ class TaskViewSet(BaseModelViewSet):
     def start_time_tracker(self, request, pk, *args, **kwargs):
         task: Task = Task.objects.get(id=pk)
         task.start_tracker()
+
+        today = timezone.now().date()
+
+        tracker, _ = TimeTracker.objects.get_or_create(
+            date=today,
+            user=request.user,
+            task=task,
+        )
+        tracker.start()
+
         return response.Response(
             {
                 "message": "Timer Started",
@@ -593,6 +605,18 @@ class TaskViewSet(BaseModelViewSet):
     def stop_time_tracker(self, request, pk, *args, **kwargs):
         task: Task = Task.objects.get(id=pk)
         task.stop_tracker()
+
+        today = timezone.now().date()
+
+        tracker = TimeTracker.objects.filter(
+            date=today,
+            user=request.user,
+            task=task,
+        ).first()
+
+        if tracker:
+            tracker.stop()
+        
         return response.Response(
             {
                 "message": "Timer Stopped",
@@ -661,3 +685,25 @@ class ArchivedTaskViewSet(TaskViewSet):
         )
     )
     http_method_names = ["get"]
+
+
+class TimeTrackerViewSet(BaseModelViewSet):
+    queryset = TimeTracker.objects.select_related(
+        "user",
+        "task",
+    ).order_by("-created_at")
+    serializer_class = TimeTrackerSerializer
+    filterset_class = TimeTrackerFilterSet
+    filter_backends = [
+        DjangoFilterBackend,
+    ]
+    ordering = ["-created_at"]
+    ordering_fields = [
+        "created_at",
+        "date",
+        "total_duration",
+    ]
+    search_fields = [
+        "user__name",
+        "task__name",
+    ]

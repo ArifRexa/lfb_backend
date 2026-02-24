@@ -465,6 +465,40 @@ class TaskRevision(Task):
             parent_task.save(update_fields=list(dict.fromkeys(update_fields)))
 
 
+
+
+class TimeTracker(ModelMixin):
+    date = models.DateField()
+    user = models.ForeignKey("user.User", on_delete=models.CASCADE)
+    task = models.ForeignKey(Task, on_delete=models.CASCADE)
+    started_at = models.DateTimeField(null=True, blank=True)
+    is_active = models.BooleanField(default=False)
+    total_duration = models.DurationField(default=timedelta)
+
+    def start(self):
+        if not self.is_active:
+            self.started_at = timezone.now()
+            self.is_active = True
+            self.save()
+
+    def stop(self):
+        if self.is_active and self.started_at:
+            now = timezone.now()
+            elapsed = now - self.started_at
+            self.total_duration += elapsed
+
+            self.started_at = None
+            self.is_active = False
+            self.save()
+
+    def total_minutes(self):
+        return int(self.total_duration.total_seconds() // 60)
+
+    def __str__(self):
+        return f"{self.user} - {self.date} - {self.total_minutes()} mins"
+
+
+
 class TaskArchive(Task):
     """tasks that are archived"""
 
@@ -535,3 +569,5 @@ class TaskTaggedObject(NameModelMixin):
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
     object_id = models.PositiveIntegerField(null=True, blank=True)
     content_object = GenericForeignKey("content_type", "object_id")
+
+

@@ -17,6 +17,7 @@ from project.views import (
 
 from project.views.catalog import DeliveryMethodViewSet
 from project.views.project import ProjectAdditionalFeeViewSet
+from project.views.task import TimeTrackerViewSet
 
 
 app_name = "project"
@@ -35,6 +36,7 @@ router.register(
     "project-proposals", ProjectProposalViewSet, basename="project-proposal"
 )
 router.register("sections", SectionViewSet, basename="section")
+router.register("time-tracker", TimeTrackerViewSet, basename="time-tracker")
 router.register("catalog/work-types", WorkTypeViewSet, basename="work-type")
 router.register("catalog/merch-items", MerchItemViewSet, basename="merch-item")
 router.register(

@@ -9,7 +9,7 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
-from project.models.task import TaskStatusTracking, TaskTaggedObject
+from project.models.task import TaskStatusTracking, TaskTaggedObject, TimeTracker
 from project.permissions import has_task_status_change_permission
 from project.serializers.project import ProjectMiniSerializer
 
@@ -324,3 +324,19 @@ class TaskStatusTrackingSerializer(BaseModelSerializer):
         model = TaskStatusTracking
         fields = "__all__"
         ignore_always_exclude_fields = ["created_at", "created_by"]
+
+
+class TimeTrackerSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "user": UserBasicInfoSerializer,
+        "task": TaskMiniSerializer,
+    }
+    total_minutes = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TimeTracker
+        fields = "__all__"
+        ignore_always_exclude_fields = ["created_at", "created_by"]
+
+    def get_total_minutes(self, obj):
+        return obj.total_minutes()

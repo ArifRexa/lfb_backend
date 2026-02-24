@@ -1,9 +1,14 @@
 from django.db.models import Count, F, Q
 from django.utils.timezone import now
 from django_filters import filters
+from rest_framework.filters import BaseFilterBackend
+from django.db.models.functions import Greatest
+from django.contrib.postgres.search import SearchVector, SearchQuery, SearchRank, TrigramSimilarity
+
 
 from app.utils.filters import BaseModelFilterSet
 from billing.models import BillStatusChoices
+from rest_framework.filters import SearchFilter
 from project.constants import (
     ProjectProposalStatusChoices,
     ProjectStatusChoices,
@@ -12,7 +17,7 @@ from project.constants import (
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
 from project.models.project import ProjectAdditionalFee
-from project.models.task import Section
+from project.models.task import Section, TimeTracker
 from user.models import UserRoleChoices
 
 
@@ -264,6 +269,55 @@ class TaskFilterSet(BaseModelFilterSet):
             "section",
         ]
 
+class TaskSearchFilter(SearchFilter):
+    search_param = "search"
+
+    def get_search_fields(self, view):
+        return getattr(view, "search_fields", [])
+
+    def get_trigram_fields(self, view):
+        trigram_fields = getattr(view, "trigram_search_fields", None)
+        if trigram_fields is not None:
+            return trigram_fields
+        return [f for f in self.get_search_fields(view) if "__" not in f]
+
+    def filter_queryset(self, request, queryset, view):
+        query = request.query_params.get(self.search_param, "").strip()
+        if not query:
+            return queryset
+
+        search_fields = self.get_search_fields(view)
+        trigram_fields = self.get_trigram_fields(view)
+
+        if not search_fields:
+            return queryset
+
+        weight_map = {0: "A", 1: "B", 2: "C", 3: "D"}
+        vector = None
+        for i, field in enumerate(search_fields):
+            weight = weight_map.get(i, "D")
+            sv = SearchVector(field, weight=weight)
+            vector = sv if vector is None else vector + sv
+
+        fts_query = SearchQuery(query, search_type="websearch")
+
+        annotations = {
+            "_search_rank": SearchRank(vector, fts_query),
+        }
+
+        filters = Q(_search_rank__gte=0.05)
+        if trigram_fields:
+            sim = Greatest(*[TrigramSimilarity(f, query) for f in trigram_fields]) \
+                if len(trigram_fields) > 1 \
+                else TrigramSimilarity(trigram_fields[0], query)
+            annotations["_search_sim"] = sim
+            filters |= Q(_search_sim__gte=0.2)
+            order_fields = ["-_search_rank", "-_search_sim"]
+        else:
+            order_fields = ["-_search_rank"]
+
+        return queryset.annotate(**annotations).filter(filters).order_by(*order_fields)
+
 
 class TaskAssetFilterSet(BaseModelFilterSet):
     class Meta:
@@ -333,3 +387,9 @@ class AdditionalFeeFilterSet(BaseModelFilterSet):
     class Meta:
         model = ProjectAdditionalFee
         fields = ["project"]
+
+
+class TimeTrackerFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = TimeTracker
+        fields = ["user", "task", "date", "is_active"]
