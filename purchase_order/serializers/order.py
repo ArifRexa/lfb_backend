@@ -58,7 +58,6 @@ class OrderSerializer(BaseModelSerializer):
     items = OrderItemSerializer(many=True, required=False)
     vendor_services = OrderVendorServiceSerializer(many=True)
     representor_serializers = {
-        "project": OnlyProjectDetailsMiniSerializer,
         "vendor": VendorSerializer,
         "client": MiniUserSerializer,
         "ship_to_address": AddressSerializer,
@@ -266,9 +265,8 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
 class OrderMiniSerializer(BaseModelSerializer):
     representor_serializers = {
         "vendor": VendorMiniSerializer,
-        "project": ProjectMiniSerializer,
     }
 
     class Meta:
         model = Order
-        fields = ["id", "code", "vendor", "project"]
+        fields = ["id", "code", "vendor"]
