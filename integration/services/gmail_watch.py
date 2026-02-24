@@ -245,20 +245,28 @@ class GmailWatchService:
         Returns:
             Summary of renewal results
         """
+        from asgiref.sync import sync_to_async
+
         threshold = timezone.now() + timedelta(hours=hours)
 
-        # Find accounts with watches expiring soon
-        expiring_accounts = GmailAccount.objects.filter(
-            is_active=True,
-            is_watching=True,
-            watch_expiration__lte=threshold
-        )
+        # Fetch expiring accounts in a sync context (exclude service account sentinels)
+        @sync_to_async
+        def get_expiring_accounts():
+            return list(
+                GmailAccount.objects.filter(
+                    is_active=True,
+                    is_watching=True,
+                    watch_expiration__lte=threshold,
+                ).exclude(is_service_account=True)
+            )
+
+        expiring_accounts = await get_expiring_accounts()
 
         results = {
-            "total": expiring_accounts.count(),
+            "total": len(expiring_accounts),
             "renewed": 0,
             "failed": 0,
-            "errors": []
+            "errors": [],
         }
 
         for account in expiring_accounts:

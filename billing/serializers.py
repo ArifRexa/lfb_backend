@@ -7,7 +7,8 @@ from inventory.serializers import MiniProductSerializer, ProductSerializer
 from purchase_order.models import OrderItem as POItem
 from project.models import Project
 from project.serializers import ProjectMiniSerializer
-from user.serializers import UserBasicInfoSerializer
+from purchase_order.serializers.order import VendorMiniSerializer
+from user.serializers import MiniUserSerializer, UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
 
 
@@ -257,21 +258,21 @@ class BillMiniSerializer(BaseModelSerializer):
 
     class Meta:
         model = Bill
-        fields = ["id", "code", "client"]
+        fields = ["id", "code", "client", "total_amount", "bill_date", "status"]
 
 
 class BillableProjectSerializer(BaseModelSerializer):
     client = UserBasicInfoSerializer()
-    billing_type = serializers.ReadOnlyField(source="client.billing_type")
+    billing_type = serializers.ReadOnlyField(source="computed_billing_type")
     billing_type_display = serializers.SerializerMethodField()
-    billable_amount = serializers.SerializerMethodField()
-
-    def get_billable_amount(self, obj):
-        if obj.client.billing_type == ClientBillingTypeChoices.RETAINER:
-            return obj.client.retainer_amount
+    billable_amount = serializers.ReadOnlyField(source="computed_billing_amount")
+    latest_invoice = BillMiniSerializer(read_only=True)
+    # def get_billable_amount(self, obj):
+    #     if obj.client.billing_type == ClientBillingTypeChoices.RETAINER:
+    #         return obj.client.retainer_amount
 
     def get_billing_type_display(self, obj):
-        return obj.client.get_billing_type_display()
+        return obj.get_billing_type_display() or obj.client.get_billing_type_display()
 
     class Meta:
         model = Project
@@ -280,9 +281,11 @@ class BillableProjectSerializer(BaseModelSerializer):
             "code",
             "name",
             "client",
+            "billing_amount",
             "billable_amount",
             "billing_type",
             "billing_type_display",
+            "latest_invoice",
         ]
 
 
@@ -310,11 +313,18 @@ class BillableOrderItemSerializer(BaseModelSerializer):
         class Meta:
             model = POItem
             fields = "__all__"
-            extra_kwargs = {
-                "order": {"required": False},
-            }
+            extra_kwargs = {"order": {"required": False}}
             validators = []
             ref_name = "bill_purchase_order_item"
+
+        def to_representation(self, instance):
+            data = super().to_representation(instance)
+            data["vendor"] = (
+                VendorMiniSerializer(instance.order.vendor).data
+                if instance.order and instance.order.vendor
+                else None
+            )
+            return data
 
     purchase_order_items = POItemSerializer(many=True)
     product = MiniProductSerializer()
@@ -325,6 +335,12 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
 
 class InvoiceSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "project": ProjectMiniSerializer,
+        "ship_to_address": AddressSerializer,
+        "billing_address": AddressSerializer,
+    }
+
     class Meta:
         model = Invoice
         fields = "__all__"

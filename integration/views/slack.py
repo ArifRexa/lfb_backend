@@ -2,9 +2,9 @@
 API views for Slack integration.
 Provides endpoints for OAuth flow, channel management, and message access.
 """
-from drf_spectacular.utils import extend_schema, OpenApiParameter
+from drf_spectacular.utils import extend_schema, extend_schema_view, OpenApiParameter
 from drf_spectacular.types import OpenApiTypes
-from rest_framework import status, viewsets
+from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.permissions import IsAuthenticated, AllowAny
@@ -36,12 +36,14 @@ from project.models import Project
 logger = logging.getLogger(__name__)
 
 
-class SlackViewSet(viewsets.ViewSet):
+@extend_schema_view()
+class SlackViewSet(viewsets.GenericViewSet):
     """
     ViewSet for Slack integration endpoints.
     Handles OAuth flow, workspace management, channel syncing, and message fetching.
     """
     permission_classes = [IsAuthenticated]
+    serializer_class = serializers.Serializer
 
     @extend_schema(
         parameters=[

@@ -246,6 +246,7 @@ class Product(ModelMixin):
         related_name="products",
         null=True,
         blank=True,
+        db_index=True,
     )
 
     additional_info = models.JSONField(

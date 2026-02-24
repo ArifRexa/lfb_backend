@@ -22,8 +22,9 @@ Connection Flow:
 4. OR: Frontend connects to ws://host/ws/ai/assistant/{session_id}/ (existing session)
 """
 
+import asyncio
 import json
-import traceback
+import logging
 import uuid
 from channels.generic.websocket import AsyncWebsocketConsumer
 from asgiref.sync import sync_to_async
@@ -32,9 +33,10 @@ from langchain_core.messages import AIMessage, ToolMessage
 from user.constants import UserRoleChoices
 from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.agents.supervisor_agent import SupervisorAgent, AGENT_REGISTRY
-from ai_agents.models import BusinessSession, BusinessOperation
+from ai_agents.models import BusinessSession, BusinessMessage, BusinessOperation
 from ai_agents.hitl import HITLManager
 
+logger = logging.getLogger(__name__)
 
 # Roles allowed to use the business assistant
 ALLOWED_ROLES = [
@@ -95,6 +97,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         self._processing: bool = False
         self._is_new_session: bool = False
         self._reroute_depth: int = 0
+        self._cached_user_context: list | None = None
+        self._pending_email_list: dict | None = None  # Set by email list tools, consumed in _finalize_response
 
     # -------------------------------------------------------------------------
     # Connection Lifecycle
@@ -165,9 +169,11 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
     async def _get_existing_session(self, session_id: str) -> BusinessSession | None:
         """Check if session exists and user has access."""
         try:
-            session = await sync_to_async(BusinessSession.objects.filter(
-                session_id=session_id
-            ).select_related("user").first)()
+            session = await sync_to_async(
+                BusinessSession.objects.filter(session_id=session_id)
+                .select_related("user")
+                .first
+            )()
 
             if not session:
                 return None
@@ -182,15 +188,20 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 return session
 
             return None
-        except Exception:
+        except Exception as e:
+            logger.error("Error fetching session %s: %s", session_id, e)
             return None
 
     async def _send_session_created(self):
         """Send session_created event with session_id to frontend."""
-        await self.send(json.dumps({
-            "type": "session_created",
-            "session_id": self.session_id,
-        }))
+        await self.send(
+            json.dumps(
+                {
+                    "type": "session_created",
+                    "session_id": self.session_id,
+                }
+            )
+        )
 
     async def disconnect(self, close_code):
         """Handle disconnection."""
@@ -200,6 +211,68 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 agent_name="system",
                 tool_input={"event": "disconnected", "code": close_code},
             )
+            await self._save_session_summary()
+
+    MAX_SESSION_SUMMARIES = 10
+
+    async def _save_session_summary(self):
+        """Save a brief summary of topics discussed to UserContext for cross-session memory."""
+        if (
+            not self.user
+            or not self.session_manager
+            or not self.session_manager.session
+        ):
+            return
+
+        try:
+            session = self.session_manager.session
+
+            user_messages = await sync_to_async(
+                lambda: list(
+                    BusinessMessage.objects.filter(
+                        session=session, role=BusinessMessage.Role.USER
+                    )
+                    .order_by("sequence_number")
+                    .values_list("content", flat=True)[:10]
+                )
+            )()
+
+            if len(user_messages) < 2:
+                return
+
+            topics = []
+            for msg in user_messages:
+                line = msg.strip().split("\n")[0][:80]
+                if line:
+                    topics.append(line)
+
+            summary = {
+                "session_id": self.session_id,
+                "title": session.title or topics[0] if topics else "Untitled",
+                "topics": topics[:5],
+                "date": session.last_activity_at.isoformat()
+                if session.last_activity_at
+                else None,
+            }
+
+            from ai_agents.services.user_context_service import UserContextService
+
+            service = UserContextService(self.user.id)
+
+            existing = await sync_to_async(service.get_value)("session_summaries", [])
+            if not isinstance(existing, list):
+                existing = []
+
+            # Avoid duplicate entries for same session
+            existing = [s for s in existing if s.get("session_id") != self.session_id]
+            existing.append(summary)
+
+            # Keep only recent summaries
+            existing = existing[-self.MAX_SESSION_SUMMARIES :]
+
+            await sync_to_async(service.set_value)("session_summaries", existing)
+        except Exception as e:
+            logger.error("Failed to save session summary: %s", e)
 
     # -------------------------------------------------------------------------
     # Message Handling
@@ -235,7 +308,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         except json.JSONDecodeError:
             await self._send_error("Invalid message format")
         except Exception as e:
-            traceback.print_exc()
+            logger.error("Error in receive: %s", e, exc_info=True)
             await self._send_error(str(e))
 
     def _is_project_creation_intent(self, message: str) -> bool:
@@ -281,6 +354,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         self._cancelled = False
         self._processing = True
         self._reroute_depth = 0
+        self._pending_email_list = None
 
         try:
             # Guard: block new messages while approvals are pending
@@ -311,27 +385,36 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 return
 
             # If a domain agent is active, delegate directly
-            if current_agent_name != "supervisor" and current_agent_name in AGENT_REGISTRY:
-                print(f"[consumer] Continuing with active agent: {current_agent_name}")
-                self.active_agent = await sync_to_async(self.supervisor.get_agent)(current_agent_name)
+            if (
+                current_agent_name != "supervisor"
+                and current_agent_name in AGENT_REGISTRY
+            ):
+                logger.debug("Continuing with active agent: %s", current_agent_name)
+                self.active_agent = await sync_to_async(self.supervisor.get_agent)(
+                    current_agent_name
+                )
                 if self.active_agent:
-                    decision = await sync_to_async(
-                        self.active_agent.get_llm_decision
-                    )(user_message, state)
+                    decision = await sync_to_async(self.active_agent.get_llm_decision)(
+                        user_message, state
+                    )
                     await self._tool_loop(decision, current_agent_name)
                     return
                 else:
                     # Agent failed to load - reset to supervisor
-                    await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+                    await sync_to_async(self.session_manager.update_current_agent)(
+                        "supervisor"
+                    )
 
             # Fast-path: project creation intent
             if self._is_project_creation_intent(user_message):
-                print(f"[consumer] Project creation intent detected - routing to project_creation")
+                logger.debug(
+                    "Project creation intent detected - routing to project_creation"
+                )
                 await self._route_to_agent("project_creation", user_message, state)
                 return
 
             # Ask supervisor to route
-            print(f"[consumer] Routing via supervisor: {user_message[:50]}...")
+            logger.debug("Routing via supervisor: %s...", user_message[:50])
             decision = await sync_to_async(self.supervisor.get_llm_decision)(
                 user_message, state
             )
@@ -346,12 +429,12 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 await self._finalize_response(decision, agent_name="supervisor")
             else:
                 # Supervisor should never return tool_calls (it has no tools)
-                print(f"[consumer] Unexpected supervisor response_type: {response_type}")
+                logger.warning("Unexpected supervisor response_type: %s", response_type)
                 await self._finalize_response(decision, agent_name="supervisor")
 
         except Exception as e:
             if not self._cancelled:
-                traceback.print_exc()
+                logger.error("Error processing message: %s", e, exc_info=True)
                 await self._send_error(f"Error processing message: {str(e)}")
                 await self._send_status("error")
         finally:
@@ -378,9 +461,9 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         await sync_to_async(self.session_manager.update_current_agent)(agent_name)
 
         # Call the domain agent
-        decision = await sync_to_async(
-            self.active_agent.get_llm_decision
-        )(user_message, state)
+        decision = await sync_to_async(self.active_agent.get_llm_decision)(
+            user_message, state
+        )
 
         # Enter the tool loop
         await self._tool_loop(decision, agent_name)
@@ -415,8 +498,12 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             if response_type == "route":
                 route_to = decision.get("route_to")
                 if route_to:
-                    user_message = self._get_last_user_message(decision.get("state", {}))
-                    await self._route_to_agent(route_to, user_message, decision.get("state", {}))
+                    user_message = self._get_last_user_message(
+                        decision.get("state", {})
+                    )
+                    await self._route_to_agent(
+                        route_to, user_message, decision.get("state", {})
+                    )
                 return
 
             # --- Tool calls: classify and handle ---
@@ -429,7 +516,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 write_calls = []
                 for tc in tool_calls:
                     tool_name = tc["name"]
-                    if self.hitl_manager.needs_approval(tool_name):
+                    tool_args = tc.get("args", {})
+                    if self.hitl_manager.needs_approval(tool_name, tool_args):
                         write_calls.append(tc)
                     else:
                         read_calls.append(tc)
@@ -438,10 +526,26 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 read_results = []
                 for tc in read_calls:
                     result = await self._execute_tool(tc["name"], tc["args"])
-                    read_results.append(ToolMessage(
-                        content=json.dumps(result) if isinstance(result, dict) else str(result),
-                        tool_call_id=tc["id"],
-                    ))
+                    read_results.append(
+                        ToolMessage(
+                            content=json.dumps(result)
+                            if isinstance(result, dict)
+                            else str(result),
+                            tool_call_id=tc["id"],
+                        )
+                    )
+                    if tc["name"] == "remember_preference":
+                        self._cached_user_context = None
+
+                    # Capture email list results for consumer-side interactive rendering
+                    if (
+                        tc["name"] in self._EMAIL_LIST_TOOLS
+                        and isinstance(result, dict)
+                        and result.get("emails")
+                    ):
+                        self._pending_email_list = self._build_email_list_interactive(
+                            result, tc["name"]
+                        )
 
                 # Extract and persist focus context updates from tool results
                 if read_results:
@@ -465,12 +569,14 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                     continue
 
             # Unexpected response type
-            print(f"[consumer] Unexpected response_type: {response_type}")
+            logger.warning("Unexpected response_type: %s", response_type)
             await self._send_status("complete")
             return
 
         # Max iterations reached
-        print(f"[consumer] Max tool loop iterations ({MAX_TOOL_LOOP_ITERATIONS}) reached")
+        logger.warning(
+            "Max tool loop iterations (%d) reached", MAX_TOOL_LOOP_ITERATIONS
+        )
         ai_message = decision.get("ai_message")
         if ai_message and ai_message.content:
             await self._finalize_response(decision, agent_name=agent_name)
@@ -495,7 +601,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         done_data = decision.get("done_data", {})
         done_reason = decision.get("done_reason", "completed")
 
-        print(f"[consumer] Agent '{agent_name}' done: {done_reason}")
+        logger.info("Agent '%s' done: %s", agent_name, done_reason)
 
         # For project creation: create the project in the database before
         # clearing the active agent (we need its LLM for extraction).
@@ -533,9 +639,10 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             user_message = self._get_last_user_message(state)
 
             if user_message and not self._cancelled:
-                print(
-                    f"[consumer] Auto-rerouting after wrong_domain "
-                    f"(depth={self._reroute_depth}): {user_message[:50]}..."
+                logger.debug(
+                    "Auto-rerouting after wrong_domain (depth=%d): %s...",
+                    self._reroute_depth,
+                    user_message[:50],
                 )
                 await self._send_status("routing")
 
@@ -559,17 +666,25 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
         # After project creation, send project_created event and upload prompt
         if done_reason == "project_created" and done_data.get("project_id"):
-            await self.send(json.dumps({
-                "type": "project_created",
-                "project_id": done_data["project_id"],
-                "project_code": done_data.get("project_code"),
-            }))
-            await self.send(json.dumps({
-                "type": "upload_prompt",
-                "project_id": done_data["project_id"],
-                "content_type": "project.project",
-                "message": "Would you like to upload any reference files or images for this project?",
-            }))
+            await self.send(
+                json.dumps(
+                    {
+                        "type": "project_created",
+                        "project_id": done_data["project_id"],
+                        "project_code": done_data.get("project_code"),
+                    }
+                )
+            )
+            await self.send(
+                json.dumps(
+                    {
+                        "type": "upload_prompt",
+                        "project_id": done_data["project_id"],
+                        "content_type": "project.project",
+                        "message": "Would you like to upload any reference files or images for this project?",
+                    }
+                )
+            )
 
     async def _create_project_from_conversation(self, decision: dict) -> dict | None:
         """
@@ -613,7 +728,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 messages = loaded_state.get("messages", [])
 
             if not messages:
-                print("[consumer] No messages found for project creation")
+                logger.warning("No messages found for project creation")
                 return None
 
             from ai_agents.services.project_creator import ProjectCreationService
@@ -625,13 +740,18 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 client_id=None,  # Optional: can be set if client was selected
             )
 
-            print(f"[consumer] Project created: {result['project_code']} (ID: {result['project_id']})")
+            logger.info(
+                "Project created: %s (ID: %s)",
+                result["project_code"],
+                result["project_id"],
+            )
             return result
 
         except Exception as e:
-            print(f"[consumer] Error creating project: {e}")
-            traceback.print_exc()
-            await self._send_error(f"Project conversation completed but failed to save: {str(e)}")
+            logger.error("Error creating project: %s", e, exc_info=True)
+            await self._send_error(
+                f"Project conversation completed but failed to save: {str(e)}"
+            )
             return None
 
     async def _process_context_updates(
@@ -690,10 +810,12 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         # Serialize read results for storage
         serialized_read_results = []
         for rm in read_results:
-            serialized_read_results.append({
-                "content": rm.content,
-                "tool_call_id": rm.tool_call_id,
-            })
+            serialized_read_results.append(
+                {
+                    "content": rm.content,
+                    "tool_call_id": rm.tool_call_id,
+                }
+            )
 
         pending_ids = []
 
@@ -712,21 +834,25 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             )
             pending_ids.append(operation.id)
 
-            editable_fields, read_only_fields = self.hitl_manager.generate_editable_fields(
-                tool_name, tool_args
+            editable_fields, read_only_fields = (
+                self.hitl_manager.generate_editable_fields(tool_name, tool_args)
             )
             summary = self.hitl_manager.generate_summary(tool_name, tool_args)
 
-            await self.send(json.dumps({
-                "type": "approval_request",
-                "approval_id": str(operation.id),
-                "tool_name": tool_name,
-                "tool_call_id": tool_call_id,
-                "summary": summary,
-                "editable_fields": editable_fields,
-                "read_only_fields": read_only_fields,
-                "agent": agent_name,
-            }))
+            await self.send(
+                json.dumps(
+                    {
+                        "type": "approval_request",
+                        "approval_id": str(operation.id),
+                        "tool_name": tool_name,
+                        "tool_call_id": tool_call_id,
+                        "summary": summary,
+                        "editable_fields": editable_fields,
+                        "read_only_fields": read_only_fields,
+                        "agent": agent_name,
+                    }
+                )
+            )
 
         # Serialize the AIMessage's tool_calls so we can reconstruct it on resume.
         # Without this, the AIMessage with tool_calls is lost (only in memory),
@@ -736,11 +862,13 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         serialized_ai_tool_calls = []
         if ai_message and hasattr(ai_message, "tool_calls") and ai_message.tool_calls:
             for tc in ai_message.tool_calls:
-                serialized_ai_tool_calls.append({
-                    "name": tc["name"],
-                    "args": tc["args"],
-                    "id": tc["id"],
-                })
+                serialized_ai_tool_calls.append(
+                    {
+                        "name": tc["name"],
+                        "args": tc["args"],
+                        "id": tc["id"],
+                    }
+                )
 
         # Store resumption context
         await sync_to_async(self.session_manager.update_metadata)(
@@ -799,7 +927,9 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
             await sync_to_async(self.session_manager.complete_operation)(
                 operation=operation,
-                tool_output=result if isinstance(result, dict) else {"result": str(result)},
+                tool_output=result
+                if isinstance(result, dict)
+                else {"result": str(result)},
                 success=True,
             )
 
@@ -853,17 +983,21 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
             # Load the correct agent
             if agent_name != "supervisor" and agent_name in AGENT_REGISTRY:
-                self.active_agent = await sync_to_async(self.supervisor.get_agent)(agent_name)
+                self.active_agent = await sync_to_async(self.supervisor.get_agent)(
+                    agent_name
+                )
             else:
                 self.active_agent = None
 
             # Rebuild read results
             all_tool_results = []
             for sr in pending_context.get("read_results", []):
-                all_tool_results.append(ToolMessage(
-                    content=sr["content"],
-                    tool_call_id=sr["tool_call_id"],
-                ))
+                all_tool_results.append(
+                    ToolMessage(
+                        content=sr["content"],
+                        tool_call_id=sr["tool_call_id"],
+                    )
+                )
 
             # Collect results from resolved operations
             resolved_ops = await sync_to_async(list)(
@@ -885,15 +1019,19 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 if op.approval_status == BusinessOperation.ApprovalStatus.APPROVED:
                     content = json.dumps(op.tool_output) if op.tool_output else "{}"
                 else:
-                    content = json.dumps({
-                        "rejected": True,
-                        "reason": op.error_message,
-                    })
+                    content = json.dumps(
+                        {
+                            "rejected": True,
+                            "reason": op.error_message,
+                        }
+                    )
 
-                all_tool_results.append(ToolMessage(
-                    content=content,
-                    tool_call_id=tool_call_id,
-                ))
+                all_tool_results.append(
+                    ToolMessage(
+                        content=content,
+                        tool_call_id=tool_call_id,
+                    )
+                )
 
             # Extract and persist focus context updates from approval results
             if all_tool_results:
@@ -934,7 +1072,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 await self._send_status("complete")
 
         except Exception as e:
-            traceback.print_exc()
+            logger.error("Error resuming after approval: %s", e, exc_info=True)
             await self._send_error(f"Error resuming after approval: {str(e)}")
             await self._send_status("error")
         finally:
@@ -944,10 +1082,14 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
     # Tool Execution
     # -------------------------------------------------------------------------
 
+    TOOL_TIMEOUT_SECONDS = 30
+    USER_CONTEXT_TOOLS = {"remember_preference"}
+    _EMAIL_LIST_TOOLS = frozenset(
+        {"search_emails", "get_emails_by_project", "get_emails_by_client", "get_recent_emails"}
+    )
+
     async def _execute_tool(self, name: str, args: dict):
-        """
-        Execute a tool by name via the active agent's tool registry.
-        """
+        """Execute a tool by name via the active agent's tool registry."""
         tool = None
         if self.active_agent:
             tool = self.active_agent.get_tool_by_name(name)
@@ -955,11 +1097,48 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         if not tool:
             return {"error": f"Tool '{name}' not found"}
 
+        if name in self.USER_CONTEXT_TOOLS and self.user:
+            args = {**args, "user_id": self.user.id}
+
         try:
-            result = await sync_to_async(tool._run)(**args)
+            result = await asyncio.wait_for(
+                sync_to_async(tool._run)(**args),
+                timeout=self.TOOL_TIMEOUT_SECONDS,
+            )
             return result
+        except asyncio.TimeoutError:
+            logger.error(
+                "Tool '%s' timed out after %ds", name, self.TOOL_TIMEOUT_SECONDS
+            )
+            return {"error": f"Tool '{name}' timed out"}
         except Exception as e:
             return {"error": str(e)}
+
+    def _build_email_list_interactive(self, tool_result: dict, tool_name: str) -> dict:
+        """
+        Build an email_list interactive payload from a raw tool result dict.
+
+        Called when email list tools (search_emails, get_recent_emails, etc.) return
+        results, so the consumer can render the interactive UI directly without relying
+        on the LLM to copy and format potentially large JSON (which gets truncated).
+        """
+        _TOOL_TITLES = {
+            "search_emails": "Email Search Results",
+            "get_emails_by_project": "Project Emails",
+            "get_emails_by_client": "Client Emails",
+            "get_recent_emails": "Recent Emails",
+        }
+        emails = tool_result.get("emails", [])
+        total = tool_result.get("total", len(emails))
+        title = tool_result.get("title") or _TOOL_TITLES.get(tool_name, "Emails")
+
+        return {
+            "type": "email_list",
+            "title": title,
+            "total": total,
+            "showing": len(emails),
+            "emails": emails,
+        }
 
     # -------------------------------------------------------------------------
     # Response Finalization
@@ -980,17 +1159,39 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             agent_name=agent_name,
         )
 
-        # Parse for interactive UI elements
+        # Consumer-side email list: bypasses LLM JSON formatting entirely,
+        # preventing token-truncation failures on large result sets.
+        if self._pending_email_list:
+            interactive_data = self._pending_email_list
+            self._pending_email_list = None
+            # Only include a brief intro sentence — NOT the full markdown list the
+            # LLM may have written, which would duplicate the card display.
+            first_line = content.split("\n")[0].strip() if content else ""
+            if first_line and len(first_line) < 200 and not any(
+                c in first_line for c in ["**Subject:**", "1.", "- "]
+            ):
+                interactive_data["text_before"] = first_line
+            await self.send(
+                json.dumps({"type": "interactive", "data": interactive_data})
+            )
+            await self._send_status("complete")
+            return
+
+        # Parse for interactive UI elements (choice, form, confirmation, etc.)
         cleaned_text, interactive_data = self._parse_interactive_message(content)
 
         if interactive_data:
             if cleaned_text:
-                interactive_data['text_before'] = cleaned_text
+                interactive_data["text_before"] = cleaned_text
 
-            await self.send(json.dumps({
-                "type": "interactive",
-                "data": interactive_data,
-            }))
+            await self.send(
+                json.dumps(
+                    {
+                        "type": "interactive",
+                        "data": interactive_data,
+                    }
+                )
+            )
         else:
             await self._send_response(content, agent=agent_name)
 
@@ -999,6 +1200,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
     def _get_last_user_message(self, state: dict) -> str:
         """Extract last user message from state."""
         from langchain_core.messages import HumanMessage
+
         for msg in reversed(state.get("messages", [])):
             if isinstance(msg, HumanMessage):
                 return msg.content
@@ -1013,26 +1215,34 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         """
         import re
 
-        json_block_pattern = r'```json\s*\n(.*?)\n\s*```'
+        json_block_pattern = r"```json\s*\n(.*?)\n\s*```"
         matches = re.findall(json_block_pattern, content, re.DOTALL)
 
         if matches:
             try:
                 interactive_data = json.loads(matches[0])
 
-                if interactive_data.get("type") in ["choice", "multi_select", "form", "confirmation"]:
-                    cleaned_content = re.sub(json_block_pattern, '', content, count=1, flags=re.DOTALL)
+                if interactive_data.get("type") in [
+                    "choice",
+                    "multi_select",
+                    "form",
+                    "confirmation",
+                    "email_list",
+                ]:
                     cleaned_content = re.sub(
-                        r'\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$',
-                        '',
+                        json_block_pattern, "", content, count=1, flags=re.DOTALL
+                    )
+                    cleaned_content = re.sub(
+                        r"\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$",
+                        "",
                         cleaned_content,
-                        flags=re.IGNORECASE
+                        flags=re.IGNORECASE,
                     )
                     cleaned_content = cleaned_content.strip()
                     return cleaned_content, interactive_data
 
             except Exception as e:
-                print(f"Failed to parse interactive message JSON: {e}")
+                logger.debug("Failed to parse interactive message JSON: %s", e)
 
         return content, None
 
@@ -1045,10 +1255,21 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         state = await sync_to_async(self.session_manager.load_state)(self.user)
 
         if self.session_manager.session:
-            metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+            metadata = await sync_to_async(
+                lambda: self.session_manager.session.metadata
+            )()
             if metadata and "agent_context" in metadata:
                 state["agent_context"] = metadata["agent_context"]
 
+        if self._cached_user_context is None and self.user:
+            from ai_agents.services.user_context_service import UserContextService
+
+            context_service = UserContextService(self.user.id)
+            self._cached_user_context = await sync_to_async(
+                context_service.get_context_for_ai
+            )()
+
+        state["user_context"] = self._cached_user_context or []
         return state
 
     async def _has_permission(self) -> bool:
@@ -1062,27 +1283,39 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
     async def _send_status(self, status: str, **kwargs):
         """Send status update to client."""
-        await self.send(json.dumps({
-            "type": "status",
-            "status": status,
-            **kwargs,
-        }))
+        await self.send(
+            json.dumps(
+                {
+                    "type": "status",
+                    "status": status,
+                    **kwargs,
+                }
+            )
+        )
 
     async def _send_response(self, content: str, agent: str = "supervisor"):
         """Send assistant response to client."""
-        await self.send(json.dumps({
-            "type": "message",
-            "role": "assistant",
-            "content": content,
-            "agent": agent,
-        }))
+        await self.send(
+            json.dumps(
+                {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": content,
+                    "agent": agent,
+                }
+            )
+        )
 
     async def _send_error(self, message: str):
         """Send error message to client."""
-        await self.send(json.dumps({
-            "type": "error",
-            "message": message,
-        }))
+        await self.send(
+            json.dumps(
+                {
+                    "type": "error",
+                    "message": message,
+                }
+            )
+        )
 
     async def _send_greeting(self):
         """Send initial greeting."""
@@ -1112,10 +1345,14 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 history.append({"role": role, "content": content})
 
         if history:
-            await self.send(json.dumps({
-                "type": "history",
-                "messages": history,
-            }))
+            await self.send(
+                json.dumps(
+                    {
+                        "type": "history",
+                        "messages": history,
+                    }
+                )
+            )
 
     async def _resend_pending_approvals(self):
         """Re-send pending approval forms on reconnection."""
@@ -1127,21 +1364,25 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             tool_name = operation.tool_name
             tool_args = tool_input
 
-            editable_fields, read_only_fields = self.hitl_manager.generate_editable_fields(
-                tool_name, tool_args
+            editable_fields, read_only_fields = (
+                self.hitl_manager.generate_editable_fields(tool_name, tool_args)
             )
             summary = self.hitl_manager.generate_summary(tool_name, tool_args)
 
-            await self.send(json.dumps({
-                "type": "approval_request",
-                "approval_id": str(operation.id),
-                "tool_name": tool_name,
-                "tool_call_id": tool_call_id,
-                "summary": summary,
-                "editable_fields": editable_fields,
-                "read_only_fields": read_only_fields,
-                "agent": operation.agent_name,
-            }))
+            await self.send(
+                json.dumps(
+                    {
+                        "type": "approval_request",
+                        "approval_id": str(operation.id),
+                        "tool_name": tool_name,
+                        "tool_call_id": tool_call_id,
+                        "summary": summary,
+                        "editable_fields": editable_fields,
+                        "read_only_fields": read_only_fields,
+                        "agent": operation.agent_name,
+                    }
+                )
+            )
 
         if pending_ops:
             await self._send_status("awaiting_approval")

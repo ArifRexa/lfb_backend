@@ -16,15 +16,68 @@ from asgiref.sync import sync_to_async
 
 
 # =============================================================================
+# SHARED HELPERS
+# =============================================================================
+
+
+def _format_size(size_bytes: int) -> str:
+    """Format bytes as human-readable string."""
+    if not size_bytes:
+        return ""
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    elif size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes / (1024 * 1024):.1f} MB"
+
+
+def _get_asset_url_map(asset_ids: list) -> dict:
+    """Fetch Asset S3/storage file URLs. Returns {asset_id: url}."""
+    if not asset_ids:
+        return {}
+    from library.models import Asset
+    try:
+        assets = Asset.objects.filter(id__in=asset_ids, is_active=True).only("id", "file")
+        return {a.id: a.file.url for a in assets if a.file}
+    except Exception:
+        return {}
+
+
+def _format_attachment(att: dict, asset_url_map: dict) -> dict:
+    """Format a single attachment metadata dict for display."""
+    asset_id = att.get("asset_id")
+    # Prefer the S3 URL from the Asset model; fall back to stored file_url
+    file_url = asset_url_map.get(asset_id) or att.get("file_url", "")
+    return {
+        "filename": att.get("filename", ""),
+        "asset_id": asset_id,
+        "mime_type": att.get("mime_type", ""),
+        "size_human": _format_size(att.get("size", 0)),
+        "file_url": file_url,
+    }
+
+
+# =============================================================================
 # SEARCH & QUERY TOOLS
 # =============================================================================
 
 
 class SearchEmailsInput(BaseModel):
-    query: str = Field(description="Search query for emails")
-    client_id: Optional[int] = Field(default=None, description="Filter by client ID")
-    project_id: Optional[int] = Field(default=None, description="Filter by project ID")
-    sender_email: Optional[str] = Field(default=None, description="Filter by sender email")
+    query: str = Field(
+        default="",
+        description="General search query (subject, body content). Leave empty if using sender_name or client_name alone.",
+    )
+    client_id: Optional[int] = Field(default=None, description="Filter by client ID (exact)")
+    project_id: Optional[int] = Field(default=None, description="Filter by project ID (exact)")
+    sender_email: Optional[str] = Field(default=None, description="Filter by exact sender email address")
+    sender_name: Optional[str] = Field(
+        default=None,
+        description="Search emails by sender name (partial/full name match). Searches across all emails from this sender.",
+    )
+    client_name: Optional[str] = Field(
+        default=None,
+        description="Filter emails by client name (auto-resolves name → client_id). Use instead of client_id when you only have the name.",
+    )
     limit: int = Field(default=10, description="Maximum results (default 10)")
 
 
@@ -32,25 +85,62 @@ class SearchEmailsTool(BaseTool):
     """Search emails via Meilisearch with full-text + optional hybrid search."""
 
     name: str = "search_emails"
-    description: str = """
-    Search email messages by subject, body, sender name/email.
-    Returns matching emails with subject, snippet, sender, date.
-    Use this when user asks to find emails, search inbox, etc.
-    """
+    description: str = (
+        "Search email messages. Supports multiple ways to narrow results:\n"
+        "- query: general text search (subject, body)\n"
+        "- sender_name: search by sender's name (partial match OK)\n"
+        "- sender_email: filter by exact sender email address\n"
+        "- client_name: find emails from a client by name (auto-looks up client_id)\n"
+        "- client_id: filter by known client ID\n"
+        "- project_id: filter by known project ID\n"
+        "All filters are optional and combinable."
+    )
     args_schema: Type[BaseModel] = SearchEmailsInput
 
     def _run(
         self,
-        query: str,
+        query: str = "",
         client_id: Optional[int] = None,
         project_id: Optional[int] = None,
         sender_email: Optional[str] = None,
+        sender_name: Optional[str] = None,
+        client_name: Optional[str] = None,
         limit: int = 10,
     ) -> Dict[str, Any]:
-        return self._search_sync(query, client_id, project_id, sender_email, min(limit, 20))
+        return self._search_sync(
+            query, client_id, project_id, sender_email, sender_name, client_name, min(limit, 20)
+        )
 
     async def _arun(self, **kwargs) -> Dict[str, Any]:
         return await sync_to_async(self._run)(**kwargs)
+
+    def _resolve_client_id(self, client_name: str) -> tuple[Optional[int], str]:
+        """
+        Resolve client_name → client_id via DB lookup.
+
+        Returns (client_id, resolved_name) or (None, "") if not found.
+        When multiple clients match, returns the first one and notes the ambiguity.
+        """
+        from user.models import User
+        from user.constants import UserRoleChoices
+        from django.db.models import Q
+
+        matches = list(
+            User.objects.filter(
+                role=UserRoleChoices.CLIENT,
+                is_active=True,
+            )
+            .filter(
+                Q(name__icontains=client_name)
+                | Q(client_profile__company_name__icontains=client_name)
+            )
+            .select_related("client_profile")
+            .values("id", "name")[:5]
+        )
+
+        if not matches:
+            return None, ""
+        return matches[0]["id"], matches[0]["name"]
 
     def _search_sync(
         self,
@@ -58,10 +148,24 @@ class SearchEmailsTool(BaseTool):
         client_id: Optional[int],
         project_id: Optional[int],
         sender_email: Optional[str],
+        sender_name: Optional[str],
+        client_name: Optional[str],
         limit: int,
     ) -> Dict[str, Any]:
         from integration.search import search_emails
 
+        resolved_client_name = ""
+
+        # --- Resolve client_name → client_id ---
+        if client_name and not client_id:
+            client_id, resolved_client_name = self._resolve_client_id(client_name)
+            if not client_id:
+                return {
+                    "error": f"No client found matching '{client_name}'. Try a different name or use client_id directly.",
+                    "query": query,
+                }
+
+        # --- Build Meilisearch filters ---
         filters = {}
         if client_id:
             filters["client_id"] = client_id
@@ -70,34 +174,84 @@ class SearchEmailsTool(BaseTool):
         if sender_email:
             filters["sender_email"] = sender_email
 
+        # --- Build effective search query ---
+        # sender_name is a searchable attribute in Meilisearch (not filterable),
+        # so we include it as part of the query for full-text matching.
+        effective_query = query.strip()
+        if sender_name:
+            # Prepend sender_name so Meilisearch ranks sender matches first
+            effective_query = f"{sender_name} {effective_query}".strip()
+
+        # Meilisearch requires a non-empty query for hybrid search
+        if not effective_query:
+            effective_query = " "
+
         try:
             result = search_emails(
-                query=query,
+                query=effective_query,
                 limit=limit,
-                enable_ai_search=True,
+                enable_ai_search=bool(query),   # only enable AI/hybrid when semantic query present
                 filter=filters,
             )
 
             hits = result.get("hits", [])
-            return {
-                "query": query,
+
+            # If searching by sender_name, post-filter to only keep hits where sender matches
+            if sender_name:
+                sender_lower = sender_name.lower()
+                hits = [
+                    h for h in hits
+                    if sender_lower in (h.get("sender_name") or "").lower()
+                    or sender_lower in (h.get("sender_email") or "").lower()
+                ]
+
+            # Enrich emails that have attachments with full metadata + S3 URLs
+            email_ids_with_attachments = [h.get("id") for h in hits if h.get("has_attachments")]
+            attachments_by_email: dict = {}
+            all_asset_ids: list = []
+            if email_ids_with_attachments:
+                from integration.models import GmailEmail as GmailEmailModel
+                for em in GmailEmailModel.objects.filter(
+                    id__in=email_ids_with_attachments, is_active=True
+                ).only("id", "attachments_metadata"):
+                    meta = em.attachments_metadata or []
+                    attachments_by_email[em.id] = meta
+                    all_asset_ids.extend(a["asset_id"] for a in meta if a.get("asset_id"))
+
+            asset_url_map = _get_asset_url_map(all_asset_ids)
+
+            emails_list = []
+            for h in hits:
+                email_id = h.get("id")
+                att_meta = attachments_by_email.get(email_id, [])
+                emails_list.append({
+                    "email_id": email_id,
+                    "subject": h.get("subject", ""),
+                    "sender_email": h.get("sender_email", ""),
+                    "sender_name": h.get("sender_name", ""),
+                    "client_name": h.get("client_name", ""),
+                    "project_name": h.get("project_name", ""),
+                    "received_at": h.get("received_at", ""),
+                    "has_attachments": h.get("has_attachments", False),
+                    "snippet": (h.get("body_text", "") or "")[:200],
+                    "attachments": [_format_attachment(att, asset_url_map) for att in att_meta],
+                })
+
+            response = {
+                "query": effective_query,
                 "total_hits": result.get("estimatedTotalHits", 0),
-                "showing": len(hits),
-                "emails": [
-                    {
-                        "id": h.get("id"),
-                        "subject": h.get("subject", ""),
-                        "sender_email": h.get("sender_email", ""),
-                        "sender_name": h.get("sender_name", ""),
-                        "client_name": h.get("client_name", ""),
-                        "project_name": h.get("project_name", ""),
-                        "received_at": h.get("received_at", ""),
-                        "has_attachments": h.get("has_attachments", False),
-                        "snippet": (h.get("body_text", "") or "")[:200],
-                    }
-                    for h in hits
-                ],
+                "showing": len(emails_list),
+                "emails": emails_list,
             }
+
+            # Surface resolution info so the agent can confirm to the user
+            if resolved_client_name:
+                response["resolved_client"] = {"id": client_id, "name": resolved_client_name}
+            if sender_name:
+                response["filter_sender_name"] = sender_name
+
+            return response
+
         except Exception as e:
             return {"error": f"Search failed: {str(e)}"}
 
@@ -132,6 +286,12 @@ class GetEmailDetailTool(BaseTool):
         except GmailEmail.DoesNotExist:
             return {"error": f"Email with ID {email_id} not found"}
 
+        # Enrich attachments with S3 URLs from Asset model
+        raw_attachments = email.attachments_metadata or []
+        asset_ids = [a.get("asset_id") for a in raw_attachments if a.get("asset_id")]
+        asset_url_map = _get_asset_url_map(asset_ids)
+        formatted_attachments = [_format_attachment(att, asset_url_map) for att in raw_attachments]
+
         return {
             "id": email.id,
             "subject": email.subject,
@@ -144,7 +304,7 @@ class GetEmailDetailTool(BaseTool):
             "client": {"id": email.client.id, "name": email.client.name} if email.client else None,
             "project": {"id": email.project.id, "name": email.project.name} if email.project else None,
             "attachments_count": email.attachments_count,
-            "attachments": email.attachments_metadata or [],
+            "attachments": formatted_attachments,
             "is_processed_by_ai": email.is_processed_by_ai,
         }
 
@@ -204,7 +364,7 @@ class GetEmailThreadTool(BaseTool):
         email_list = []
         for e in emails:
             email_list.append({
-                "id": e.id,
+                "email_id": e.id,   # DB primary key — use this for get_email_detail
                 "sender_email": e.sender_email,
                 "sender_name": e.sender_name,
                 "subject": e.subject,
@@ -231,6 +391,7 @@ class GetEmailThreadTool(BaseTool):
 class SearchEmailAttachmentsInput(BaseModel):
     query: str = Field(description="Search query for attachments")
     project_id: Optional[int] = Field(default=None, description="Filter by project ID")
+    client_id: Optional[int] = Field(default=None, description="Filter by client ID")
     limit: int = Field(default=10, description="Maximum results")
 
 
@@ -241,6 +402,7 @@ class SearchEmailAttachmentsTool(BaseTool):
     description: str = """
     Search for email attachments stored in the asset library.
     Returns matching files with file info and links.
+    Optionally filter by project_id or client_id (resolve names to IDs first).
     """
     args_schema: Type[BaseModel] = SearchEmailAttachmentsInput
 
@@ -248,9 +410,10 @@ class SearchEmailAttachmentsTool(BaseTool):
         self,
         query: str,
         project_id: Optional[int] = None,
+        client_id: Optional[int] = None,
         limit: int = 10,
     ) -> Dict[str, Any]:
-        return self._search_sync(query, project_id, min(limit, 20))
+        return self._search_sync(query, project_id, client_id, min(limit, 20))
 
     async def _arun(self, **kwargs) -> Dict[str, Any]:
         return await sync_to_async(self._run)(**kwargs)
@@ -259,6 +422,7 @@ class SearchEmailAttachmentsTool(BaseTool):
         self,
         query: str,
         project_id: Optional[int],
+        client_id: Optional[int],
         limit: int,
     ) -> Dict[str, Any]:
         from library.ai.meilisearch import search_documents
@@ -266,6 +430,8 @@ class SearchEmailAttachmentsTool(BaseTool):
         filters = {"asset_type": "email_attachment"}
         if project_id:
             filters["project_id"] = project_id
+        if client_id:
+            filters["client_id"] = client_id
 
         try:
             result = search_documents(
@@ -281,11 +447,12 @@ class SearchEmailAttachmentsTool(BaseTool):
                 "total_hits": result.get("estimatedTotalHits", 0),
                 "attachments": [
                     {
-                        "id": h.get("id"),
-                        "name": h.get("name", ""),
-                        "file": h.get("file", ""),
+                        "asset_id": h.get("id"),
+                        "filename": h.get("name", ""),
+                        "file_url": h.get("file", ""),
                         "file_type": h.get("file_type", ""),
-                        "file_size": h.get("file_size", ""),
+                        "size_human": h.get("file_size", ""),
+                        "description": h.get("description", ""),
                         "tags": h.get("tags", []),
                     }
                     for h in hits
@@ -387,21 +554,35 @@ class GetEmailsByProjectTool(BaseTool):
             is_active=True,
         ).order_by("-received_at")[:limit]
 
+        emails_list = list(emails)
+
+        # Collect all asset IDs for batch URL lookup
+        all_asset_ids = []
+        for e in emails_list:
+            for att in (e.attachments_metadata or []):
+                if att.get("asset_id"):
+                    all_asset_ids.append(att["asset_id"])
+        asset_url_map = _get_asset_url_map(all_asset_ids)
+
         return {
             "project_id": project.id,
             "project_name": project.name,
-            "total": emails.count() if hasattr(emails, 'count') else len(emails),
+            "total": len(emails_list),
             "emails": [
                 {
-                    "id": e.id,
+                    "email_id": e.id,
                     "subject": e.subject,
                     "sender_email": e.sender_email,
                     "sender_name": e.sender_name,
                     "received_at": e.received_at.isoformat() if e.received_at else None,
                     "has_attachments": e.attachments_count > 0,
                     "snippet": (e.body_text or "")[:200],
+                    "attachments": [
+                        _format_attachment(att, asset_url_map)
+                        for att in (e.attachments_metadata or [])
+                    ],
                 }
-                for e in emails
+                for e in emails_list
             ],
         }
 
@@ -442,13 +623,23 @@ class GetEmailsByClientTool(BaseTool):
             is_active=True,
         ).order_by("-received_at")[:limit]
 
+        emails_list = list(emails.select_related("project"))
+
+        # Collect all asset IDs for batch URL lookup
+        all_asset_ids = []
+        for e in emails_list:
+            for att in (e.attachments_metadata or []):
+                if att.get("asset_id"):
+                    all_asset_ids.append(att["asset_id"])
+        asset_url_map = _get_asset_url_map(all_asset_ids)
+
         return {
             "client_id": client.id,
             "client_name": client.name,
-            "total": emails.count() if hasattr(emails, 'count') else len(emails),
+            "total": len(emails_list),
             "emails": [
                 {
-                    "id": e.id,
+                    "email_id": e.id,
                     "subject": e.subject,
                     "sender_email": e.sender_email,
                     "sender_name": e.sender_name,
@@ -456,8 +647,12 @@ class GetEmailsByClientTool(BaseTool):
                     "has_attachments": e.attachments_count > 0,
                     "project_name": e.project.name if e.project else None,
                     "snippet": (e.body_text or "")[:200],
+                    "attachments": [
+                        _format_attachment(att, asset_url_map)
+                        for att in (e.attachments_metadata or [])
+                    ],
                 }
-                for e in emails.select_related("project")
+                for e in emails_list
             ],
         }
 

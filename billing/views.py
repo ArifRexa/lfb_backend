@@ -3,7 +3,7 @@ import os
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import decorators, response, status, parsers
 from django.db import transaction
-from django.db.models import Q, Prefetch
+from django.db.models import Q, Prefetch, F, When, Case, Sum
 from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 from rest_framework.exceptions import ValidationError
 from app.utils.pagination import DummyPagination
@@ -38,6 +38,10 @@ from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractio
 import requests
 from billing.integrations.quickbooks import get_valid_access_token
 from purchase_order.models import OrderItem as PurchaseOrderItem
+from decimal import Decimal
+from django.db.models.functions import Coalesce
+from project.constants import ProjectProposalStatusChoices
+from project.models import Project
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -1009,13 +1013,42 @@ SUPPORTED_INVOICE_EXTENSIONS = {
 
 
 class BillableProjectViewSet(BaseModelViewSet):
-    queryset = Project.objects.select_related(
-        "client",
-    ).filter(
-        ~Q(client__billing_type="")
-        | Q(status=ProjectStatusChoices.BILLABLE)
-        | Q(status=ProjectStatusChoices.BILLED)
-        | Q(status=ProjectStatusChoices.PAID)
+    billing_type_amount_calculator = {
+        "retainer": Coalesce(F("billing_amount"), F("client__retainer_amount")),
+        "adhoc": Coalesce(
+            F("billing_amount"),
+            Sum(
+                F("customer_orders__items__unit_cost")
+                * F("customer_orders__items__delivered_quantity")
+            ),
+        ),
+        "proposal": Coalesce(
+            F("billing_amount"),
+            Case(
+                When(
+                    Q(proposal__status=ProjectProposalStatusChoices.APPROVED),
+                    then=F("proposal__est_price"),
+                ),
+                default=Decimal(0),
+            ),
+        ),
+    }
+    queryset = Project.objects.select_related("client", "proposal").annotate(
+        computed_billing_type=Coalesce(F("billing_type"), F("client__billing_type")),
+        computed_billing_amount=Case(
+            When(
+                computed_billing_type="retainer",
+                then=billing_type_amount_calculator["retainer"],
+            ),
+            When(
+                computed_billing_type="adhoc",
+                then=billing_type_amount_calculator["adhoc"],
+            ),
+            When(
+                computed_billing_type="proposal",
+                then=billing_type_amount_calculator["proposal"],
+            ),
+        ),
     )
     filterset_class = ProjectFilterSet
     serializer_class = BillableProjectSerializer
@@ -1117,6 +1150,30 @@ class InvoiceViewSet(BaseModelViewSet):
             )
 
         return response.Response(response_data)
+
+    @decorators.action(
+        methods=["post"],
+        detail=True,
+        url_path="approve",
+        url_name="approve",
+    )
+    def approve(self, request, pk=None):
+        """Approve a draft bill."""
+        bill: Invoice = self.get_object()
+        if bill.status != BillStatusChoices.DRAFT:
+            raise ValidationError("Only draft bills can be approved")
+        if bill.total_amount <= 0:
+            raise ValidationError(
+                "Cannot approve bill with zero or negative total amount"
+            )
+        if not bill.billing_address:
+            raise ValidationError("Bill must have billing address to be approved")
+        bill.status = BillStatusChoices.APPROVED
+
+        bill.save()
+        return response.Response(
+            {"message": "Bill approved"}, status=status.HTTP_200_OK
+        )
 
     @decorators.action(methods=["get"], detail=False, url_path="billable-projects")
     def get_billable_projects(self, request, *args, **kwargs):

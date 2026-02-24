@@ -18,6 +18,7 @@ TOOLS_REQUIRE_APPROVAL = [
     "create_project",
     "update_project_status",
     "cancel_project",
+    "update_project_code",
 
     # Task operations
     "create_task",
@@ -41,6 +42,10 @@ TOOLS_REQUIRE_APPROVAL = [
     # Client operations
     "create_client",
     "update_client",
+
+    # Email write operations
+    "link_sender_to_client",
+    "link_sender_to_project",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -56,7 +61,8 @@ TOOLS_AUTO_APPROVE = [
     "get_task_details",
     "search_products",
     "search_projects",
-    "get_project_by_code",
+    "search_project_by_code",
+    "get_project_details_by_id",
     "get_project_stats",
     "get_client_projects",
     "search_tasks",
@@ -76,6 +82,18 @@ TOOLS_AUTO_APPROVE = [
     # Timer operations - low risk
     "start_timer",
     "stop_timer",
+
+    # Email read operations
+    "search_emails",
+    "get_email_detail",
+    "get_email_thread",
+    "search_email_attachments",
+    "get_emails_by_project",
+    "get_emails_by_client",
+    "get_attachment_content",
+    "get_recent_emails",
+    "prepare_project_from_email",
+    "remember_preference",
 ]
 
 
@@ -281,6 +299,17 @@ TOOL_FIELD_SCHEMAS = {
         "read_only": ["project_id"],
     },
 
+    "update_project_code": {
+        "editable": {
+            "code": {
+                "type": "text",
+                "required": True,
+                "label": "Project Code",
+            },
+        },
+        "read_only": ["project_id"],
+    },
+
     "update_order_status": {
         "editable": {
             "new_status": {
@@ -317,12 +346,13 @@ HITL_CONFIG = {
 }
 
 
-def requires_approval(tool_name: str) -> bool:
+def requires_approval(tool_name: str, tool_args: dict = None) -> bool:
     """
     Check if a tool requires human approval.
 
     Args:
         tool_name: Name of the tool (e.g., "create_task")
+        tool_args: Optional tool arguments (used for conditional approval)
 
     Returns:
         True if approval is required
@@ -332,7 +362,7 @@ def requires_approval(tool_name: str) -> bool:
     if normalized.endswith("tool"):
         normalized = normalized[:-4]
 
-    # Check explicit lists
+    # Check explicit lists first
     if normalized in TOOLS_AUTO_APPROVE:
         return False
 

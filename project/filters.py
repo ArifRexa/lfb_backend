@@ -7,8 +7,13 @@ from django.contrib.postgres.search import SearchVector, SearchQuery, SearchRank
 
 
 from app.utils.filters import BaseModelFilterSet
+from billing.models import BillStatusChoices
 from rest_framework.filters import SearchFilter
-from project.constants import ProjectProposalStatusChoices, TaskStatusChoices
+from project.constants import (
+    ProjectProposalStatusChoices,
+    ProjectStatusChoices,
+    TaskStatusChoices,
+)
 from project.models import Project, ProjectProposal, Task, TaskAsset
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
 from project.models.project import ProjectAdditionalFee
@@ -26,6 +31,9 @@ class ProjectFilterSet(BaseModelFilterSet):
         method="filter_proposal_status",
     )
     approaching_billing = filters.BooleanFilter(method="filter_approaching_billing")
+    status = filters.ChoiceFilter(
+        method="filter_by_status", choices=ProjectStatusChoices.choices
+    )
 
     def filter_proposal_status(self, queryset, name, value):
         return queryset.filter(proposal__status=value)
@@ -57,16 +65,61 @@ class ProjectFilterSet(BaseModelFilterSet):
 
         if value:
             # >= 2/3 completed: completed_tasks * 3 >= total_tasks * 2
-            return queryset.exclude(billed_at__isnull=False).filter(
+            return queryset.filter(
+                Q(
+                    status__in=[
+                        ProjectStatusChoices.BILLABLE,
+                        ProjectStatusChoices.BILLED,
+                        ProjectStatusChoices.PAID,
+                    ]
+                )
+                | Q(billable_at__isnull=False)
+                | Q(billed_at__isnull=True)
+                | Q(paid_at__isnull=True)
+                | Q(
+                    latest_invoice__status__in=[
+                        BillStatusChoices.DRAFT,
+                        BillStatusChoices.SENT,
+                        BillStatusChoices.APPROVED,
+                        BillStatusChoices.CANCELLED,
+                        BillStatusChoices.OVERDUE,
+                        BillStatusChoices.PAID,
+                    ]
+                )
+            ).filter(
                 total_tasks__gt=0,
-                completed_tasks__gte=F("total_tasks") * 2 / 3,
+                completed_tasks__gte=F("total_tasks") * (2 / 3),
             )
         elif value is False:
             # < 2/3 completed
             return queryset.filter(
-                Q(total_tasks=0) | Q(completed_tasks__lt=F("total_tasks") * 2 / 3)
+                Q(total_tasks=0) | Q(completed_tasks__lt=F("total_tasks") * (2 / 3))
             )
         return value
+
+    def filter_by_status(self, queryset, name, value):
+        if value:
+            if value in [
+                ProjectStatusChoices.BILLABLE,
+                ProjectStatusChoices.BILLED,
+                ProjectStatusChoices.PAID,
+            ]:
+                if value == ProjectStatusChoices.BILLABLE:
+                    return queryset.exclude(
+                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
+                        | Q(latest_invoice__status=BillStatusChoices.PAID)
+                    ).filter(Q(status=ProjectStatusChoices.BILLABLE))
+                elif value == ProjectStatusChoices.BILLED:
+                    return queryset.filter(
+                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
+                    )
+                elif value == ProjectStatusChoices.PAID:
+                    return queryset.filter(
+                        Q(latest_invoice__status=BillStatusChoices.PAID)
+                    )
+            status_list = [status.strip() for status in value.split(",")]
+            return queryset.filter(status__in=status_list)
+        return queryset
 
     class Meta:
         model = Project
