@@ -122,6 +122,7 @@ class Task(ModelMixin, Timer):
         related_name="tasks",
         null=True,
         blank=True,
+        db_index=True,
     )
     name = models.CharField(max_length=255, db_index=True)
     description = models.TextField(blank=True, default="")
@@ -131,11 +132,17 @@ class Task(ModelMixin, Timer):
         related_name="tasks",
         null=True,
         blank=True,
+        db_index=True,
     )
 
     # Hierarchy (optional): allow sub‑tasks
     parent = models.ForeignKey(
-        "self", on_delete=models.CASCADE, blank=True, null=True, related_name="subtasks"
+        "self",
+        on_delete=models.CASCADE,
+        blank=True,
+        null=True,
+        related_name="subtasks",
+        db_index=True,
     )
     depends_on = models.ForeignKey(
         "self",
@@ -144,6 +151,7 @@ class Task(ModelMixin, Timer):
         null=True,
         blank=True,
         related_name="dependent_tasks",
+        db_index=True,
     )
     dependent_status = models.CharField(
         max_length=32,
@@ -170,19 +178,25 @@ class Task(ModelMixin, Timer):
         null=True,
         related_name="tasks_assigned",
         help_text="Task assigned by",
+        db_index=True,
     )
 
     # Scheduling / lifecycle
     start_at = models.DateTimeField(blank=True, null=True)
-    due_at = models.DateTimeField(blank=True, null=True)
+    due_at = models.DateTimeField(
+        blank=True,
+        null=True,
+        db_index=True,
+    )
 
     status = models.CharField(
         max_length=32,
         choices=TaskStatusChoices.choices,
         default=TaskStatusChoices.PENDING,
+        db_index=True,
     )
     priority = models.PositiveSmallIntegerField(
-        default=3, help_text="1=highest, 5=lowest"
+        default=3, help_text="1=highest, 5=lowest", db_index=True
     )
 
     parent_version = models.ForeignKey(
@@ -192,6 +206,7 @@ class Task(ModelMixin, Timer):
         blank=True,
         null=True,
         help_text="Version of the task that this is a revision of",
+        db_index=True,
     )
 
     # --- Timestamp fields for each major state ---
@@ -264,12 +279,12 @@ class Task(ModelMixin, Timer):
 
     objects: TaskModelManager = TaskModelManager()
 
-    class Meta:
-        indexes = [
-            models.Index(fields=["project", "status"]),
-            models.Index(fields=["assignee"]),
-            models.Index(fields=["due_at"]),
-        ]
+    # class Meta:
+    #     indexes = [
+    #         models.Index(fields=["project", "status"]),
+    #         models.Index(fields=["assignee"]),
+    #         models.Index(fields=["due_at"]),
+    #     ]
 
     def _ensure_dependent_task_reached_the_dependent_status(self):
         if self.depends_on and self.dependent_status:
@@ -312,8 +327,8 @@ class Task(ModelMixin, Timer):
                 raise ValidationError("A task cannot depend on its parent.")
 
     @property
-    def is_active(self) -> bool:
-        return self.status in {TaskStatusChoices.IN_PROGRESS, TaskStatusChoices.PAUSED}
+    def has_status_changed(self):
+        return self._old_status != self.status
 
     def _get_parent_depth(self) -> int:
         depth = 0
@@ -465,8 +480,6 @@ class TaskRevision(Task):
             parent_task.save(update_fields=list(dict.fromkeys(update_fields)))
 
 
-
-
 class TimeTracker(ModelMixin):
     date = models.DateField()
     user = models.ForeignKey("user.User", on_delete=models.CASCADE)
@@ -496,7 +509,6 @@ class TimeTracker(ModelMixin):
 
     def __str__(self):
         return f"{self.user} - {self.date} - {self.total_minutes()} mins"
-
 
 
 class TaskArchive(Task):
@@ -569,5 +581,3 @@ class TaskTaggedObject(NameModelMixin):
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
     object_id = models.PositiveIntegerField(null=True, blank=True)
     content_object = GenericForeignKey("content_type", "object_id")
-
-

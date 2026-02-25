@@ -17,6 +17,23 @@ class UserRoleChoices(TextChoices):
     OTHER = "other", "Other"
     CLIENT = "client", "Client"
 
+    @classmethod
+    def get_reporting_role(cls, role):
+        """
+        Returns the role to which the given role reports to.
+        """
+        reporting_map = {
+            cls.JR_PRODUCTION: cls.PRODUCTION_LEAD,
+            cls.WAREHOUSE: cls.PRODUCTION_LEAD,
+            cls.OTHER: cls.PRODUCTION_LEAD,
+            cls.JR_DESIGNER: cls.DESIGN_LEAD,
+            cls.JR_PHOTOGRAPHER: cls.PHOTOGRAPHER_LEAD,
+            cls.PRODUCTION_LEAD: cls.PROJECT_MANAGER,
+            cls.DESIGN_LEAD: cls.PROJECT_MANAGER,
+            cls.PHOTOGRAPHER_LEAD: cls.PROJECT_MANAGER,
+        }
+        return reporting_map.get(role, None)
+
 
 class AccessHaltReasonChoices(TextChoices):
     APPLICATION_PENDING = "application_pending", "Application Pending"
