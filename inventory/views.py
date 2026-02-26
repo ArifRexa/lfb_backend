@@ -10,6 +10,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
+from app.utils.pagination import StandardCursorPagination
 from inventory.filters import (
     InventoryLocationFilterSet,
     ProductFilterSet,
@@ -21,6 +22,7 @@ from app.utils.views import BaseModelViewSet
 from inventory.models import InventoryLocation, Location, Product, StockMovement
 from inventory.serializers import (
     InventoryLocationSerializer,
+    ListProductSerializer,
     LocationSerializer,
     ProductSerializer,
     StockMovementSerializer,
@@ -61,14 +63,32 @@ class ProductViewSet(BaseModelViewSet):
         "supplier__name",
         "variants__sku",
         "variants__name",
+        "supplier",
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
+        "list_mini": ListProductSerializer,
     }
     ordering = ["name"]
 
     def list(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="list-mini",
+        pagination_class=StandardCursorPagination,
+    )
+    def list_mini(self, request: Request, *args, **kwargs) -> Response:
+        queryset = self.filter_queryset(
+            Product.objects.select_related("client", "supplier")
+            .prefetch_related("variants")
+            .filter(parent__isnull=True)
+        )
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)

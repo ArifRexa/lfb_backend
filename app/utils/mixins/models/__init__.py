@@ -65,6 +65,7 @@ class ModelMixin(models.Model):
     )  # type: ignore
     created_at = models.DateTimeField(
         auto_now_add=True,
+        db_index=True,
     )
     updated_at = models.DateTimeField(
         auto_now=True,

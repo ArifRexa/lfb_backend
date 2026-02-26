@@ -1,10 +1,14 @@
 from collections import OrderedDict
-from rest_framework.pagination import LimitOffsetPagination, PageNumberPagination
+from rest_framework.pagination import (
+    CursorPagination,
+    LimitOffsetPagination,
+    PageNumberPagination,
+)
 from rest_framework import response
 
 
 class StandardPagination(PageNumberPagination):
-    page_size = 10
+    page_size = 50
     page_size_query_param = "page_size"
 
 
@@ -26,4 +30,9 @@ class DummyPagination(PageNumberPagination):
 
 
 class StandardLimitOffsetPagination(LimitOffsetPagination):
-    default_limit = 10
+    default_limit = 50
+
+
+class StandardCursorPagination(CursorPagination):
+    page_size = 50
+    ordering = "name"
