@@ -8,6 +8,7 @@ from django.contrib.postgres.search import (
     SearchQuery,
     SearchRank,
     TrigramSimilarity,
+    TrigramWordSimilarity,
 )
 
 
@@ -279,79 +280,55 @@ class TaskSearchFilter(SearchFilter):
     search_param = "search"
     search_config = "simple"
     search_type = "websearch"
-    min_rank = 0.08
-    min_similarity = 0.15
+    min_rank = 0.50
+    min_similarity = 0.50
 
     def filter_queryset(self, request, queryset, view):
-        query = request.query_params.get(self.search_param, "").strip()
-        if not query:
+        q = request.query_params.get(self.search_param, "").strip()
+        print("here")
+        if not q:
             return queryset
-
-        search_fields = [
-            "id",
-            "name",
-            "description_text",
-            "purchase_order__vendor__name",
-            "purchase_order__code",
-        ]
-        trigram_fields = [
-            "id",
-            "name",
-            "purchase_order__vendor__name",
-            "purchase_order__code",
-        ]
-
-        searchable_fields = list(dict.fromkeys([*search_fields, *trigram_fields]))
-        alias_map = {
-            field: f"_search_text_{field.replace('__', '_')}"
-            for field in searchable_fields
-        }
-
-        text_annotations = {
-            alias: Coalesce(
-                Cast(field, output_field=TextField()),
-                Value(""),
-                output_field=TextField(),
+        query = SearchQuery(q, search_type="websearch", config="simple")
+        queryset = (
+            queryset.alias(
+                name_text=Coalesce(
+                    Cast("name", TextField()), Value(""), output_field=TextField()
+                ),
+                desc_text=Coalesce(
+                    Cast("description_text", TextField()),
+                    Value(""),
+                    output_field=TextField(),
+                ),
+                vendor_name_text=Coalesce(
+                    Cast("purchase_order__vendor__name", TextField()),
+                    Value(""),
+                    output_field=TextField(),
+                ),
+                po_code_text=Coalesce(
+                    Cast("purchase_order__code", TextField()),
+                    Value(""),
+                    output_field=TextField(),
+                ),
             )
-            for field, alias in alias_map.items()
-        }
-        queryset = queryset.annotate(**text_annotations)
-
-        weight_map = {0: "A", 1: "B", 2: "C", 3: "D"}
-        vector = None
-        for i, field in enumerate(search_fields):
-            weight = weight_map.get(i, "D")
-            sv = SearchVector(
-                alias_map[field], weight=weight, config=self.search_config
+            .annotate(
+                search=(
+                    SearchVector("name_text", weight="A", config="simple")
+                    + SearchVector("desc_text", weight="B", config="simple")
+                    + SearchVector("po_code_text", weight="C", config="simple")
+                    + SearchVector("vendor_name_text", weight="D", config="simple")
+                ),
+                rank=SearchRank(F("search"), query, normalization=2),
+                sim=Greatest(
+                    TrigramSimilarity("name_text", q),
+                    TrigramSimilarity("desc_text", q),
+                    TrigramWordSimilarity(q, "desc_text"),
+                    TrigramSimilarity("vendor_name_text", q),
+                    TrigramSimilarity("po_code_text", q),
+                ),
             )
-            vector = sv if vector is None else vector + sv
-
-        fts_query = SearchQuery(
-            query,
-            search_type=self.search_type,
-            config=self.search_config,
+            .filter(Q(rank__gte=self.min_rank) | Q(sim__gte=self.min_similarity))
         )
-
-        annotations = {
-            "_search_rank": SearchRank(vector, fts_query),
-        }
-
-        filters = Q(_search_rank__gte=self.min_rank)
-        if trigram_fields:
-            sim = (
-                Greatest(
-                    *[TrigramSimilarity(alias_map[f], query) for f in trigram_fields]
-                )
-                if len(trigram_fields) > 1
-                else TrigramSimilarity(alias_map[trigram_fields[0]], query)
-            )
-            annotations["_search_sim"] = sim
-            filters |= Q(_search_sim__gte=self.min_similarity)
-            order_fields = ["-_search_rank", "-_search_sim"]
-        else:
-            order_fields = ["-_search_rank"]
-
-        return queryset.annotate(**annotations).filter(filters).order_by(*order_fields)
+        return queryset.order_by("-rank", "-sim")
 
 
 class TaskAssetFilterSet(BaseModelFilterSet):

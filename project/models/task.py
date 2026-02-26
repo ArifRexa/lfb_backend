@@ -19,6 +19,12 @@ from project.constants import (
     TaskAssetEntryTypeChoices,
     TaskStatusChoices,
 )
+from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
+import warnings
+
+
+warnings.filterwarnings("ignore", category=MarkupResemblesLocatorWarning)
+
 
 USER_MODEL = "user.User"
 
@@ -413,7 +419,9 @@ class Task(ModelMixin, Timer):
         return f"[{self.project or 'NP'}] {self.name}"
 
     def save(self, *args, **kwargs):
-        self.description_text = strip_tags(self.description or "")
+        self.description_text = " ".join(
+            BeautifulSoup(self.description, "html.parser").stripped_strings
+        )
         return super().save(*args, **kwargs)
 
 

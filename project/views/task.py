@@ -608,7 +608,7 @@ class TaskViewSet(BaseModelViewSet):
 
         if tracker:
             tracker.stop()
-        
+
         return response.Response(
             {
                 "message": "Timer Stopped",
