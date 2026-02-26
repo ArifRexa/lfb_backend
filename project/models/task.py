@@ -413,7 +413,7 @@ class Task(ModelMixin, Timer):
         return f"[{self.project or 'NP'}] {self.name}"
 
     def save(self, *args, **kwargs):
-        self.description_text = strip_tags(self.description or "").strip()
+        self.description_text = strip_tags(self.description or "")
         return super().save(*args, **kwargs)
 
 
