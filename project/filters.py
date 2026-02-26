@@ -1,9 +1,14 @@
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Q, TextField, Value
 from django.utils.timezone import now
 from django_filters import filters
 from rest_framework.filters import BaseFilterBackend
-from django.db.models.functions import Greatest
-from django.contrib.postgres.search import SearchVector, SearchQuery, SearchRank, TrigramSimilarity
+from django.db.models.functions import Cast, Coalesce, Greatest
+from django.contrib.postgres.search import (
+    SearchVector,
+    SearchQuery,
+    SearchRank,
+    TrigramSimilarity,
+)
 
 
 from app.utils.filters import BaseModelFilterSet
@@ -269,49 +274,77 @@ class TaskFilterSet(BaseModelFilterSet):
             "section",
         ]
 
+
 class TaskSearchFilter(SearchFilter):
     search_param = "search"
-
-    def get_search_fields(self, view):
-        return getattr(view, "search_fields", [])
-
-    def get_trigram_fields(self, view):
-        trigram_fields = getattr(view, "trigram_search_fields", None)
-        if trigram_fields is not None:
-            return trigram_fields
-        return [f for f in self.get_search_fields(view) if "__" not in f]
+    search_config = "simple"
+    search_type = "websearch"
+    min_rank = 0.08
+    min_similarity = 0.15
 
     def filter_queryset(self, request, queryset, view):
         query = request.query_params.get(self.search_param, "").strip()
         if not query:
             return queryset
 
-        search_fields = self.get_search_fields(view)
-        trigram_fields = self.get_trigram_fields(view)
+        search_fields = [
+            "name",
+            "description_text",
+            "purchase_order__vendor__name",
+            "purchase_order__code",
+        ]
+        trigram_fields = [
+            "name",
+            "purchase_order__vendor__name",
+            "purchase_order__code",
+        ]
 
-        if not search_fields:
-            return queryset
+        searchable_fields = list(dict.fromkeys([*search_fields, *trigram_fields]))
+        alias_map = {
+            field: f"_search_text_{field.replace('__', '_')}"
+            for field in searchable_fields
+        }
+
+        text_annotations = {
+            alias: Coalesce(
+                Cast(field, output_field=TextField()),
+                Value(""),
+                output_field=TextField(),
+            )
+            for field, alias in alias_map.items()
+        }
+        queryset = queryset.annotate(**text_annotations)
 
         weight_map = {0: "A", 1: "B", 2: "C", 3: "D"}
         vector = None
         for i, field in enumerate(search_fields):
             weight = weight_map.get(i, "D")
-            sv = SearchVector(field, weight=weight)
+            sv = SearchVector(
+                alias_map[field], weight=weight, config=self.search_config
+            )
             vector = sv if vector is None else vector + sv
 
-        fts_query = SearchQuery(query, search_type="websearch")
+        fts_query = SearchQuery(
+            query,
+            search_type=self.search_type,
+            config=self.search_config,
+        )
 
         annotations = {
             "_search_rank": SearchRank(vector, fts_query),
         }
 
-        filters = Q(_search_rank__gte=0.05)
+        filters = Q(_search_rank__gte=self.min_rank)
         if trigram_fields:
-            sim = Greatest(*[TrigramSimilarity(f, query) for f in trigram_fields]) \
-                if len(trigram_fields) > 1 \
-                else TrigramSimilarity(trigram_fields[0], query)
+            sim = (
+                Greatest(
+                    *[TrigramSimilarity(alias_map[f], query) for f in trigram_fields]
+                )
+                if len(trigram_fields) > 1
+                else TrigramSimilarity(alias_map[trigram_fields[0]], query)
+            )
             annotations["_search_sim"] = sim
-            filters |= Q(_search_sim__gte=0.2)
+            filters |= Q(_search_sim__gte=self.min_similarity)
             order_fields = ["-_search_rank", "-_search_sim"]
         else:
             order_fields = ["-_search_rank"]

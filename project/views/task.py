@@ -160,14 +160,6 @@ class TaskViewSet(BaseModelViewSet):
     ]
     # audience_lookups = role_audience_lookups
 
-    search_fields = [
-        "name", 
-        "assignee__name",
-        "purchase_order__code",
-        "purchase_order__vendor__name",
-    ]
-    trigram_search_fields = ["name"]
-
     def get_queryset(self):
         user = self.request.user
         role = user.role

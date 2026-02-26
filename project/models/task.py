@@ -1,8 +1,11 @@
 from datetime import timedelta
 from typing import Any
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVector
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
+from django.utils.html import strip_tags
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
@@ -126,6 +129,7 @@ class Task(ModelMixin, Timer):
     )
     name = models.CharField(max_length=255, db_index=True)
     description = models.TextField(blank=True, default="")
+    description_text = models.TextField(blank=True, default="", editable=False)
     section = models.ForeignKey(
         Section,
         on_delete=models.SET_NULL,
@@ -279,12 +283,25 @@ class Task(ModelMixin, Timer):
 
     objects: TaskModelManager = TaskModelManager()
 
-    # class Meta:
-    #     indexes = [
-    #         models.Index(fields=["project", "status"]),
-    #         models.Index(fields=["assignee"]),
-    #         models.Index(fields=["due_at"]),
-    #     ]
+    class Meta:
+        ordering = ["-id"]
+        indexes = [
+            GinIndex(
+                SearchVector("name", weight="A", config="simple")
+                + SearchVector("description_text", weight="B", config="simple"),
+                name="task_fts_gin_idx",
+            ),
+            GinIndex(
+                fields=["name"],
+                opclasses=["gin_trgm_ops"],
+                name="task_name_trgm_idx",
+            ),
+            GinIndex(
+                fields=["description_text"],
+                opclasses=["gin_trgm_ops"],
+                name="task_desc_trgm_idx",
+            ),
+        ]
 
     def _ensure_dependent_task_reached_the_dependent_status(self):
         if self.depends_on and self.dependent_status:
@@ -394,6 +411,10 @@ class Task(ModelMixin, Timer):
 
     def __str__(self):
         return f"[{self.project or 'NP'}] {self.name}"
+
+    def save(self, *args, **kwargs):
+        self.description_text = strip_tags(self.description or "").strip()
+        return super().save(*args, **kwargs)
 
 
 class SubTask(Task):
