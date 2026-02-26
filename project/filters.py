@@ -288,12 +288,14 @@ class TaskSearchFilter(SearchFilter):
             return queryset
 
         search_fields = [
+            "id",
             "name",
             "description_text",
             "purchase_order__vendor__name",
             "purchase_order__code",
         ]
         trigram_fields = [
+            "id",
             "name",
             "purchase_order__vendor__name",
             "purchase_order__code",
