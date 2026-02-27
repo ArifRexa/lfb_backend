@@ -326,7 +326,12 @@ class TaskSearchFilter(SearchFilter):
                     TrigramSimilarity("po_code_text", q),
                 ),
             )
-            .filter(Q(rank__gte=self.min_rank) | Q(sim__gte=self.min_similarity))
+            .filter(
+                Q(rank__gte=self.min_rank)
+                | Q(sim__gte=self.min_similarity)
+                | Q(name__icontains=q)
+                | Q(desc_text__icontains=q)
+            )
         )
         return queryset.order_by("-rank", "-sim")
 
