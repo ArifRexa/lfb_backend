@@ -63,7 +63,6 @@ class ProductViewSet(BaseModelViewSet):
         "supplier__name",
         "variants__sku",
         "variants__name",
-        "supplier",
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
