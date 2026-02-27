@@ -151,7 +151,7 @@ class TaskViewSet(BaseModelViewSet):
         "stop_time_tracker": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
     }
-    ordering = ["=due_at"]
+    # ordering = ["=due_at"]
     ordering_fields = [
         "name",
         "created_at",

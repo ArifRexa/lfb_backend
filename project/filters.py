@@ -281,7 +281,7 @@ class TaskSearchFilter(SearchFilter):
     search_config = "simple"
     search_type = "websearch"
     min_rank = 0.50
-    min_similarity = 0.50
+    min_similarity = 0.60
 
     def filter_queryset(self, request, queryset, view):
         q = request.query_params.get(self.search_param, "").strip()
@@ -320,8 +320,8 @@ class TaskSearchFilter(SearchFilter):
                 rank=SearchRank(F("search"), query, normalization=2),
                 sim=Greatest(
                     TrigramSimilarity("name_text", q),
-                    TrigramSimilarity("desc_text", q),
                     TrigramWordSimilarity(q, "desc_text"),
+                    TrigramSimilarity("desc_text", q),
                     TrigramSimilarity("vendor_name_text", q),
                     TrigramSimilarity("po_code_text", q),
                 ),
