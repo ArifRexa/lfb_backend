@@ -111,10 +111,10 @@ class ProjectFilterSet(BaseModelFilterSet):
                 ProjectStatusChoices.PAID,
             ]:
                 if value == ProjectStatusChoices.BILLABLE:
-                    return queryset.exclude(
-                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
-                        | Q(latest_invoice__status=BillStatusChoices.PAID)
-                    ).filter(Q(status=ProjectStatusChoices.BILLABLE))
+                    return queryset.filter(
+                        Q(status=ProjectStatusChoices.BILLABLE)
+                        | Q(latest_invoice__status=BillStatusChoices.DRAFT)
+                    )
                 elif value == ProjectStatusChoices.BILLED:
                     return queryset.filter(
                         Q(latest_invoice__status=BillStatusChoices.APPROVED)
