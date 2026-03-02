@@ -1,47 +1,45 @@
 import os
+from decimal import Decimal
 
-from drf_spectacular.types import OpenApiTypes
-from rest_framework import decorators, response, status, parsers
+import requests
 from django.db import transaction
-from django.db.models import Q, Prefetch, F, When, Case, Sum
-from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
+from django.db.models import Case, F, Prefetch, Q, Sum, When
+from django.db.models.functions import Coalesce
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from rest_framework import decorators, parsers, response, status
 from rest_framework.exceptions import ValidationError
+
+from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
-from billing.models import Bill, Invoice, PayableBill
-from billing.filters import InvoiceFilterSet, PayableBillFilterSet
-from billing.permissions import BillPermission
 from billing.constants import BillStatusChoices
+from billing.filters import InvoiceFilterSet, PayableBillFilterSet
+from billing.models import Bill, Invoice, PayableBill
+from billing.permissions import BillPermission
 from billing.serializers import (
-    BillSerializer,
-    BillListSerializer,
-    BillCreateSerializer,
-    BillUpdateSerializer,
+    BillableOrderItemSerializer,
     BillableProjectSerializer,
+    BillCreateSerializer,
+    BillListSerializer,
+    BillSerializer,
+    BillUpdateSerializer,
+    BulkCreateBillsErrorResponseSerializer,
     BulkCreateBillsRequestSerializer,
     BulkCreateBillsResponseSerializer,
-    BulkCreateBillsErrorResponseSerializer,
+    InvoiceSerializer,
     PayableBillSerializer,
     VendorInvoiceAssetSerializer,
-    BillableOrderItemSerializer,
-    InvoiceSerializer,
 )
+from billing.services.invoice_aggregation import InvoiceAggregationService
+from billing.tasks import send_bill_email_task
 from client.models import OrderItem
-from project.constants import ProjectStatusChoices
+from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
 from project.filters import ProjectFilterSet
 from project.models import Project
 from purchase_order.constants import VendorTypeChoices
-from user.constants import UserRoleChoices
-from billing.services.invoice_aggregation import InvoiceAggregationService
-from billing.tasks import send_bill_email_task
-from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
-import requests
-from billing.integrations.quickbooks import get_valid_access_token
 from purchase_order.models import OrderItem as PurchaseOrderItem
-from decimal import Decimal
-from django.db.models.functions import Coalesce
-from project.constants import ProjectProposalStatusChoices
-from project.models import Project
+from user.constants import UserRoleChoices
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
