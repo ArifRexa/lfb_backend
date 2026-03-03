@@ -8,10 +8,19 @@ from pydantic import BaseModel, RootModel
 from quickbooks.exceptions import QuickbooksException
 from quickbooks.objects.base import Ref
 from quickbooks.objects.customer import Customer
-from quickbooks.objects.detailline import SalesItemLineDetail
+from quickbooks.objects.detailline import (
+    DiscountLine,
+    DiscountLineDetail,
+    SalesItemLineDetail,
+)
 from quickbooks.objects.invoice import Invoice, SalesItemLine
 from quickbooks.objects.item import Item
+from quickbooks.objects.tax import TxnTaxDetail
+from quickbooks.objects.base import Address
 
+from rest_framework.exceptions import ValidationError
+
+from billing.constants import DiscountTypeChoices
 from billing.models import Invoice as InvoiceModel
 from inventory.models import Product
 from user.models import User
@@ -141,6 +150,31 @@ def build_qbo_product_lines(grouped_items, qb_client):
     return lines
 
 
+def build_qbo_discount_line(invoice_instance: InvoiceModel):
+    discount_total = float(invoice_instance.discount_total or 0)
+    if discount_total <= 0:
+        return None
+
+    line = DiscountLine()
+    line.Amount = round(discount_total, 2)
+    line.Description = "Discount"
+
+    detail = DiscountLineDetail()
+    if invoice_instance.discount_type == DiscountTypeChoices.PERCENTAGE:
+        detail.PercentBased = True
+        detail.DiscountPercent = float(invoice_instance.discount_value or 0)
+    else:
+        detail.PercentBased = False
+
+    line.DiscountLineDetail = detail
+    return line
+
+
+def get_us_tax_code_ref(taxable: bool):
+    # QBO US expects literal line tax code values: TAX or NON
+    return {"value": "TAX" if taxable else "NON"}
+
+
 def get_or_create_customer_ref(qb_client, user: User):
     """
     user: User instance
@@ -181,8 +215,12 @@ def get_or_create_customer_ref(qb_client, user: User):
     }
 
 
-def create_invoice(qb_client, invoice_instance: InvoiceModel):
+def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     line_items = invoice_instance.line_items
+    instance_billing_address = invoice_instance.billing_address
+
+    if not instance_billing_address:
+        raise ValidationError("Billing address not set")
 
     product_line_items = ProductLineItemList(
         line_items.get("products")
@@ -193,6 +231,24 @@ def create_invoice(qb_client, invoice_instance: InvoiceModel):
         qb_client=qb_client,
     )
 
+    has_tax = float(invoice_instance.tax_total or 0) > 0
+    taxable_tax_code_ref = get_us_tax_code_ref(taxable=True)
+    non_taxable_tax_code_ref = get_us_tax_code_ref(taxable=False)
+
+    for line in lines:
+        if line.DetailType != "SalesItemLineDetail":
+            continue
+        line_detail = line.SalesItemLineDetail
+        if not line_detail:
+            continue
+        line_detail.TaxCodeRef = (
+            taxable_tax_code_ref if has_tax else non_taxable_tax_code_ref
+        )
+
+    discount_line = build_qbo_discount_line(invoice_instance)
+    if discount_line:
+        lines.append(discount_line)
+
     invoice = Invoice()
 
     # # Customer Ref
@@ -200,7 +256,31 @@ def create_invoice(qb_client, invoice_instance: InvoiceModel):
         qb_client=qb_client, user=invoice_instance.client
     )
 
+    invoice.CustomerMemo = {"value": invoice_instance.notes}
+
+    billing_address = Address()
+
+    billing_address.Line1 = instance_billing_address.address_line1
+    billing_address.Line2 = instance_billing_address.address_line2
+    billing_address.City = instance_billing_address.city
+    billing_address.PostalCode = instance_billing_address.postal_code
+    billing_address.CountrySubDivisionCode = instance_billing_address.state
+
+    invoice.BillAddr = billing_address
+    invoice.DocNumber = invoice_instance.code
+
     invoice.Line = lines
+
+    invoice.DueDate = str(invoice_instance.due_date)
+
+    txn_tax = TxnTaxDetail()
+    txn_tax.TotalTax = round(float(invoice_instance.tax_total or 0), 2)
+    txn_tax.TxnTaxCodeRef = (
+        taxable_tax_code_ref if has_tax else non_taxable_tax_code_ref
+    )
+
+    invoice.TxnTaxDetail = txn_tax
+    invoice.GlobalTaxCalculation = "TaxExcluded"
 
     invoice.save(qb=qb_client)
 
