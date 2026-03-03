@@ -5,8 +5,10 @@ import requests
 from django.db import transaction
 from django.db.models import Case, F, Prefetch, Q, Sum, When
 from django.db.models.functions import Coalesce
+from django.shortcuts import redirect
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from quickbooks.exceptions import QuickbooksException
 from rest_framework import decorators, parsers, response, status
 from rest_framework.exceptions import ValidationError
 
@@ -15,6 +17,12 @@ from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
 from billing.constants import BillStatusChoices
 from billing.filters import InvoiceFilterSet, PayableBillFilterSet
+from billing.integrations.quickbooks import (
+    create_qbo_invoice,
+    get_authorization_url,
+    get_qbo_client,
+    get_qbo_invoice,
+)
 from billing.models import Bill, Invoice, PayableBill
 from billing.permissions import BillPermission
 from billing.serializers import (
@@ -1157,20 +1165,67 @@ class InvoiceViewSet(BaseModelViewSet):
     )
     def approve(self, request, pk=None):
         """Approve a draft bill."""
-        bill: Invoice = self.get_object()
-        if bill.status != BillStatusChoices.DRAFT:
+        invoice: Invoice = self.get_object()
+        if invoice.status != BillStatusChoices.DRAFT:
             raise ValidationError("Only draft bills can be approved")
-        if bill.total_amount <= 0:
+        if invoice.total_amount <= 0:
             raise ValidationError(
                 "Cannot approve bill with zero or negative total amount"
             )
-        if not bill.billing_address:
+        if not invoice.billing_address:
             raise ValidationError("Bill must have billing address to be approved")
-        bill.status = BillStatusChoices.APPROVED
+        try:
+            qb_client = get_qbo_client()
+            qbo_invoice = create_qbo_invoice(
+                qb_client=qb_client, invoice_instance=invoice
+            )
+            invoice.qbo_id = qbo_invoice.Id
+            invoice.status = BillStatusChoices.APPROVED
+            invoice.save()
 
-        bill.save()
+        except QuickbooksException as exc:
+            raise ValidationError(f"QuickBooks sync failed: {str(exc)}")
+        except Exception:
+            raise
         return response.Response(
-            {"message": "Bill approved"}, status=status.HTTP_200_OK
+            {"message": "Invoice approved and saved in quickbooks"},
+            status=status.HTTP_200_OK,
+        )
+
+    @decorators.action(
+        methods=["post"],
+        detail=True,
+        url_path="send-to-client",
+        url_name="send_to_client",
+    )
+    def save_on_qbo(self, request, pk):
+        invoice: Invoice = self.get_object()
+        if not invoice.status == BillStatusChoices.APPROVED or not invoice.approved_at:
+            raise ValidationError("Please approve the invoice")
+
+        qb_client = get_qbo_client()
+        if not qb_client:
+            return response.Response(
+                {"url": get_authorization_url()},
+                status=status.HTTP_307_TEMPORARY_REDIRECT,
+            )
+
+        try:
+            qbo_invoice = get_qbo_invoice(
+                qb_client=qb_client, qbo_invoice_id=invoice.qbo_id
+            )
+            qbo_invoice.send(qb=qb_client)
+            invoice.status = BillStatusChoices.SENT
+            invoice.save()
+
+        except QuickbooksException as exc:
+            raise ValidationError(f"QuickBooks sync failed: {str(exc)}")
+
+        return response.Response(
+            {
+                "message": "Invoice sent to client",
+            },
+            status=status.HTTP_200_OK,
         )
 
     @decorators.action(methods=["get"], detail=False, url_path="billable-projects")

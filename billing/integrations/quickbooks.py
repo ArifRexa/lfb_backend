@@ -5,6 +5,7 @@ from typing import List, Literal
 from intuitlib.client import AuthClient
 from intuitlib.enums import Scopes
 from pydantic import BaseModel, RootModel
+from quickbooks import QuickBooks
 from quickbooks.exceptions import QuickbooksException
 from quickbooks.objects.base import Ref
 from quickbooks.objects.customer import Customer
@@ -111,6 +112,29 @@ def get_authorization_url():
 def authorize_user(code):
     qbo_auth_client.get_bearer_token(
         auth_code=code, realm_id=os.getenv("QBO_APP_COMPANY_ID")
+    )
+
+
+def get_qbo_client():
+    company_id = os.getenv("QBO_APP_COMPANY_ID")
+    if not company_id:
+        return None
+
+    refresh_token = qbo_auth_client.refresh_token or os.getenv("QBO_APP_REFRESH_TOKEN")
+    access_token = qbo_auth_client.access_token or os.getenv("QBO_APP_ACCESS_TOKEN")
+    if not refresh_token and not access_token:
+        return None
+
+    if refresh_token:
+        qbo_auth_client.refresh_token = refresh_token
+    if access_token:
+        qbo_auth_client.access_token = access_token
+
+    return QuickBooks(
+        auth_client=qbo_auth_client,
+        refresh_token=refresh_token,
+        company_id=company_id,
+        environment=os.getenv("QBO_APP_ENVIRONMENT"),
     )
 
 
@@ -257,6 +281,11 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     )
 
     invoice.CustomerMemo = {"value": invoice_instance.notes}
+    if invoice_instance.client and invoice_instance.client.email:
+        invoice.BillEmail = {"Address": invoice_instance.client.email}
+        invoice.EmailStatus = "NeedToSend"
+    invoice.AllowOnlineCreditCardPayment = True
+    invoice.AllowOnlineACHPayment = True
 
     billing_address = Address()
 
@@ -283,5 +312,14 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     invoice.GlobalTaxCalculation = "TaxExcluded"
 
     invoice.save(qb=qb_client)
+    # if invoice_instance.client and invoice_instance.client.email:
+    #     invoice.send(qb=qb_client, send_to=invoice_instance.client.email)
 
     return invoice
+
+
+def get_qbo_invoice(qb_client, qbo_invoice_id: int)->Invoice:
+    try:
+        return Invoice.get(id=qbo_invoice_id, qb=qb_client)
+    except Exception:
+        raise ValidationError("Object not found")

@@ -255,6 +255,10 @@ class Bill(ModelMixin):
         help_text="Generated PDF bills and related documents",
     )
 
+    qbo_id = models.PositiveBigIntegerField(
+        null=True, blank=True, help_text="QBO invoice id"
+    )
+
     def generate_code(self) -> str:
         """
         Generate unique bill code in format: INV-001, INV-002, etc.
