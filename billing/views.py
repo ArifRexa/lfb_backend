@@ -1174,8 +1174,15 @@ class InvoiceViewSet(BaseModelViewSet):
             )
         if not invoice.billing_address:
             raise ValidationError("Bill must have billing address to be approved")
+
+        qb_client = get_qbo_client()
+        if not qb_client:
+            return response.Response(
+                {"url": get_authorization_url(), "message": "QBO Authorization Needed"},
+                status=status.HTTP_307_TEMPORARY_REDIRECT,
+            )
+
         try:
-            qb_client = get_qbo_client()
             qbo_invoice = create_qbo_invoice(
                 qb_client=qb_client, invoice_instance=invoice
             )
@@ -1204,6 +1211,7 @@ class InvoiceViewSet(BaseModelViewSet):
             raise ValidationError("Please approve the invoice")
 
         qb_client = get_qbo_client()
+
         if not qb_client:
             return response.Response(
                 {"url": get_authorization_url()},

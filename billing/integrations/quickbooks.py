@@ -160,8 +160,8 @@ def get_qbo_client():
     if not company_id:
         return None
 
-    refresh_token = qbo_auth_client.refresh_token or os.getenv("QBO_APP_REFRESH_TOKEN")
-    access_token = qbo_auth_client.access_token or os.getenv("QBO_APP_ACCESS_TOKEN")
+    refresh_token = qbo_auth_client.refresh_token
+    access_token = qbo_auth_client.access_token
     if not refresh_token and not access_token:
         return None
 
@@ -169,7 +169,12 @@ def get_qbo_client():
         qbo_auth_client.refresh_token = refresh_token
     if access_token:
         qbo_auth_client.access_token = access_token
+    if not access_token and refresh_token:
+        qbo_auth_client.refresh(refresh_token=refresh_token)
+        refresh_token = qbo_auth_client.refresh_token
+        access_token = qbo_auth_client.access_token
 
+    print(qbo_auth_client)
     return QuickBooks(
         auth_client=qbo_auth_client,
         refresh_token=refresh_token,
