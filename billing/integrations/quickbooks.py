@@ -4,7 +4,7 @@ from typing import List, Literal
 
 from intuitlib.client import AuthClient
 from intuitlib.enums import Scopes
-from pydantic import BaseModel, RootModel
+from pydantic import BaseModel, Field, RootModel
 from quickbooks import QuickBooks
 from quickbooks.exceptions import QuickbooksException
 from quickbooks.objects.base import Ref
@@ -27,11 +27,53 @@ from inventory.models import Product
 from user.models import User
 
 qbo_auth_client = AuthClient(
-    client_id=os.getenv("QBO_APP_CLIENT_ID"),
-    client_secret=os.getenv("QBO_APP_SECRET"),
-    environment=os.getenv("QBO_APP_ENVIRONMENT"),
-    redirect_uri=os.getenv("QBO_APP_AUTH_REDIRECT_URI"),
+    client_id=os.getenv("QBO_APP_CLIENT_ID", ""),
+    client_secret=os.getenv("QBO_APP_SECRET", ""),
+    environment=os.getenv("QBO_APP_ENVIRONMENT", ""),
+    redirect_uri=os.getenv("QBO_APP_AUTH_REDIRECT_URI", ""),
 )
+
+
+class ProjectTrackingLineItem(BaseModel):
+    project_name: str
+    project: int
+    elapsed_hour: float
+    hourly_rate: float
+    amount: float
+
+
+class ProjectTrackingLineItemList(RootModel[list[ProjectTrackingLineItem]]):
+    def __iter__(self):
+        return iter(self.root)
+
+
+class AdditionalServiceLineItem(BaseModel):
+    name: str = ""
+    amount: float
+    quantity: float
+    unit_price: float
+    description: str = ""
+
+
+class AdditionalServiceLineItemList(RootModel[list[AdditionalServiceLineItem]]):
+    def __iter__(self):
+        return iter(self.root)
+
+
+class VendorServiceLineItem(BaseModel):
+    name: str = ""
+    amount: float
+    vendor_id: int
+    service_id: int
+    quantity: int = 1
+    order_service_id: int | None = None
+    description: str = ""
+    rate: int | None = None
+
+
+class VendorServiceLineItemList(RootModel[list[VendorServiceLineItem]]):
+    def __iter__(self):
+        return iter(self.root)
 
 
 class ProductLineItem(BaseModel):
@@ -43,7 +85,7 @@ class ProductLineItem(BaseModel):
     unit_price: float
 
 
-class GroupedProductLineItem(BaseModel):
+class ProductLineItemGroup(BaseModel):
     product_id: int
     note: str
     total_qty: int
@@ -52,10 +94,8 @@ class GroupedProductLineItem(BaseModel):
     category: str = ""
 
 
-class ProductLineItemList(RootModel):
-    root: list[ProductLineItem]
-
-    def grouped_by_product_and_note(self) -> List[GroupedProductLineItem]:
+class ProductLineItemList(RootModel[list[ProductLineItem]]):
+    def grouped_by_product_and_note(self) -> List[ProductLineItemGroup]:
 
         product_ids = {item.product_id for item in self.root}
         products = Product.objects.filter(id__in=product_ids).only("category")
@@ -85,7 +125,7 @@ class ProductLineItemList(RootModel):
             total = values["total_amount"]
 
             result.append(
-                GroupedProductLineItem(
+                ProductLineItemGroup(
                     product_id=product_id,
                     note=note,
                     total_qty=qty,
@@ -194,6 +234,48 @@ def build_qbo_discount_line(invoice_instance: InvoiceModel):
     return line
 
 
+def build_qbo_vendor_service_lines(items: VendorServiceLineItemList):
+    lines = []
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.name + ": " + item.description
+        detail = SalesItemLineDetail()
+        detail.Qty = item.quantity
+        detail.UnitPrice = item.rate or (item.amount / item.quantity)
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
+def build_qbo_additional_service_lines(items: AdditionalServiceLineItemList):
+    lines = []
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description
+        detail = SalesItemLineDetail()
+        detail.Qty = item.quantity
+        detail.UnitPrice = item.unit_price
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
+def build_qbo_project_tracking_lines(items: ProjectTrackingLineItemList):
+    lines = []
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = "Tracked project hours"
+        detail = SalesItemLineDetail()
+        detail.Qty = item.elapsed_hour
+        detail.UnitPrice = item.hourly_rate
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
 def get_us_tax_code_ref(taxable: bool):
     # QBO US expects literal line tax code values: TAX or NON
     return {"value": "TAX" if taxable else "NON"}
@@ -247,12 +329,28 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
         raise ValidationError("Billing address not set")
 
     product_line_items = ProductLineItemList(
-        line_items.get("products")
+        line_items.get("products", [])
     ).grouped_by_product_and_note()
 
-    lines = build_qbo_product_lines(
-        grouped_items=product_line_items,
-        qb_client=qb_client,
+    vendor_service_line_items = VendorServiceLineItemList(
+        line_items.get("vendor_services", [])
+    )
+
+    additional_service_line_items = AdditionalServiceLineItemList(
+        line_items.get("additional_services", [])
+    )
+    project_tracking_line_items = ProjectTrackingLineItemList(
+        line_items.get("project_trackings", [])
+    )
+
+    lines = (
+        build_qbo_product_lines(
+            grouped_items=product_line_items,
+            qb_client=qb_client,
+        )
+        + build_qbo_vendor_service_lines(vendor_service_line_items)
+        + build_qbo_project_tracking_lines(project_tracking_line_items)
+        + build_qbo_additional_service_lines(additional_service_line_items)
     )
 
     has_tax = float(invoice_instance.tax_total or 0) > 0
@@ -318,7 +416,7 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     return invoice
 
 
-def get_qbo_invoice(qb_client, qbo_invoice_id: int)->Invoice:
+def get_qbo_invoice(qb_client, qbo_invoice_id: int) -> Invoice:
     try:
         return Invoice.get(id=qbo_invoice_id, qb=qb_client)
     except Exception:

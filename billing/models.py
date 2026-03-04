@@ -255,8 +255,8 @@ class Bill(ModelMixin):
         help_text="Generated PDF bills and related documents",
     )
 
-    qbo_id = models.PositiveBigIntegerField(
-        null=True, blank=True, help_text="QBO invoice id"
+    qbo_id = models.CharField(
+        default="", blank=True, help_text="QBO invoice id", max_length=255
     )
 
     def generate_code(self) -> str:
