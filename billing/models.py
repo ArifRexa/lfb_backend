@@ -225,11 +225,11 @@ class Bill(ModelMixin):
     paid_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was marked as paid"
     )
+    deposited_at = models.DateTimeField(
+        null=True, blank=True, help_text="When bill was marked as paid"
+    )
     cancelled_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was cancelled"
-    )
-    overdue_at = models.DateTimeField(
-        null=True, blank=True, help_text="When bill became overdue"
     )
 
     # Source tracking (for auto-generated bills from email)
@@ -519,6 +519,18 @@ class PayableBill(NameModelMixin):
 class Invoice(Bill):
     class Meta:
         proxy = True
+
+
+class InvoicePayment(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="payments"
+    )
+    amount = models.DecimalField(
+        max_digits=16, decimal_places=2, help_text="Amount of the payment"
+    )
+    qbo_id = models.CharField(
+        max_length=512, default="", blank=True, help_text="QuickBooks ID"
+    )
 
 
 @dispatch.receiver(signal=signals.post_save, sender=Invoice)

@@ -1,6 +1,6 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from billing.models import Bill, BillVendorInvoice, Invoice, PayableBill
+from billing.models import Bill, BillVendorInvoice, Invoice, InvoicePayment, PayableBill
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
 from inventory.serializers import MiniProductSerializer, ProductSerializer
@@ -71,7 +71,7 @@ class BillSerializer(BaseModelSerializer):
             "sent_at",
             "paid_at",
             "cancelled_at",
-            "overdue_at",
+            "deposited_at",
             "mailed_at",
         ]
 
@@ -335,6 +335,7 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
 
 class InvoiceSerializer(BaseModelSerializer):
+    amount_paid = serializers.ReadOnlyField()
     representor_serializers = {
         "project": ProjectMiniSerializer,
         "ship_to_address": AddressSerializer,
@@ -343,4 +344,10 @@ class InvoiceSerializer(BaseModelSerializer):
 
     class Meta:
         model = Invoice
+        fields = "__all__"
+
+
+class InvoicePaymentSerializer(BaseModelSerializer):
+    class Meta:
+        model = InvoicePayment
         fields = "__all__"

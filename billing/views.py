@@ -21,11 +21,12 @@ from billing.filters import InvoiceFilterSet, PayableBillFilterSet
 from billing.integrations.quickbooks import (
     authorize_user,
     create_qbo_invoice,
+    execute_qbo_webhook_signal,
     get_authorization_url,
     get_qbo_client,
     get_qbo_invoice,
 )
-from billing.models import Bill, Invoice, PayableBill
+from billing.models import Bill, Invoice, InvoicePayment, PayableBill
 from billing.permissions import BillPermission
 from billing.serializers import (
     BillableOrderItemSerializer,
@@ -37,6 +38,7 @@ from billing.serializers import (
     BulkCreateBillsErrorResponseSerializer,
     BulkCreateBillsRequestSerializer,
     BulkCreateBillsResponseSerializer,
+    InvoicePaymentSerializer,
     InvoiceSerializer,
     PayableBillSerializer,
     VendorInvoiceAssetSerializer,
@@ -131,8 +133,11 @@ class PayableBillViewSet(BaseModelViewSet):
 
 
 class InvoiceViewSet(BaseModelViewSet):
-    queryset = Invoice.objects.all()
-    action_serializers = {"get_project_co_items": BillableOrderItemSerializer}
+    queryset = Invoice.objects.all().annotate(amount_paid=Sum("payments__amount"))
+    action_serializers = {
+        "get_project_co_items": BillableOrderItemSerializer,
+        "cl_payments": InvoicePaymentSerializer,  # create/list payments
+    }
     serializer_class = InvoiceSerializer
 
     @extend_schema(
@@ -272,7 +277,7 @@ class InvoiceViewSet(BaseModelViewSet):
         url_path="send-to-client",
         url_name="send_to_client",
     )
-    def save_on_qbo(self, request, pk):
+    def send_to_client(self, request, pk):
         invoice: Invoice = self.get_object()
         if not invoice.status == BillStatusChoices.APPROVED or not invoice.approved_at:
             raise ValidationError("Please approve the invoice")
@@ -315,6 +320,17 @@ class InvoiceViewSet(BaseModelViewSet):
             | Q(status=ProjectStatusChoices.PAID)
         )
 
+    @decorators.action(methods=["get", "post"], detail=True, url_path="payments")
+    def cl_payments(self, request, pk):
+        if request.method == "POST":
+            serializer = self.get_serializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            serializer.save()
+            return response.Response(serializer.data)
+
+        page = self.paginate_queryset(InvoicePayment.objects.filter(invoice_id=pk))
+        return self.get_paginated_response(self.get_serializer(page, many=True).data)
+
 
 class QuickBooksIntegrationView(viewsets.GenericViewSet):
     authentication_classes = []
@@ -347,3 +363,13 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
             {"message": "QBO authorization successful"},
             status=status.HTTP_200_OK,
         )
+
+    @decorators.action(methods=["post", "get"], detail=False, url_path="listen-webhook")
+    def listen_qbo_webhook(self, request):
+        print(request.data)
+        qb_client = get_qbo_client()
+        try:
+            execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
+        except Exception as e:
+            raise ValidationError(str(e))
+        return response.Response()

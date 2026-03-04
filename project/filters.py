@@ -88,7 +88,6 @@ class ProjectFilterSet(BaseModelFilterSet):
                         BillStatusChoices.SENT,
                         BillStatusChoices.APPROVED,
                         BillStatusChoices.CANCELLED,
-                        BillStatusChoices.OVERDUE,
                         BillStatusChoices.PAID,
                     ]
                 )

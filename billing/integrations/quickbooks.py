@@ -24,9 +24,10 @@ from quickbooks.objects.base import Address
 from rest_framework.exceptions import ValidationError
 
 from billing.constants import DiscountTypeChoices
-from billing.models import Invoice as InvoiceModel
+from billing.models import Invoice as InvoiceModel, InvoicePayment
 from inventory.models import Product
 from user.models import User
+from quickbooks.objects import Payment
 
 qbo_auth_client = AuthClient(
     client_id=os.getenv("QBO_APP_CLIENT_ID", ""),
@@ -56,6 +57,9 @@ def _store_auth_tokens():
             "access_token": qbo_auth_client.access_token,
             "refresh_token": qbo_auth_client.refresh_token,
             "access_token_expires_at": _get_access_token_expiry_ts(),
+            "x_refresh_token_expires_in": getattr(
+                qbo_auth_client, "x_refresh_token_expires_in", None
+            ),
         },
         timeout=QBO_AUTH_CACHE_TIMEOUT_SECONDS,
     )
@@ -67,7 +71,9 @@ def _load_auth_tokens():
     refresh_token = cached_tokens.get("refresh_token") or os.getenv(
         "QBO_APP_REFRESH_TOKEN"
     )
-    access_token = cached_tokens.get("access_token") or os.getenv("QBO_APP_ACCESS_TOKEN")
+    access_token = cached_tokens.get("access_token") or os.getenv(
+        "QBO_APP_ACCESS_TOKEN"
+    )
     access_token_expires_at = cached_tokens.get("access_token_expires_at")
 
     if refresh_token:
@@ -219,11 +225,19 @@ def get_qbo_client():
         qbo_auth_client.refresh_token = refresh_token
     if access_token:
         qbo_auth_client.access_token = access_token
-    if not access_token and refresh_token:
-        qbo_auth_client.refresh(refresh_token=refresh_token)
-        refresh_token = qbo_auth_client.refresh_token
-        access_token = qbo_auth_client.access_token
-        _store_auth_tokens()
+
+    # For long-running listeners (e.g., webhooks), always try refresh-token grant first
+    # so we keep a fresh access token and persist the latest rotated refresh token.
+    if refresh_token:
+        try:
+            qbo_auth_client.refresh(refresh_token=refresh_token)
+            refresh_token = qbo_auth_client.refresh_token
+            access_token = qbo_auth_client.access_token
+            _store_auth_tokens()
+        except Exception:
+            # If refresh fails but we still have an access token, let QuickBooks SDK try it.
+            if not access_token:
+                return None
 
     if access_token or refresh_token:
         _store_auth_tokens()
@@ -479,3 +493,43 @@ def get_qbo_invoice(qb_client, qbo_invoice_id: int) -> Invoice:
         return Invoice.get(id=qbo_invoice_id, qb=qb_client)
     except Exception:
         raise ValidationError("Object not found")
+
+
+def execute_qbo_webhook_signal(qb_client, data):
+    to_create_invoice_payments = []
+    to_update_invoice_payments = []
+
+    for i in data:
+        # now = strptime(
+        #     i.get("time", ""),
+        #     "%Y-%m-%dT%H:%M:%SZ",
+        # )
+        txn_type = i.get("type", "")
+        if txn_type.startswith("qbo.payment"):
+            qbo_payment_id = i.get("intuitentityid")
+            payment = Payment.get(id=qbo_payment_id, qb=qb_client)
+            for line in payment.Line:
+                for txn in line.LinkedTxn:
+                    if txn.TxnType == "Invoice":
+                        if invoice_instance := InvoiceModel.objects.filter(
+                            qbo_id=txn.TxnId
+                        ).first():
+                            invoice_payment = InvoicePayment.objects.filter(
+                                invoice=invoice_instance, qbo_id=qbo_payment_id
+                            ).first()
+                            if txn_type.startswith(
+                                "qbo.payment.created"
+                            ) or txn_type.startswith("qbo.payment.updated"):
+                                if invoice_payment:
+                                    invoice_payment.amount = line.Amount
+                                    to_update_invoice_payments.append(invoice_payment)
+                                else:
+                                    to_create_invoice_payments.append(
+                                        InvoicePayment(
+                                            invoice=invoice_instance,
+                                            amount=line.Amount,
+                                            qbo_id=txn.TxnId,
+                                        )
+                                    )
+    InvoicePayment.objects.bulk_create(to_create_invoice_payments)
+    InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])

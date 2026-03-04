@@ -146,10 +146,10 @@ class BillAdmin(admin.ModelAdmin):
         "sent_at",
         "paid_at",
         "cancelled_at",
-        "overdue_at",
         "mailed_at",
         "created_at",
         "updated_at",
+        "deposited_at",
     )
 
     fieldsets = (
@@ -202,7 +202,7 @@ class BillAdmin(admin.ModelAdmin):
                     "sent_at",
                     "paid_at",
                     "cancelled_at",
-                    "overdue_at",
+                    "deposited_at",
                 )
             },
         ),

@@ -7,7 +7,8 @@ class BillStatusChoices(TextChoices):
     SENT = "sent", "Sent"
     PAID = "paid", "Paid"
     CANCELLED = "cancelled", "Cancelled"
-    OVERDUE = "overdue", "Overdue"
+    # OVERDUE = "overdue", "Overdue"
+    DEPOSITED = "deposited", "Deposited"
 
 
 class TaxTypeChoices(TextChoices):
