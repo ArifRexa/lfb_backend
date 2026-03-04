@@ -43,6 +43,7 @@ CORE_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.contrib.humanize",
+    "django.contrib.postgres",
 ]
 THIRD_PARTY_APPS = [
     "rest_framework",
@@ -436,7 +437,9 @@ GMAIL_PUBSUB_SUBSCRIPTION = env.str(
     f"projects/{GCP_PROJECT_ID}/subscriptions/gmail-notifications-subscription",
 )
 
-GMAIL_SERVICE_ACCOUNT_FILE = env.str("GMAIL_SERVICE_ACCOUNT_FILE", ".secrets/google_service_account.json")
+GMAIL_SERVICE_ACCOUNT_FILE = env.str(
+    "GMAIL_SERVICE_ACCOUNT_FILE", ".secrets/google_service_account.json"
+)
 GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 
 # ========================================
