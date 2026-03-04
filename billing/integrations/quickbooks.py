@@ -1,7 +1,9 @@
 import os
+import time
 from collections import defaultdict
 from typing import List, Literal
 
+from django.core.cache import cache
 from intuitlib.client import AuthClient
 from intuitlib.enums import Scopes
 from pydantic import BaseModel, Field, RootModel
@@ -32,6 +34,50 @@ qbo_auth_client = AuthClient(
     environment=os.getenv("QBO_APP_ENVIRONMENT", ""),
     redirect_uri=os.getenv("QBO_APP_AUTH_REDIRECT_URI", ""),
 )
+QBO_AUTH_CACHE_KEY = "billing:qbo:auth_tokens"
+QBO_AUTH_CACHE_TIMEOUT_SECONDS = 60 * 60 * 24 * 90
+
+
+def _get_access_token_expiry_ts() -> int | None:
+    expiry = getattr(qbo_auth_client, "access_token_expires_at", None)
+    if not expiry:
+        return None
+    if isinstance(expiry, (int, float)):
+        return int(expiry)
+    if hasattr(expiry, "timestamp"):
+        return int(expiry.timestamp())
+    return None
+
+
+def _store_auth_tokens():
+    cache.set(
+        QBO_AUTH_CACHE_KEY,
+        {
+            "access_token": qbo_auth_client.access_token,
+            "refresh_token": qbo_auth_client.refresh_token,
+            "access_token_expires_at": _get_access_token_expiry_ts(),
+        },
+        timeout=QBO_AUTH_CACHE_TIMEOUT_SECONDS,
+    )
+
+
+def _load_auth_tokens():
+    cached_tokens = cache.get(QBO_AUTH_CACHE_KEY) or {}
+
+    refresh_token = cached_tokens.get("refresh_token") or os.getenv(
+        "QBO_APP_REFRESH_TOKEN"
+    )
+    access_token = cached_tokens.get("access_token") or os.getenv("QBO_APP_ACCESS_TOKEN")
+    access_token_expires_at = cached_tokens.get("access_token_expires_at")
+
+    if refresh_token:
+        qbo_auth_client.refresh_token = refresh_token
+
+    # Avoid using an already-expired access token from cache.
+    if access_token and (
+        not access_token_expires_at or int(access_token_expires_at) > int(time.time())
+    ):
+        qbo_auth_client.access_token = access_token
 
 
 class ProjectTrackingLineItem(BaseModel):
@@ -138,14 +184,15 @@ class ProductLineItemList(RootModel[list[ProductLineItem]]):
         return result
 
 
-def get_authorization_url():
+def get_authorization_url(next_url: str | None = None):
     return qbo_auth_client.get_authorization_url(
         [
             Scopes.ACCOUNTING,
             Scopes.OPENID,
             Scopes.PROFILE,
             Scopes.PAYMENT,
-        ]
+        ],
+        state_token=next_url,
     )
 
 
@@ -153,12 +200,15 @@ def authorize_user(code):
     qbo_auth_client.get_bearer_token(
         auth_code=code, realm_id=os.getenv("QBO_APP_COMPANY_ID")
     )
+    _store_auth_tokens()
 
 
 def get_qbo_client():
     company_id = os.getenv("QBO_APP_COMPANY_ID")
     if not company_id:
         return None
+
+    _load_auth_tokens()
 
     refresh_token = qbo_auth_client.refresh_token
     access_token = qbo_auth_client.access_token
@@ -173,8 +223,11 @@ def get_qbo_client():
         qbo_auth_client.refresh(refresh_token=refresh_token)
         refresh_token = qbo_auth_client.refresh_token
         access_token = qbo_auth_client.access_token
+        _store_auth_tokens()
 
-    print(qbo_auth_client)
+    if access_token or refresh_token:
+        _store_auth_tokens()
+
     return QuickBooks(
         auth_client=qbo_auth_client,
         refresh_token=refresh_token,
