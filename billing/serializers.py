@@ -11,6 +11,7 @@ from billing.models import (
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
 from inventory.serializers import MiniProductSerializer, ProductSerializer
+from library.serializers import AssetSerializer
 from purchase_order.models import OrderItem as POItem
 from project.models import Project
 from project.serializers import ProjectMiniSerializer
@@ -363,6 +364,8 @@ class InvoicePaymentSerializer(BaseModelSerializer):
 
 
 class InvoiceAssetSerializer(BaseModelSerializer):
+    representor_serializers = {"asset": AssetSerializer}
+
     class Meta:
         model = InvoiceAsset
         fields = "__all__"

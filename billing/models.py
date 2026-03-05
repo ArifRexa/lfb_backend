@@ -521,6 +521,20 @@ class Invoice(Bill):
         proxy = True
 
 
+class InvoiceTaskLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, related_name="task_lines", on_delete=models.CASCADE
+    )
+    task = models.OneToOneField(
+        "project.Task",
+        related_name="invoice_task_line",
+        on_delete=models.SET_NULL,
+        null=True,
+    )
+    description = models.TextField(default="", blank=True)
+    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+
+
 class InvoicePayment(ModelMixin):
     invoice = models.ForeignKey(
         Invoice, on_delete=models.CASCADE, related_name="payments"
