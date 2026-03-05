@@ -6,7 +6,7 @@ import httpx
 from typing import Dict, Any
 from django.conf import settings
 from django.utils import timezone
-from datetime import timedelta, datetime
+from datetime import timedelta, datetime, timezone as dt_timezone
 import logging
 
 from integration.models import GmailAccount, ServiceAccountConfig
@@ -75,7 +75,7 @@ class GmailWatchService:
             # Convert expiration to datetime
             if expiration:
                 expiration_dt = datetime.fromtimestamp(
-                    int(expiration) / 1000, tz=timezone.utc
+                    int(expiration) / 1000, tz=dt_timezone.utc
                 )
             else:
                 # Default to 7 days from now if not provided
@@ -383,7 +383,7 @@ class GmailWatchService:
 
             if expiration:
                 expiration_dt = datetime.fromtimestamp(
-                    int(expiration) / 1000, tz=timezone.utc
+                    int(expiration) / 1000, tz=dt_timezone.utc
                 )
             else:
                 expiration_dt = timezone.now() + timedelta(days=7)
