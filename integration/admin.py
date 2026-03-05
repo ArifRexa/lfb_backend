@@ -369,13 +369,13 @@ class SlackMessageAdmin(admin.ModelAdmin):
         if obj.message_text:
             preview = obj.message_text[:100] + '...' if len(obj.message_text) > 100 else obj.message_text
             return format_html('<div style="max-width: 400px;">{}</div>', preview)
-        return format_html('<em>No text</em>')
+        return mark_safe('<em>No text</em>')
     message_preview.short_description = 'Message'
 
     def is_thread(self, obj):
         """Display if message is part of a thread."""
         if obj.thread_ts:
-            return format_html('🧵 Thread')
+            return mark_safe('🧵 Thread')
         return '-'
     is_thread.short_description = 'Thread'
 
@@ -581,7 +581,7 @@ class GmailAccountAdmin(admin.ModelAdmin):
     def watch_status_badge(self, obj):
         """Show watch expiration status with color."""
         if not obj.is_watching:
-            return format_html('<span style="color: #6c757d;">Off</span>')
+            return mark_safe('<span style="color: #6c757d;">Off</span>')
         if obj.watch_expiration:
             from django.utils import timezone
             remaining = obj.watch_expiration - timezone.now()
@@ -599,7 +599,7 @@ class GmailAccountAdmin(admin.ModelAdmin):
                 '<span style="background: {}; color: white; padding: 2px 6px; border-radius: 3px; font-size: 11px;">{}</span>',
                 color, label
             )
-        return format_html('<span style="color: #ffc107;">No expiry</span>')
+        return mark_safe('<span style="color: #ffc107;">No expiry</span>')
     watch_status_badge.short_description = 'Watch'
 
     def email_stats(self, obj):
@@ -840,7 +840,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
     def subject_display(self, obj):
         if obj.subject:
             return format_html('<strong>{}</strong>', obj.subject[:80])
-        return format_html('<em>No subject</em>')
+        return mark_safe('<em>No subject</em>')
     subject_display.short_description = 'Subject'
 
     def sender_display(self, obj):
@@ -854,20 +854,20 @@ class GmailEmailAdmin(admin.ModelAdmin):
 
     def indexed_badge(self, obj):
         if obj.is_indexed:
-            return format_html('<span style="color:#28a745;">Yes</span>')
-        return format_html('<span style="color:#dc3545;">No</span>')
+            return mark_safe('<span style="color:#28a745;">Yes</span>')
+        return mark_safe('<span style="color:#dc3545;">No</span>')
     indexed_badge.short_description = 'Indexed'
     indexed_badge.admin_order_field = 'is_indexed'
 
     def ai_badge(self, obj):
         if obj.is_processed_by_ai:
-            return format_html('<span style="color:#28a745;">Yes</span>')
+            return mark_safe('<span style="color:#28a745;">Yes</span>')
         status = obj.processing_status
         if status == 'failed':
-            return format_html('<span style="color:#dc3545;">Failed</span>')
+            return mark_safe('<span style="color:#dc3545;">Failed</span>')
         if status == 'processing':
-            return format_html('<span style="color:#17a2b8;">Running</span>')
-        return format_html('<span style="color:#dc3545;">No</span>')
+            return mark_safe('<span style="color:#17a2b8;">Running</span>')
+        return mark_safe('<span style="color:#dc3545;">No</span>')
     ai_badge.short_description = 'AI'
     ai_badge.admin_order_field = 'is_processed_by_ai'
 
@@ -875,14 +875,14 @@ class GmailEmailAdmin(admin.ModelAdmin):
         if obj.client:
             url = reverse('admin:user_user_change', args=[obj.client.id])
             return format_html('<a href="{}">{}</a>', url, obj.client.name)
-        return format_html('<span style="color:#ccc;">-</span>')
+        return mark_safe('<span style="color:#ccc;">-</span>')
     client_link.short_description = 'Client'
 
     def project_link(self, obj):
         if obj.project:
             url = reverse('admin:project_project_change', args=[obj.project.id])
             return format_html('<a href="{}">{}</a>', url, obj.project.name)
-        return format_html('<span style="color:#ccc;">-</span>')
+        return mark_safe('<span style="color:#ccc;">-</span>')
     project_link.short_description = 'Project'
 
     def thread_link(self, obj):
@@ -896,7 +896,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
                 '<span style="color:#dc3545;" title="Gmail thread_id exists but no EmailThread created">'
                 'Missing!</span>'
             )
-        return format_html('<span style="color:#ccc;">-</span>')
+        return mark_safe('<span style="color:#ccc;">-</span>')
     thread_link.short_description = 'Thread'
 
     def attachments_badge(self, obj):
@@ -973,7 +973,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
         """Display attachments with links to Assets."""
         meta = obj.attachments_metadata
         if not meta:
-            return format_html('<em>No attachment data</em>')
+            return mark_safe('<em>No attachment data</em>')
 
         rows = []
         for a in meta:
@@ -985,7 +985,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
                 url = reverse('admin:library_asset_change', args=[asset_id])
                 asset_link = format_html('<a href="{}">Asset #{}</a>', url, asset_id)
             else:
-                asset_link = format_html('<span style="color:#dc3545;">Not saved</span>')
+                asset_link = mark_safe('<span style="color:#dc3545;">Not saved</span>')
             rows.append(
                 f'<tr><td style="padding:3px 8px;">{filename}</td>'
                 f'<td style="padding:3px 8px;">{mime}</td>'
@@ -1010,7 +1010,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
                 '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 300px; white-space: pre-wrap;">{}</pre>',
                 preview
             )
-        return format_html('<em>No plain text body</em>')
+        return mark_safe('<em>No plain text body</em>')
     body_text_display.short_description = 'Body (Plain Text)'
 
     def body_html_display(self, obj):
@@ -1020,7 +1020,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
                 '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 300px; white-space: pre-wrap;">{}</pre>',
                 preview
             )
-        return format_html('<em>No HTML body</em>')
+        return mark_safe('<em>No HTML body</em>')
     body_html_display.short_description = 'Body (HTML)'
 
     def raw_headers_display(self, obj):
@@ -1042,7 +1042,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
                 '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 500px;">{}</pre>',
                 formatted
             )
-        return format_html('<em>Not processed yet</em>')
+        return mark_safe('<em>Not processed yet</em>')
     ai_processing_result_display.short_description = 'AI Processing Result'
 
     def run_full_pipeline(self, request, queryset):
@@ -1196,7 +1196,7 @@ class BillingEmailAdmin(admin.ModelAdmin):
                 '<a href="{}">{}</a><br><small>{}</small>',
                 url, subject, sender,
             )
-        return format_html('<em>No linked email</em>')
+        return mark_safe('<em>No linked email</em>')
     gmail_email_link.short_description = 'Email'
 
     def processing_status_display(self, obj):
@@ -1240,7 +1240,7 @@ class BillingEmailAdmin(admin.ModelAdmin):
                 '<pre style="background: #f4f4f4; padding: 10px; overflow: auto; max-height: 400px;">{}</pre>',
                 formatted
             )
-        return format_html('<em>No result yet</em>')
+        return mark_safe('<em>No result yet</em>')
     processing_result_display.short_description = 'Processing Result'
 
     def reprocess_billing_emails(self, request, queryset):
@@ -1362,7 +1362,7 @@ class ServiceAccountConfigAdmin(admin.ModelAdmin):
 
     def watch_status_badge(self, obj):
         if not obj.is_watching:
-            return format_html('<span style="color: #6c757d;">Off</span>')
+            return mark_safe('<span style="color: #6c757d;">Off</span>')
         if obj.watch_expiration:
             from django.utils import timezone
             remaining = obj.watch_expiration - timezone.now()
@@ -1377,7 +1377,7 @@ class ServiceAccountConfigAdmin(admin.ModelAdmin):
                 '<span style="background:{}; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">{}</span>',
                 color, label,
             )
-        return format_html('<span style="color:#ffc107;">No expiry</span>')
+        return mark_safe('<span style="color:#ffc107;">No expiry</span>')
     watch_status_badge.short_description = 'Watch'
 
     def history_id_short(self, obj):
@@ -1538,7 +1538,7 @@ class EmailThreadAdmin(admin.ModelAdmin):
     def subject_display(self, obj):
         if obj.subject:
             return format_html('<strong>{}</strong>', obj.subject[:60])
-        return format_html('<em>No subject</em>')
+        return mark_safe('<em>No subject</em>')
     subject_display.short_description = 'Subject'
 
     def participants_display(self, obj):
@@ -1555,25 +1555,25 @@ class EmailThreadAdmin(admin.ModelAdmin):
         if obj.client:
             url = reverse('admin:user_user_change', args=[obj.client.id])
             return format_html('<a href="{}">{}</a>', url, obj.client.name)
-        return format_html('<span style="color:#ccc;">-</span>')
+        return mark_safe('<span style="color:#ccc;">-</span>')
     client_link.short_description = 'Client'
 
     def project_link(self, obj):
         if obj.project:
             url = reverse('admin:project_project_change', args=[obj.project.id])
             return format_html('<a href="{}">{}</a>', url, obj.project.name)
-        return format_html('<span style="color:#ccc;">-</span>')
+        return mark_safe('<span style="color:#ccc;">-</span>')
     project_link.short_description = 'Project'
 
     def linking_badge(self, obj):
         """Show auto-linked status."""
         if obj.auto_linked:
-            return format_html('<span style="background:#17a2b8; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">Auto</span>')
+            return mark_safe('<span style="background:#17a2b8; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">Auto</span>')
         if obj.linked_by:
-            return format_html('<span style="background:#6c757d; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">Manual</span>')
+            return mark_safe('<span style="background:#6c757d; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">Manual</span>')
         if obj.client or obj.project:
-            return format_html('<span style="background:#28a745; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">Linked</span>')
-        return format_html('<span style="color:#dc3545;">Unlinked</span>')
+            return mark_safe('<span style="background:#28a745; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">Linked</span>')
+        return mark_safe('<span style="color:#dc3545;">Unlinked</span>')
     linking_badge.short_description = 'Link Status'
 
     def thread_emails_display(self, obj):
@@ -1583,7 +1583,7 @@ class EmailThreadAdmin(admin.ModelAdmin):
         ).select_related('client', 'project').order_by('-received_at')
 
         if not emails.exists():
-            return format_html('<em>No emails in this thread</em>')
+            return mark_safe('<em>No emails in this thread</em>')
 
         rows = []
         for e in emails:
@@ -1707,7 +1707,7 @@ class SenderClientMappingAdmin(admin.ModelAdmin):
 
     def mapped_by_display(self, obj):
         if obj.is_auto_mapped:
-            return format_html('<span style="background:#17a2b8; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">Auto</span>')
+            return mark_safe('<span style="background:#17a2b8; color:white; padding:2px 6px; border-radius:3px; font-size:11px;">Auto</span>')
         if obj.mapped_by:
             return obj.mapped_by.email
         return '-'
@@ -1801,7 +1801,7 @@ class SenderProjectMappingAdmin(admin.ModelAdmin):
     def mapped_by_display(self, obj):
         if obj.mapped_by:
             return obj.mapped_by.email
-        return format_html('<span style="color:#6c757d;">-</span>')
+        return mark_safe('<span style="color:#6c757d;">-</span>')
     mapped_by_display.short_description = 'Mapped By'
 
     def email_count(self, obj):
