@@ -348,7 +348,7 @@ class InvoiceSerializer(BaseModelSerializer):
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
-    readonly_fields = ["qbo_id"]
+    read_only_fields = ["qbo_id"]
 
     class Meta:
         model = Invoice
@@ -359,7 +359,7 @@ class InvoicePaymentSerializer(BaseModelSerializer):
     class Meta:
         model = InvoicePayment
         fields = "__all__"
-        readonly_fields = ["qbo_id"]
+        read_only_fields = ["qbo_id"]
 
 
 class InvoiceAssetSerializer(BaseModelSerializer):
