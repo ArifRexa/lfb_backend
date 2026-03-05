@@ -533,6 +533,22 @@ class InvoicePayment(ModelMixin):
     )
 
 
+class InvoiceAsset(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="assets"
+    )
+    asset = models.ForeignKey(
+        "library.Asset",
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="Vendor invoice asset",
+    )
+    is_email_attachment = models.BooleanField(
+        default=False,
+        help_text="whether to send this as an email attachment with the bill",
+    )
+
+
 @dispatch.receiver(signal=signals.post_save, sender=Invoice)
 def post_save_invoice(sender, instance: Invoice, created=False, **kwargs):
     # if bill is linked to a project with adhoc or proposal billing, update project status

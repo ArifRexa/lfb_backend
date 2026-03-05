@@ -270,7 +270,6 @@ def build_qbo_product_lines(grouped_items, qb_client):
                 name=item.category,
                 # income_account_id,
             )
-
         item_ref = category_cache[item.category]
 
         line = SalesItemLine()
@@ -306,13 +305,14 @@ def build_qbo_discount_line(invoice_instance: InvoiceModel):
     return line
 
 
-def build_qbo_vendor_service_lines(items: VendorServiceLineItemList):
+def build_qbo_vendor_service_lines(qb_client, items: VendorServiceLineItemList):
     lines = []
     for item in items:
         line = SalesItemLine()
         line.Amount = item.amount
-        line.Description = item.name + ": " + item.description
+        line.Description = item.description
         detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.name)
         detail.Qty = item.quantity
         detail.UnitPrice = item.rate or (item.amount / item.quantity)
         line.SalesItemLineDetail = detail
@@ -320,13 +320,14 @@ def build_qbo_vendor_service_lines(items: VendorServiceLineItemList):
     return lines
 
 
-def build_qbo_additional_service_lines(items: AdditionalServiceLineItemList):
+def build_qbo_additional_service_lines(qb_client, items: AdditionalServiceLineItemList):
     lines = []
     for item in items:
         line = SalesItemLine()
         line.Amount = item.amount
         line.Description = item.description
         detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.name)
         detail.Qty = item.quantity
         detail.UnitPrice = item.unit_price
         line.SalesItemLineDetail = detail
@@ -334,7 +335,7 @@ def build_qbo_additional_service_lines(items: AdditionalServiceLineItemList):
     return lines
 
 
-def build_qbo_project_tracking_lines(items: ProjectTrackingLineItemList):
+def build_qbo_project_tracking_lines(qb_client, items: ProjectTrackingLineItemList):
     lines = []
     for item in items:
         line = SalesItemLine()
@@ -416,13 +417,16 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     )
 
     lines = (
-        build_qbo_product_lines(
-            grouped_items=product_line_items,
-            qb_client=qb_client,
+        build_qbo_product_lines(qb_client=qb_client, grouped_items=product_line_items)
+        + build_qbo_vendor_service_lines(
+            qb_client=qb_client, items=vendor_service_line_items
         )
-        + build_qbo_vendor_service_lines(vendor_service_line_items)
-        + build_qbo_project_tracking_lines(project_tracking_line_items)
-        + build_qbo_additional_service_lines(additional_service_line_items)
+        + build_qbo_project_tracking_lines(
+            qb_client=qb_client, items=project_tracking_line_items
+        )
+        + build_qbo_additional_service_lines(
+            qb_client=qb_client, items=additional_service_line_items
+        )
     )
 
     has_tax = float(invoice_instance.tax_total or 0) > 0
@@ -430,6 +434,8 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     non_taxable_tax_code_ref = get_us_tax_code_ref(taxable=False)
 
     for line in lines:
+        if not line.Amount:
+            continue
         if line.DetailType != "SalesItemLineDetail":
             continue
         line_detail = line.SalesItemLineDetail

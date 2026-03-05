@@ -1,6 +1,13 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from billing.models import Bill, BillVendorInvoice, Invoice, InvoicePayment, PayableBill
+from billing.models import (
+    Bill,
+    BillVendorInvoice,
+    Invoice,
+    InvoiceAsset,
+    InvoicePayment,
+    PayableBill,
+)
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
 from inventory.serializers import MiniProductSerializer, ProductSerializer
@@ -341,6 +348,7 @@ class InvoiceSerializer(BaseModelSerializer):
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
+    readonly_fields = ["qbo_id"]
 
     class Meta:
         model = Invoice
@@ -350,4 +358,11 @@ class InvoiceSerializer(BaseModelSerializer):
 class InvoicePaymentSerializer(BaseModelSerializer):
     class Meta:
         model = InvoicePayment
+        fields = "__all__"
+        readonly_fields = ["qbo_id"]
+
+
+class InvoiceAssetSerializer(BaseModelSerializer):
+    class Meta:
+        model = InvoiceAsset
         fields = "__all__"
