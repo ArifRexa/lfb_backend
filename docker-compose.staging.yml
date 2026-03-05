@@ -40,12 +40,11 @@ services:
     image: lfb_staging:latest
     container_name: lfb_staging_api
     restart: unless-stopped
-    command: python manage.py runserver 0.0.0.0:8000
+    command: daphne -b 0.0.0.0 -p 8000 --proxy-headers app.asgi:application
     entrypoint: "/entrypoint.sh"
     volumes:
-      - .:/app
-      - ./staticfiles:/app/staticfiles
-      - ./mediafiles:/app/mediafiles
+      - staging_staticfiles_data:/app/staticfiles
+      - staging_mediafiles_data:/app/mediafiles
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -78,9 +77,8 @@ services:
     restart: unless-stopped
     command: celery -A app worker --pool solo --loglevel=INFO
     volumes:
-      - .:/app
-      - ./mediafiles:/app/mediafiles
-      - ./staticfiles:/app/staticfiles
+      - staging_mediafiles_data:/app/mediafiles
+      - staging_staticfiles_data:/app/staticfiles
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -102,7 +100,8 @@ services:
     restart: unless-stopped
     command: celery -A app beat --loglevel=INFO
     volumes:
-      - .:/app
+      - staging_mediafiles_data:/app/mediafiles
+      - staging_staticfiles_data:/app/staticfiles
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -121,6 +120,8 @@ services:
 volumes:
   staging_redis_data:
   staging_meilisearch_data:
+  staging_staticfiles_data:
+  staging_mediafiles_data:
 
 networks:
   lfb_staging_network:

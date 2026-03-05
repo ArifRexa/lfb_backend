@@ -2,13 +2,18 @@
 
 ## Installation
 
-### Option A: Docker (fastest)
+### Option A: Docker (Daphne production)
 1. Copy `.env.example` to `.env` and update values as needed.
 2. Build and start services:
    ```bash
    docker compose up -d --build
    ```
-3. API runs on `http://localhost:${HOST_FORWARD_APP_PORT:-8010}`.
+3. API runs on `http://localhost:${HOST_FORWARD_APP_PORT:-8010}` using `daphne` (`app.asgi:application`).
+
+Container startup behavior:
+- `api` waits for Postgres + Redis, runs migrations, then starts Daphne.
+- `collectstatic` is skipped by default.
+- Set `RUN_COLLECTSTATIC=1` to run `collectstatic` on startup.
 
 ### Option B: Local (Python + services)
 Prereqs:

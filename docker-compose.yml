@@ -59,12 +59,11 @@ services:
     image: lfb:latest
     container_name: lfb_api
     restart: unless-stopped
-    command: python manage.py runserver 0.0.0.0:8000
+    command: daphne -b 0.0.0.0 -p 8000 --proxy-headers app.asgi:application
     entrypoint: "/entrypoint.sh"
     volumes:
-      - .:/app
-      - ./staticfiles:/app/staticfiles
-      - ./mediafiles:/app/mediafiles
+      - staticfiles_data:/app/staticfiles
+      - mediafiles_data:/app/mediafiles
     depends_on:
       redis:
         condition: service_healthy
@@ -122,9 +121,8 @@ services:
     restart: unless-stopped
     command: celery -A app worker --pool solo --loglevel=INFO
     volumes:
-      - .:/app
-      - ./mediafiles:/app/mediafiles
-      - ./staticfiles:/app/staticfiles
+      - mediafiles_data:/app/mediafiles
+      - staticfiles_data:/app/staticfiles
     depends_on:
       redis:
         condition: service_healthy
@@ -151,7 +149,8 @@ services:
     restart: unless-stopped
     command: celery -A app beat --loglevel=INFO
     volumes:
-      - .:/app
+      - mediafiles_data:/app/mediafiles
+      - staticfiles_data:/app/staticfiles
     depends_on:
       redis:
         condition: service_healthy
@@ -175,6 +174,8 @@ services:
 volumes:
   redis_data:
   meilisearch_data:
+  staticfiles_data:
+  mediafiles_data:
   # static_volume:  # Now using bind mount (./staticfiles)
   # media_volume:   # Now using bind mount (./mediafiles)
 
