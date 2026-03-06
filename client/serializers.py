@@ -108,6 +108,7 @@ class OrderSerializer(BaseModelSerializer):
                 "color": key[2],
                 "unit_cost": key[3],
                 "quantity": entry["quantity"],
+                "delivered_quantity": entry["delivered_quantity"],
             }
         return list(grouped.values())
 
