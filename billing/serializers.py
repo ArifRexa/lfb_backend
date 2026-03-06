@@ -362,7 +362,7 @@ class InvoiceSerializer(BaseModelSerializer):
 
     class Meta:
         model = Invoice
-        fields = "__all__"
+        exclude = ["purchase_orders"]
 
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
