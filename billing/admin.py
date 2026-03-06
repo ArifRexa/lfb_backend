@@ -17,6 +17,13 @@ class InvoiceTaskLineItemInline(admin.TabularInline):
     model = InvoiceTaskLine
     extra = 0
 
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "task":
+            kwargs["queryset"] = db_field.remote_field.model.objects.filter(
+                is_billable=True
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
 
 @admin.register(PayableBill)
 class PayableBillAdmin(admin.ModelAdmin):

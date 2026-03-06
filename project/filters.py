@@ -167,6 +167,30 @@ class TaskFilterSet(BaseModelFilterSet):
     exclude_outdated = filters.BooleanFilter(
         method="filter_exclude_outdated",
     )
+    invoice_status = filters.ChoiceFilter(
+        choices=(
+            ("generated", "Generated"),
+            ("billed", "billed"),
+            ("paid", "Paid"),
+        ),
+        method="filter_invoice_status",
+    )
+
+    def filter_invoice_status(self, queryset, name, value):
+        if value:
+            if value == "generated":
+                return queryset.filter(
+                    invoice_task_line__invoice__status=BillStatusChoices.DRAFT
+                )
+            elif value == "billed":
+                return queryset.filter(
+                    invoice_task_line__invoice__status=BillStatusChoices.APPROVED
+                )
+            elif value == "paid":
+                return queryset.filter(
+                    invoice_task_line__invoice__status=BillStatusChoices.PAID
+                )
+        return queryset
 
     def filter_has_due_at(self, queryset, name, value):
         if value:
@@ -272,6 +296,7 @@ class TaskFilterSet(BaseModelFilterSet):
             "client",
             "assigned_by",
             "section",
+            "is_billable",
         ]
 
 

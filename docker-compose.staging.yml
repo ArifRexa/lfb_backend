@@ -40,7 +40,17 @@ services:
     image: lfb_staging:latest
     container_name: lfb_staging_api
     restart: unless-stopped
-    command: daphne -b 0.0.0.0 -p 8000 --proxy-headers app.asgi:application
+    command: >
+      sh -c "gunicorn app.asgi:application
+      -k uvicorn.workers.UvicornWorker
+      --bind 0.0.0.0:8000
+      --workers $${WEB_CONCURRENCY:-3}
+      --timeout $${GUNICORN_TIMEOUT:-0}
+      --graceful-timeout $${GUNICORN_GRACEFUL_TIMEOUT:-120}
+      --keep-alive $${GUNICORN_KEEPALIVE:-10}
+      --max-requests $${GUNICORN_MAX_REQUESTS:-2000}
+      --max-requests-jitter $${GUNICORN_MAX_REQUESTS_JITTER:-200}
+      --access-logfile - --error-logfile -"
     entrypoint: "/entrypoint.sh"
     volumes:
       - staging_staticfiles_data:/app/staticfiles

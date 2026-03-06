@@ -6,6 +6,7 @@ from billing.models import (
     Invoice,
     InvoiceAsset,
     InvoicePayment,
+    InvoiceTaskLine,
     PayableBill,
 )
 from client.constants import ClientBillingTypeChoices
@@ -342,8 +343,16 @@ class BillableOrderItemSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
+class InvoiceTaskLineSerializer(BaseModelSerializer):
+    class Meta:
+        model = InvoiceTaskLine
+        fields = "__all__"
+
+
 class InvoiceSerializer(BaseModelSerializer):
     amount_paid = serializers.ReadOnlyField()
+    task_lines = InvoiceTaskLineSerializer(many=True, required=False, default=list)
+
     representor_serializers = {
         "project": ProjectMiniSerializer,
         "ship_to_address": AddressSerializer,
@@ -354,6 +363,53 @@ class InvoiceSerializer(BaseModelSerializer):
     class Meta:
         model = Invoice
         fields = "__all__"
+
+    def create(self, validated_data):
+        task_lines = validated_data.pop("task_lines", [])
+        invoice = Invoice.objects.create(**validated_data)
+        created_task_lines = InvoiceTaskLine.objects.bulk_create(
+            [InvoiceTaskLine(**i | {"invoice": invoice}) for i in task_lines]
+        )
+        return invoice
+
+    def update(self, instance, validated_data):
+        # TODO: MANUALLY DO THIS
+        task_lines = validated_data.pop("task_lines", [])
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        if task_lines:
+            task_ids = [
+                task.id if (task := line.get("task")) is not None else None
+                for line in task_lines
+            ]
+            existing_by_task_id = InvoiceTaskLine.objects.filter(
+                invoice=instance,
+                task_id__in=[task_id for task_id in task_ids if task_id],
+            ).in_bulk(field_name="task_id")
+
+            to_create = []
+            to_update = []
+            for line in task_lines:
+                task = line.get("task")
+                task_id = task.id if task is not None else None
+                existing_line = existing_by_task_id.get(task_id) if task_id else None
+                if existing_line:
+                    for field, value in line.items():
+                        setattr(existing_line, field, value)
+                    to_update.append(existing_line)
+                else:
+                    to_create.append(InvoiceTaskLine(invoice=instance, **line))
+
+            if to_create:
+                InvoiceTaskLine.objects.bulk_create(to_create)
+            if to_update:
+                InvoiceTaskLine.objects.bulk_update(
+                    to_update, fields=["task", "description", "amount"]
+                )
+
+        return instance
 
 
 class InvoicePaymentSerializer(BaseModelSerializer):

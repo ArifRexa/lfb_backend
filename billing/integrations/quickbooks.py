@@ -1,7 +1,7 @@
 import os
 import time
 from collections import defaultdict
-from typing import List, Literal
+from typing import Iterator, List, Literal
 
 from django.core.cache import cache
 from intuitlib.client import AuthClient
@@ -24,7 +24,7 @@ from quickbooks.objects.base import Address
 from rest_framework.exceptions import ValidationError
 
 from billing.constants import DiscountTypeChoices
-from billing.models import Invoice as InvoiceModel, InvoicePayment
+from billing.models import Invoice as InvoiceModel, InvoicePayment, InvoiceTaskLine
 from inventory.models import Product
 from user.models import User
 from quickbooks.objects import Payment
@@ -349,6 +349,21 @@ def build_qbo_project_tracking_lines(qb_client, items: ProjectTrackingLineItemLi
     return lines
 
 
+def build_qbo_task_lines(qb_client, items: Iterator[InvoiceTaskLine]):
+    lines = []
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description
+        detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.task.name)
+        detail.Qty = 1
+        detail.UnitPrice = item.amount
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
 def get_us_tax_code_ref(taxable: bool):
     # QBO US expects literal line tax code values: TAX or NON
     return {"value": "TAX" if taxable else "NON"}
@@ -426,6 +441,9 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
         )
         + build_qbo_additional_service_lines(
             qb_client=qb_client, items=additional_service_line_items
+        )
+        + build_qbo_task_lines(
+            qb_client=qb_client, items=invoice_instance.task_lines.all()
         )
     )
 
