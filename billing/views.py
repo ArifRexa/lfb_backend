@@ -23,6 +23,7 @@ from billing.filters import (
     PayableBillFilterSet,
 )
 from billing.integrations.quickbooks import (
+    attach_invoice_assets_to_qbo,
     authorize_user,
     create_qbo_invoice,
     execute_qbo_webhook_signal,
@@ -263,6 +264,12 @@ class InvoiceViewSet(BaseModelViewSet):
             qbo_invoice = create_qbo_invoice(
                 qb_client=qb_client, invoice_instance=invoice
             )
+            attachment_stats = attach_invoice_assets_to_qbo(
+                qb_client=qb_client,
+                qbo_invoice=qbo_invoice,
+                invoice_instance=invoice,
+                attachment_scope="non_email_only",
+            )
             invoice.qbo_id = qbo_invoice.Id
             invoice.status = BillStatusChoices.APPROVED
             invoice.save()
@@ -272,7 +279,11 @@ class InvoiceViewSet(BaseModelViewSet):
         except Exception:
             raise
         return response.Response(
-            {"message": "Invoice approved and saved in quickbooks"},
+            {
+                "message": "Invoice approved and saved in quickbooks",
+                "attachments_uploaded": attachment_stats["uploaded_count"],
+                "attachments_failed": attachment_stats["failed_count"],
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -300,6 +311,12 @@ class InvoiceViewSet(BaseModelViewSet):
             qbo_invoice = get_qbo_invoice(
                 qb_client=qb_client, qbo_invoice_id=invoice.qbo_id
             )
+            attachment_stats = attach_invoice_assets_to_qbo(
+                qb_client=qb_client,
+                qbo_invoice=qbo_invoice,
+                invoice_instance=invoice,
+                attachment_scope="email_only",
+            )
             qbo_invoice.send(qb=qb_client)
             invoice.status = BillStatusChoices.SENT
             invoice.save()
@@ -310,6 +327,8 @@ class InvoiceViewSet(BaseModelViewSet):
         return response.Response(
             {
                 "message": "Invoice sent to client",
+                "email_attachments_uploaded": attachment_stats["uploaded_count"],
+                "email_attachments_failed": attachment_stats["failed_count"],
             },
             status=status.HTTP_200_OK,
         )

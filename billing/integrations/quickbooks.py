@@ -1,5 +1,7 @@
 import os
 import time
+import mimetypes
+import logging
 from collections import defaultdict
 from typing import Iterator, List, Literal
 
@@ -10,6 +12,7 @@ from pydantic import BaseModel, Field, RootModel
 from quickbooks import QuickBooks
 from quickbooks.exceptions import QuickbooksException
 from quickbooks.objects.base import Ref
+from quickbooks.objects.attachable import Attachable, AttachableRef
 from quickbooks.objects.customer import Customer
 from quickbooks.objects.detailline import (
     DiscountLine,
@@ -24,10 +27,12 @@ from quickbooks.objects.base import Address
 from rest_framework.exceptions import ValidationError
 
 from billing.constants import DiscountTypeChoices
-from billing.models import Invoice as InvoiceModel, InvoicePayment, InvoiceTaskLine
+from billing.models import Invoice as InvoiceModel, InvoiceAsset, InvoicePayment, InvoiceTaskLine
 from inventory.models import Product
 from user.models import User
 from quickbooks.objects import Payment
+
+logger = logging.getLogger(__name__)
 
 qbo_auth_client = AuthClient(
     client_id=os.getenv("QBO_APP_CLIENT_ID", ""),
@@ -510,6 +515,81 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     #     invoice.send(qb=qb_client, send_to=invoice_instance.client.email)
 
     return invoice
+
+
+def _attach_asset_to_qbo_invoice(
+    *,
+    qb_client,
+    qbo_invoice: Invoice,
+    invoice_asset: InvoiceAsset,
+    include_on_send: bool,
+) -> None:
+    asset = invoice_asset.asset
+    if not asset or not asset.file:
+        return
+
+    file_name = os.path.basename(asset.file.name) or f"asset-{asset.id}"
+    content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+
+    attachable_ref = AttachableRef()
+    attachable_ref.EntityRef = Ref()
+    attachable_ref.EntityRef.type = "Invoice"
+    attachable_ref.EntityRef.value = str(qbo_invoice.Id)
+    attachable_ref.IncludeOnSend = include_on_send
+
+    attachable = Attachable()
+    attachable.FileName = file_name
+    attachable.ContentType = content_type
+    attachable.AttachableRef = [attachable_ref]
+
+    asset.file.open("rb")
+    try:
+        attachable._FileBytes = asset.file.read()
+    finally:
+        asset.file.close()
+
+    attachable.save(qb=qb_client)
+
+
+def attach_invoice_assets_to_qbo(
+    *,
+    qb_client,
+    qbo_invoice: Invoice,
+    invoice_instance: InvoiceModel,
+    attachment_scope: Literal["all", "email_only", "non_email_only"] = "all",
+) -> dict[str, int]:
+    invoice_assets = list(
+        InvoiceAsset.objects.select_related("asset")
+        .filter(invoice=invoice_instance)
+        .order_by("id")
+    )
+    if attachment_scope == "email_only":
+        invoice_assets = [i for i in invoice_assets if i.is_email_attachment]
+    elif attachment_scope == "non_email_only":
+        invoice_assets = [i for i in invoice_assets if not i.is_email_attachment]
+
+    uploaded_count = 0
+    failed_count = 0
+
+    for invoice_asset in invoice_assets:
+        try:
+            _attach_asset_to_qbo_invoice(
+                qb_client=qb_client,
+                qbo_invoice=qbo_invoice,
+                invoice_asset=invoice_asset,
+                include_on_send=invoice_asset.is_email_attachment,
+            )
+            uploaded_count += 1
+        except Exception as exc:
+            failed_count += 1
+            logger.warning(
+                "Failed to attach invoice asset %s to QBO invoice %s: %s",
+                invoice_asset.id,
+                getattr(qbo_invoice, "Id", ""),
+                exc,
+            )
+
+    return {"uploaded_count": uploaded_count, "failed_count": failed_count}
 
 
 def get_qbo_invoice(qb_client, qbo_invoice_id: int) -> Invoice:
