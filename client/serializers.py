@@ -183,7 +183,7 @@ class OrderSerializer(BaseModelSerializer):
             ):
                 existing_item.unit_cost = item.get("unit_cost")
                 existing_item.quantity = item.get("quantity")
-                existing_item.delivered_quantity = item.get("delivered_quantity")
+                existing_item.delivered_quantity = item.get("delivered_quantity") or 0
                 to_update.append(existing_item)
                 existing_items.pop(existing_item.id)
             else:

@@ -64,12 +64,12 @@ class Bill(ModelMixin):
         help_text="Optional: Sales order this bill is for",
     )
 
-    purchase_orders = models.ManyToManyField(
-        "purchase_order.Order",
-        blank=True,
-        related_name="bills",
-        help_text="Optional: Purchase orders this bill is for (can be multiple)",
-    )
+    # purchase_orders = models.ManyToManyField(
+    #     "purchase_order.Order",
+    #     blank=True,
+    #     related_name="bills",
+    #     help_text="Optional: Purchase orders this bill is for (can be multiple)",
+    # )
 
     project = models.ForeignKey(
         "project.Project",
