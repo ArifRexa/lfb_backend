@@ -26,6 +26,7 @@ from inventory.serializers import (
     LocationSerializer,
     ProductSerializer,
     StockMovementSerializer,
+    ProductVariantSerializer
 )
 from user.models import ClientUser
 from rest_framework import decorators, status
@@ -67,6 +68,7 @@ class ProductViewSet(BaseModelViewSet):
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
         "list_mini": ListProductSerializer,
+        "list_variants": ProductVariantSerializer
     }
     ordering = ["name"]
 
@@ -85,12 +87,29 @@ class ProductViewSet(BaseModelViewSet):
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(
             Product.objects.select_related("client", "supplier")
-            .prefetch_related("variants")
             .filter(parent__isnull=True)
         )
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(
+            methods=["get"],
+            detail=True,
+            url_path="variants",
+            pagination_class=StandardCursorPagination,
+            )
+    def list_variants(self, request: Request, pk) -> Response:
+        queryset = (
+            Product.objects.with_mismatch_annotations()
+            .select_related("client")
+            .prefetch_related("variants", "inventory_locations")
+            .filter(parent_id=pk)
+        )
+
+        page = self.paginate_queryset(queryset=queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(data=serializer.data)
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(methods=["get"], detail=False, url_path="brands")
