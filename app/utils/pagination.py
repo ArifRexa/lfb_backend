@@ -8,8 +8,9 @@ from rest_framework import response
 
 
 class StandardPagination(PageNumberPagination):
-    page_size = 50
+    page_size = 20
     page_size_query_param = "page_size"
+    max_page_size = 50
 
 
 class DummyPagination(PageNumberPagination):
@@ -30,9 +31,9 @@ class DummyPagination(PageNumberPagination):
 
 
 class StandardLimitOffsetPagination(LimitOffsetPagination):
-    default_limit = 50
+    default_limit = 20
 
 
 class StandardCursorPagination(CursorPagination):
-    page_size = 50
+    page_size = 20
     ordering = "name"

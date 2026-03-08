@@ -60,8 +60,6 @@ htmlcov/
 docs/_build/
 *.md
 !README.md
-ai_agents/
-integration/
 
 # Environment files
 .env

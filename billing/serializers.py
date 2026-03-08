@@ -1,9 +1,18 @@
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
-from billing.models import Bill, BillVendorInvoice, Invoice, InvoicePayment, PayableBill
+from billing.models import (
+    Bill,
+    BillVendorInvoice,
+    Invoice,
+    InvoiceAsset,
+    InvoicePayment,
+    InvoiceTaskLine,
+    PayableBill,
+)
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
 from inventory.serializers import MiniProductSerializer, ProductSerializer
+from library.serializers import AssetSerializer
 from purchase_order.models import OrderItem as POItem
 from project.models import Project
 from project.serializers import ProjectMiniSerializer
@@ -334,20 +343,82 @@ class BillableOrderItemSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
+class InvoiceTaskLineSerializer(BaseModelSerializer):
+    class Meta:
+        model = InvoiceTaskLine
+        fields = "__all__"
+
+
 class InvoiceSerializer(BaseModelSerializer):
     amount_paid = serializers.ReadOnlyField()
+    task_lines = InvoiceTaskLineSerializer(many=True, required=False, default=list)
+
     representor_serializers = {
         "project": ProjectMiniSerializer,
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
+    read_only_fields = ["qbo_id"]
 
     class Meta:
         model = Invoice
         fields = "__all__"
 
+    def create(self, validated_data):
+        task_lines = validated_data.pop("task_lines", [])
+        invoice = Invoice.objects.create(**validated_data)
+        created_task_lines = InvoiceTaskLine.objects.bulk_create(
+            [InvoiceTaskLine(**i | {"invoice": invoice}) for i in task_lines]
+        )
+        return invoice
+
+    def update(self, instance, validated_data):
+        task_lines = validated_data.pop("task_lines", [])
+        to_create_task_lines = []
+        to_update_task_lines = []
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        existing_task_line_items = instance.task_lines.in_bulk(field_name="task")
+
+        for i in task_lines:
+            task = i.get("task")
+            description = i.get("description")
+            amount = i.get("amount")
+            if task in existing_task_line_items:
+                to_update = existing_task_line_items.pop(task)
+                to_update.description = description
+                to_update.amount = amount
+                to_update_task_lines.append(to_update)
+            else:
+                to_create_task_lines.append(
+                    InvoiceTaskLine(
+                        invoice=instance,
+                        task=task,
+                        description=description,
+                        amount=amount,
+                    )
+                )
+        # deleting the rest of the lines from the existing lines
+        InvoiceTaskLine.objects.filter(
+            id__in=[i.id for i in existing_task_line_items.values()]
+        ).delete()
+
+        return instance
+
 
 class InvoicePaymentSerializer(BaseModelSerializer):
     class Meta:
         model = InvoicePayment
+        fields = "__all__"
+        read_only_fields = ["qbo_id"]
+
+
+class InvoiceAssetSerializer(BaseModelSerializer):
+    representor_serializers = {"asset": AssetSerializer}
+
+    class Meta:
+        model = InvoiceAsset
         fields = "__all__"

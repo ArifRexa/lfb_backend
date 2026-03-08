@@ -17,8 +17,13 @@ from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractio
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
 from billing.constants import BillStatusChoices
-from billing.filters import InvoiceFilterSet, PayableBillFilterSet
+from billing.filters import (
+    InvoiceAssetFilterSet,
+    InvoiceFilterSet,
+    PayableBillFilterSet,
+)
 from billing.integrations.quickbooks import (
+    attach_invoice_assets_to_qbo,
     authorize_user,
     create_qbo_invoice,
     execute_qbo_webhook_signal,
@@ -26,7 +31,7 @@ from billing.integrations.quickbooks import (
     get_qbo_client,
     get_qbo_invoice,
 )
-from billing.models import Bill, Invoice, InvoicePayment, PayableBill
+from billing.models import Bill, Invoice, InvoiceAsset, InvoicePayment, PayableBill
 from billing.permissions import BillPermission
 from billing.serializers import (
     BillableOrderItemSerializer,
@@ -38,6 +43,7 @@ from billing.serializers import (
     BulkCreateBillsErrorResponseSerializer,
     BulkCreateBillsRequestSerializer,
     BulkCreateBillsResponseSerializer,
+    InvoiceAssetSerializer,
     InvoicePaymentSerializer,
     InvoiceSerializer,
     PayableBillSerializer,
@@ -258,6 +264,12 @@ class InvoiceViewSet(BaseModelViewSet):
             qbo_invoice = create_qbo_invoice(
                 qb_client=qb_client, invoice_instance=invoice
             )
+            attachment_stats = attach_invoice_assets_to_qbo(
+                qb_client=qb_client,
+                qbo_invoice=qbo_invoice,
+                invoice_instance=invoice,
+                attachment_scope="non_email_only",
+            )
             invoice.qbo_id = qbo_invoice.Id
             invoice.status = BillStatusChoices.APPROVED
             invoice.save()
@@ -267,7 +279,11 @@ class InvoiceViewSet(BaseModelViewSet):
         except Exception:
             raise
         return response.Response(
-            {"message": "Invoice approved and saved in quickbooks"},
+            {
+                "message": "Invoice approved and saved in quickbooks",
+                "attachments_uploaded": attachment_stats["uploaded_count"],
+                "attachments_failed": attachment_stats["failed_count"],
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -295,6 +311,12 @@ class InvoiceViewSet(BaseModelViewSet):
             qbo_invoice = get_qbo_invoice(
                 qb_client=qb_client, qbo_invoice_id=invoice.qbo_id
             )
+            attachment_stats = attach_invoice_assets_to_qbo(
+                qb_client=qb_client,
+                qbo_invoice=qbo_invoice,
+                invoice_instance=invoice,
+                attachment_scope="email_only",
+            )
             qbo_invoice.send(qb=qb_client)
             invoice.status = BillStatusChoices.SENT
             invoice.save()
@@ -305,6 +327,8 @@ class InvoiceViewSet(BaseModelViewSet):
         return response.Response(
             {
                 "message": "Invoice sent to client",
+                "email_attachments_uploaded": attachment_stats["uploaded_count"],
+                "email_attachments_failed": attachment_stats["failed_count"],
             },
             status=status.HTTP_200_OK,
         )
@@ -330,6 +354,12 @@ class InvoiceViewSet(BaseModelViewSet):
 
         page = self.paginate_queryset(InvoicePayment.objects.filter(invoice_id=pk))
         return self.get_paginated_response(self.get_serializer(page, many=True).data)
+
+
+class InvoiceAssetViewSet(BaseModelViewSet):
+    queryset = InvoiceAsset.objects.all()
+    serializer_class = InvoiceAssetSerializer
+    filterset_class = InvoiceAssetFilterSet
 
 
 class QuickBooksIntegrationView(viewsets.GenericViewSet):

@@ -64,12 +64,12 @@ class Bill(ModelMixin):
         help_text="Optional: Sales order this bill is for",
     )
 
-    purchase_orders = models.ManyToManyField(
-        "purchase_order.Order",
-        blank=True,
-        related_name="bills",
-        help_text="Optional: Purchase orders this bill is for (can be multiple)",
-    )
+    # purchase_orders = models.ManyToManyField(
+    #     "purchase_order.Order",
+    #     blank=True,
+    #     related_name="bills",
+    #     help_text="Optional: Purchase orders this bill is for (can be multiple)",
+    # )
 
     project = models.ForeignKey(
         "project.Project",
@@ -521,6 +521,20 @@ class Invoice(Bill):
         proxy = True
 
 
+class InvoiceTaskLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, related_name="task_lines", on_delete=models.CASCADE
+    )
+    task = models.OneToOneField(
+        "project.Task",
+        related_name="invoice_task_line",
+        on_delete=models.SET_NULL,
+        null=True,
+    )
+    description = models.TextField(default="", blank=True)
+    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+
+
 class InvoicePayment(ModelMixin):
     invoice = models.ForeignKey(
         Invoice, on_delete=models.CASCADE, related_name="payments"
@@ -530,6 +544,22 @@ class InvoicePayment(ModelMixin):
     )
     qbo_id = models.CharField(
         max_length=512, default="", blank=True, help_text="QuickBooks ID"
+    )
+
+
+class InvoiceAsset(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="assets"
+    )
+    asset = models.ForeignKey(
+        "library.Asset",
+        on_delete=models.CASCADE,
+        related_name="+",
+        help_text="Vendor invoice asset",
+    )
+    is_email_attachment = models.BooleanField(
+        default=False,
+        help_text="whether to send this as an email attachment with the bill",
     )
 
 

@@ -287,6 +287,18 @@ class Task(ModelMixin, Timer):
         related_name="tasks",
     )
 
+    is_billable = models.BooleanField(
+        default=False, help_text="if the task is ready for billing."
+    )
+
+    # @property
+    # def needs_billing(self) -> bool:
+    #     return (
+    #         getattr(self, "is_billable", False)
+    #         and not self.is_timer_billable
+    #         and self.invoice_item_id is None
+    #     )
+
     objects: TaskModelManager = TaskModelManager()
 
     class Meta:

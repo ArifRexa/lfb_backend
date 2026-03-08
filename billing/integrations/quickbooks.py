@@ -1,7 +1,9 @@
 import os
 import time
+import mimetypes
+import logging
 from collections import defaultdict
-from typing import List, Literal
+from typing import Iterator, List, Literal
 
 from django.core.cache import cache
 from intuitlib.client import AuthClient
@@ -10,6 +12,7 @@ from pydantic import BaseModel, Field, RootModel
 from quickbooks import QuickBooks
 from quickbooks.exceptions import QuickbooksException
 from quickbooks.objects.base import Ref
+from quickbooks.objects.attachable import Attachable, AttachableRef
 from quickbooks.objects.customer import Customer
 from quickbooks.objects.detailline import (
     DiscountLine,
@@ -24,10 +27,12 @@ from quickbooks.objects.base import Address
 from rest_framework.exceptions import ValidationError
 
 from billing.constants import DiscountTypeChoices
-from billing.models import Invoice as InvoiceModel, InvoicePayment
+from billing.models import Invoice as InvoiceModel, InvoiceAsset, InvoicePayment, InvoiceTaskLine
 from inventory.models import Product
 from user.models import User
 from quickbooks.objects import Payment
+
+logger = logging.getLogger(__name__)
 
 qbo_auth_client = AuthClient(
     client_id=os.getenv("QBO_APP_CLIENT_ID", ""),
@@ -270,7 +275,6 @@ def build_qbo_product_lines(grouped_items, qb_client):
                 name=item.category,
                 # income_account_id,
             )
-
         item_ref = category_cache[item.category]
 
         line = SalesItemLine()
@@ -306,13 +310,14 @@ def build_qbo_discount_line(invoice_instance: InvoiceModel):
     return line
 
 
-def build_qbo_vendor_service_lines(items: VendorServiceLineItemList):
+def build_qbo_vendor_service_lines(qb_client, items: VendorServiceLineItemList):
     lines = []
     for item in items:
         line = SalesItemLine()
         line.Amount = item.amount
-        line.Description = item.name + ": " + item.description
+        line.Description = item.description
         detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.name)
         detail.Qty = item.quantity
         detail.UnitPrice = item.rate or (item.amount / item.quantity)
         line.SalesItemLineDetail = detail
@@ -320,13 +325,14 @@ def build_qbo_vendor_service_lines(items: VendorServiceLineItemList):
     return lines
 
 
-def build_qbo_additional_service_lines(items: AdditionalServiceLineItemList):
+def build_qbo_additional_service_lines(qb_client, items: AdditionalServiceLineItemList):
     lines = []
     for item in items:
         line = SalesItemLine()
         line.Amount = item.amount
         line.Description = item.description
         detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.name)
         detail.Qty = item.quantity
         detail.UnitPrice = item.unit_price
         line.SalesItemLineDetail = detail
@@ -334,7 +340,7 @@ def build_qbo_additional_service_lines(items: AdditionalServiceLineItemList):
     return lines
 
 
-def build_qbo_project_tracking_lines(items: ProjectTrackingLineItemList):
+def build_qbo_project_tracking_lines(qb_client, items: ProjectTrackingLineItemList):
     lines = []
     for item in items:
         line = SalesItemLine()
@@ -343,6 +349,21 @@ def build_qbo_project_tracking_lines(items: ProjectTrackingLineItemList):
         detail = SalesItemLineDetail()
         detail.Qty = item.elapsed_hour
         detail.UnitPrice = item.hourly_rate
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
+def build_qbo_task_lines(qb_client, items: Iterator[InvoiceTaskLine]):
+    lines = []
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description
+        detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.task.name)
+        detail.Qty = 1
+        detail.UnitPrice = item.amount
         line.SalesItemLineDetail = detail
         lines.append(line)
     return lines
@@ -416,13 +437,19 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     )
 
     lines = (
-        build_qbo_product_lines(
-            grouped_items=product_line_items,
-            qb_client=qb_client,
+        build_qbo_product_lines(qb_client=qb_client, grouped_items=product_line_items)
+        + build_qbo_vendor_service_lines(
+            qb_client=qb_client, items=vendor_service_line_items
         )
-        + build_qbo_vendor_service_lines(vendor_service_line_items)
-        + build_qbo_project_tracking_lines(project_tracking_line_items)
-        + build_qbo_additional_service_lines(additional_service_line_items)
+        + build_qbo_project_tracking_lines(
+            qb_client=qb_client, items=project_tracking_line_items
+        )
+        + build_qbo_additional_service_lines(
+            qb_client=qb_client, items=additional_service_line_items
+        )
+        + build_qbo_task_lines(
+            qb_client=qb_client, items=invoice_instance.task_lines.all()
+        )
     )
 
     has_tax = float(invoice_instance.tax_total or 0) > 0
@@ -430,6 +457,8 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     non_taxable_tax_code_ref = get_us_tax_code_ref(taxable=False)
 
     for line in lines:
+        if not line.Amount:
+            continue
         if line.DetailType != "SalesItemLineDetail":
             continue
         line_detail = line.SalesItemLineDetail
@@ -486,6 +515,81 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     #     invoice.send(qb=qb_client, send_to=invoice_instance.client.email)
 
     return invoice
+
+
+def _attach_asset_to_qbo_invoice(
+    *,
+    qb_client,
+    qbo_invoice: Invoice,
+    invoice_asset: InvoiceAsset,
+    include_on_send: bool,
+) -> None:
+    asset = invoice_asset.asset
+    if not asset or not asset.file:
+        return
+
+    file_name = os.path.basename(asset.file.name) or f"asset-{asset.id}"
+    content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+
+    attachable_ref = AttachableRef()
+    attachable_ref.EntityRef = Ref()
+    attachable_ref.EntityRef.type = "Invoice"
+    attachable_ref.EntityRef.value = str(qbo_invoice.Id)
+    attachable_ref.IncludeOnSend = include_on_send
+
+    attachable = Attachable()
+    attachable.FileName = file_name
+    attachable.ContentType = content_type
+    attachable.AttachableRef = [attachable_ref]
+
+    asset.file.open("rb")
+    try:
+        attachable._FileBytes = asset.file.read()
+    finally:
+        asset.file.close()
+
+    attachable.save(qb=qb_client)
+
+
+def attach_invoice_assets_to_qbo(
+    *,
+    qb_client,
+    qbo_invoice: Invoice,
+    invoice_instance: InvoiceModel,
+    attachment_scope: Literal["all", "email_only", "non_email_only"] = "all",
+) -> dict[str, int]:
+    invoice_assets = list(
+        InvoiceAsset.objects.select_related("asset")
+        .filter(invoice=invoice_instance)
+        .order_by("id")
+    )
+    if attachment_scope == "email_only":
+        invoice_assets = [i for i in invoice_assets if i.is_email_attachment]
+    elif attachment_scope == "non_email_only":
+        invoice_assets = [i for i in invoice_assets if not i.is_email_attachment]
+
+    uploaded_count = 0
+    failed_count = 0
+
+    for invoice_asset in invoice_assets:
+        try:
+            _attach_asset_to_qbo_invoice(
+                qb_client=qb_client,
+                qbo_invoice=qbo_invoice,
+                invoice_asset=invoice_asset,
+                include_on_send=invoice_asset.is_email_attachment,
+            )
+            uploaded_count += 1
+        except Exception as exc:
+            failed_count += 1
+            logger.warning(
+                "Failed to attach invoice asset %s to QBO invoice %s: %s",
+                invoice_asset.id,
+                getattr(qbo_invoice, "Id", ""),
+                exc,
+            )
+
+    return {"uploaded_count": uploaded_count, "failed_count": failed_count}
 
 
 def get_qbo_invoice(qb_client, qbo_invoice_id: int) -> Invoice:

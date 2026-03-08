@@ -506,13 +506,16 @@ class ProductSerializer(ProductVariantSerializer):
 
 
 class ListProductSerializer(BaseModelSerializer):
-    class ListProductVariantSerializer(BaseModelSerializer):
-        class Meta:
-            model = Product
-            fields = ["id", "name", "sku", "unit_price", "unit_cost", "image", "colors"]
+    # class ListProductVariantSerializer(BaseModelSerializer):
+    #     class Meta:
+    #         model = Product
+    #         fields = ["id", "name", "sku", "unit_price", "unit_cost", "image", "colors"]
 
     supplier = VendorMiniSerializer(read_only=True)
-    variants = ListProductVariantSerializer(many=True, read_only=True)
+    count_variant = serializers.ReadOnlyField()
+    total_quantity = serializers.ReadOnlyField()
+
+    # variants = ListProductVariantSerializer(many=True, read_only=True)
 
     class Meta:
         fields = [
@@ -523,6 +526,15 @@ class ListProductSerializer(BaseModelSerializer):
             "storefront_url",
             "image",
             "brand",
-            "variants",
+            "count_variant",
+            "total_quantity",
         ]
+        model = Product
+
+
+class ListMiniProductSerializer(BaseModelSerializer):
+    supplier = VendorMiniSerializer(read_only=True)
+
+    class Meta:
+        fields = "__all__"
         model = Product
