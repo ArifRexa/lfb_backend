@@ -103,7 +103,7 @@ class ProductViewSet(BaseModelViewSet):
         pagination_type = request.query_params.get("pagination_type", "").lower()
         paginator = (
             StandardPagination()
-            if pagination_type == "standard"
+            if pagination_type == "page_number"
             else StandardCursorPagination()
         )
         page = paginator.paginate_queryset(queryset, request, view=self)
@@ -137,7 +137,7 @@ class ProductViewSet(BaseModelViewSet):
         pagination_type = request.query_params.get("pagination_type", "").lower()
         paginator = (
             StandardPagination()
-            if pagination_type == "standard"
+            if pagination_type == "page_number"
             else StandardCursorPagination()
         )
         page = paginator.paginate_queryset(queryset, request, view=self)
