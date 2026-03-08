@@ -22,6 +22,7 @@ from app.utils.views import BaseModelViewSet
 from inventory.models import InventoryLocation, Location, Product, StockMovement
 from inventory.serializers import (
     InventoryLocationSerializer,
+    ListProductSerializer,
     ListMiniProductSerializer,
     LocationSerializer,
     ProductSerializer,
