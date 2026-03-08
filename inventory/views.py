@@ -4,7 +4,7 @@ from django.db.models.functions import Coalesce
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from django.db.models.aggregates import Count
-from django.db.models import F, Q, IntegerField, Sum, Value
+from django.db.models import F, Q, IntegerField, Sum, Value, OuterRef, Subquery
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
@@ -96,11 +96,29 @@ class ProductViewSet(BaseModelViewSet):
         ]
     )
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
+        variant_count_subquery = (
+            Product.objects.filter(parent_id=OuterRef("pk"))
+            .values("parent_id")
+            .annotate(total=Count("id"))
+            .values("total")[:1]
+        )
+        total_quantity_subquery = (
+            InventoryLocation.objects.filter(product__parent_id=OuterRef("pk"))
+            .values("product__parent_id")
+            .annotate(total=Sum("quantity"))
+            .values("total")[:1]
+        )
         queryset = self.filter_queryset(
-            Product.objects.select_related("client", "supplier")
+            Product.objects.select_related("supplier")
             .annotate(
-                count_variant=Count("variants", distinct=True),
-                total_quantity=Sum("variants__inventory_locations__quantity"),
+                count_variant=Coalesce(
+                    Subquery(variant_count_subquery, output_field=IntegerField()),
+                    Value(0),
+                ),
+                total_quantity=Coalesce(
+                    Subquery(total_quantity_subquery, output_field=IntegerField()),
+                    Value(0),
+                ),
             )
             .filter(parent__isnull=True)
         )
