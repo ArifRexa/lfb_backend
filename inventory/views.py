@@ -10,7 +10,7 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
-from app.utils.pagination import StandardCursorPagination
+from app.utils.pagination import StandardCursorPagination, StandardPagination
 from inventory.filters import (
     InventoryLocationFilterSet,
     ProductFilterSet,
@@ -84,14 +84,31 @@ class ProductViewSet(BaseModelViewSet):
         url_path="list-mini",
         pagination_class=StandardCursorPagination,
     )
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="pagination_type",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Pagination type. Use `standard` for page number pagination; default uses cursor pagination.",
+            )
+        ]
+    )
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(
             Product.objects.select_related("client", "supplier")
             .filter(parent__isnull=True)
         )
-        page = self.paginate_queryset(queryset)
+        pagination_type = request.query_params.get("pagination_type", "").lower()
+        paginator = (
+            StandardPagination()
+            if pagination_type == "standard"
+            else StandardCursorPagination()
+        )
+        page = paginator.paginate_queryset(queryset, request, view=self)
         serializer = self.get_serializer(page, many=True)
-        return self.get_paginated_response(serializer.data)
+        return paginator.get_paginated_response(serializer.data)
 
     @decorators.action(
             methods=["get"],
@@ -99,6 +116,17 @@ class ProductViewSet(BaseModelViewSet):
             url_path="variants",
             pagination_class=StandardCursorPagination,
             )
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="pagination_type",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Pagination type. Use `standard` for page number pagination; default uses cursor pagination.",
+            )
+        ]
+    )
     def list_variants(self, request: Request, pk) -> Response:
         queryset = (
             Product.objects.with_mismatch_annotations()
@@ -106,10 +134,15 @@ class ProductViewSet(BaseModelViewSet):
             .prefetch_related("variants", "inventory_locations")
             .filter(parent_id=pk)
         )
-
-        page = self.paginate_queryset(queryset=queryset)
+        pagination_type = request.query_params.get("pagination_type", "").lower()
+        paginator = (
+            StandardPagination()
+            if pagination_type == "standard"
+            else StandardCursorPagination()
+        )
+        page = paginator.paginate_queryset(queryset, request, view=self)
         serializer = self.get_serializer(page, many=True)
-        return self.get_paginated_response(data=serializer.data)
+        return paginator.get_paginated_response(serializer.data)
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(methods=["get"], detail=False, url_path="brands")
