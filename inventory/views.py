@@ -26,7 +26,7 @@ from inventory.serializers import (
     LocationSerializer,
     ProductSerializer,
     StockMovementSerializer,
-    ProductVariantSerializer
+    ProductVariantSerializer,
 )
 from user.models import ClientUser
 from rest_framework import decorators, status
@@ -68,7 +68,7 @@ class ProductViewSet(BaseModelViewSet):
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
         "list_mini": ListProductSerializer,
-        "list_variants": ProductVariantSerializer
+        "list_variants": ProductVariantSerializer,
     }
     ordering = ["name"]
 
@@ -98,6 +98,10 @@ class ProductViewSet(BaseModelViewSet):
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(
             Product.objects.select_related("client", "supplier")
+            .annotate(
+                count_variant=Count("variants", distinct=True),
+                total_quantity=Sum("variants__inventory_locations__quantity"),
+            )
             .filter(parent__isnull=True)
         )
         pagination_type = request.query_params.get("pagination_type", "").lower()
@@ -111,11 +115,11 @@ class ProductViewSet(BaseModelViewSet):
         return paginator.get_paginated_response(serializer.data)
 
     @decorators.action(
-            methods=["get"],
-            detail=True,
-            url_path="variants",
-            pagination_class=StandardCursorPagination,
-            )
+        methods=["get"],
+        detail=True,
+        url_path="variants",
+        pagination_class=StandardCursorPagination,
+    )
     @extend_schema(
         parameters=[
             OpenApiParameter(
