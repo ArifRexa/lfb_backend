@@ -526,3 +526,11 @@ class ListProductSerializer(BaseModelSerializer):
             "variants",
         ]
         model = Product
+
+
+class ListMiniProductSerializer(BaseModelSerializer):
+    supplier = VendorMiniSerializer(read_only=True)
+
+    class Meta:
+        fields = "__all__"
+        model = Product

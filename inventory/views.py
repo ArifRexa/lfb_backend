@@ -22,7 +22,7 @@ from app.utils.views import BaseModelViewSet
 from inventory.models import InventoryLocation, Location, Product, StockMovement
 from inventory.serializers import (
     InventoryLocationSerializer,
-    ListProductSerializer,
+    ListMiniProductSerializer,
     LocationSerializer,
     ProductSerializer,
     StockMovementSerializer,
@@ -66,7 +66,7 @@ class ProductViewSet(BaseModelViewSet):
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
-        "list_mini": ListProductSerializer,
+        "list_mini": ListMiniProductSerializer,
     }
     ordering = ["name"]
 
@@ -85,7 +85,6 @@ class ProductViewSet(BaseModelViewSet):
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
         queryset = self.filter_queryset(
             Product.objects.select_related("client", "supplier")
-            .prefetch_related("variants")
             .filter(parent__isnull=True)
         )
         page = self.paginate_queryset(queryset)
