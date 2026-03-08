@@ -23,10 +23,10 @@ from inventory.models import InventoryLocation, Location, Product, StockMovement
 from inventory.serializers import (
     InventoryLocationSerializer,
     ListProductSerializer,
-    ListMiniProductSerializer,
     LocationSerializer,
     ProductSerializer,
     StockMovementSerializer,
+    ProductVariantSerializer
 )
 from user.models import ClientUser
 from rest_framework import decorators, status
@@ -67,8 +67,8 @@ class ProductViewSet(BaseModelViewSet):
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
-        "list_mini": ListMiniProductSerializer,
-        "product_variants": ListProductSerializer,
+        "list_mini": ListProductSerializer,
+        "list_variants": ProductVariantSerializer
     }
     ordering = ["name"]
 
@@ -94,32 +94,22 @@ class ProductViewSet(BaseModelViewSet):
         return self.get_paginated_response(serializer.data)
 
     @decorators.action(
-        methods=["get"],
-        detail=False,
-        url_path=r"variant/(?P<product_id>[^/.]+)",
-    )
-    def product_variants(self, request: Request, product_id=None, *args, **kwargs):
-        product = (
-            self.filter_queryset(
-                Product.objects.select_related("client", "supplier")
-                .prefetch_related("variants")
-                .filter(parent__isnull=True, id=product_id)
+            methods=["get"],
+            detail=True,
+            url_path="variants",
+            pagination_class=StandardCursorPagination,
             )
-            .first()
+    def list_variants(self, request: Request, pk) -> Response:
+        queryset = (
+            Product.objects.with_mismatch_annotations()
+            .select_related("client")
+            .prefetch_related("variants", "inventory_locations")
+            .filter(parent_id=pk)
         )
-        if not product:
-            return response.Response(
-                data={"detail": "Product not found"},
-                status=status.HTTP_404_NOT_FOUND,
-            )
 
-        serializer = self.get_serializer(product)
-        return response.Response(
-            data={
-                "product_id": product.id,
-                "variants": serializer.data.get("variants", []),
-            }
-        )
+        page = self.paginate_queryset(queryset=queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(data=serializer.data)
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(methods=["get"], detail=False, url_path="brands")
