@@ -6,6 +6,7 @@ from billing.models import (
     Bill,
     BillVendorInvoice,
     Invoice,
+    InvoiceAsset,
     InvoiceTaskLine,
     PayableBill,
 )
@@ -25,6 +26,11 @@ class InvoiceTaskLineItemInline(admin.TabularInline):
         return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
 
+class InvoiceAssetInline(admin.TabularInline):
+    model = InvoiceAsset
+    extra = 0
+
+
 @admin.register(PayableBill)
 class PayableBillAdmin(admin.ModelAdmin):
     pass
@@ -32,4 +38,4 @@ class PayableBillAdmin(admin.ModelAdmin):
 
 @admin.register(Invoice)
 class InvoiceAdmin(admin.ModelAdmin):
-    inlines = [InvoiceTaskLineItemInline]
+    inlines = [InvoiceTaskLineItemInline, InvoiceAssetInline]

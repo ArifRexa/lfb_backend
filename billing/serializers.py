@@ -347,11 +347,12 @@ class InvoiceTaskLineSerializer(BaseModelSerializer):
     class Meta:
         model = InvoiceTaskLine
         fields = "__all__"
+        extra_kwargs = {"task": {"validators": []}}
 
 
 class InvoiceSerializer(BaseModelSerializer):
     amount_paid = serializers.ReadOnlyField()
-    task_lines = InvoiceTaskLineSerializer(many=True, required=False, default=list)
+    task_lines = InvoiceTaskLineSerializer(many=True, required=False)
 
     representor_serializers = {
         "project": ProjectMiniSerializer,
@@ -373,7 +374,7 @@ class InvoiceSerializer(BaseModelSerializer):
         return invoice
 
     def update(self, instance, validated_data):
-        task_lines = validated_data.pop("task_lines", [])
+        task_lines = validated_data.pop("task_lines", None)
         to_create_task_lines = []
         to_update_task_lines = []
 
@@ -381,30 +382,36 @@ class InvoiceSerializer(BaseModelSerializer):
             setattr(instance, attr, value)
         instance.save()
 
-        existing_task_line_items = instance.task_lines.in_bulk(field_name="task")
+        if task_lines is not None:
+            existing_task_line_items = instance.task_lines.in_bulk(field_name="task")
 
-        for i in task_lines:
-            task = i.get("task")
-            description = i.get("description")
-            amount = i.get("amount")
-            if task in existing_task_line_items:
-                to_update = existing_task_line_items.pop(task)
-                to_update.description = description
-                to_update.amount = amount
-                to_update_task_lines.append(to_update)
-            else:
-                to_create_task_lines.append(
-                    InvoiceTaskLine(
-                        invoice=instance,
-                        task=task,
-                        description=description,
-                        amount=amount,
+            for i in task_lines:
+                task = i.get("task")
+                description = i.get("description")
+                amount = i.get("amount")
+                if task in existing_task_line_items:
+                    to_update = existing_task_line_items.pop(task)
+                    to_update.description = description
+                    to_update.amount = amount
+                    to_update_task_lines.append(to_update)
+                else:
+                    to_create_task_lines.append(
+                        InvoiceTaskLine(
+                            invoice=instance,
+                            task=task,
+                            description=description,
+                            amount=amount,
+                        )
                     )
+                InvoiceTaskLine.objects.bulk_create(to_create_task_lines)
+                InvoiceTaskLine.objects.bulk_update(
+                    to_update_task_lines, fields=["description", "amount"]
                 )
-        # deleting the rest of the lines from the existing lines
-        InvoiceTaskLine.objects.filter(
-            id__in=[i.id for i in existing_task_line_items.values()]
-        ).delete()
+
+                # deleting the rest of the lines from the existing lines
+                InvoiceTaskLine.objects.filter(
+                    id__in=[i.id for i in existing_task_line_items.values()]
+                ).delete()
 
         return instance
 

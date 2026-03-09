@@ -27,7 +27,12 @@ from quickbooks.objects.base import Address
 from rest_framework.exceptions import ValidationError
 
 from billing.constants import DiscountTypeChoices
-from billing.models import Invoice as InvoiceModel, InvoiceAsset, InvoicePayment, InvoiceTaskLine
+from billing.models import (
+    Invoice as InvoiceModel,
+    InvoiceAsset,
+    InvoicePayment,
+    InvoiceTaskLine,
+)
 from inventory.models import Product
 from user.models import User
 from quickbooks.objects import Payment
@@ -513,6 +518,10 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     invoice.save(qb=qb_client)
     # if invoice_instance.client and invoice_instance.client.email:
     #     invoice.send(qb=qb_client, send_to=invoice_instance.client.email)
+
+    attach_invoice_assets_to_qbo(
+        qb_client=qb_client, qbo_invoice=invoice, invoice_instance=invoice_instance
+    )
 
     return invoice
 

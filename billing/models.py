@@ -549,7 +549,7 @@ class InvoicePayment(ModelMixin):
 
 class InvoiceAsset(ModelMixin):
     invoice = models.ForeignKey(
-        Invoice, on_delete=models.CASCADE, related_name="assets"
+        Invoice, on_delete=models.CASCADE, related_name="invoice_assets"
     )
     asset = models.ForeignKey(
         "library.Asset",
