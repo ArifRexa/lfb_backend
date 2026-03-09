@@ -4,10 +4,13 @@ from billing.models import (
     Bill,
     BillVendorInvoice,
     Invoice,
+    InvoiceAdditionalFeeLine,
     InvoiceAsset,
     InvoicePayment,
     InvoiceTaskLine,
+    InvoiceVendorServiceLine,
     PayableBill,
+    ProjectTimeTrackerLine,
 )
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
@@ -347,12 +350,40 @@ class InvoiceTaskLineSerializer(BaseModelSerializer):
     class Meta:
         model = InvoiceTaskLine
         fields = "__all__"
-        extra_kwargs = {"task": {"validators": []}}
+        extra_kwargs = {"task": {"validators": []}, "invoice": {"required": False}}
+
+
+class InvoiceVendorServiceLineSerializer(BaseModelSerializer):
+    class Meta:
+        model = InvoiceVendorServiceLine
+        fields = "__all__"
+        extra_kwargs = {"invoice": {"required": False}}
+
+
+class InvoiceAdditionalFeeLineSerializer(BaseModelSerializer):
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = InvoiceAdditionalFeeLine
+        fields = "__all__"
+        extra_kwargs = {"invoice": {"required": False}}
+
+
+class ProjectTrackerLineSerializer(BaseModelSerializer):
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = ProjectTimeTrackerLine
+        fields = "__all__"
+        extra_kwargs = {"invoice": {"required": False}}
 
 
 class InvoiceSerializer(BaseModelSerializer):
     amount_paid = serializers.ReadOnlyField()
     task_lines = InvoiceTaskLineSerializer(many=True, required=False)
+    vendor_service_lines = InvoiceVendorServiceLineSerializer(many=True, required=False)
+    additional_fee_lines = InvoiceAdditionalFeeLineSerializer(many=True, required=False)
+    project_tracker_lines = ProjectTrackerLineSerializer(many=True, required=False)
 
     representor_serializers = {
         "project": ProjectMiniSerializer,
@@ -367,6 +398,10 @@ class InvoiceSerializer(BaseModelSerializer):
 
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
+        vendor_service_lines = validated_data.pop("vendor_service_lines", [])
+        additional_fee_lines = validated_data.pop("additional_fee_lines", [])
+        project_tracker_lines = validated_data.pop("project_tracker_lines", [])
+
         invoice = Invoice.objects.create(**validated_data)
         created_task_lines = InvoiceTaskLine.objects.bulk_create(
             [InvoiceTaskLine(**i | {"invoice": invoice}) for i in task_lines]
@@ -375,6 +410,10 @@ class InvoiceSerializer(BaseModelSerializer):
 
     def update(self, instance, validated_data):
         task_lines = validated_data.pop("task_lines", None)
+        vendor_service_lines = validated_data.pop("vendor_service_lines", None)
+        additional_fee_lines = validated_data.pop("additional_fee_lines", None)
+        project_tracker_lines = validated_data.pop("project_tracker_lines", None)
+
         to_create_task_lines = []
         to_update_task_lines = []
 

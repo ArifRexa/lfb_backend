@@ -180,7 +180,8 @@ class TaskFilterSet(BaseModelFilterSet):
         if value:
             if value == "generated":
                 return queryset.filter(
-                    invoice_task_line__invoice__status=BillStatusChoices.DRAFT
+                    Q(invoice_task_line__isnull=True)
+                    | Q(invoice_task_line__invoice__status=BillStatusChoices.DRAFT)
                 )
             elif value == "billed":
                 return queryset.filter(
