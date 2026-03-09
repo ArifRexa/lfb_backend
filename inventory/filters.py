@@ -1,7 +1,9 @@
+import re
 from django.db.models import F, Q
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
 from inventory.models import InventoryLocation, Product, StockMovement
+from django.db.models.expressions import RawSQL
 
 
 class ProductFilterSet(BaseModelFilterSet):
@@ -59,10 +61,18 @@ class ProductVariantFilterSet(BaseModelFilterSet):
     def filter_colors(self, queryset, name, value):
         if not value:
             return queryset
-        colors = [item.strip() for item in value.split(",") if item.strip()]
+        # Support both comma-separated and space-separated values:
+        # "black,red", "black red", or mixed forms.
+        colors = [item.strip().lower() for item in re.split(r"[,\s]+", value) if item.strip()]
         if not colors:
             return queryset
-        return queryset.filter(colors__overlap=colors)
+        table_name = queryset.model._meta.db_table
+        return queryset.annotate(
+            has_color=RawSQL(
+                f'EXISTS (SELECT 1 FROM unnest("{table_name}"."colors") c WHERE lower(c) = ANY(%s))',
+                (colors,),
+            )
+        ).filter(has_color=True)
 
     class Meta:
         model = Product
