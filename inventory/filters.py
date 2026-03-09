@@ -51,6 +51,24 @@ class ProductFilterSet(BaseModelFilterSet):
         ]
 
 
+class ProductVariantFilterSet(BaseModelFilterSet):
+    name = filters.CharFilter(field_name="name", lookup_expr="icontains")
+    sku = filters.CharFilter(field_name="sku", lookup_expr="icontains")
+    colors = filters.CharFilter(method="filter_colors")
+
+    def filter_colors(self, queryset, name, value):
+        if not value:
+            return queryset
+        colors = [item.strip() for item in value.split(",") if item.strip()]
+        if not colors:
+            return queryset
+        return queryset.filter(colors__overlap=colors)
+
+    class Meta:
+        model = Product
+        fields = ["name", "sku", "colors"]
+
+
 class InventoryLocationFilterSet(BaseModelFilterSet):
     class Meta:
         model = InventoryLocation
