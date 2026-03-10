@@ -388,6 +388,9 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
                 "id",
                 "quantity",
                 "delivered_quantity",
+                "color",
+                "unit_cost",
+                "unit_price",
             ]
 
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
