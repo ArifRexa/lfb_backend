@@ -390,12 +390,14 @@ class InvoiceProductLineItemSerializer(BaseModelSerializer):
 
     class Meta:
         model = InvoiceProductLineItem
-        exclude = ["invoice"]
+        exclude = [
+            "invoice",
+            "parent",
+        ]
         read_only_fields = [
             "quantity",
             "unit_price",
             "product",
-            "parent",
             "ref_co_item",
         ]
         # extra_kwargs = {
@@ -423,6 +425,61 @@ class InvoiceSerializer(BaseModelSerializer):
         model = Invoice
         fields = "__all__"
 
+    def _add_product_lines(self, invoice, data: list):
+        to_create_lines = []
+        to_create_sub_lines = []
+        for entry in data:
+            _is_product_added = False
+            _sub_lines = entry.pop("sub_lines", [])
+
+            total_qty = 0
+            total_unit_price = 0
+
+            parent_line = InvoiceProductLineItem(invoice=invoice, **entry)
+
+            for sub_line_item in _sub_lines:
+                if not _is_product_added:
+                    parent_line.product = (
+                        sub_line_item.product.parent
+                        if sub_line_item.product.parent
+                        else sub_line_item.product
+                    )
+                    _is_product_added = True
+
+                sub_line = InvoiceProductLineItem(
+                    parent=parent_line, invoice=invoice, **sub_line_item
+                )
+                total_qty += sub_line_item.get("quantity", 1)
+                total_unit_price += sub_line_item.get("unit_price")
+                to_create_sub_lines.append(sub_line)
+
+            parent_line.unit_price = total_unit_price / total_qty
+            parent_line.quantity = total_qty
+            to_create_lines.append(parent_line)
+
+        InvoiceProductLineItem.objects.bulk_create(to_create_lines)
+        InvoiceProductLineItem.objects.bulk_create(to_create_sub_lines)
+
+    def _add_vendor_service_lines(self, invoice, data: list):
+        return InvoiceVendorServiceLine.objects.bulk_create(
+            [InvoiceVendorServiceLine(**entry) for entry in data]
+        )
+
+    def _add_additional_fee_lines(self, invoice, data: list):
+        return InvoiceAdditionalFeeLine.objects.bulk_create(
+            [InvoiceAdditionalFeeLine(**entry) for entry in data]
+        )
+
+    def _add_project_tracker_lines(self, invoice, data: list):
+        return ProjectTimeTrackerLine.objects.bulk_create(
+            [ProjectTimeTrackerLine(**entry) for entry in data]
+        )
+
+    def _add_task_lines(self, invoice, data: list):
+        return InvoiceTaskLine.objects.bulk_create(
+            [InvoiceTaskLine(**i | {"invoice": invoice}) for i in data]
+        )
+
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
 
@@ -432,9 +489,13 @@ class InvoiceSerializer(BaseModelSerializer):
         project_tracker_lines = validated_data.pop("project_tracker_lines", [])
 
         invoice = Invoice.objects.create(**validated_data)
-        created_task_lines = InvoiceTaskLine.objects.bulk_create(
-            [InvoiceTaskLine(**i | {"invoice": invoice}) for i in task_lines]
-        )
+
+        self._add_product_lines(invoice, product_lines)
+        self._add_vendor_service_lines(invoice, vendor_service_lines)
+        self._add_additional_fee_lines(invoice, additional_fee_lines)
+        self._add_project_tracker_lines(invoice, project_tracker_lines)
+        self._add_task_lines(invoice, task_lines)
+
         return invoice
 
     def update(self, instance, validated_data):
