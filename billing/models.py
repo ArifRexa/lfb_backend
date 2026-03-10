@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 from typing import Any
 from django import dispatch
@@ -527,13 +527,17 @@ class InvoiceProductLineItem(ModelMixin):
     )
     product = models.ForeignKey(
         "inventory.Product",
-        related_name="invoice_product_line_items",
+        related_name="+",
         on_delete=models.CASCADE,
     )
 
     description = models.TextField(default="", blank=True)
     parent = models.ForeignKey(
-        "self", related_name="sub_lines", on_delete=models.CASCADE
+        "self",
+        related_name="sub_lines",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
     )
 
     is_taxable = models.BooleanField(default=False)
@@ -549,6 +553,10 @@ class InvoiceProductLineItem(ModelMixin):
         ),
         output_field=DecimalField(max_digits=16, decimal_places=2),
         db_persist=True,
+    )
+
+    ref_co_item = models.ForeignKey(
+        "client.OrderItem", on_delete=models.SET_NULL, null=True, blank=True
     )
 
 

@@ -7,6 +7,7 @@ from billing.models import (
     InvoiceAdditionalFeeLine,
     InvoiceAsset,
     InvoicePayment,
+    InvoiceProductLineItem,
     InvoiceTaskLine,
     InvoiceVendorServiceLine,
     PayableBill,
@@ -349,15 +350,14 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 class InvoiceTaskLineSerializer(BaseModelSerializer):
     class Meta:
         model = InvoiceTaskLine
-        fields = "__all__"
-        extra_kwargs = {"task": {"validators": []}, "invoice": {"required": False}}
+        exclude = ["invoice"]
+        extra_kwargs = {"task": {"validators": []}}
 
 
 class InvoiceVendorServiceLineSerializer(BaseModelSerializer):
     class Meta:
         model = InvoiceVendorServiceLine
-        fields = "__all__"
-        extra_kwargs = {"invoice": {"required": False}}
+        exclude = ["invoice"]
 
 
 class InvoiceAdditionalFeeLineSerializer(BaseModelSerializer):
@@ -365,8 +365,7 @@ class InvoiceAdditionalFeeLineSerializer(BaseModelSerializer):
 
     class Meta:
         model = InvoiceAdditionalFeeLine
-        fields = "__all__"
-        extra_kwargs = {"invoice": {"required": False}}
+        exclude = ["invoice"]
 
 
 class ProjectTrackerLineSerializer(BaseModelSerializer):
@@ -374,16 +373,44 @@ class ProjectTrackerLineSerializer(BaseModelSerializer):
 
     class Meta:
         model = ProjectTimeTrackerLine
-        fields = "__all__"
-        extra_kwargs = {"invoice": {"required": False}}
+        exclude = ["invoice"]
+
+
+class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = InvoiceProductLineItem
+        exclude = ["invoice", "is_taxable", "description", "parent"]
+
+
+class InvoiceProductLineItemSerializer(BaseModelSerializer):
+    sub_lines = InvoiceProductSubLineItemSerializer(many=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = InvoiceProductLineItem
+        exclude = ["invoice"]
+        read_only_fields = [
+            "quantity",
+            "unit_price",
+            "product",
+            "parent",
+            "ref_co_item",
+        ]
+        # extra_kwargs = {
+        #     "invoice": {"required": False},
+        # }
 
 
 class InvoiceSerializer(BaseModelSerializer):
     amount_paid = serializers.ReadOnlyField()
-    task_lines = InvoiceTaskLineSerializer(many=True, required=False)
+
+    product_lines = InvoiceProductLineItemSerializer(many=True, required=False)
     vendor_service_lines = InvoiceVendorServiceLineSerializer(many=True, required=False)
     additional_fee_lines = InvoiceAdditionalFeeLineSerializer(many=True, required=False)
     project_tracker_lines = ProjectTrackerLineSerializer(many=True, required=False)
+    task_lines = InvoiceTaskLineSerializer(many=True, required=False)
 
     representor_serializers = {
         "project": ProjectMiniSerializer,
@@ -398,6 +425,8 @@ class InvoiceSerializer(BaseModelSerializer):
 
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
+
+        product_lines = validated_data.pop("product_lines", [])
         vendor_service_lines = validated_data.pop("vendor_service_lines", [])
         additional_fee_lines = validated_data.pop("additional_fee_lines", [])
         project_tracker_lines = validated_data.pop("project_tracker_lines", [])
