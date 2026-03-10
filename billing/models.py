@@ -521,19 +521,35 @@ class Invoice(Bill):
         proxy = True
 
 
-class InvoiceTaskLine(ModelMixin):
+class InvoiceProductLineItem(ModelMixin):
     invoice = models.ForeignKey(
-        Invoice, related_name="task_lines", on_delete=models.CASCADE
+        Invoice, related_name="product_lines", on_delete=models.CASCADE
     )
-    task = models.OneToOneField(
-        "project.Task",
-        related_name="invoice_task_line",
-        on_delete=models.SET_NULL,
-        null=True,
+    product = models.ForeignKey(
+        "inventory.Product",
+        related_name="invoice_product_line_items",
+        on_delete=models.CASCADE,
     )
+
     description = models.TextField(default="", blank=True)
-    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    parent = models.ForeignKey(
+        "self", related_name="sub_lines", on_delete=models.CASCADE
+    )
+
     is_taxable = models.BooleanField(default=False)
+
+    quantity = models.PositiveIntegerField(default=1)
+    unit_price = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("unit_price") * F("quantity"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
 
 
 class InvoiceVendorServiceLine(ModelMixin):
@@ -556,27 +572,6 @@ class InvoiceVendorServiceLine(ModelMixin):
         null=True,
         blank=True,
     )
-
-
-class ProjectTimeTrackerLine(ModelMixin):
-    invoice = models.ForeignKey(
-        Invoice, on_delete=models.CASCADE, related_name="project_tracker_lines"
-    )
-    project = models.ForeignKey("project.Project", on_delete=models.DO_NOTHING)
-    elapsed_hour = models.FloatField(default=0)
-    hourly_rate = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
-    )
-
-    amount = models.GeneratedField(
-        expression=models.ExpressionWrapper(
-            F("price") * F("quantity"),
-            output_field=DecimalField(max_digits=16, decimal_places=2),
-        ),
-        output_field=DecimalField(max_digits=16, decimal_places=2),
-        db_persist=True,
-    )
-    is_taxable = models.BooleanField(default=False)
 
 
 class InvoiceAdditionalFeeLine(NameModelMixin):
@@ -602,6 +597,42 @@ class InvoiceAdditionalFeeLine(NameModelMixin):
         null=True,
         blank=True,
     )
+
+
+class InvoiceTaskLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, related_name="task_lines", on_delete=models.CASCADE
+    )
+    task = models.OneToOneField(
+        "project.Task",
+        related_name="invoice_task_line",
+        on_delete=models.SET_NULL,
+        null=True,
+    )
+    description = models.TextField(default="", blank=True)
+    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    is_taxable = models.BooleanField(default=False)
+
+
+class ProjectTimeTrackerLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="project_tracker_lines"
+    )
+    project = models.ForeignKey("project.Project", on_delete=models.DO_NOTHING)
+    elapsed_hour = models.FloatField(default=0)
+    hourly_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("elapsed_hour") * F("hourly_rate"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
 
 
 class InvoicePayment(ModelMixin):
