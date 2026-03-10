@@ -440,9 +440,9 @@ class InvoiceSerializer(BaseModelSerializer):
             for sub_line_item in _sub_lines:
                 if not _is_product_added:
                     parent_line.product = (
-                        sub_line_item.product.parent
-                        if sub_line_item.product.parent
-                        else sub_line_item.product
+                        sub_line_item.get("product").parent
+                        if sub_line_item.get("product").parent
+                        else sub_line_item.get("product")
                     )
                     _is_product_added = True
 
