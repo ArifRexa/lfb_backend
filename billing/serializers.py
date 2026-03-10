@@ -15,7 +15,11 @@ from billing.models import (
 )
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
-from inventory.serializers import MiniProductSerializer, ProductSerializer
+from inventory.serializers import (
+    MiniProductSerializer,
+    ProductOnlyMiniSerializer,
+    ProductSerializer,
+)
 from library.serializers import AssetSerializer
 from purchase_order.models import OrderItem as POItem
 from project.models import Project
@@ -377,7 +381,20 @@ class ProjectTrackerLineSerializer(BaseModelSerializer):
 
 
 class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
+    class BillingCOItemMiniSerializer(BaseModelSerializer):
+        class Meta:
+            model = OrderItem
+            fields = [
+                "id",
+                "quantity",
+                "delivered_quantity",
+            ]
+
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    representor_serializers = {
+        "product": ProductOnlyMiniSerializer,
+        "ref_co_item": BillingCOItemMiniSerializer,
+    }
 
     class Meta:
         model = InvoiceProductLineItem
@@ -387,6 +404,8 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
 class InvoiceProductLineItemSerializer(BaseModelSerializer):
     sub_lines = InvoiceProductSubLineItemSerializer(many=True)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+
+    representor_serializers = {"product": ProductOnlyMiniSerializer}
 
     class Meta:
         model = InvoiceProductLineItem

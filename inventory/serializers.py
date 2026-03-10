@@ -538,3 +538,9 @@ class ListMiniProductSerializer(BaseModelSerializer):
     class Meta:
         fields = "__all__"
         model = Product
+
+
+class ProductOnlyMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Product
+        fields = ["id", "name", "sku", "image"]

@@ -31,7 +31,14 @@ from billing.integrations.quickbooks import (
     get_qbo_client,
     get_qbo_invoice,
 )
-from billing.models import Bill, Invoice, InvoiceAsset, InvoicePayment, PayableBill
+from billing.models import (
+    Bill,
+    Invoice,
+    InvoiceAsset,
+    InvoicePayment,
+    InvoiceProductLineItem,
+    PayableBill,
+)
 from billing.permissions import BillPermission
 from billing.serializers import (
     BillableOrderItemSerializer,
@@ -139,7 +146,22 @@ class PayableBillViewSet(BaseModelViewSet):
 
 
 class InvoiceViewSet(BaseModelViewSet):
-    queryset = Invoice.objects.all().annotate(amount_paid=Sum("payments__amount"))
+    queryset = (
+        Invoice.objects.all()
+        .prefetch_related(
+            "task_lines",
+            "project_tracker_lines",
+            "vendor_service_lines",
+            "additional_fee_lines",
+            Prefetch(
+                "product_lines",
+                queryset=InvoiceProductLineItem.objects.filter(
+                    parent__isnull=True
+                ).prefetch_related("sub_lines"),
+            ),
+        )
+        .annotate(amount_paid=Sum("payments__amount"))
+    )
     action_serializers = {
         "get_project_co_items": BillableOrderItemSerializer,
         "cl_payments": InvoicePaymentSerializer,  # create/list payments
