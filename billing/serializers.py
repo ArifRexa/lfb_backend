@@ -462,17 +462,17 @@ class InvoiceSerializer(BaseModelSerializer):
 
     def _add_vendor_service_lines(self, invoice, data: list):
         return InvoiceVendorServiceLine.objects.bulk_create(
-            [InvoiceVendorServiceLine(**entry) for entry in data]
+            [InvoiceVendorServiceLine(invoice=invoice, **entry) for entry in data]
         )
 
     def _add_additional_fee_lines(self, invoice, data: list):
         return InvoiceAdditionalFeeLine.objects.bulk_create(
-            [InvoiceAdditionalFeeLine(**entry) for entry in data]
+            [InvoiceAdditionalFeeLine(invoice=invoice, **entry) for entry in data]
         )
 
     def _add_project_tracker_lines(self, invoice, data: list):
         return ProjectTimeTrackerLine.objects.bulk_create(
-            [ProjectTimeTrackerLine(**entry) for entry in data]
+            [ProjectTimeTrackerLine(invoice=invoice, **entry) for entry in data]
         )
 
     def _add_task_lines(self, invoice, data: list):
