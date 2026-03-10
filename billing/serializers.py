@@ -19,6 +19,7 @@ from inventory.serializers import (
     MiniProductSerializer,
     ProductOnlyMiniSerializer,
     ProductSerializer,
+    ProductVariantOnlyMiniSerializer,
 )
 from library.serializers import AssetSerializer
 from purchase_order.models import OrderItem as POItem
@@ -395,7 +396,7 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
 
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     representor_serializers = {
-        "product": ProductOnlyMiniSerializer,
+        "product": ProductVariantOnlyMiniSerializer,
         "ref_co_item": BillingCOItemMiniSerializer,
     }
 

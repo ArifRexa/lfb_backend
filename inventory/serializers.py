@@ -541,6 +541,14 @@ class ListMiniProductSerializer(BaseModelSerializer):
 
 
 class ProductOnlyMiniSerializer(BaseModelSerializer):
+    representor_serializers = {"supplier": VendorMiniSerializer}
+
+    class Meta:
+        model = Product
+        fields = ["id", "name", "sku", "image", "brand", "category", "supplier"]
+
+
+class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Product
         fields = ["id", "name", "sku", "image"]
