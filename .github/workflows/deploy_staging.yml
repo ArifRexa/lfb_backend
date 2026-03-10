@@ -10,7 +10,7 @@ permissions:
   packages: write
 
 env:
-  IMAGE_NAME: ghcr.io/${{ github.repository }}:staging
+  IMAGE_NAME: ghcr.io/jatratech/lfb_backend:staging
 
 jobs:
   build_and_push:
@@ -36,7 +36,7 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE_NAME }}
-            ghcr.io/${{ github.repository }}:${{ github.sha }}
+            ghcr.io/jatratech/lfb_backend:${{ github.sha }}
 
   deploy:
     runs-on: ubuntu-latest
