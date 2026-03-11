@@ -3,12 +3,11 @@ import time
 import mimetypes
 import logging
 from collections import defaultdict
-from typing import Iterator, List, Literal
+from typing import Iterator, Literal
 
 from django.core.cache import cache
 from intuitlib.client import AuthClient
 from intuitlib.enums import Scopes
-from pydantic import BaseModel, Field, RootModel
 from quickbooks import QuickBooks
 from quickbooks.exceptions import QuickbooksException
 from quickbooks.objects.base import Ref
@@ -29,11 +28,14 @@ from rest_framework.exceptions import ValidationError
 from billing.constants import DiscountTypeChoices
 from billing.models import (
     Invoice as InvoiceModel,
+    InvoiceAdditionalFeeLine,
     InvoiceAsset,
     InvoicePayment,
+    InvoiceProductLineItem,
     InvoiceTaskLine,
+    InvoiceVendorServiceLine,
+    ProjectTimeTrackerLine,
 )
-from inventory.models import Product
 from user.models import User
 from quickbooks.objects import Payment
 
@@ -94,110 +96,6 @@ def _load_auth_tokens():
         not access_token_expires_at or int(access_token_expires_at) > int(time.time())
     ):
         qbo_auth_client.access_token = access_token
-
-
-class ProjectTrackingLineItem(BaseModel):
-    project_name: str
-    project: int
-    elapsed_hour: float
-    hourly_rate: float
-    amount: float
-
-
-class ProjectTrackingLineItemList(RootModel[list[ProjectTrackingLineItem]]):
-    def __iter__(self):
-        return iter(self.root)
-
-
-class AdditionalServiceLineItem(BaseModel):
-    name: str = ""
-    amount: float
-    quantity: float
-    unit_price: float
-    description: str = ""
-
-
-class AdditionalServiceLineItemList(RootModel[list[AdditionalServiceLineItem]]):
-    def __iter__(self):
-        return iter(self.root)
-
-
-class VendorServiceLineItem(BaseModel):
-    name: str = ""
-    amount: float
-    vendor_id: int
-    service_id: int
-    quantity: int = 1
-    order_service_id: int | None = None
-    description: str = ""
-    rate: int | None = None
-
-
-class VendorServiceLineItemList(RootModel[list[VendorServiceLineItem]]):
-    def __iter__(self):
-        return iter(self.root)
-
-
-class ProductLineItem(BaseModel):
-    note: str
-    is_taxable: bool
-    product_id: int
-    variant_id: int
-    quantity: int
-    unit_price: float
-
-
-class ProductLineItemGroup(BaseModel):
-    product_id: int
-    note: str
-    total_qty: int
-    total_amount: float
-    avg_price: float
-    category: str = ""
-
-
-class ProductLineItemList(RootModel[list[ProductLineItem]]):
-    def grouped_by_product_and_note(self) -> List[ProductLineItemGroup]:
-
-        product_ids = {item.product_id for item in self.root}
-        products = Product.objects.filter(id__in=product_ids).only("category")
-        product_map = {p.id: p for p in products}
-
-        grouped = defaultdict(
-            lambda: {"total_qty": 0, "total_amount": 0.0, "category": ""}
-        )
-
-        for item in self.root:
-            product = product_map.get(item.product_id)
-            if not product:
-                continue
-
-            key = (item.product_id, item.note)
-
-            grouped[key]["total_qty"] += item.quantity
-            grouped[key]["total_amount"] += item.quantity * item.unit_price
-            grouped[key]["category"] = (
-                product.category if product.category else "Appareal"
-            )
-
-        result = []
-
-        for (product_id, note), values in grouped.items():
-            qty = values["total_qty"]
-            total = values["total_amount"]
-
-            result.append(
-                ProductLineItemGroup(
-                    product_id=product_id,
-                    note=note,
-                    total_qty=qty,
-                    total_amount=round(total, 2),
-                    avg_price=round(total / qty, 2) if qty else 0,
-                    category=values["category"],
-                )
-            )
-
-        return result
 
 
 def get_authorization_url(next_url: str | None = None):
@@ -270,25 +168,36 @@ def get_item_ref(
         return {"value": item.Id, "name": item.Name}
 
 
-def build_qbo_product_lines(grouped_items, qb_client):
+def build_qbo_product_lines(qb_client, items: Iterator[InvoiceProductLineItem]):
     lines = []
     category_cache = {}
-    for item in grouped_items:
-        if item.category not in category_cache:
-            category_cache[item.category] = get_item_ref(
-                qb_client=qb_client,
-                name=item.category,
-                # income_account_id,
-            )
-        item_ref = category_cache[item.category]
+    for item in items:
+
+        amount = item.amount
+        description = item.description
+        qty = item.quantity
+        unit_price = item.unit_price
+        product = item.product
+        base_product = product.parent if product and product.parent else product
+        category = base_product.category if base_product else None
+
+        item_ref = None
+        if category:
+            if category not in category_cache:
+                category_cache[category] = get_item_ref(
+                    qb_client=qb_client,
+                    name=category,
+                )
+            item_ref = category_cache[category]
 
         line = SalesItemLine()
-        line.Amount = item.total_amount
-        line.Description = item.note
+        line.Amount = amount
+        line.Description = description
         detail = SalesItemLineDetail()
-        detail.Qty = item.total_qty
-        detail.UnitPrice = item.avg_price
-        detail.ItemRef = item_ref
+        detail.Qty = qty
+        detail.UnitPrice = unit_price
+        if item_ref:
+            detail.ItemRef = item_ref
         line.SalesItemLineDetail = detail
         lines.append(line)
 
@@ -315,22 +224,30 @@ def build_qbo_discount_line(invoice_instance: InvoiceModel):
     return line
 
 
-def build_qbo_vendor_service_lines(qb_client, items: VendorServiceLineItemList):
+def build_qbo_vendor_service_lines(
+    qb_client, items: Iterator[InvoiceVendorServiceLine]
+):
     lines = []
     for item in items:
+        service_name = item.vendor_service.name if item.vendor_service else ""
+        if not service_name:
+            continue
+
         line = SalesItemLine()
         line.Amount = item.amount
         line.Description = item.description
         detail = SalesItemLineDetail()
-        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.name)
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=service_name)
         detail.Qty = item.quantity
-        detail.UnitPrice = item.rate or (item.amount / item.quantity)
+        detail.UnitPrice = item.rate
         line.SalesItemLineDetail = detail
         lines.append(line)
     return lines
 
 
-def build_qbo_additional_service_lines(qb_client, items: AdditionalServiceLineItemList):
+def build_qbo_additional_service_lines(
+    qb_client, items: Iterator[InvoiceAdditionalFeeLine]
+):
     lines = []
     for item in items:
         line = SalesItemLine()
@@ -345,7 +262,9 @@ def build_qbo_additional_service_lines(qb_client, items: AdditionalServiceLineIt
     return lines
 
 
-def build_qbo_project_tracking_lines(qb_client, items: ProjectTrackingLineItemList):
+def build_qbo_project_tracking_lines(
+    qb_client, items: Iterator[ProjectTimeTrackerLine]
+):
     lines = []
     for item in items:
         line = SalesItemLine()
@@ -420,37 +339,29 @@ def get_or_create_customer_ref(qb_client, user: User):
 
 
 def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
-    line_items = invoice_instance.line_items
     instance_billing_address = invoice_instance.billing_address
 
     if not instance_billing_address:
         raise ValidationError("Billing address not set")
 
-    product_line_items = ProductLineItemList(
-        line_items.get("products", [])
-    ).grouped_by_product_and_note()
-
-    vendor_service_line_items = VendorServiceLineItemList(
-        line_items.get("vendor_services", [])
-    )
-
-    additional_service_line_items = AdditionalServiceLineItemList(
-        line_items.get("additional_services", [])
-    )
-    project_tracking_line_items = ProjectTrackingLineItemList(
-        line_items.get("project_trackings", [])
-    )
-
     lines = (
-        build_qbo_product_lines(qb_client=qb_client, grouped_items=product_line_items)
+        build_qbo_product_lines(
+            qb_client=qb_client,
+            items=invoice_instance.product_lines.select_related(
+                "product", "product__parent"
+            ).filter(parent__isnull=True),
+        )
         + build_qbo_vendor_service_lines(
-            qb_client=qb_client, items=vendor_service_line_items
+            qb_client=qb_client,
+            items=invoice_instance.vendor_service_lines.select_related(
+                "vendor_service"
+            ).all(),
         )
         + build_qbo_project_tracking_lines(
-            qb_client=qb_client, items=project_tracking_line_items
+            qb_client=qb_client, items=invoice_instance.project_tracker_lines.all()
         )
         + build_qbo_additional_service_lines(
-            qb_client=qb_client, items=additional_service_line_items
+            qb_client=qb_client, items=invoice_instance.additional_fee_lines.all()
         )
         + build_qbo_task_lines(
             qb_client=qb_client, items=invoice_instance.task_lines.all()
