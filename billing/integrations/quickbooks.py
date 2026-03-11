@@ -349,7 +349,7 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
             qb_client=qb_client,
             items=invoice_instance.product_lines.select_related(
                 "product", "product__parent"
-            ).all(),
+            ).filter(parent__isnull=True),
         )
         + build_qbo_vendor_service_lines(
             qb_client=qb_client,
