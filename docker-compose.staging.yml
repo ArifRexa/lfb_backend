@@ -16,7 +16,7 @@ services:
       - lfb_staging_network
 
   meilisearch_staging:
-    image: getmeili/meilisearch:latest
+    image: getmeili/meilisearch:v1.37
     container_name: lfb_staging_meilisearch
     restart: unless-stopped
     volumes:
@@ -37,7 +37,7 @@ services:
       args:
         APP_UID: ${APP_UID:-1000}
         APP_GID: ${APP_GID:-1000}
-    image: ${STAGING_IMAGE:-ghcr.io/jatratech/lfb_backend:staging}
+    image: lfb_staging:latest
     container_name: lfb_staging_api
     restart: unless-stopped
     command: >
@@ -82,7 +82,7 @@ services:
       - lfb_staging_network
 
   celery_worker:
-    image: ${STAGING_IMAGE:-ghcr.io/jatratech/lfb_backend:staging}
+    image: lfb_staging:latest
     container_name: lfb_staging_celery_worker
     restart: unless-stopped
     command: celery -A app worker --pool solo --loglevel=INFO
@@ -105,7 +105,7 @@ services:
       - lfb_staging_network
 
   celery_beat:
-    image: ${STAGING_IMAGE:-ghcr.io/jatratech/lfb_backend:staging}
+    image: lfb_staging:latest
     container_name: lfb_staging_celery_beat
     restart: unless-stopped
     command: celery -A app beat --loglevel=INFO
