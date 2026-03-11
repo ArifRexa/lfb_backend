@@ -481,6 +481,8 @@ class InvoiceSerializer(BaseModelSerializer):
         )
 
     def _update_task_lines(self, instance, task_lines: list):
+            if task_lines is None:
+                return
             to_create_task_lines = []
             to_update_task_lines = []
             if task_lines is not None:
