@@ -487,7 +487,7 @@ class PayableBill(NameModelMixin):
         help_text="Calculated discount amount",
     )
     total_amount = models.GeneratedField(
-        expression=F("subtotal") + F("discount_total") - F("tax_total"),
+        expression=F("subtotal") + F("tax_total") - F("discount_total"),
         output_field=DecimalField(max_digits=16, decimal_places=2),
         db_persist=True,
     )
