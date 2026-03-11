@@ -26,6 +26,7 @@ from purchase_order.models import OrderItem as POItem
 from project.models import Project
 from project.serializers import ProjectMiniSerializer
 from purchase_order.serializers.order import VendorMiniSerializer
+from purchase_order.serializers.vendor import MiniVendorServiceSerializer
 from user.serializers import MiniUserSerializer, UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
 
@@ -360,6 +361,11 @@ class InvoiceTaskLineSerializer(BaseModelSerializer):
 
 
 class InvoiceVendorServiceLineSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "vendor": VendorMiniSerializer,
+        "vendor_service": MiniVendorServiceSerializer,
+    }
+
     class Meta:
         model = InvoiceVendorServiceLine
         exclude = ["invoice"]
