@@ -427,6 +427,8 @@ class BillVendorInvoice(ModelMixin):
 class PayableBill(NameModelMixin):
     """Model for bills that can be paid to vendors/other parties."""
 
+    code = models.CharField(max_length=255, default="", blank=True)
+
     content_type = models.ForeignKey(
         ContentType,
         on_delete=models.CASCADE,
