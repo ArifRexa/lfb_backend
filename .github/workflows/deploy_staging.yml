@@ -22,7 +22,7 @@ jobs:
           key: ${{ secrets.REMOTE_SSH_KEY }}
           debug: true
           script: |
-            cd /home/${{ secrets.REMOTE_APP_DIR }}/staging_projects/lfb_backend
+            cd ${{ secrets.REMOTE_APP_DIR }}
             git reset --hard
             git pull origin staging
             docker compose -f docker-compose.staging.yml up -d --build

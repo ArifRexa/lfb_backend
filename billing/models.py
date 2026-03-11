@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 from typing import Any
 from django import dispatch
@@ -427,6 +427,8 @@ class BillVendorInvoice(ModelMixin):
 class PayableBill(NameModelMixin):
     """Model for bills that can be paid to vendors/other parties."""
 
+    code = models.CharField(max_length=255, default="", blank=True)
+
     content_type = models.ForeignKey(
         ContentType,
         on_delete=models.CASCADE,
@@ -485,7 +487,7 @@ class PayableBill(NameModelMixin):
         help_text="Calculated discount amount",
     )
     total_amount = models.GeneratedField(
-        expression=F("subtotal") + F("discount_total") - F("tax_total"),
+        expression=F("subtotal") + F("tax_total") - F("discount_total"),
         output_field=DecimalField(max_digits=16, decimal_places=2),
         db_persist=True,
     )
@@ -521,6 +523,99 @@ class Invoice(Bill):
         proxy = True
 
 
+class InvoiceProductLineItem(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, related_name="product_lines", on_delete=models.CASCADE
+    )
+    product = models.ForeignKey(
+        "inventory.Product",
+        related_name="+",
+        on_delete=models.CASCADE,
+    )
+
+    description = models.TextField(default="", blank=True)
+    parent = models.ForeignKey(
+        "self",
+        related_name="sub_lines",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+    )
+
+    is_taxable = models.BooleanField(default=False)
+
+    quantity = models.PositiveIntegerField(default=1)
+    unit_price = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+    unit_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+
+    markup_type = models.CharField(
+        max_length=16, choices=DiscountTypeChoices.choices, blank=True, default=""
+    )
+    markup = models.FloatField(null=True, blank=True)
+
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("unit_price") * F("quantity"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+
+    ref_co_item = models.ForeignKey(
+        "client.OrderItem", on_delete=models.SET_NULL, null=True, blank=True
+    )
+
+
+class InvoiceVendorServiceLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="vendor_service_lines"
+    )
+    vendor_service = models.ForeignKey(
+        "purchase_order.VendorService", on_delete=models.DO_NOTHING
+    )
+    description = models.TextField(default="", blank=True)
+    rate = models.DecimalField(max_digits=16, decimal_places=2)
+    quantity = models.IntegerField(default=1)
+    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+
+    is_taxable = models.BooleanField(default=False)
+
+    ref_po_vendor_service = models.ForeignKey(
+        "purchase_order.OrderVendorService",
+        on_delete=models.DO_NOTHING,
+        null=True,
+        blank=True,
+    )
+
+
+class InvoiceAdditionalFeeLine(NameModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="additional_fee_lines"
+    )
+    description = models.TextField(default="", blank=True)
+    quantity = models.PositiveIntegerField(default=1)
+    unit_price = models.DecimalField(max_digits=16, decimal_places=2)
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("unit_price") * F("quantity"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
+
+    ref_project_additional_service = models.ForeignKey(
+        "project.ProjectAdditionalFee",
+        on_delete=models.DO_NOTHING,
+        null=True,
+        blank=True,
+    )
+
+
 class InvoiceTaskLine(ModelMixin):
     invoice = models.ForeignKey(
         Invoice, related_name="task_lines", on_delete=models.CASCADE
@@ -533,6 +628,28 @@ class InvoiceTaskLine(ModelMixin):
     )
     description = models.TextField(default="", blank=True)
     amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    is_taxable = models.BooleanField(default=False)
+
+
+class ProjectTimeTrackerLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="project_tracker_lines"
+    )
+    project = models.ForeignKey("project.Project", on_delete=models.DO_NOTHING)
+    elapsed_hour = models.FloatField(default=0)
+    hourly_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("elapsed_hour") * F("hourly_rate"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
 
 
 class InvoicePayment(ModelMixin):
@@ -549,11 +666,11 @@ class InvoicePayment(ModelMixin):
 
 class InvoiceAsset(ModelMixin):
     invoice = models.ForeignKey(
-        Invoice, on_delete=models.CASCADE, related_name="assets"
+        Invoice, on_delete=models.CASCADE, related_name="invoice_assets"
     )
     asset = models.ForeignKey(
         "library.Asset",
-        on_delete=models.CASCADE,
+        on_delete=models.DO_NOTHING,
         related_name="+",
         help_text="Vendor invoice asset",
     )

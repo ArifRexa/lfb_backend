@@ -34,7 +34,7 @@ services:
     networks:
       - lfb_network
   meilisearch:
-    image: getmeili/meilisearch:latest
+    image: getmeili/meilisearch:v1.25
     container_name: lfb_meilisearch
     restart: unless-stopped
     volumes:

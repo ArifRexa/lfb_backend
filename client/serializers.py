@@ -108,7 +108,7 @@ class OrderSerializer(BaseModelSerializer):
                 "color": key[2],
                 "unit_cost": key[3],
                 "quantity": entry["quantity"],
-                "delivered_quantity": entry["delivered_quantity"],
+                "delivered_quantity": entry.get("delivered_quantity", 0),
             }
         return list(grouped.values())
 
@@ -472,37 +472,3 @@ class ShipmentSerializer(BaseModelSerializer):
         ShipmentItem.objects.filter(id__in=existing_items.keys()).delete()
 
 
-# class CreateShipmentRequestSerializer(serializers.Serializer):
-#     validate_address = serializers.ChoiceField(
-#         choices=["validation", "no_validation"], default="no_validation", required=False
-#     )
-#     external_shipment_id = serializers.CharField(max_length=255, required=False)
-#     carrier_id = serializers.CharField(max_length=255, required=False)
-#     create_sales_order = serializers.BooleanField(default=False, required=False)
-#     store_id = serializers.CharField(max_length=255, required=False)
-#     notes_from_buyer = serializers.CharField(required=False, allow_blank=True)
-#     notes_for_gift = serializers.CharField(required=False, allow_blank=True)
-#     is_gift = serializers.BooleanField(default=False, required=False)
-#     zone = serializers.IntegerField(required=False)
-#     display_scheme = serializers.ChoiceField(
-#         choices=["paperless", "traditional"], default="paperless", required=False
-#     )
-#     assigned_user = serializers.UUIDField(required=False)
-#     shipment_status = serializers.ChoiceField(
-#         choices=[choice[0] for choice in ShipmentStatusChoices.choices], required=False
-#     )
-#     amount_paid = serializers.DictField(child=serializers.CharField(), required=False)
-#     shipping_paid = serializers.DictField(child=serializers.CharField(), required=False)
-#     tax_paid = serializers.DictField(child=serializers.CharField(), required=False)
-#     ship_to = AddressSerializer(required=False)
-#     ship_from = AddressSerializer(required=False)
-#     items = serializers.ListField(child=serializers.DictField(), required=False)
-#     packages = serializers.ListField(child=serializers.DictField(), required=False)
-#     order_id = serializers.IntegerField(required=False)
-
-
-# class CreateShipmentResponseSerializer(serializers.Serializer):
-#     success = serializers.BooleanField()
-#     shipment_id = serializers.IntegerField()
-#     tracking_number = serializers.CharField()
-#     message = serializers.CharField()

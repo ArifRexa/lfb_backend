@@ -14,6 +14,7 @@ from app.utils.pagination import StandardCursorPagination, StandardPagination
 from inventory.filters import (
     InventoryLocationFilterSet,
     ProductFilterSet,
+    ProductVariantFilterSet,
     StockMovementFilterSet,
 )
 from inventory.integration.shopify import get_access_token, list_shopify_locations
@@ -150,12 +151,16 @@ class ProductViewSet(BaseModelViewSet):
         ]
     )
     def list_variants(self, request: Request, pk) -> Response:
-        queryset = (
-            Product.objects.with_mismatch_annotations()
-            .select_related("client")
-            .prefetch_related("variants", "inventory_locations")
-            .filter(parent_id=pk)
-        )
+        queryset = ProductVariantFilterSet(
+            data=request.query_params,
+            queryset=(
+                Product.objects.with_mismatch_annotations()
+                .select_related("client")
+                .prefetch_related("variants", "inventory_locations")
+                .filter(parent_id=pk)
+            ),
+            request=request,
+        ).qs
         pagination_type = request.query_params.get("pagination_type", "").lower()
         paginator = (
             StandardPagination()
