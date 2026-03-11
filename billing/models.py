@@ -546,6 +546,13 @@ class InvoiceProductLineItem(ModelMixin):
     unit_price = models.DecimalField(
         max_digits=16, decimal_places=2, default=Decimal(0)
     )
+    unit_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+
+    markup_type = models.CharField(
+        max_length=16, choices=DiscountTypeChoices.choices, blank=True, default=""
+    )
+    markup = models.FloatField(null=True, blank=True)
+
     amount = models.GeneratedField(
         expression=models.ExpressionWrapper(
             F("unit_price") * F("quantity"),
