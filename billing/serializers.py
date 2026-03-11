@@ -480,39 +480,11 @@ class InvoiceSerializer(BaseModelSerializer):
             [InvoiceTaskLine(**i | {"invoice": invoice}) for i in data]
         )
 
-    def create(self, validated_data):
-        task_lines = validated_data.pop("task_lines", [])
-
-        product_lines = validated_data.pop("product_lines", [])
-        vendor_service_lines = validated_data.pop("vendor_service_lines", [])
-        additional_fee_lines = validated_data.pop("additional_fee_lines", [])
-        project_tracker_lines = validated_data.pop("project_tracker_lines", [])
-
-        invoice = Invoice.objects.create(**validated_data)
-
-        self._add_product_lines(invoice, product_lines)
-        self._add_vendor_service_lines(invoice, vendor_service_lines)
-        self._add_additional_fee_lines(invoice, additional_fee_lines)
-        self._add_project_tracker_lines(invoice, project_tracker_lines)
-        self._add_task_lines(invoice, task_lines)
-
-        return invoice
-
-    def update(self, instance, validated_data):
-        task_lines = validated_data.pop("task_lines", None)
-        vendor_service_lines = validated_data.pop("vendor_service_lines", None)
-        additional_fee_lines = validated_data.pop("additional_fee_lines", None)
-        project_tracker_lines = validated_data.pop("project_tracker_lines", None)
-
-        to_create_task_lines = []
-        to_update_task_lines = []
-
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
-
-        if task_lines is not None:
-            existing_task_line_items = instance.task_lines.in_bulk(field_name="task")
+    def _update_task_lines(self, instance, task_lines: list):
+            to_create_task_lines = []
+            to_update_task_lines = []
+            if task_lines is not None:
+                existing_task_line_items = instance.task_lines.in_bulk(field_name="task")
 
             for i in task_lines:
                 task = i.get("task")
@@ -541,6 +513,35 @@ class InvoiceSerializer(BaseModelSerializer):
                 InvoiceTaskLine.objects.filter(
                     id__in=[i.id for i in existing_task_line_items.values()]
                 ).delete()
+
+    def create(self, validated_data):
+        task_lines = validated_data.pop("task_lines", [])
+
+        product_lines = validated_data.pop("product_lines", [])
+        vendor_service_lines = validated_data.pop("vendor_service_lines", [])
+        additional_fee_lines = validated_data.pop("additional_fee_lines", [])
+        project_tracker_lines = validated_data.pop("project_tracker_lines", [])
+
+        invoice = Invoice.objects.create(**validated_data)
+
+        self._add_product_lines(invoice, product_lines)
+        self._add_vendor_service_lines(invoice, vendor_service_lines)
+        self._add_additional_fee_lines(invoice, additional_fee_lines)
+        self._add_project_tracker_lines(invoice, project_tracker_lines)
+        self._add_task_lines(invoice, task_lines)
+
+        return invoice
+
+    def update(self, instance, validated_data):
+        task_lines = validated_data.pop("task_lines", None)
+        vendor_service_lines = validated_data.pop("vendor_service_lines", None)
+        additional_fee_lines = validated_data.pop("additional_fee_lines", None)
+        project_tracker_lines = validated_data.pop("project_tracker_lines", None)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        
+        instance.save()
+        self._update_task_lines(instance, task_lines)
 
         return instance
 
