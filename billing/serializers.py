@@ -415,7 +415,7 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
 class InvoiceProductLineItemSerializer(BaseModelSerializer):
     sub_lines = InvoiceProductSubLineItemSerializer(many=True)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
-
+    id = serializers.IntegerField(required=False, default=1)
     representor_serializers = {"product": ProductOnlyMiniSerializer}
 
     class Meta:
@@ -511,6 +511,43 @@ class InvoiceSerializer(BaseModelSerializer):
         return InvoiceTaskLine.objects.bulk_create(
             [InvoiceTaskLine(**i | {"invoice": invoice}) for i in data]
         )
+
+    def _has_line_item_changed(self, existing_instance, validated_data):
+        for field, new_value in validated_data.items():
+
+            old_value = getattr(existing_instance, field)
+            if old_value != new_value:
+                return True
+
+        return False
+
+
+    def _update_product_lines(self, instance, product_lines: list):
+        existing_items = {
+            item.id: item
+            for item in instance.product_lines.all()
+        }
+
+        for item_data in product_lines:
+            line_id = item_data.get("id", 1)
+            existing_instance = existing_items.get(line_id) if line_id else None
+            print(existing_items)
+
+            serializer = InvoiceProductLineItemSerializer(
+                instance=existing_instance,
+                data = item_data,
+
+            )
+            serializer.is_valid(raise_exception=True)
+
+            if existing_instance:
+                if self._has_line_item_changed(existing_instance, serializer.validated_data):
+                    serializer.save(invoice=instance)
+                
+            else:
+                serializer.save(invoice=instance)
+
+        return  
 
     def _update_task_lines(self, instance, task_lines: list):
         if task_lines is None:
@@ -643,6 +680,7 @@ class InvoiceSerializer(BaseModelSerializer):
         return invoice
 
     def update(self, instance, validated_data):
+        product_lines = validated_data.pop("product_lines", None)
         task_lines = validated_data.pop("task_lines", None)
         vendor_service_lines = validated_data.pop("vendor_service_lines", None)
         additional_fee_lines = validated_data.pop("additional_fee_lines", None)
@@ -651,6 +689,8 @@ class InvoiceSerializer(BaseModelSerializer):
             setattr(instance, attr, value)
 
         instance.save()
+        self._update_product_lines(instance, product_lines)
+        # self._update_additional_fee_lines(instance, additional_fee_lines)
         self._update_task_lines(instance, task_lines)
         self._update_vendor_service_lines(instance, vendor_service_lines)
         self._update_project_tracker_lines(instance, project_tracker_lines)
