@@ -539,16 +539,15 @@ class InvoiceSerializer(BaseModelSerializer):
             parent__isnull=True
         ).in_bulk()
 
-        for i in product_lines:
-            sub_lines = i.pop("sub_lines", [])
+        for index, item in enumerate(product_lines):
+            item_data = item.copy()
+            sub_lines = item_data.pop("sub_lines", [])
             existing_sub_lines = {}
 
             if not sub_lines:
-                raise ValidationError(
-                    f"sub-line missing for item at index: {product_lines.index(i)}"
-                )
+                raise ValidationError(f"sub-line missing for item at index: {index}")
 
-            if line := existing_product_lines.pop(i.get("id"), None):
+            if line := existing_product_lines.pop(item_data.get("id"), None):
                 to_update_lines.append(line)
                 existing_sub_lines = line.sub_lines.filter(
                     parent__isnull=False
@@ -566,21 +565,21 @@ class InvoiceSerializer(BaseModelSerializer):
             _total_sub_line_qty = 0
             _total_sub_line_cost_amount = 0
 
-            for attr, value in i.items():
+            for attr, value in item_data.items():
                 setattr(line, attr, value)
 
-            for sub_line_data in sub_lines:
-                _sub_line = None
-                if _sub_line := existing_sub_lines.pop(sub_line_data.get("id"), None):
-                    to_update_sub_lines.append(
-                        InvoiceProductLineItem(
-                            **sub_line_data | {"invoice": instance, "parent": line}
-                        )
-                    )
+            for sub_line_entry in sub_lines:
+                sub_line_data = sub_line_entry.copy()
+                existing_sub_line = existing_sub_lines.pop(sub_line_data.get("id"), None)
+                if existing_sub_line:
+                    _sub_line = existing_sub_line
+                    to_update_sub_lines.append(_sub_line)
                 else:
                     _sub_line = InvoiceProductLineItem(parent=line, invoice=instance)
                     to_create_sub_lines.append(_sub_line)
 
+                _sub_line.invoice = instance
+                _sub_line.parent = line
                 _sub_line.quantity = sub_line_data.pop("quantity", 1)
 
                 _total_sub_line_qty += _sub_line.quantity
@@ -594,11 +593,16 @@ class InvoiceSerializer(BaseModelSerializer):
                 for attr, value in sub_line_data.items():
                     setattr(_sub_line, attr, value)
 
-                to_delete_sub_lines.extend(list(existing_sub_lines.keys()))
+            to_delete_sub_lines.extend(existing_sub_lines.keys())
+
+            if _total_sub_line_qty <= 0:
+                raise ValidationError(
+                    f"total sub-line quantity must be greater than 0 at index: {index}"
+                )
 
             line.quantity = _total_sub_line_qty
             line.unit_price = _total_sub_line_price_amount / _total_sub_line_qty
-            line.unit_cost = _total_sub_line_price_amount / _total_sub_line_qty
+            line.unit_cost = _total_sub_line_cost_amount / _total_sub_line_qty
 
         to_delete_lines = list(existing_product_lines.keys())
 
