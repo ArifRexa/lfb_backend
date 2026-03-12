@@ -40,24 +40,14 @@ from billing.models import (
     InvoiceProductLineItem,
     PayableBill,
 )
-from billing.permissions import BillPermission
 from billing.serializers import (
     BillableOrderItemSerializer,
     BillableProjectSerializer,
-    BillCreateSerializer,
-    BillListSerializer,
-    BillSerializer,
-    BillUpdateSerializer,
-    BulkCreateBillsErrorResponseSerializer,
-    BulkCreateBillsRequestSerializer,
-    BulkCreateBillsResponseSerializer,
     InvoiceAssetSerializer,
     InvoicePaymentSerializer,
     InvoiceSerializer,
     PayableBillSerializer,
-    VendorInvoiceAssetSerializer,
 )
-from billing.services.invoice_aggregation import InvoiceAggregationService
 from billing.tasks import send_bill_email_task
 from client.models import OrderItem
 from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
@@ -118,22 +108,30 @@ class BillableProjectViewSet(BaseModelViewSet):
             ),
         ),
     }
-    queryset = Project.objects.select_related("client", "proposal").annotate(
-        computed_billing_type=Coalesce(F("billing_type"), F("client__billing_type")),
-        computed_billing_amount=Case(
-            When(
-                computed_billing_type="retainer",
-                then=billing_type_amount_calculator["retainer"],
+    queryset = (
+        Project.objects.exclude(
+            client__isnull=True
+        )  # ignoring the projects that don't have client
+        .select_related("client", "proposal")
+        .annotate(
+            computed_billing_type=Coalesce(
+                F("billing_type"), F("client__billing_type")
             ),
-            When(
-                computed_billing_type="adhoc",
-                then=billing_type_amount_calculator["adhoc"],
+            computed_billing_amount=Case(
+                When(
+                    computed_billing_type="retainer",
+                    then=billing_type_amount_calculator["retainer"],
+                ),
+                When(
+                    computed_billing_type="adhoc",
+                    then=billing_type_amount_calculator["adhoc"],
+                ),
+                When(
+                    computed_billing_type="proposal",
+                    then=billing_type_amount_calculator["proposal"],
+                ),
             ),
-            When(
-                computed_billing_type="proposal",
-                then=billing_type_amount_calculator["proposal"],
-            ),
-        ),
+        )
     )
     filterset_class = ProjectFilterSet
     serializer_class = BillableProjectSerializer

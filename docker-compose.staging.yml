@@ -16,7 +16,7 @@ services:
       - lfb_staging_network
 
   meilisearch_staging:
-    image: getmeili/meilisearch:v1.37
+    image: getmeili/meilisearch:v1.25
     container_name: lfb_staging_meilisearch
     restart: unless-stopped
     volumes:
