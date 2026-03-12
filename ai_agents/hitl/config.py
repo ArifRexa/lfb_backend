@@ -19,14 +19,12 @@ TOOLS_REQUIRE_APPROVAL = [
     "update_project_status",
     "cancel_project",
     "update_project_code",
-
     # Task operations
     "create_task",
     "update_task",
     "update_task_status",
     "delete_task",
     "assign_task",
-
     # Order operations
     "create_sales_order",
     "add_order_item",
@@ -34,15 +32,12 @@ TOOLS_REQUIRE_APPROVAL = [
     "update_order",
     "cancel_order",
     "send_invoice",
-
     # Inventory operations
     "update_inventory",
     "create_product",
-
     # Client operations
     "create_client",
     "update_client",
-
     # Email write operations
     "link_sender_to_client",
     "link_sender_to_project",
@@ -78,11 +73,9 @@ TOOLS_AUTO_APPROVE = [
     "smart_search",
     "get_order_details",
     "get_order_stats",
-
     # Timer operations - low risk
     "start_timer",
     "stop_timer",
-
     # Email read operations
     "search_emails",
     "get_email_detail",
@@ -150,7 +143,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["project_id", "parent_task_id", "depends_on_task_id", "status"],
     },
-
     "update_task": {
         "editable": {
             "name": {
@@ -183,7 +175,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["task_id"],
     },
-
     "update_task_status": {
         "editable": {
             "new_status": {
@@ -207,7 +198,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["task_id"],
     },
-
     "create_sales_order": {
         "editable": {
             "extraction_summary": {
@@ -228,7 +218,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["client_id", "project_id", "source_email_id"],
     },
-
     "add_order_item": {
         "editable": {
             "quantity": {
@@ -239,7 +228,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["order_id", "product_id", "email_mention"],
     },
-
     "update_client": {
         "editable": {
             "name": {
@@ -270,7 +258,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["client_id"],
     },
-
     "update_project_status": {
         "editable": {
             "new_status": {
@@ -298,7 +285,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["project_id"],
     },
-
     "update_project_code": {
         "editable": {
             "code": {
@@ -309,7 +295,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["project_id"],
     },
-
     "update_order_status": {
         "editable": {
             "new_status": {

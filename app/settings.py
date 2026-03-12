@@ -261,6 +261,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "project.tasks.stop_all_running_timers",
         "schedule": crontab(hour=19, minute=0),  # Daily at 7:00 PM
     },
+    # Bravo: Cleanup abandoned workflow drafts daily at 3 AM
+    "cleanup-abandoned-workflow-drafts": {
+        "task": "ai_agents.cleanup_abandoned_workflow_drafts",
+        "schedule": crontab(hour=3, minute=0),  # Daily at 3:00 AM
+    },
 }
 LOGGING = {
     "version": 1,
@@ -449,6 +454,21 @@ GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 # OpenAI API key for AI agents
 # Get from https://platform.openai.com/api-keys
 OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
+
+# ========================================
+# Bravo Workflow Engine Configuration
+# ========================================
+
+# Feature flags for Bravo workflow system (Phase 1)
+USE_WORKFLOW_ENGINE = env.bool("USE_WORKFLOW_ENGINE", False)
+USE_HIERARCHICAL_ROUTING = env.bool("USE_HIERARCHICAL_ROUTING", False)
+
+# Cost governance: per-session and per-user LLM call limits
+BRAVO_COST_LIMITS = {
+    "max_llm_calls_per_session": env.int("BRAVO_MAX_LLM_CALLS_PER_SESSION", 50),
+    "max_llm_calls_per_user_per_day": env.int("BRAVO_MAX_LLM_CALLS_PER_USER_PER_DAY", 500),
+    "max_llm_calls_per_workflow": env.int("BRAVO_MAX_LLM_CALLS_PER_WORKFLOW", 20),
+}
 
 # ========================================
 # Email Configuration

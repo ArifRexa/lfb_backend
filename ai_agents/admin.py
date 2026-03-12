@@ -12,6 +12,8 @@ from ai_agents.models import (
     BusinessSession,
     BusinessMessage,
     BusinessOperation,
+    WorkflowDraft,
+    BravoAuditEvent,
     UserContext,
 )
 
@@ -184,6 +186,53 @@ class BusinessOperationAdmin(admin.ModelAdmin):
     search_fields = ["session__session_id", "tool_name", "agent_name"]
     readonly_fields = ["started_at", "completed_at", "created_at", "updated_at"]
     raw_id_fields = ["session", "approved_by"]
+
+    def session_short(self, obj):
+        return obj.session.session_id[:8] + "..."
+    session_short.short_description = "Session"
+
+
+# =============================================================================
+# Bravo Workflow Engine Admin
+# =============================================================================
+
+
+@admin.register(WorkflowDraft)
+class WorkflowDraftAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "session_short",
+        "workflow_type",
+        "current_step",
+        "status",
+        "expires_at",
+        "updated_at",
+    ]
+    list_filter = ["status", "workflow_type", "created_at"]
+    search_fields = ["session__session_id", "workflow_type"]
+    readonly_fields = ["created_at", "updated_at"]
+    raw_id_fields = ["session"]
+
+    def session_short(self, obj):
+        return obj.session.session_id[:8] + "..."
+    session_short.short_description = "Session"
+
+
+@admin.register(BravoAuditEvent)
+class BravoAuditEventAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "session_short",
+        "event_type",
+        "workflow_type",
+        "llm_calls_count",
+        "estimated_cost_usd",
+        "created_at",
+    ]
+    list_filter = ["event_type", "workflow_type", "created_at"]
+    search_fields = ["session__session_id", "workflow_type", "input_request"]
+    readonly_fields = ["created_at", "updated_at"]
+    raw_id_fields = ["session"]
 
     def session_short(self, obj):
         return obj.session.session_id[:8] + "..."

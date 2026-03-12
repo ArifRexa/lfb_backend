@@ -1,0 +1,1025 @@
+"""
+AgentOrchestrator — extracted business logic from BusinessAssistantConsumer.
+
+The orchestrator owns the tool loop, routing, approval handling, and agent
+lifecycle. It communicates with the transport layer (WebSocket consumer)
+exclusively through callbacks.
+
+Design:
+- Orchestrator: business logic (routing, tool loop, HITL, context)
+- Consumer: WebSocket I/O (connect, disconnect, send, receive, auth)
+"""
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Callable, Coroutine
+
+from asgiref.sync import sync_to_async
+from django.conf import settings
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from ai_agents.agents.supervisor_agent import AGENT_REGISTRY, SupervisorAgent
+from ai_agents.hitl import HITLManager
+from ai_agents.models import BusinessMessage, BusinessOperation
+from ai_agents.session.business_manager import BusinessSessionManager
+
+logger = logging.getLogger(__name__)
+
+# Maximum iterations of the consumer tool loop to prevent infinite cycles
+MAX_TOOL_LOOP_ITERATIONS = 10
+TOOL_TIMEOUT_SECONDS = 30
+
+# Keywords that indicate user wants to create a new project (fast-path detection)
+PROJECT_CREATION_KEYWORDS = [
+    "create a new project",
+    "new project",
+    "create project",
+    "start a project",
+    "start new project",
+    "i want to create a project",
+    "i want to order",
+    "place an order",
+    "start a new order",
+    "new order",
+    "create an order",
+]
+
+USER_CONTEXT_TOOLS = {"remember_preference"}
+
+_EMAIL_LIST_TOOLS = frozenset(
+    {
+        "search_emails",
+        "get_emails_by_project",
+        "get_emails_by_client",
+        "get_recent_emails",
+    }
+)
+
+_EMAIL_TOOL_TITLES = {
+    "search_emails": "Email Search Results",
+    "get_emails_by_project": "Project Emails",
+    "get_emails_by_client": "Client Emails",
+    "get_recent_emails": "Recent Emails",
+}
+
+
+@dataclass
+class OrchestratorCallbacks:
+    """
+    Callback interface between orchestrator and transport (WebSocket consumer).
+
+    All communication to the client goes through these callbacks.
+    """
+
+    on_status: Callable[..., Coroutine] = None
+    on_response: Callable[..., Coroutine] = None
+    on_error: Callable[..., Coroutine] = None
+    on_approval_request: Callable[..., Coroutine] = None
+    on_interactive: Callable[..., Coroutine] = None
+    on_project_created: Callable[..., Coroutine] = None
+    on_upload_prompt: Callable[..., Coroutine] = None
+
+
+class AgentOrchestrator:
+    """
+    Owns the business logic for multi-agent routing, tool execution,
+    HITL approval handling, and response finalization.
+
+    Transport-agnostic: communicates via OrchestratorCallbacks.
+    """
+
+    def __init__(
+        self,
+        session_manager: BusinessSessionManager,
+        user: Any,
+        callbacks: OrchestratorCallbacks,
+    ):
+        self.session_manager = session_manager
+        self.user = user
+        self.callbacks = callbacks
+
+        self.supervisor = SupervisorAgent()
+        self.hitl_manager = HITLManager()
+        self.active_agent = None
+
+        self._cancelled = False
+        self._processing = False
+        self._reroute_depth = 0
+        self._cached_user_context: list | None = None
+        self._pending_email_list: dict | None = None
+
+    # -------------------------------------------------------------------------
+    # Public API
+    # -------------------------------------------------------------------------
+
+    async def process_message(self, user_message: str):
+        """
+        Process a user message through the tool loop.
+
+        Flow:
+        1. Check for pending approvals (block new messages if any)
+        2. If active domain agent -> delegate directly
+        3. If project creation intent -> fast-path route
+        4. Otherwise -> supervisor routes to correct agent
+        5. Enter unified tool loop
+        """
+        self._cancelled = False
+        self._processing = True
+        self._reroute_depth = 0
+        self._pending_email_list = None
+
+        try:
+            # Guard: block new messages while approvals are pending
+            pending = await sync_to_async(self.session_manager.get_pending_approvals)()
+            if pending:
+                await self.callbacks.on_response(
+                    "Please resolve the pending approval(s) before sending a new message.",
+                    "system",
+                )
+                return
+
+            await self.callbacks.on_status("thinking")
+
+            # Save user message
+            await sync_to_async(self.session_manager.save_message)(
+                role="user",
+                content=user_message,
+            )
+
+            if self._cancelled:
+                return
+
+            # Load current state
+            state = await self.load_state()
+            current_agent_name = state.get("current_agent", "supervisor")
+
+            if self._cancelled:
+                return
+
+            # If a domain agent is active, delegate directly
+            if (
+                current_agent_name != "supervisor"
+                and current_agent_name in AGENT_REGISTRY
+            ):
+                logger.debug("Continuing with active agent: %s", current_agent_name)
+                self.active_agent = await sync_to_async(self.supervisor.get_agent)(
+                    current_agent_name
+                )
+                if self.active_agent:
+                    decision = await sync_to_async(self.active_agent.get_llm_decision)(
+                        user_message, state
+                    )
+                    await self._tool_loop(decision, current_agent_name)
+                    return
+                else:
+                    await sync_to_async(self.session_manager.update_current_agent)(
+                        "supervisor"
+                    )
+
+            # Fast-path: project creation intent
+            if self._is_project_creation_intent(user_message):
+                logger.debug(
+                    "Project creation intent detected - routing to project_creation"
+                )
+                await self._route_to_agent("project_creation", user_message, state)
+                return
+
+            # Shortcut routing (Task 1.9): try regex shortcuts before supervisor
+            if getattr(settings, "USE_WORKFLOW_ENGINE", False):
+                from ai_agents.orchestrator.shortcuts import match_shortcut
+
+                shortcut = match_shortcut(user_message)
+                if shortcut:
+                    agent_name, _ = shortcut
+                    logger.debug("Shortcut routing to %s", agent_name)
+                    await self._route_to_agent(agent_name, user_message, state)
+                    return
+
+            # Ask supervisor to route
+            logger.debug("Routing via supervisor: %s...", user_message[:50])
+            decision = await sync_to_async(self.supervisor.get_llm_decision)(
+                user_message, state
+            )
+
+            response_type = decision["response_type"]
+
+            if response_type == "route":
+                route_to = decision["route_to"]
+                await self._route_to_agent(route_to, user_message, state)
+            elif response_type == "text":
+                await self._finalize_response(decision, agent_name="supervisor")
+            else:
+                logger.warning("Unexpected supervisor response_type: %s", response_type)
+                await self._finalize_response(decision, agent_name="supervisor")
+
+        except Exception as e:
+            if not self._cancelled:
+                logger.error("Error processing message: %s", e, exc_info=True)
+                await self.callbacks.on_error(f"Error processing message: {str(e)}")
+                await self.callbacks.on_status("error")
+        finally:
+            self._processing = False
+
+    async def process_approval(self, data: dict):
+        """Handle user's approval/rejection response."""
+        approval_id = data.get("approval_id")
+        approved = data.get("approved", False)
+        edited_args = data.get("edited_args")
+        reason = data.get("reason", "")
+
+        if not approval_id:
+            await self.callbacks.on_error("Missing approval_id")
+            return
+
+        try:
+            approval_id_int = int(approval_id)
+        except (ValueError, TypeError):
+            await self.callbacks.on_error("Invalid approval_id")
+            return
+
+        operation = await sync_to_async(self.session_manager.resolve_approval)(
+            operation_id=approval_id_int,
+            approved=approved,
+            user=self.user,
+            edited_args=edited_args,
+            reason=reason,
+        )
+
+        if not operation:
+            await self.callbacks.on_error(
+                "Approval request not found or already resolved"
+            )
+            return
+
+        if approved:
+            await self.callbacks.on_status("executing", tool=operation.tool_name)
+
+            final_args = dict(operation.tool_input)
+            tool_call_id = final_args.pop("_tool_call_id", "")
+
+            result = await self._execute_tool(operation.tool_name, final_args)
+
+            await sync_to_async(self.session_manager.complete_operation)(
+                operation=operation,
+                tool_output=result
+                if isinstance(result, dict)
+                else {"result": str(result)},
+                success=True,
+            )
+
+            tool_result_msg = ToolMessage(
+                content=json.dumps(result) if isinstance(result, dict) else str(result),
+                tool_call_id=tool_call_id,
+            )
+
+            await self._resume_after_approval(tool_result_msg)
+
+        else:
+            tool_input = dict(operation.tool_input)
+            tool_call_id = tool_input.pop("_tool_call_id", "")
+
+            rejection_msg = ToolMessage(
+                content=json.dumps({"rejected": True, "reason": reason}),
+                tool_call_id=tool_call_id,
+            )
+
+            await sync_to_async(self.session_manager.log_operation)(
+                operation_type=BusinessOperation.OperationType.APPROVAL_RESPONSE,
+                agent_name="user",
+                tool_name=operation.tool_name,
+                tool_input={"rejected": True, "reason": reason},
+                success=True,
+            )
+
+            await self._resume_after_approval(rejection_msg)
+
+    async def cancel(self, reason: str = "User requested stop"):
+        """Handle stop/cancel request."""
+        self._cancelled = True
+
+        # Reject all pending approvals
+        pending_ops = await sync_to_async(self.session_manager.get_pending_approvals)()
+        for op in pending_ops:
+            await sync_to_async(self.session_manager.resolve_approval)(
+                operation_id=op.id,
+                approved=False,
+                user=self.user,
+                reason="Cancelled by user",
+            )
+
+        # Clear pending context
+        await sync_to_async(self.session_manager.update_metadata)(
+            _pending_context={},
+        )
+
+        # Reset to supervisor
+        await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+        self.active_agent = None
+
+        # Log (session property may trigger DB query, so wrap in sync_to_async)
+        session = await sync_to_async(lambda: self.session_manager.session)()
+        if session:
+            await sync_to_async(self.session_manager.log_operation)(
+                operation_type=BusinessOperation.OperationType.AGENT_HANDOFF,
+                agent_name="user",
+                tool_input={"action": "stop", "reason": reason},
+            )
+
+        await self.callbacks.on_status("cancelled", reason=reason)
+        await self.callbacks.on_response(
+            f"Stopped. {reason}\n\nWhat would you like to do instead?",
+            "supervisor",
+        )
+
+        self._processing = False
+
+    def generate_greeting(self) -> str:
+        """Generate initial greeting from the supervisor."""
+        return self.supervisor.generate_greeting()
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self._cancelled
+
+    @property
+    def is_processing(self) -> bool:
+        return self._processing
+
+    # -------------------------------------------------------------------------
+    # Internal: Routing & Tool Loop
+    # -------------------------------------------------------------------------
+
+    def _is_project_creation_intent(self, message: str) -> bool:
+        """Fast-path detection for project creation intent."""
+        message_lower = message.lower().strip()
+        return any(keyword in message_lower for keyword in PROJECT_CREATION_KEYWORDS)
+
+    async def _route_to_agent(self, agent_name: str, user_message: str, state: dict):
+        """Route to a domain agent and enter its tool loop."""
+        await self.callbacks.on_status("routing", agent=agent_name)
+
+        self.active_agent = await sync_to_async(self.supervisor.get_agent)(agent_name)
+        if not self.active_agent:
+            await self.callbacks.on_error(f"Agent '{agent_name}' not available")
+            await self.callbacks.on_status("error")
+            return
+
+        await sync_to_async(self.session_manager.update_current_agent)(agent_name)
+
+        decision = await sync_to_async(self.active_agent.get_llm_decision)(
+            user_message, state
+        )
+
+        await self._tool_loop(decision, agent_name)
+
+    async def _tool_loop(self, decision: dict, agent_name: str):
+        """
+        Unified tool loop that works with any agent.
+
+        Handles:
+        - "done" -> return to supervisor (_handle_agent_done)
+        - "text" -> finalize response
+        - "route" -> re-route (shouldn't happen from domain agents)
+        - "tool_calls" -> classify read/write, execute, loop
+        """
+        for iteration in range(MAX_TOOL_LOOP_ITERATIONS):
+            if self._cancelled:
+                return
+
+            response_type = decision["response_type"]
+
+            # --- Agent done: return to supervisor ---
+            if response_type == "done" or decision.get("done"):
+                await self._handle_agent_done(decision, agent_name)
+                return
+
+            # --- Text response: done ---
+            if response_type == "text":
+                await self._finalize_response(decision, agent_name=agent_name)
+                return
+
+            # --- Route (from supervisor or domain agent signaling wrong domain) ---
+            if response_type == "route":
+                route_to = decision.get("route_to")
+                if route_to:
+                    user_message = self._get_last_user_message(
+                        decision.get("state", {})
+                    )
+                    await self._route_to_agent(
+                        route_to, user_message, decision.get("state", {})
+                    )
+                return
+
+            # --- Tool calls: classify and handle ---
+            if response_type == "tool_calls":
+                tool_calls = decision["tool_calls"]
+                state = decision["state"]
+
+                # Classify into read vs write
+                read_calls = []
+                write_calls = []
+                for tc in tool_calls:
+                    tool_name = tc["name"]
+                    tool_args = tc.get("args", {})
+                    if self.hitl_manager.needs_approval(tool_name, tool_args):
+                        write_calls.append(tc)
+                    else:
+                        read_calls.append(tc)
+
+                # Auto-execute read-only tools
+                read_results = []
+                for tc in read_calls:
+                    result = await self._execute_tool(tc["name"], tc["args"])
+                    read_results.append(
+                        ToolMessage(
+                            content=json.dumps(result)
+                            if isinstance(result, dict)
+                            else str(result),
+                            tool_call_id=tc["id"],
+                        )
+                    )
+                    if tc["name"] == "remember_preference":
+                        self._cached_user_context = None
+
+                    # Capture email list results for consumer-side interactive rendering
+                    if (
+                        tc["name"] in _EMAIL_LIST_TOOLS
+                        and isinstance(result, dict)
+                        and result.get("emails")
+                    ):
+                        self._pending_email_list = self._build_email_list_interactive(
+                            result, tc["name"]
+                        )
+
+                # Extract and persist focus context updates from tool results
+                if read_results:
+                    await self._process_context_updates(read_results, agent_name)
+
+                # If write tools exist: send approval forms and wait
+                if write_calls:
+                    await self._request_approvals(
+                        write_calls=write_calls,
+                        read_results=read_results,
+                        decision=decision,
+                        agent_name=agent_name,
+                    )
+                    return
+
+                # Only read tools: feed results back to the active agent and loop
+                if read_results:
+                    decision = await sync_to_async(
+                        self.active_agent.continue_with_tool_results
+                    )(read_results, state)
+                    continue
+
+            # Unexpected response type
+            logger.warning("Unexpected response_type: %s", response_type)
+            await self.callbacks.on_status("complete")
+            return
+
+        # Max iterations reached
+        logger.warning(
+            "Max tool loop iterations (%d) reached", MAX_TOOL_LOOP_ITERATIONS
+        )
+        ai_message = decision.get("ai_message")
+        if ai_message and ai_message.content:
+            await self._finalize_response(decision, agent_name=agent_name)
+        else:
+            await self.callbacks.on_response(
+                "I made several queries but couldn't complete the request. Could you try rephrasing?",
+                agent_name,
+            )
+            await self.callbacks.on_status("complete")
+
+    async def _handle_agent_done(self, decision: dict, agent_name: str):
+        """Handle an agent signaling it's done (returning to supervisor)."""
+        done_data = decision.get("done_data", {})
+        done_reason = decision.get("done_reason", "completed")
+
+        logger.info("Agent '%s' done: %s", agent_name, done_reason)
+
+        # For project creation: create the project in the database
+        if agent_name == "project_creation" and done_reason == "conversation_complete":
+            project_result = await self._create_project_from_conversation(decision)
+            if project_result:
+                done_data["project_id"] = project_result["project_id"]
+                done_data["project_code"] = project_result["project_code"]
+                done_data["project_created"] = True
+                done_reason = "project_created"
+
+        # Save done_data to agent_context, preserving focus
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        existing_context = metadata.get("agent_context", {}) if metadata else {}
+        agent_context = done_data.copy()
+        agent_context["last_agent"] = agent_name
+        agent_context["done_reason"] = done_reason
+        if "focus" in existing_context and "focus" not in agent_context:
+            agent_context["focus"] = existing_context["focus"]
+        await sync_to_async(self.session_manager.update_metadata)(
+            agent_context=agent_context,
+        )
+
+        # Reset to supervisor
+        await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+        self.active_agent = None
+
+        # Auto-reroute: bulk task generation → task_generator agent
+        if done_reason == "needs_bulk_generation" and self._reroute_depth < 2:
+            self._reroute_depth += 1
+            state = await self.load_state()
+            user_message = self._get_last_user_message(state)
+            if user_message and not self._cancelled:
+                logger.info("Routing to task_generator for bulk task creation")
+                await self._route_to_agent("task_generator", user_message, state)
+                return
+
+        # Auto-reroute on wrong_domain
+        if done_reason == "wrong_domain" and self._reroute_depth < 2:
+            self._reroute_depth += 1
+            state = await self.load_state()
+            user_message = self._get_last_user_message(state)
+
+            if user_message and not self._cancelled:
+                logger.debug(
+                    "Auto-rerouting after wrong_domain (depth=%d): %s...",
+                    self._reroute_depth,
+                    user_message[:50],
+                )
+                await self.callbacks.on_status("routing")
+
+                supervisor_decision = await sync_to_async(
+                    self.supervisor.get_llm_decision
+                )(user_message, state)
+
+                if supervisor_decision["response_type"] == "route":
+                    route_to = supervisor_decision["route_to"]
+                    await self._route_to_agent(route_to, user_message, state)
+                    return
+                elif supervisor_decision["response_type"] == "text":
+                    await self._finalize_response(
+                        supervisor_decision, agent_name="supervisor"
+                    )
+                    return
+
+        # Normal done: send the final message from the agent
+        await self._finalize_response(decision, agent_name=agent_name)
+
+        # After project creation, send project_created event and upload prompt
+        if done_reason == "project_created" and done_data.get("project_id"):
+            await self.callbacks.on_project_created(
+                {
+                    "project_id": done_data["project_id"],
+                    "project_code": done_data.get("project_code"),
+                }
+            )
+            await self.callbacks.on_upload_prompt(
+                {
+                    "project_id": done_data["project_id"],
+                    "content_type": "project.project",
+                    "message": "Would you like to upload any reference files or images for this project?",
+                }
+            )
+
+    async def _create_project_from_conversation(self, decision: dict) -> dict | None:
+        """Create a project in the database from the completed conversation."""
+        try:
+            await self.callbacks.on_status("creating_project")
+
+            # Get the LLM from the active agent
+            llm = None
+            if self.active_agent and hasattr(self.active_agent, "_inner"):
+                llm = self.active_agent._inner.llm
+            elif self.active_agent and hasattr(self.active_agent, "llm"):
+                llm = self.active_agent.llm
+
+            if not llm:
+                from django.conf import settings as django_settings
+                from langchain_openai import ChatOpenAI
+
+                llm = ChatOpenAI(
+                    model="gpt-4o-mini",
+                    temperature=0.1,
+                    max_tokens=4000,
+                    api_key=django_settings.OPENAI_API_KEY,
+                )
+
+            state = decision.get("state", {})
+            messages = state.get("messages", [])
+
+            if not messages:
+                loaded_state = await self.load_state()
+                messages = loaded_state.get("messages", [])
+
+            if not messages:
+                logger.warning("No messages found for project creation")
+                return None
+
+            from ai_agents.services.project_creator import ProjectCreationService
+
+            service = ProjectCreationService(llm)
+            result = await sync_to_async(service.create_from_conversation)(
+                messages=messages,
+                user=self.user,
+                client_id=None,
+            )
+
+            logger.info(
+                "Project created: %s (ID: %s)",
+                result["project_code"],
+                result["project_id"],
+            )
+            return result
+
+        except Exception as e:
+            logger.error("Error creating project: %s", e, exc_info=True)
+            await self.callbacks.on_error(
+                f"Project conversation completed but failed to save: {str(e)}"
+            )
+            return None
+
+    # -------------------------------------------------------------------------
+    # Tool Execution
+    # -------------------------------------------------------------------------
+
+    async def _execute_tool(self, name: str, args: dict):
+        """Execute a tool by name via the active agent's tool registry."""
+        tool = None
+        if self.active_agent:
+            tool = self.active_agent.get_tool_by_name(name)
+
+        if not tool:
+            return {"error": f"Tool '{name}' not found"}
+
+        if name in USER_CONTEXT_TOOLS and self.user:
+            args = {**args, "user_id": self.user.id}
+
+        try:
+            result = await asyncio.wait_for(
+                sync_to_async(tool._run)(**args),
+                timeout=TOOL_TIMEOUT_SECONDS,
+            )
+            return result
+        except asyncio.TimeoutError:
+            logger.error("Tool '%s' timed out after %ds", name, TOOL_TIMEOUT_SECONDS)
+            return {"error": f"Tool '{name}' timed out"}
+        except Exception as e:
+            return {"error": str(e)}
+
+    # -------------------------------------------------------------------------
+    # HITL Approval
+    # -------------------------------------------------------------------------
+
+    async def _request_approvals(
+        self,
+        write_calls: list[dict],
+        read_results: list[ToolMessage],
+        decision: dict,
+        agent_name: str = "supervisor",
+    ):
+        """Create DB-backed pending approvals and send editable forms to frontend."""
+        session = await sync_to_async(lambda: self.session_manager.session)()
+
+        serialized_read_results = []
+        for rm in read_results:
+            serialized_read_results.append(
+                {
+                    "content": rm.content,
+                    "tool_call_id": rm.tool_call_id,
+                }
+            )
+
+        pending_ids = []
+
+        for tc in write_calls:
+            tool_name = tc["name"]
+            tool_args = tc["args"]
+            tool_call_id = tc["id"]
+
+            operation = await sync_to_async(self.hitl_manager.create_pending_db)(
+                session=session,
+                tool_name=tool_name,
+                tool_args=tool_args,
+                tool_call_id=tool_call_id,
+                agent_name=agent_name,
+            )
+            pending_ids.append(operation.id)
+
+            editable_fields, read_only_fields = (
+                self.hitl_manager.generate_editable_fields(tool_name, tool_args)
+            )
+            summary = self.hitl_manager.generate_summary(tool_name, tool_args)
+
+            await self.callbacks.on_approval_request(
+                {
+                    "approval_id": str(operation.id),
+                    "tool_name": tool_name,
+                    "tool_call_id": tool_call_id,
+                    "summary": summary,
+                    "editable_fields": editable_fields,
+                    "read_only_fields": read_only_fields,
+                    "agent": agent_name,
+                }
+            )
+
+        # Serialize the AIMessage's tool_calls for resumption
+        ai_message = decision.get("ai_message")
+        serialized_ai_tool_calls = []
+        if ai_message and hasattr(ai_message, "tool_calls") and ai_message.tool_calls:
+            for tc in ai_message.tool_calls:
+                serialized_ai_tool_calls.append(
+                    {
+                        "name": tc["name"],
+                        "args": tc["args"],
+                        "id": tc["id"],
+                    }
+                )
+
+        await sync_to_async(self.session_manager.update_metadata)(
+            _pending_context={
+                "read_results": serialized_read_results,
+                "pending_ids": pending_ids,
+                "has_pending_tools": True,
+                "agent_name": agent_name,
+                "ai_tool_calls": serialized_ai_tool_calls,
+                "ai_content": ai_message.content if ai_message else "",
+            }
+        )
+
+        await self.callbacks.on_status("awaiting_approval")
+
+    async def _resume_after_approval(self, new_tool_result: ToolMessage):
+        """Check if all approvals are resolved. If so, resume the tool loop."""
+        remaining = await sync_to_async(self.session_manager.get_pending_approvals)()
+        if remaining:
+            # Send feedback so user knows their approval was processed
+            count = len(remaining)
+            await self.callbacks.on_response(
+                f"Approved! {count} more approval{'s' if count > 1 else ''} remaining.",
+                "system",
+            )
+            await self.callbacks.on_status("awaiting_approval")
+            return
+
+        self._processing = True
+        try:
+            await self.callbacks.on_status("thinking")
+
+            session = await sync_to_async(lambda: self.session_manager.session)()
+            metadata = await sync_to_async(lambda: session.metadata)()
+            pending_context = metadata.get("_pending_context", {})
+
+            agent_name = pending_context.get("agent_name", "supervisor")
+
+            if agent_name != "supervisor" and agent_name in AGENT_REGISTRY:
+                self.active_agent = await sync_to_async(self.supervisor.get_agent)(
+                    agent_name
+                )
+            else:
+                self.active_agent = None
+
+            # Rebuild read results
+            all_tool_results = []
+            for sr in pending_context.get("read_results", []):
+                all_tool_results.append(
+                    ToolMessage(
+                        content=sr["content"],
+                        tool_call_id=sr["tool_call_id"],
+                    )
+                )
+
+            # Collect results from resolved operations
+            resolved_ops = await sync_to_async(list)(
+                BusinessOperation.objects.filter(
+                    session=session,
+                    operation_type=BusinessOperation.OperationType.APPROVAL_REQUEST,
+                    approval_status__in=[
+                        BusinessOperation.ApprovalStatus.APPROVED,
+                        BusinessOperation.ApprovalStatus.REJECTED,
+                    ],
+                    id__in=pending_context.get("pending_ids", []),
+                )
+            )
+
+            for op in resolved_ops:
+                tool_input = dict(op.tool_input)
+                tool_call_id = tool_input.pop("_tool_call_id", "")
+
+                if op.approval_status == BusinessOperation.ApprovalStatus.APPROVED:
+                    content = json.dumps(op.tool_output) if op.tool_output else "{}"
+                else:
+                    content = json.dumps({"rejected": True, "reason": op.error_message})
+
+                all_tool_results.append(
+                    ToolMessage(content=content, tool_call_id=tool_call_id)
+                )
+
+            if all_tool_results:
+                await self._process_context_updates(all_tool_results, agent_name)
+
+            # Clear pending context
+            await sync_to_async(self.session_manager.update_metadata)(
+                _pending_context={},
+            )
+
+            state = await self.load_state()
+
+            # Reconstruct the AIMessage with tool_calls from pending context
+            ai_tool_calls = pending_context.get("ai_tool_calls", [])
+            ai_content = pending_context.get("ai_content", "")
+            if ai_tool_calls:
+                reconstructed_ai_msg = AIMessage(
+                    content=ai_content,
+                    tool_calls=ai_tool_calls,
+                )
+                state["messages"].append(reconstructed_ai_msg)
+
+            if self.active_agent:
+                decision = await sync_to_async(
+                    self.active_agent.continue_with_tool_results
+                )(all_tool_results, state)
+                await self._tool_loop(decision, agent_name)
+            else:
+                await self.callbacks.on_response(
+                    "Operation completed. How can I help you next?",
+                    "supervisor",
+                )
+                await self.callbacks.on_status("complete")
+
+        except Exception as e:
+            logger.error("Error resuming after approval: %s", e, exc_info=True)
+            await self.callbacks.on_error(f"Error resuming after approval: {str(e)}")
+            await self.callbacks.on_status("error")
+        finally:
+            self._processing = False
+
+    # -------------------------------------------------------------------------
+    # Context & State
+    # -------------------------------------------------------------------------
+
+    async def _process_context_updates(
+        self, tool_results: list[ToolMessage], agent_name: str
+    ):
+        """Scan tool results for _context_update keys and persist to focus."""
+        from ai_agents.context.focus import merge_context_update
+
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        agent_context = (metadata or {}).get("agent_context", {})
+        current_focus = agent_context.get("focus", {})
+        any_update = False
+
+        for result in tool_results:
+            try:
+                content = result.content
+                if isinstance(content, str):
+                    data = json.loads(content)
+                elif isinstance(content, dict):
+                    data = content
+                else:
+                    continue
+
+                update = data.get("_context_update") if isinstance(data, dict) else None
+                if update and isinstance(update, dict):
+                    current_focus = merge_context_update(
+                        current_focus, update, updated_by=agent_name
+                    )
+                    any_update = True
+            except (json.JSONDecodeError, AttributeError):
+                continue
+
+        if any_update:
+            agent_context["focus"] = current_focus
+            await sync_to_async(self.session_manager.update_metadata)(
+                agent_context=agent_context,
+            )
+
+    async def load_state(self) -> dict:
+        """Load state from database."""
+        state = await sync_to_async(self.session_manager.load_state)(self.user)
+
+        session = await sync_to_async(lambda: self.session_manager.session)()
+        if session:
+            metadata = await sync_to_async(
+                lambda: self.session_manager.session.metadata
+            )()
+            if metadata and "agent_context" in metadata:
+                state["agent_context"] = metadata["agent_context"]
+
+        if self._cached_user_context is None and self.user:
+            from ai_agents.services.user_context_service import UserContextService
+
+            context_service = UserContextService(self.user.id)
+            self._cached_user_context = await sync_to_async(
+                context_service.get_context_for_ai
+            )()
+
+        state["user_context"] = self._cached_user_context or []
+        return state
+
+    # -------------------------------------------------------------------------
+    # Response Finalization
+    # -------------------------------------------------------------------------
+
+    async def _finalize_response(self, decision: dict, agent_name: str = "supervisor"):
+        """Save assistant text response and send to user."""
+        ai_message = decision["ai_message"]
+        content = ai_message.content if hasattr(ai_message, "content") else ""
+
+        if not content:
+            content = "I'm not sure how to respond to that."
+
+        await sync_to_async(self.session_manager.save_message)(
+            role="assistant",
+            content=content,
+            agent_name=agent_name,
+        )
+
+        # Consumer-side email list rendering
+        if self._pending_email_list:
+            interactive_data = self._pending_email_list
+            self._pending_email_list = None
+            first_line = content.split("\n")[0].strip() if content else ""
+            if (
+                first_line
+                and len(first_line) < 200
+                and not any(c in first_line for c in ["**Subject:**", "1.", "- "])
+            ):
+                interactive_data["text_before"] = first_line
+            await self.callbacks.on_interactive(interactive_data)
+            await self.callbacks.on_status("complete")
+            return
+
+        # Parse for interactive UI elements
+        cleaned_text, interactive_data = self._parse_interactive_message(content)
+
+        if interactive_data:
+            if cleaned_text:
+                interactive_data["text_before"] = cleaned_text
+            await self.callbacks.on_interactive(interactive_data)
+        else:
+            await self.callbacks.on_response(content, agent_name)
+
+        await self.callbacks.on_status("complete")
+
+    # -------------------------------------------------------------------------
+    # Helpers
+    # -------------------------------------------------------------------------
+
+    def _get_last_user_message(self, state: dict) -> str:
+        """Extract last user message from state."""
+        for msg in reversed(state.get("messages", [])):
+            if isinstance(msg, HumanMessage):
+                return msg.content
+        return ""
+
+    @staticmethod
+    def _parse_interactive_message(content: str) -> tuple[str, dict | None]:
+        """Parse agent response for interactive UI structures."""
+        import re
+
+        json_block_pattern = r"```json\s*\n(.*?)\n\s*```"
+        matches = re.findall(json_block_pattern, content, re.DOTALL)
+
+        if matches:
+            try:
+                interactive_data = json.loads(matches[0])
+
+                if interactive_data.get("type") in [
+                    "choice",
+                    "multi_select",
+                    "form",
+                    "confirmation",
+                    "email_list",
+                ]:
+                    cleaned_content = re.sub(
+                        json_block_pattern, "", content, count=1, flags=re.DOTALL
+                    )
+                    cleaned_content = re.sub(
+                        r"\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$",
+                        "",
+                        cleaned_content,
+                        flags=re.IGNORECASE,
+                    )
+                    cleaned_content = cleaned_content.strip()
+                    return cleaned_content, interactive_data
+
+            except Exception as e:
+                logger.debug("Failed to parse interactive message JSON: %s", e)
+
+        return content, None
+
+    @staticmethod
+    def _build_email_list_interactive(tool_result: dict, tool_name: str) -> dict:
+        """Build an email_list interactive payload from a raw tool result dict."""
+        emails = tool_result.get("emails", [])
+        total = tool_result.get("total", len(emails))
+        title = tool_result.get("title") or _EMAIL_TOOL_TITLES.get(tool_name, "Emails")
+
+        return {
+            "type": "email_list",
+            "title": title,
+            "total": total,
+            "showing": len(emails),
+            "emails": emails,
+        }

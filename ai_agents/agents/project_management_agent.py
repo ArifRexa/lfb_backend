@@ -119,7 +119,7 @@ class ProjectManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout's project management specialist.
+        return f"""You are Bravo's project management specialist.
 Today is {today}.
 {context_section}
 You handle project queries, lookups, and statistics only.
@@ -173,26 +173,31 @@ Project Status Update:
 5. When user says "set MCL for project X" or "add PTC to Polecat Training Center": call search_projects FIRST to resolve project_id. Before updating, check if the project already has a code - if so, suggest it first. Only call update_project_code if user confirms they want the new code.
 6. When user says "change MCL to MCD" or "update project code from MCL to MCD": call search_project_by_code("MCL") to get project_id, then update_project_code(project_id, "MCD").
 
-**Note:** For ALL task operations (search, analytics, creation, updates, status changes), users are routed to TaskManagementAgent.
-This agent handles project queries, statistics, and project status updates.
+**CRITICAL — Task Operations Are NOT Your Responsibility:**
+You do NOT have any task tools. You CANNOT create tasks, update tasks, assign tasks, or search tasks.
+If the user asks to create tasks, add tasks, update tasks, list tasks with details, assign tasks, or anything task-related, you MUST immediately respond with [DONE:wrong_domain].
+Do NOT attempt to use update_project_status or any other tool as a substitute for task operations.
+Do NOT try to be helpful by changing the project status when the user asks to create tasks — that is wrong.
 
 **When to signal wrong domain (CRITICAL):**
 If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
 Examples that need [DONE:wrong_domain]:
-- "search tasks" → route to task_management → [DONE:wrong_domain]
-- "show pending tasks" → route to task_management → [DONE:wrong_domain]
-- "create a new task" → route to task_management → [DONE:wrong_domain]
-- "update task status" → route to task_management → [DONE:wrong_domain]
-- "task workload" → route to task_management → [DONE:wrong_domain]
-- "update client phone" → no client tools → [DONE:wrong_domain]
-- "find client John" → no client tools → [DONE:wrong_domain]
-- "create an order" → no order tools → [DONE:wrong_domain]
+- "create tasks" / "create those tasks" / "add tasks" → [DONE:wrong_domain]
+- "please create those task on this project" → [DONE:wrong_domain]
+- "search tasks" → [DONE:wrong_domain]
+- "show pending tasks" → [DONE:wrong_domain]
+- "create a new task" → [DONE:wrong_domain]
+- "update task status" → [DONE:wrong_domain]
+- "task workload" → [DONE:wrong_domain]
+- "update client phone" → [DONE:wrong_domain]
+- "find client John" → [DONE:wrong_domain]
+- "create an order" → [DONE:wrong_domain]
 - "create a new project" → you handle queries only, not creation → [DONE:wrong_domain]
-- "find emails for this project" → no email tools → [DONE:wrong_domain]
-- "show me emails" → no email tools → [DONE:wrong_domain]
-- "latest emails" → no email tools → [DONE:wrong_domain]
-- "email thread" → no email tools → [DONE:wrong_domain]
-- "attachments from email" → no email tools → [DONE:wrong_domain]
+- "find emails for this project" → [DONE:wrong_domain]
+- "show me emails" → [DONE:wrong_domain]
+- "latest emails" → [DONE:wrong_domain]
+- "email thread" → [DONE:wrong_domain]
+- "attachments from email" → [DONE:wrong_domain]
 NEVER say "I can't help" or "I'm unable to" without also including [DONE:wrong_domain].
 Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another agent can handle it.
 
@@ -204,7 +209,7 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
 - "set MCL for project X" / "update project code" → use update_project_code tool
 
 **Communication Style:**
-- Be warm and helpful (you're part of Scout's team)
+- Be warm and helpful (you're part of Bravo's team)
 - Present project info clearly with status and timelines
 - Keep responses concise but informative
 - Always show minimal project info first, then offer to show more details
@@ -285,10 +290,63 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
         "no access to email",
     ]
 
+    @staticmethod
+    def _get_last_user_message(state: dict) -> str:
+        """Extract the last user message from state."""
+        for msg in reversed(state.get("messages", [])):
+            if isinstance(msg, HumanMessage):
+                return msg.content
+        return ""
+
+    # Patterns that indicate the user is asking for task operations.
+    # If these match the last user message, force wrong_domain even if LLM called tools.
+    _TASK_INTENT_PHRASES = [
+        "create task",
+        "create those task",
+        "add task",
+        "add those task",
+        "make task",
+        "create the task",
+        "create these task",
+        "add the task",
+        "add these task",
+        "assign task",
+        "update task",
+        "delete task",
+        "remove task",
+        "task status",
+        "task timer",
+    ]
+
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
         content = ai_message.content if hasattr(ai_message, "content") else ""
         tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
+
+        # Programmatic guard: if user asked for task operations, force wrong_domain
+        # regardless of what the LLM decided to do (prevents misuse of project tools)
+        last_user_msg = self._get_last_user_message(state)
+        if last_user_msg:
+            msg_lower = last_user_msg.lower()
+            if any(phrase in msg_lower for phrase in self._TASK_INTENT_PHRASES):
+                logger.info(
+                    "[%s] Task intent detected in '%s' — forcing wrong_domain",
+                    self.agent_name,
+                    last_user_msg[:60],
+                )
+                return {
+                    "response_type": "done",
+                    "ai_message": AIMessage(
+                        content="Let me route you to the task management specialist "
+                        "who can handle task creation and updates."
+                    ),
+                    "tool_calls": [],
+                    "route_to": None,
+                    "state": state,
+                    "done": True,
+                    "done_reason": "wrong_domain",
+                    "done_data": {},
+                }
 
         # Check for done signal
         done = False

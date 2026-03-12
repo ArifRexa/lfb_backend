@@ -127,7 +127,7 @@ class SupervisorAgent:
             if context_section:
                 context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout, a business assistant router.
+        return f"""You are Bravo, a business assistant router.
 Today is {today}.
 {context_section}
 Your ONLY job is to route requests to the correct specialist or respond to greetings/general chat.
@@ -250,7 +250,7 @@ Rules:
     def generate_greeting(self) -> str:
         """Generate initial greeting message."""
         return (
-            "Hi there! I'm **Scout**, your personal business assistant.\n\n"
+            "Hi there! I'm **Bravo**, your personal business assistant.\n\n"
             "I'm here to help you manage your entire business workflow - from projects and tasks "
             "to clients, orders, and emails. Just tell me what you need, and I'll take care of it!\n\n"
             "Here are some things I can help you with:\n"

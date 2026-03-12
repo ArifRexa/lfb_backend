@@ -466,3 +466,47 @@ def test_agent_task():
             "status": "error",
             "message": str(e)
         }
+
+
+# =============================================================================
+# Bravo Workflow Engine Tasks
+# =============================================================================
+
+
+@shared_task(
+    name="ai_agents.cleanup_abandoned_workflow_drafts",
+    bind=True,
+    max_retries=1,
+)
+def cleanup_abandoned_workflow_drafts(self):
+    """
+    Mark expired WorkflowDrafts as abandoned and release their locks.
+
+    Runs daily at 3 AM via Celery beat. Finds drafts where:
+    - status is "in_progress"
+    - expires_at has passed
+    """
+    from ai_agents.models import WorkflowDraft
+    from ai_agents.workflows.locks import release_workflow_lock
+
+    now = timezone.now()
+    expired_drafts = WorkflowDraft.objects.filter(
+        status=WorkflowDraft.Status.IN_PROGRESS,
+        expires_at__lt=now,
+    )
+
+    count = 0
+    for draft in expired_drafts:
+        # Release any held locks
+        if draft.locked_entity_type and draft.locked_entity_id:
+            release_workflow_lock(draft.workflow_type, draft.locked_entity_id)
+
+        draft.status = WorkflowDraft.Status.ABANDONED
+        draft.abandoned_reason = "timeout"
+        draft.save(update_fields=["status", "abandoned_reason", "updated_at"])
+        count += 1
+
+    if count > 0:
+        logger.info("Cleaned up %d abandoned workflow drafts", count)
+
+    return {"abandoned_count": count}
