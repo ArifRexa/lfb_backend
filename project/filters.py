@@ -113,6 +113,10 @@ class ProjectFilterSet(BaseModelFilterSet):
                     return queryset.filter(
                         Q(status=ProjectStatusChoices.BILLABLE)
                         | Q(latest_invoice__status=BillStatusChoices.DRAFT)
+                        | (
+                            Q(tasks__is_billable=True)
+                            & Q(tasks__invoice_task_line__isnull=True)
+                        )
                     )
                 elif value == ProjectStatusChoices.BILLED:
                     return queryset.filter(
@@ -246,8 +250,14 @@ class TaskFilterSet(BaseModelFilterSet):
         return queryset
 
     def filter_has_parent(self, queryset, name, value):
-        "if true: hide the subtasks else show all. this is basically `hide subtasks`"
+        """
+        true: show only subtasks
+        false: show only main tasks (hide subtasks)
+        none: return queryset
+        """
         if value:
+            return queryset.filter(parent__isnull=False)
+        if value is False:
             return queryset.filter(parent__isnull=True)
         return queryset
 

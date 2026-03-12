@@ -87,13 +87,15 @@ class VendorServiceSerializer(BaseModelSerializer):
         return instance
 
 
-class MiniVendorServiceSerializer(BaseModelSerializer):
-    class Meta:
-        model = VendorService
-        fields = "__all__"
-
-
 class VendorMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Vendor
         fields = ["id", "name", "vendor_type"]
+
+
+class MiniVendorServiceSerializer(BaseModelSerializer):
+    representor_serializers = {"vendor": VendorMiniSerializer}
+
+    class Meta:
+        model = VendorService
+        fields = "__all__"
