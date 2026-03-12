@@ -3,7 +3,6 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from billing.models import (
     Bill,
-    BillVendorInvoice,
     Invoice,
     InvoiceAdditionalFeeLine,
     InvoiceAsset,
@@ -17,19 +16,20 @@ from billing.models import (
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
 from inventory.serializers import (
-    MiniProductSerializer,
     ProductOnlyMiniSerializer,
-    ProductSerializer,
     ProductVariantOnlyMiniSerializer,
 )
 from library.serializers import AssetSerializer
 from purchase_order.models import OrderItem as POItem
 from project.models import Project
-from project.serializers import ProjectMiniSerializer
-from purchase_order.serializers.order import VendorMiniSerializer
-from purchase_order.serializers.vendor import MiniVendorServiceSerializer
-from user.serializers import MiniUserSerializer, UserBasicInfoSerializer
+from project.serializers.project import ProjectMiniSerializer
+from purchase_order.serializers.vendor import (
+    MiniVendorServiceSerializer,
+    VendorMiniSerializer,
+)
+from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
+from rest_framework.exceptions import ValidationError
 
 
 class BillSerializer(BaseModelSerializer):
@@ -320,6 +320,8 @@ class PayableBillSerializer(BaseModelSerializer):
 
 
 class BillableOrderItemSerializer(BaseModelSerializer):
+    from inventory.serializers import MiniProductSerializer
+
     class POItemSerializer(BaseModelSerializer):
         amount = serializers.DecimalField(
             max_digits=10, decimal_places=2, read_only=True
@@ -355,6 +357,8 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
 
 class InvoiceTaskLineSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
+
     class Meta:
         model = InvoiceTaskLine
         exclude = ["invoice"]
@@ -362,6 +366,8 @@ class InvoiceTaskLineSerializer(BaseModelSerializer):
 
 
 class InvoiceVendorServiceLineSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
+
     representor_serializers = {
         "vendor": VendorMiniSerializer,
         "vendor_service": MiniVendorServiceSerializer,
@@ -373,6 +379,7 @@ class InvoiceVendorServiceLineSerializer(BaseModelSerializer):
 
 
 class InvoiceAdditionalFeeLineSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
 
     class Meta:
@@ -381,6 +388,7 @@ class InvoiceAdditionalFeeLineSerializer(BaseModelSerializer):
 
 
 class ProjectTrackerLineSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
 
     class Meta:
@@ -401,6 +409,7 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
                 "unit_price",
             ]
 
+    id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     representor_serializers = {
         "product": ProductVariantOnlyMiniSerializer,
@@ -413,9 +422,9 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
 
 
 class InvoiceProductLineItemSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
     sub_lines = InvoiceProductSubLineItemSerializer(many=True)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
-    id = serializers.IntegerField(required=False, default=1)
     representor_serializers = {"product": ProductOnlyMiniSerializer}
 
     class Meta:
@@ -423,16 +432,13 @@ class InvoiceProductLineItemSerializer(BaseModelSerializer):
         exclude = [
             "invoice",
             "parent",
+            "ref_co_item",
         ]
         read_only_fields = [
             "quantity",
             "unit_price",
             "product",
-            "ref_co_item",
         ]
-        # extra_kwargs = {
-        #     "invoice": {"required": False},
-        # }
 
 
 class InvoiceSerializer(BaseModelSerializer):
@@ -514,40 +520,121 @@ class InvoiceSerializer(BaseModelSerializer):
 
     def _has_line_item_changed(self, existing_instance, validated_data):
         for field, new_value in validated_data.items():
-
             old_value = getattr(existing_instance, field)
             if old_value != new_value:
                 return True
 
         return False
 
-
     def _update_product_lines(self, instance, product_lines: list):
-        existing_items = {
-            item.id: item
-            for item in instance.product_lines.all()
-        }
+        to_create_lines = []
+        to_update_lines = []
+        to_delete_lines = []
 
-        for item_data in product_lines:
-            line_id = item_data.get("id", 1)
-            existing_instance = existing_items.get(line_id) if line_id else None
-            print(existing_items)
+        to_create_sub_lines = []
+        to_update_sub_lines = []
+        to_delete_sub_lines = []
 
-            serializer = InvoiceProductLineItemSerializer(
-                instance=existing_instance,
-                data = item_data,
+        existing_product_lines = instance.product_lines.filter(
+            parent__isnull=True
+        ).in_bulk()
 
-            )
-            serializer.is_valid(raise_exception=True)
+        for i in product_lines:
+            sub_lines = i.pop("sub_lines", [])
+            existing_sub_lines = {}
 
-            if existing_instance:
-                if self._has_line_item_changed(existing_instance, serializer.validated_data):
-                    serializer.save(invoice=instance)
-                
+            if not sub_lines:
+                raise ValidationError(
+                    f"sub-line missing for item at index: {product_lines.index(i)}"
+                )
+
+            if line := existing_product_lines.pop(i.get("id"), None):
+                to_update_lines.append(line)
+                existing_sub_lines = line.sub_lines.filter(
+                    parent__isnull=False
+                ).in_bulk()
             else:
-                serializer.save(invoice=instance)
+                line = InvoiceProductLineItem()
+                to_create_lines.append(line)
 
-        return  
+            line.invoice = instance
+            line.product = sub_lines[0].get("product").parent or sub_lines[0].get(
+                "product"
+            )
+
+            _total_sub_line_price_amount = 0
+            _total_sub_line_qty = 0
+            _total_sub_line_cost_amount = 0
+
+            for attr, value in i.items():
+                setattr(line, attr, value)
+
+            for sub_line_data in sub_lines:
+                _sub_line = None
+                if _sub_line := existing_sub_lines.pop(sub_line_data.get("id"), None):
+                    to_update_sub_lines.append(
+                        InvoiceProductLineItem(
+                            **sub_line_data | {"invoice": instance, "parent": line}
+                        )
+                    )
+                else:
+                    _sub_line = InvoiceProductLineItem(parent=line, invoice=instance)
+                    to_create_sub_lines.append(_sub_line)
+
+                _sub_line.quantity = sub_line_data.pop("quantity", 1)
+
+                _total_sub_line_qty += _sub_line.quantity
+                _total_sub_line_price_amount += _sub_line.quantity * sub_line_data.pop(
+                    "unit_price", 0
+                )
+                _total_sub_line_cost_amount += _sub_line.quantity * sub_line_data.pop(
+                    "unit_cost", 0
+                )
+
+                for attr, value in sub_line_data.items():
+                    setattr(_sub_line, attr, value)
+
+                to_delete_sub_lines.extend(list(existing_sub_lines.keys()))
+
+            line.quantity = _total_sub_line_qty
+            line.unit_price = _total_sub_line_price_amount / _total_sub_line_qty
+            line.unit_cost = _total_sub_line_price_amount / _total_sub_line_qty
+
+        to_delete_lines = list(existing_product_lines.keys())
+
+        InvoiceProductLineItem.objects.bulk_create(to_create_lines)
+        InvoiceProductLineItem.objects.bulk_update(
+            to_update_lines,
+            fields=[
+                "invoice",
+                "product",
+                "description",
+                "unit_cost",
+                "unit_price",
+                "quantity",
+                "is_taxable",
+            ],
+        )
+
+        InvoiceProductLineItem.objects.bulk_create(to_create_sub_lines)
+        InvoiceProductLineItem.objects.bulk_update(
+            to_update_sub_lines,
+            fields=[
+                "invoice",
+                "product",
+                "parent",
+                "unit_cost",
+                "unit_price",
+                "quantity",
+                "markup_type",
+                "markup",
+                "ref_co_item",
+            ],
+        )
+
+        InvoiceProductLineItem.objects.filter(
+            id__in=to_delete_lines + to_delete_sub_lines
+        ).delete()
 
     def _update_task_lines(self, instance, task_lines: list):
         if task_lines is None:
@@ -681,19 +768,21 @@ class InvoiceSerializer(BaseModelSerializer):
 
     def update(self, instance, validated_data):
         product_lines = validated_data.pop("product_lines", None)
+
         task_lines = validated_data.pop("task_lines", None)
         vendor_service_lines = validated_data.pop("vendor_service_lines", None)
         additional_fee_lines = validated_data.pop("additional_fee_lines", None)
         project_tracker_lines = validated_data.pop("project_tracker_lines", None)
+
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
-
         instance.save()
-        self._update_product_lines(instance, product_lines)
+
+        self._update_product_lines(instance=instance, product_lines=product_lines)
         # self._update_additional_fee_lines(instance, additional_fee_lines)
-        self._update_task_lines(instance, task_lines)
-        self._update_vendor_service_lines(instance, vendor_service_lines)
-        self._update_project_tracker_lines(instance, project_tracker_lines)
+        # self._update_task_lines(instance, task_lines)
+        # self._update_vendor_service_lines(instance, vendor_service_lines)
+        # self._update_project_tracker_lines(instance, project_tracker_lines)
 
         return instance
 

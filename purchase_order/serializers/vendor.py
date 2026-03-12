@@ -1,7 +1,7 @@
 from typing import Any
 from app.utils.serializers import BaseModelSerializer
-from purchase_order.models import Vendor
-from purchase_order.models.vendor import (
+from purchase_order.models import (
+    Vendor,
     PricingGroup,
     VendorService,
     VendorServicePricing,

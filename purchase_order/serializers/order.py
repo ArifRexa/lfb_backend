@@ -1,13 +1,8 @@
 import django.db.transaction
 from inventory.constants import MovementTypeChoices
-from inventory.serializers import MiniProductSerializer, StockMovementSerializer
-from project.serializers import ProjectMiniSerializer
 from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
-)
-from project.serializers.project import (
-    OnlyProjectDetailsMiniSerializer,
 )
 from inventory.models import StockMovement
 from user.models import User
@@ -19,18 +14,22 @@ from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers.vendor import VendorSerializer
 from rest_framework import serializers
 from client.serializers import (
-    OrderMiniSerializer as ClientOrderMiniSerializer,
     OrderItemSerializer as ClientOrderItemSerializer,
 )
 
 
 class OrderItemSerializer(BaseModelSerializer):
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
-    representor_serializers = {
-        "product": MiniProductSerializer,
-        "client_order_item": ClientOrderItemSerializer,
-        "client": MiniUserSerializer,
-    }
+
+    @property
+    def representor_serializers(self):
+        from inventory.serializers import MiniProductSerializer
+
+        return {
+            "product": MiniProductSerializer,
+            "client_order_item": ClientOrderItemSerializer,
+            "client": MiniUserSerializer,
+        }
 
     class Meta:
         model = OrderItem
@@ -214,11 +213,19 @@ class OrderSerializer(BaseModelSerializer):
 
 
 class OrderReceiveShipmentSerializer(serializers.Serializer):
-    stock_movements = StockMovementSerializer(many=True)
     staff = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
     purchase_order = serializers.PrimaryKeyRelatedField(queryset=Order.objects.all())
 
+    def get_fields(self):
+        fields = super().get_fields()
+        from inventory.serializers import StockMovementSerializer
+
+        fields["stock_movements"] = StockMovementSerializer(many=True)
+        return fields
+
     def create(self, validated_data: Any) -> Any:
+        from inventory.serializers import StockMovementSerializer
+
         to_create_stock_movements: list[StockMovement] = []
         stock_movements_data = validated_data.pop("stock_movements", [])
         purchase_order = validated_data.get("purchase_order")
