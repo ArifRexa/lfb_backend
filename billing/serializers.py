@@ -666,7 +666,7 @@ class InvoiceSerializer(BaseModelSerializer):
         for i in vendor_service_lines:
             item_data = i.copy()
 
-            if line := existing_vendor_lines.pop(item_data.get("id")):
+            if line := existing_vendor_lines.pop(item_data.get("id"), None):
                 to_update.append(line)
             else:
                 line = InvoiceVendorServiceLine(invoice=instance)
@@ -703,7 +703,7 @@ class InvoiceSerializer(BaseModelSerializer):
         for i in additional_fee_lines:
             item_data = i.copy()
 
-            if line := existing_fee_lines.pop(item_data.get("id")):
+            if line := existing_fee_lines.pop(item_data.get("id"), None):
                 to_update.append(line)
             else:
                 line = InvoiceAdditionalFeeLine(invoice=instance)
@@ -738,7 +738,7 @@ class InvoiceSerializer(BaseModelSerializer):
         for i in project_tracker_lines:
             item_data = i.copy()
 
-            if line := existing_fee_lines.pop(item_data.get("id")):
+            if line := existing_fee_lines.pop(item_data.get("id"), None):
                 to_update.append(line)
             else:
                 line = ProjectTimeTrackerLine(invoice=instance)
@@ -770,7 +770,7 @@ class InvoiceSerializer(BaseModelSerializer):
             description = i.get("description")
             amount = i.get("amount")
             if task in existing_task_line_items:
-                to_update = existing_task_line_items.pop(task)
+                to_update = existing_task_line_items.pop(task, None)
                 to_update.description = description
                 to_update.amount = amount
                 to_update_task_lines.append(to_update)
