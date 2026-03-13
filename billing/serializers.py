@@ -502,10 +502,15 @@ class InvoiceSerializer(BaseModelSerializer):
                 total_price += unit_price * qty
                 total_cost += qty * unit_cost
                 to_create_sub_lines.append(sub_line)
-
-            parent_line.unit_price = total_price / total_qty
+                
             parent_line.quantity = total_qty
-            parent_line.unit_cost = total_cost / total_qty
+
+            if total_qty:
+                parent_line.unit_price = total_price / total_qty
+                parent_line.unit_cost = total_cost / total_qty
+            else:
+                parent_line.unit_price = 0
+                parent_line.unit_cost = 0
             to_create_lines.append(parent_line)
 
         InvoiceProductLineItem.objects.bulk_create(to_create_lines)
