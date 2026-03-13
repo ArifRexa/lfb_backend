@@ -531,16 +531,7 @@ class InvoiceSerializer(BaseModelSerializer):
             [InvoiceTaskLine(**i | {"invoice": invoice}) for i in data]
         )
 
-    def _has_line_item_changed(self, existing_instance, validated_data):
-        for field, new_value in validated_data.items():
-            old_value = getattr(existing_instance, field)
-            if old_value != new_value:
-                return True
-
-        return False
-
     def _update_product_lines(self, instance, product_lines: list):
-
         if product_lines is None:
             return
 
@@ -574,8 +565,9 @@ class InvoiceSerializer(BaseModelSerializer):
                 to_create_lines.append(line)
 
             line.invoice = instance
-            line.product = sub_lines[0].get("product").parent or sub_lines[0].get(
-                "product"
+            first_sub_line_product = sub_lines[0].get("product")
+            line.product = (
+                first_sub_line_product.parent or first_sub_line_product
             )  # ideally, the sub-lines are variants of the same product.
 
             _total_sub_line_price_amount = 0
@@ -600,6 +592,10 @@ class InvoiceSerializer(BaseModelSerializer):
                 _sub_line.invoice = instance
                 _sub_line.parent = line
                 _sub_line.quantity = sub_line_data.pop("quantity", 1)
+                if _sub_line.quantity < 0:
+                    raise ValidationError(
+                        f"sub-line quantity cannot be negative for item at index: {index}"
+                    )
 
                 _total_sub_line_qty += _sub_line.quantity
                 _total_sub_line_price_amount += _sub_line.quantity * sub_line_data.pop(
@@ -615,8 +611,12 @@ class InvoiceSerializer(BaseModelSerializer):
             to_delete_sub_lines.extend(existing_sub_lines.keys())
 
             line.quantity = _total_sub_line_qty
-            line.unit_price = _total_sub_line_price_amount / _total_sub_line_qty
-            line.unit_cost = _total_sub_line_cost_amount / _total_sub_line_qty
+            if _total_sub_line_qty:
+                line.unit_price = _total_sub_line_price_amount / _total_sub_line_qty
+                line.unit_cost = _total_sub_line_cost_amount / _total_sub_line_qty
+            else:
+                line.unit_price = 0
+                line.unit_cost = 0
 
         to_delete_lines = list(existing_product_lines.keys())
 
@@ -654,13 +654,116 @@ class InvoiceSerializer(BaseModelSerializer):
             id__in=to_delete_lines + to_delete_sub_lines
         ).delete()
 
+    def _update_vendor_service_lines(self, instance, vendor_service_lines: list):
+        if vendor_service_lines is None:
+            return
+
+        to_create = []
+        to_update = []
+
+        existing_vendor_lines = instance.vendor_service_lines.in_bulk()
+
+        for i in vendor_service_lines:
+            item_data = i.copy()
+
+            if line := existing_vendor_lines.pop(item_data.get("id")):
+                to_update.append(line)
+            else:
+                line = InvoiceVendorServiceLine(invoice=instance)
+                to_create.append(line)
+            for attr, value in item_data.items():
+                setattr(line, attr, value)
+
+        InvoiceVendorServiceLine.objects.bulk_create(to_create, batch_size=1500)
+        InvoiceVendorServiceLine.objects.bulk_update(
+            to_update,
+            fields=[
+                "description",
+                "rate",
+                "quantity",
+                "is_taxable",
+                "vendor_service",
+                "ref_po_vendor_service",
+            ],
+        )
+        InvoiceVendorServiceLine.objects.filter(
+            id__in=list(existing_vendor_lines.keys())
+        ).delete()
+
+    def _update_additional_fee_lines(self, instance, additional_fee_lines: list):
+
+        if additional_fee_lines is None:
+            return
+
+        to_create = []
+        to_update = []
+
+        existing_fee_lines = instance.additional_fee_lines.in_bulk()
+
+        for i in additional_fee_lines:
+            item_data = i.copy()
+
+            if line := existing_fee_lines.pop(item_data.get("id")):
+                to_update.append(line)
+            else:
+                line = InvoiceAdditionalFeeLine(invoice=instance)
+                to_create.append(line)
+            for attr, value in item_data.items():
+                setattr(line, attr, value)
+
+        InvoiceAdditionalFeeLine.objects.bulk_create(to_create, batch_size=1500)
+        InvoiceAdditionalFeeLine.objects.bulk_update(
+            to_update,
+            fields=[
+                "description",
+                "quantity",
+                "unit_price",
+                "is_taxable",
+                "ref_project_additional_service",
+            ],
+        )
+        InvoiceAdditionalFeeLine.objects.filter(
+            id__in=list(existing_fee_lines.keys())
+        ).delete()
+
+    def _update_project_tracker_lines(self, instance, project_tracker_lines: list):
+        if project_tracker_lines is None:
+            return
+
+        to_create = []
+        to_update = []
+
+        existing_fee_lines = instance.project_tracker_lines.in_bulk()
+
+        for i in project_tracker_lines:
+            item_data = i.copy()
+
+            if line := existing_fee_lines.pop(item_data.get("id")):
+                to_update.append(line)
+            else:
+                line = ProjectTimeTrackerLine(invoice=instance)
+                to_create.append(line)
+            for attr, value in item_data.items():
+                setattr(line, attr, value)
+
+        ProjectTimeTrackerLine.objects.bulk_create(to_create, batch_size=1500)
+        ProjectTimeTrackerLine.objects.bulk_update(
+            to_update,
+            fields=["project", "elapsed_hour", "hourly_rate", "is_taxable"],
+        )
+        ProjectTimeTrackerLine.objects.filter(
+            id__in=list(existing_fee_lines.keys())
+        ).delete()
+
     def _update_task_lines(self, instance, task_lines: list):
         if task_lines is None:
             return
         to_create_task_lines = []
         to_update_task_lines = []
-        if task_lines is not None:
-            existing_task_line_items = instance.task_lines.in_bulk(field_name="task")
+
+        existing_task_line_items = instance.task_lines.in_bulk(
+            field_name="task"
+        )  # field_name: task as task has to be unique, in other words- one task can have max one invoice line item (o2o relation)
 
         for i in task_lines:
             task = i.get("task")
@@ -689,82 +792,6 @@ class InvoiceSerializer(BaseModelSerializer):
             InvoiceTaskLine.objects.filter(
                 id__in=[i.id for i in existing_task_line_items.values()]
             ).delete()
-
-    def _update_vendor_service_lines(self, instance, vendor_service_lines: list):
-        if vendor_service_lines is None:
-            return
-
-        existing_rows = list(instance.vendor_service_lines.all().order_by("id"))
-        existing_by_vendor_service_id = {}
-        for row in existing_rows:
-            existing_by_vendor_service_id.setdefault(row.vendor_service_id, []).append(
-                row
-            )
-
-        for i in vendor_service_lines:
-            vendor_service = i.get("vendor_service")
-            vendor_service_id = (
-                vendor_service.id
-                if hasattr(vendor_service, "id")
-                else int(vendor_service)
-            )
-            existing_bucket = existing_by_vendor_service_id.get(vendor_service_id, [])
-            if existing_bucket:
-                to_update = existing_bucket.pop(0)
-                to_update.description = i.get("description", "")
-                to_update.rate = i.get("rate")
-                to_update.quantity = i.get("quantity", 1)
-                to_update.amount = i.get("amount", 0)
-                to_update.is_taxable = i.get("is_taxable", False)
-                to_update.ref_po_vendor_service = i.get("ref_po_vendor_service")
-                to_update.save(
-                    update_fields=[
-                        "description",
-                        "rate",
-                        "quantity",
-                        "amount",
-                        "is_taxable",
-                        "ref_po_vendor_service",
-                    ]
-                )
-            else:
-                InvoiceVendorServiceLine.objects.create(invoice=instance, **i)
-
-        remaining_ids = [
-            row.id for rows in existing_by_vendor_service_id.values() for row in rows
-        ]
-        if remaining_ids:
-            InvoiceVendorServiceLine.objects.filter(id__in=remaining_ids).delete()
-
-    def _update_project_tracker_lines(self, instance, project_tracker_lines: list):
-        if project_tracker_lines is None:
-            return
-
-        existing_rows = list(instance.project_tracker_lines.all().order_by("id"))
-        existing_by_project_id = {}
-        for row in existing_rows:
-            existing_by_project_id.setdefault(row.project_id, []).append(row)
-
-        for i in project_tracker_lines:
-            project = i.get("project")
-            project_id = project.id if hasattr(project, "id") else int(project)
-            existing_bucket = existing_by_project_id.get(project_id, [])
-            if existing_bucket:
-                to_update = existing_bucket.pop(0)
-                to_update.elapsed_hour = i.get("elapsed_hour", 0)
-                to_update.hourly_rate = i.get("hourly_rate", 0)
-                to_update.is_taxable = i.get("is_taxable", False)
-                to_update.save(
-                    update_fields=["elapsed_hour", "hourly_rate", "is_taxable"]
-                )
-            else:
-                ProjectTimeTrackerLine.objects.create(invoice=instance, **i)
-
-        remaining_ids = [
-            row.id for rows in existing_by_project_id.values() for row in rows
-        ]
-        if remaining_ids:
-            ProjectTimeTrackerLine.objects.filter(id__in=remaining_ids).delete()
 
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
@@ -797,10 +824,10 @@ class InvoiceSerializer(BaseModelSerializer):
         instance.save()
 
         self._update_product_lines(instance=instance, product_lines=product_lines)
-        # self._update_additional_fee_lines(instance, additional_fee_lines)
-        # self._update_task_lines(instance, task_lines)
-        # self._update_vendor_service_lines(instance, vendor_service_lines)
-        # self._update_project_tracker_lines(instance, project_tracker_lines)
+        self._update_vendor_service_lines(instance, vendor_service_lines)
+        self._update_additional_fee_lines(instance, additional_fee_lines)
+        self._update_project_tracker_lines(instance, project_tracker_lines)
+        self._update_task_lines(instance, task_lines)
 
         return instance
 
