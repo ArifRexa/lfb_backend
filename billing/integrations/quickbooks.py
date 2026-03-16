@@ -566,16 +566,19 @@ def execute_qbo_webhook_signal(qb_client, data):
     InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])
 
 
-def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:
+def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:   
+    existing_with_same_name = Vendor.filter(DisplayName=str(payable_bill.payee), qb=qb_client)
     print("Attempting to get or create vendor for bill: ", payable_bill.payee)
-    vendor = Vendor()
-    vendor.DisplayName = str(payable_bill.payee)
-    try:
-        vendor.save(qb=qb_client)
-        print("Vendor created successfully: ", vendor.DisplayName)
-    except QuickbooksException as e:
-        print("Error creating vendor: ", e)
-    return vendor
+    if not existing_with_same_name:
+        vendor = Vendor()
+        vendor.DisplayName = str(payable_bill.payee)
+        try:
+            vendor.save(qb=qb_client)
+            print("Vendor created successfully: ", vendor.DisplayName)
+        except QuickbooksException as e:
+            print("Error creating vendor: ", e)
+        return vendor
+    return existing_with_same_name[0]
 
 def create_qbo_bill(qb_client, payable_bill: PayableBill):
     payable_bills = PayableBill.objects.all()
@@ -585,7 +588,7 @@ def create_qbo_bill(qb_client, payable_bill: PayableBill):
 
         bill = Bill()
 
-        vendor = vendor_get_or_create(payable_bill)
+        vendor = vendor_get_or_create(qb_client=qb_client, payable_bill=payable_bill)
 
     
         bill.VendorRef = Ref()
