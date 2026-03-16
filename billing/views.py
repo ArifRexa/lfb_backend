@@ -169,6 +169,13 @@ class PayableBillViewSet(BaseModelViewSet):
             payable_bill.qbo_id = qbo_bill.Id
             payable_bill.status = BillStatusChoices.APPROVED
             payable_bill.save()
+            return response.Response(
+                {
+                    "message": "Payable Bills approved and saved in quickbooks",
+                   
+                },
+            status=status.HTTP_200_OK,
+        )
         except QuickbooksException as exc:
             raise ValidationError(f"QuickBooks sync failed for payables : {str(exc)}")
         

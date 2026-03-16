@@ -581,32 +581,29 @@ def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:
     return existing_with_same_name[0]
 
 def create_qbo_bill(qb_client, payable_bill: PayableBill):
-    payable_bills = PayableBill.objects.all()
-    for payable_bill in payable_bills:
-    
+   
+    bill = Bill()
+
+    vendor = vendor_get_or_create(qb_client=qb_client, payable_bill=payable_bill)
 
 
-        bill = Bill()
+    bill.VendorRef = Ref()
+    bill.VendorRef.value = vendor.Id
 
-        vendor = vendor_get_or_create(qb_client=qb_client, payable_bill=payable_bill)
+    line_items = payable_bill.line_items
+    bill_lines = []
+    for line_item in line_items:
+        line = AccountBasedExpenseLine()
+        line.Amount = (line_item.get("amount", 0.00))
+        line.Description = line_item.get("description", "")
 
-    
-        bill.VendorRef = Ref()
-        bill.VendorRef.value = vendor.Id
+        line.AccountBasedExpenseLineDetail = AccountBasedExpenseLineDetail()
+        line.AccountBasedExpenseLineDetail.AccountRef = Ref()
+        line.AccountBasedExpenseLineDetail.AccountRef.value = "70"
 
-        line_items = payable_bill.line_items
-        bill_lines = []
-        for line_item in line_items:
-            line = AccountBasedExpenseLine()
-            line.Amount = (line_item.get("amount", 0.00))
-            line.Description = line_item.get("description", "")
+        bill_lines.append(line)
 
-            line.AccountBasedExpenseLineDetail = AccountBasedExpenseLineDetail()
-            line.AccountBasedExpenseLineDetail.AccountRef = Ref()
-            line.AccountBasedExpenseLineDetail.AccountRef.value = "70"
-
-            bill_lines.append(line)
-
-        bill.Line = bill_lines
-        bill.save(qb=qb_client)
-        print(bill.Id)
+    bill.Line = bill_lines
+    bill.save(qb=qb_client)
+    print(bill.Id)
+    return bill
