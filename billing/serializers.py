@@ -1,3 +1,7 @@
+from django.db.models import When, Case, Sum, F, DecimalField
+from django.db.models.functions import Round, Coalesce
+from decimal import Decimal
+import pandas as pd
 from collections import defaultdict
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
@@ -22,6 +26,12 @@ from inventory.serializers import (
 from library.serializers import AssetSerializer
 from purchase_order.models import OrderItem as POItem
 from project.models import Project
+from project.serializers.project import ProjectMiniSerializer
+from purchase_order.serializers.vendor import (
+    MiniVendorServiceSerializer,
+    VendorMiniSerializer,
+)
+from user.serializers import UserBasicInfoSerializer
 from project.serializers.project import ProjectMiniSerializer
 from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
@@ -351,9 +361,79 @@ class BillableOrderItemSerializer(BaseModelSerializer):
     purchase_order_items = POItemSerializer(many=True)
     product = MiniProductSerializer()
 
+    unit_cost_breakdown = serializers.SerializerMethodField()
+
+    def get_unit_cost_breakdown(self, instance):
+        result = []
+
+        qs = instance.purchase_order_items.values(
+            "id",
+            "order_id",
+            po_service_type=F("order__vendor__vendor_type"),
+            total_po_quantity=Sum("order__items__quantity"),
+            total_po_cost=Case(
+                When(po_service_type="product", then=F("amount")),
+                When(
+                    po_service_type="service",
+                    then=Sum("order__vendor_services__amount"),
+                ),
+                When(
+                    po_service_type="other", then=Sum("order__vendor_services__amount")
+                ),
+            ),
+            total_po_delivery_charge=F("order__shipping_cost"),
+            total_po_tax=F("order__tax_amount"),
+            po_item_unit_cost=Round(
+                Coalesce(
+                    Case(
+                        When(po_service_type="product", then=F("unit_cost")),
+                        default=F("total_po_cost") / F("total_po_quantity"),
+                    ),
+                    0,
+                    output_field=DecimalField(max_digits=16, decimal_places=2),
+                ),
+                2,
+            ),
+            shipping_cost_per_unit=Round(
+                F("total_po_delivery_charge") / F("total_po_quantity"), 2
+            ),
+            tax_per_unit=Round(F("total_po_tax") / F("total_po_quantity"), 2),
+            calculated_unit_cost=Round(
+                F("po_item_unit_cost")
+                + F("shipping_cost_per_unit")
+                + F("tax_per_unit"),
+                2,
+            ),
+        )
+
+        df = pd.DataFrame(qs)
+
+        for service_type, group in df.groupby("po_service_type"):
+            if service_type == "product":
+                actual_unit_cost = group["calculated_unit_cost"].mean()
+            else:
+                actual_unit_cost = group["calculated_unit_cost"].sum()
+
+            result.append(
+                {
+                    "service_type": service_type,
+                    "unit_cost": round(Decimal(actual_unit_cost), 2),
+                    "entries": group.to_dict("records"),
+                }
+            )
+
+        calculated_unit_cost = round(sum([item["unit_cost"] for item in result]), 2)
+        final_result = {"calculated_unit_cost": calculated_unit_cost, "groups": result}
+        return final_result
+
     class Meta:
         model = OrderItem
         fields = "__all__"
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["unit_cost"] = data.get("actual_unit_cost")
+        return data
 
 
 class InvoiceTaskLineSerializer(BaseModelSerializer):
