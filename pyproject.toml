@@ -72,6 +72,8 @@ dev = [
     "ipywidgets>=8.1.2",
     "notebook>=7.4.7",
     "pyrefly>=0.42.2",
+    "pandas-stubs~=2.3.3",
+    "ruff>=0.15.3",
 ]
 
 [tool]

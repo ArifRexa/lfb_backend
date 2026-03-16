@@ -20,6 +20,12 @@ class VendorSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
+class VendorMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Vendor
+        fields = ["id", "name", "vendor_type"]
+
+
 class VendorServicePricingSerializer(BaseModelSerializer):
     representor_serializers = {"group": PricingGroupSerializer}
 
@@ -30,6 +36,7 @@ class VendorServicePricingSerializer(BaseModelSerializer):
 
 class VendorServiceSerializer(BaseModelSerializer):
     pricing = VendorServicePricingSerializer(many=True, required=False)
+    representor_serializers = {"vendor": VendorMiniSerializer}
 
     class Meta:
         model = VendorService
@@ -85,12 +92,6 @@ class VendorServiceSerializer(BaseModelSerializer):
             VendorServicePricing.objects.filter(id__in=stale_ids).delete()
 
         return instance
-
-
-class VendorMiniSerializer(BaseModelSerializer):
-    class Meta:
-        model = Vendor
-        fields = ["id", "name", "vendor_type"]
 
 
 class MiniVendorServiceSerializer(BaseModelSerializer):

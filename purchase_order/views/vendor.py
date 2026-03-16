@@ -14,6 +14,7 @@ class VendorViewSet(BaseModelViewSet):
     serializer_class = VendorSerializer
     search_fields = ["name", "email", "phone_number", "tax_id"]
     filterset_class = VendorFilterSet
+    ordering = ["name"]
 
 
 class VendorServiceViewSet(BaseModelViewSet):
