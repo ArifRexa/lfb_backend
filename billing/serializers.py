@@ -326,33 +326,6 @@ class PayableBillSerializer(BaseModelSerializer):
 class BillableOrderItemSerializer(BaseModelSerializer):
     from inventory.serializers import MiniProductSerializer
 
-    class POItemSerializer(BaseModelSerializer):
-        amount = serializers.DecimalField(
-            max_digits=10, decimal_places=2, read_only=True
-        )
-        representor_serializers = {
-            # "product": MiniProductSerializer,
-            # "client_order_item": ClientOrderItemSerializer,
-            # "client": MiniUserSerializer,
-        }
-
-        class Meta:
-            model = POItem
-            fields = "__all__"
-            extra_kwargs = {"order": {"required": False}}
-            validators = []
-            ref_name = "bill_purchase_order_item"
-
-        def to_representation(self, instance):
-            data = super().to_representation(instance)
-            data["vendor"] = (
-                VendorMiniSerializer(instance.order.vendor).data
-                if instance.order and instance.order.vendor
-                else None
-            )
-            return data
-
-    purchase_order_items = POItemSerializer(many=True)
     product = MiniProductSerializer()
 
     unit_cost_breakdown = serializers.SerializerMethodField()
@@ -362,7 +335,8 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
         qs = instance.purchase_order_items.values(
             "id",
-            "order_id",
+            "quantity",
+            po_id=F("order_id"),
             po_service_type=F("order__vendor__vendor_type"),
             total_po_quantity=Sum("order__items__quantity"),
             total_po_cost=Case(
@@ -403,8 +377,10 @@ class BillableOrderItemSerializer(BaseModelSerializer):
         df = pd.DataFrame(qs)
 
         for service_type, group in df.groupby("po_service_type"):
+            total_quantity = group["quantity"].sum()
             if service_type == "product":
                 actual_unit_cost = group["calculated_unit_cost"].mean()
+
             else:
                 actual_unit_cost = group["calculated_unit_cost"].sum()
 
@@ -412,12 +388,13 @@ class BillableOrderItemSerializer(BaseModelSerializer):
                 {
                     "service_type": service_type,
                     "unit_cost": round(Decimal(actual_unit_cost), 2),
+                    "quantity": total_quantity,
                     "entries": group.to_dict("records"),
                 }
             )
 
         calculated_unit_cost = round(sum([item["unit_cost"] for item in result]), 2)
-        final_result = {"calculated_unit_cost": calculated_unit_cost, "groups": result}
+        final_result = {"unit_cost": calculated_unit_cost, "groups": result}
         return final_result
 
     class Meta:
@@ -426,7 +403,7 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        data["unit_cost"] = data.get("actual_unit_cost")
+        data["unit_cost"] = data.get("unit_cost_breakdown", {}).get("unit_cost", 0)
         return data
 
 
