@@ -35,9 +35,16 @@ from billing.models import (
     InvoiceTaskLine,
     InvoiceVendorServiceLine,
     ProjectTimeTrackerLine,
+    PayableBill,
 )
 from user.models import User
 from quickbooks.objects import Payment
+from quickbooks.objects.vendor import Vendor
+from quickbooks.objects.bill import Bill
+from quickbooks.objects.detailline import (
+    AccountBasedExpenseLine,
+    AccountBasedExpenseLineDetail,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -557,3 +564,46 @@ def execute_qbo_webhook_signal(qb_client, data):
                                     )
     InvoicePayment.objects.bulk_create(to_create_invoice_payments)
     InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])
+
+
+def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:
+    print("Attempting to get or create vendor for bill: ", payable_bill.payee)
+    vendor = Vendor()
+    vendor.DisplayName = str(payable_bill.payee)
+    try:
+        vendor.save(qb=qb_client)
+        print("Vendor created successfully: ", vendor.DisplayName)
+    except QuickbooksException as e:
+        print("Error creating vendor: ", e)
+    return vendor
+
+def create_qbo_bill(qb_client, payable_bill: PayableBill):
+    payable_bills = PayableBill.objects.all()
+    for payable_bill in payable_bills:
+    
+
+
+        bill = Bill()
+
+        vendor = vendor_get_or_create(payable_bill)
+
+    
+        bill.VendorRef = Ref()
+        bill.VendorRef.value = vendor.Id
+
+        line_items = payable_bill.line_items
+        bill_lines = []
+        for line_item in line_items:
+            line = AccountBasedExpenseLine()
+            line.Amount = (line_item.get("amount", 0.00))
+            line.Description = line_item.get("description", "")
+
+            line.AccountBasedExpenseLineDetail = AccountBasedExpenseLineDetail()
+            line.AccountBasedExpenseLineDetail.AccountRef = Ref()
+            line.AccountBasedExpenseLineDetail.AccountRef.value = "70"
+
+            bill_lines.append(line)
+
+        bill.Line = bill_lines
+        bill.save(qb=qb_client)
+        print(bill.Id)

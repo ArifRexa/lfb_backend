@@ -510,7 +510,9 @@ class PayableBill(NameModelMixin):
     paid_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was marked as paid"
     )
-
+    qbo_id = models.CharField(
+        max_length=255, default="", blank=True, help_text="QuickBooks ID for this payable bill"
+    )
     class Meta:
         ordering = ["-bill_date", "-created_at"]
         indexes = [

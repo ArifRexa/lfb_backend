@@ -29,3 +29,4 @@ class BillSourceChoices(TextChoices):
 class PayableBillStatusChoices(TextChoices):
     PENDING = "pending", "Pending"
     PAID = "paid", "Paid"
+    APPROVED = "approved", "Approved"
