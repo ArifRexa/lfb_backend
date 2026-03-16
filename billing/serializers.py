@@ -1,5 +1,5 @@
-from django.db.models import When, Case, Sum, F, DecimalField
-from django.db.models.functions import Round, Coalesce
+from django.db.models import When, Case, Sum, F, DecimalField, Value
+from django.db.models.functions import Round, Coalesce, Concat
 from decimal import Decimal
 import pandas as pd
 from collections import defaultdict
@@ -333,11 +333,33 @@ class BillableOrderItemSerializer(BaseModelSerializer):
     def get_unit_cost_breakdown(self, instance):
         result = []
 
-        qs = instance.purchase_order_items.values(
-            "id",
-            "quantity",
+        qs = instance.purchase_order_items.annotate(
+            vendor_name=F("order__vendor__name"),
             po_id=F("order_id"),
             po_service_type=F("order__vendor__vendor_type"),
+            item_name=Coalesce(
+                Case(
+                    When(
+                        po_service_type="product",
+                        then=Concat(
+                            F("product__parent__name"),
+                            Value(" "),
+                            F("product__name"),
+                            Value("-"),
+                            F("color"),
+                        ),
+                    ),
+                    When(
+                        po_service_type="service",
+                        then=F("order__vendor_services__vendor_service__name"),
+                    ),
+                    When(
+                        po_service_type="other",
+                        then=F("order__vendor_services__vendor_service__name"),
+                    ),
+                ),
+                Value("Untitled"),
+            ),
             total_po_quantity=Sum("order__items__quantity"),
             total_po_cost=Case(
                 When(po_service_type="product", then=F("amount")),
@@ -372,6 +394,21 @@ class BillableOrderItemSerializer(BaseModelSerializer):
                 + F("tax_per_unit"),
                 2,
             ),
+        ).values(
+            "id",
+            "quantity",
+            "vendor_name",
+            "item_name",
+            "po_id",
+            "po_service_type",
+            "total_po_quantity",
+            "total_po_cost",
+            "total_po_delivery_charge",
+            "total_po_tax",
+            "po_item_unit_cost",
+            "shipping_cost_per_unit",
+            "tax_per_unit",
+            "calculated_unit_cost",
         )
 
         df = pd.DataFrame(qs)
