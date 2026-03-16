@@ -1,5 +1,6 @@
 import django.db.transaction
 from inventory.constants import MovementTypeChoices
+from project.serializers import ProjectMiniSerializer
 from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
@@ -20,6 +21,9 @@ from client.serializers import (
 
 class OrderItemSerializer(BaseModelSerializer):
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
+    project = ProjectMiniSerializer(
+        source="client_order_item.order.project", read_only=True
+    )
 
     @property
     def representor_serializers(self):
@@ -42,7 +46,10 @@ class OrderItemSerializer(BaseModelSerializer):
 
 
 class OrderVendorServiceSerializer(BaseModelSerializer):
-    representor_serializers = {"vendor_service": MiniVendorServiceSerializer}
+    representor_serializers = {
+        "vendor_service": MiniVendorServiceSerializer,
+        "project": ProjectMiniSerializer,
+    }
 
     class Meta:
         model = OrderVendorService
@@ -58,7 +65,7 @@ class OrderSerializer(BaseModelSerializer):
     vendor_services = OrderVendorServiceSerializer(many=True)
     representor_serializers = {
         "vendor": VendorSerializer,
-        "client": MiniUserSerializer,
+        # "client": MiniUserSerializer,
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
