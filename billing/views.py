@@ -151,7 +151,7 @@ class PayableBillViewSet(BaseModelViewSet):
     url_path="approve",
     url_name="approve",
     )
-    def get_extra_action_url_map(self):
+    def approve(self, request, pk=None):
         ''' Add approved payables to quickbooks as bills '''
         payable_bill: PayableBill = self.get_object()
         if payable_bill.status == BillStatusChoices.APPROVED:
