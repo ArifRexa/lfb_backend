@@ -188,15 +188,18 @@ class InvoiceViewSet(BaseModelViewSet):
         if not project_id:
             raise ValidationError("'project' missing in query params")
         qs = (
-            OrderItem.objects.select_related("product", "product__parent")
-            .prefetch_related(
-                Prefetch(
-                    "purchase_order_items",
-                    queryset=PurchaseOrderItem.objects.filter(
-                        order__vendor__vendor_type=VendorTypeChoices.PRODUCT
-                    ),
-                )
+            OrderItem.objects.select_related(
+                "product",
+                "product__parent",
             )
+            # .prefetch_related(
+            #     Prefetch(
+            #         "purchase_order_items",
+            #         queryset=PurchaseOrderItem.objects.filter(
+            #             order__vendor__vendor_type=VendorTypeChoices.PRODUCT
+            #         ),
+            #     )
+            # )
             .filter(order__project=project_id)
             .order_by("id")
         )
