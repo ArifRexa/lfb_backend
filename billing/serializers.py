@@ -336,6 +336,7 @@ class BillableOrderItemSerializer(BaseModelSerializer):
         qs = instance.purchase_order_items.annotate(
             vendor_name=F("order__vendor__name"),
             po_id=F("order_id"),
+            po_code=F("order__code"),
             po_service_type=F("order__vendor__vendor_type"),
             item_name=Coalesce(
                 Case(
@@ -495,6 +496,7 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
                 "color",
                 "unit_cost",
                 "unit_price",
+                "unit_cost_breakdown",
             ]
 
     id = serializers.IntegerField(required=False)
@@ -740,6 +742,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "markup_type",
                 "markup",
                 "ref_co_item",
+                "unit_cost_breakdown",
             ],
         )
 

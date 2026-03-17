@@ -568,6 +568,13 @@ class InvoiceProductLineItem(ModelMixin):
         "client.OrderItem", on_delete=models.SET_NULL, null=True, blank=True
     )
 
+    unit_cost_breakdown = models.JSONField(
+        default=dict,
+        null=True,
+        blank=True,
+        help_text="For auditing- how the unit cost was built for this item",
+    )  # saving billing.views.InvoiceViewSet.get_project_co_items:unit_cost_breakdown for reference as it contributed to calculate the unit_cost
+
 
 class InvoiceVendorServiceLine(ModelMixin):
     invoice = models.ForeignKey(
