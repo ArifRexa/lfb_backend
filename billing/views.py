@@ -3,6 +3,7 @@ from decimal import Decimal
 from urllib.parse import urljoin
 
 import requests
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Case, F, Prefetch, Q, Sum, When
 from django.db.models.functions import Coalesce
@@ -68,6 +69,8 @@ SUPPORTED_INVOICE_EXTENSIONS = {
     ".gif",
     ".bmp",
 }
+
+QBO_EXPENSE_ACCOUNTS_CACHE_TIMEOUT_SECONDS = 60 * 60 * 24
 
 
 def get_next_page_url(request):
@@ -187,6 +190,11 @@ class PayableBillViewSet(BaseModelViewSet):
         url_name="get_expense_accounts",
     )
     def get_expense_accounts(self, request, pk=None):
+        cache_key = "billing:qbo:expense_accounts"
+        cached_accounts = cache.get(cache_key)
+        if cached_accounts is not None:
+            return response.Response(cached_accounts, status=status.HTTP_200_OK)
+
         qb_client = get_qbo_client()
         if not qb_client:
             next_url = get_next_page_url(self.request)
@@ -216,6 +224,11 @@ class PayableBillViewSet(BaseModelViewSet):
                 }
                 for account in expense_accounts
             ]
+            cache.set(
+                cache_key,
+                serialized_accounts,
+                timeout=QBO_EXPENSE_ACCOUNTS_CACHE_TIMEOUT_SECONDS,
+            )
             return response.Response(serialized_accounts, status=status.HTTP_200_OK)
         except QuickbooksException as exc:
             raise ValidationError(f"QuickBooks sync failed while fetching accounts : {str(exc)}")
