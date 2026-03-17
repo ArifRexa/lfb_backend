@@ -155,6 +155,188 @@ WORKFLOW_REGISTRY = {
         "confirm_required": False,
         "allowed_roles": _ALL_INTERNAL_ROLES,
     },
+    # -------------------------------------------------------------------------
+    # Phase 3: Opportunity Workflows
+    # -------------------------------------------------------------------------
+    "create_opportunity": {
+        "id": "create_opportunity",
+        "name": "Create Opportunity",
+        "type": "guided_write",
+        "agent": "opportunity_management",
+        "triggers": [
+            "create an opportunity",
+            "log a new lead",
+            "new opportunity",
+            "add an opportunity",
+            "intake for client",
+            "log opportunity",
+        ],
+        "required_entities": ["client_id", "title"],
+        "optional_entities": [
+            "opportunity_type",
+            "scope_summary",
+            "estimated_budget",
+            "target_date",
+            "urgency",
+            "source",
+        ],
+        "steps": [
+            {
+                "name": "resolve_client",
+                "type": "conditional",
+                "description": "Check focus context for client_id; if missing, ask user for client name/id",
+            },
+            {
+                "name": "collect_opportunity_fields",
+                "type": "llm",
+                "description": "Gather title, type, scope, budget estimate, target date, urgency, source",
+            },
+            {
+                "name": "build_opportunity_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.opportunity_handlers.build_opportunity_preview",
+            },
+            {
+                "name": "confirm_creation",
+                "type": "hitl",
+                "description": "User confirms opportunity details before saving",
+            },
+            {
+                "name": "execute_create_opportunity",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.opportunity_handlers.execute_create_opportunity",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "qualify_opportunity": {
+        "id": "qualify_opportunity",
+        "name": "Qualify Opportunity",
+        "type": "retrieval",
+        "agent": "opportunity_management",
+        "triggers": [
+            "qualify opportunity",
+            "is the opportunity ready",
+            "check opportunity readiness",
+            "qualify this lead",
+        ],
+        "required_entities": ["opportunity_id"],
+        "optional_entities": [],
+        "steps": [
+            {
+                "name": "run_qualification_check",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.opportunity_handlers.run_qualification_check",
+            },
+            {
+                "name": "present_results",
+                "type": "llm",
+                "description": "Present qualification checklist and recommend next steps",
+            },
+        ],
+        "confirm_required": False,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Phase 3: Proposal Workflows
+    # -------------------------------------------------------------------------
+    "prepare_proposal": {
+        "id": "prepare_proposal",
+        "name": "Prepare Proposal",
+        "type": "guided_write",
+        "agent": "proposal_management",
+        "triggers": [
+            "prepare a proposal",
+            "build a proposal",
+            "help me with a proposal",
+            "start a proposal",
+            "create proposal version",
+            "revise the proposal",
+            "create a new proposal version",
+        ],
+        "required_entities": ["proposal_id"],
+        "optional_entities": [
+            "est_price",
+            "est_delivery_date",
+            "scope_notes",
+            "change_summary",
+            "proposal_title",
+            "intro_letter",
+            "opportunity_summary",
+            "approach",
+            "objectives",
+            "phases",
+            "timeline_summary",
+            "timeline_weeks",
+            "revision_rounds",
+            "fee_schedule",
+            "terms",
+            "hourly_rate",
+        ],
+        "steps": [
+            {
+                "name": "load_proposal",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.load_proposal",
+            },
+            {
+                "name": "check_readiness",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.check_readiness",
+            },
+            {
+                "name": "collect_revision_details",
+                "type": "llm",
+                "description": "Gather what changed, new pricing, delivery date, scope notes",
+            },
+            {
+                "name": "build_version_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.build_version_preview",
+            },
+            {
+                "name": "confirm_version",
+                "type": "hitl",
+                "description": "User confirms new version details before saving",
+            },
+            {
+                "name": "execute_create_version",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.execute_create_version",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "check_proposal_readiness": {
+        "id": "check_proposal_readiness",
+        "name": "Check Proposal Readiness",
+        "type": "retrieval",
+        "agent": "proposal_management",
+        "triggers": [
+            "is the proposal ready",
+            "check proposal readiness",
+            "proposal checklist",
+            "can we send the proposal",
+        ],
+        "required_entities": ["proposal_id"],
+        "optional_entities": [],
+        "steps": [
+            {
+                "name": "run_readiness_check",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.check_readiness",
+            },
+            {
+                "name": "present_results",
+                "type": "llm",
+                "description": "Present readiness checklist and recommend next steps",
+            },
+        ],
+        "confirm_required": False,
+        "allowed_roles": _STAFF_ROLES,
+    },
 }
 
 

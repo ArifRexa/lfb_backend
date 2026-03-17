@@ -62,6 +62,14 @@ AGENT_REGISTRY = {
         "class": "ai_agents.agents.email_management_agent.EmailManagementAgent",
         "description": "Email search, thread viewing, attachment lookup, sender-client linking",
     },
+    "opportunity_management": {
+        "class": "ai_agents.agents.opportunity_agent.OpportunityAgent",
+        "description": "Pre-proposal intake: create, search, qualify, and convert opportunities",
+    },
+    "proposal_management": {
+        "class": "ai_agents.agents.proposal_agent.ProposalAgent",
+        "description": "Proposal lifecycle: versions, readiness, review routing, approval/rejection",
+    },
 }
 
 
@@ -155,6 +163,12 @@ Route to the correct specialist by responding with ONLY the route marker:
 
 - [ROUTE:email_management] -- email search, email threads, email content Q&A, sender linking, email attachments, emails by project/client, attachment content, project creation from emails
   Examples: "find emails from client X", "show email thread", "what did the vendor say about...", "link sender to client", "search email attachments", "show emails for project C001", "what's in that PDF attachment?", "create a project from this email"
+
+- [ROUTE:opportunity_management] -- pre-proposal intake: creating opportunities, searching opportunities, qualifying opportunities, converting opportunities to proposals or projects
+  Examples: "create an opportunity for client X", "log a new lead", "search opportunities", "qualify this opportunity", "convert opportunity to proposal", "show OPP-001"
+
+- [ROUTE:proposal_management] -- proposal lifecycle management: view proposals, create revisions, compare versions, check readiness, route for review, approve/reject proposals, pricing references
+  Examples: "show proposal for project C001", "revise the proposal", "compare proposal versions", "is the proposal ready?", "approve the proposal", "reject proposal", "route proposal for review", "pricing reference for similar work"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]
@@ -258,6 +272,8 @@ Rules:
             "- **Tasks** - Create tasks, update status, generate task breakdowns\n"
             "- **Clients** - Look up client info, update details, view history\n"
             "- **Orders** - Create orders, track status, manage order items\n"
-            "- **Emails** - Search emails, view threads, check attachments, create projects from emails\n\n"
+            "- **Emails** - Search emails, view threads, check attachments, create projects from emails\n"
+            "- **Opportunities** - Log leads, qualify intake, convert to proposals or projects\n"
+            "- **Proposals** - Version proposals, check readiness, route for review, approve/reject\n\n"
             "How can I help you today?"
         )

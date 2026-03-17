@@ -101,6 +101,63 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "task_generator",
         None,
     ),
+    # Opportunity management
+    (
+        re.compile(r"\b(create|add|log|new)\b.+\bopportunity\b", re.I),
+        "opportunity_management",
+        "create_opportunity",
+    ),
+    (
+        re.compile(r"\b(search|find|show|list|get)\b.+\bopportunit", re.I),
+        "opportunity_management",
+        None,
+    ),
+    (
+        re.compile(r"\bqualify\b.+\bopportunity\b", re.I),
+        "opportunity_management",
+        "qualify_opportunity",
+    ),
+    (
+        re.compile(r"\bOPP-\d+\b", re.I),
+        "opportunity_management",
+        None,
+    ),
+    (
+        re.compile(r"\bconvert\b.+\bopportunity\b", re.I),
+        "opportunity_management",
+        None,
+    ),
+    # Proposal management
+    (
+        re.compile(r"\b(show|get|view)\b.+\bproposal\b", re.I),
+        "proposal_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(revise|revision|update|new\s+version)\b.+\bproposal\b", re.I),
+        "proposal_management",
+        "prepare_proposal",
+    ),
+    (
+        re.compile(r"\b(approve|reject)\b.+\bproposal\b", re.I),
+        "proposal_management",
+        None,
+    ),
+    (
+        re.compile(r"\bproposal\s+(ready|readiness|checklist|versions?)\b", re.I),
+        "proposal_management",
+        None,
+    ),
+    (
+        re.compile(r"\bcompare\b.+\bproposal\b", re.I),
+        "proposal_management",
+        None,
+    ),
+    (
+        re.compile(r"\bpricing\s+reference\b", re.I),
+        "proposal_management",
+        None,
+    ),
 ]
 
 

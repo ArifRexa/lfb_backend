@@ -4,6 +4,7 @@ from .catalog import (
     MerchItem,
     WorkType,
 )
+from .opportunity import Opportunity
 from .project import (
     MerchandiseOrder,
     MerchandiseOrderManager,
@@ -14,6 +15,7 @@ from .project import (
     ProjectProposal,
     ProjectStatusTracking,
 )
+from .proposal_version import ProposalVersion
 from .task import (
     SubTask,
     SubTaskManager,
@@ -31,6 +33,8 @@ __all__ = [
     "DeliveryMethod",
     "MerchItem",
     "WorkType",
+    # Opportunity
+    "Opportunity",
     # Project models/managers
     "MerchandiseOrder",
     "MerchandiseOrderManager",
@@ -40,6 +44,8 @@ __all__ = [
     "ProjectModelManager",
     "ProjectProposal",
     "ProjectStatusTracking",
+    # Proposal versioning
+    "ProposalVersion",
     # Task models/managers
     "SubTask",
     "SubTaskManager",

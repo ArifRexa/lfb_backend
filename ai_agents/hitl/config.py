@@ -41,6 +41,17 @@ TOOLS_REQUIRE_APPROVAL = [
     # Email write operations
     "link_sender_to_client",
     "link_sender_to_project",
+    # Opportunity write operations
+    "create_opportunity",
+    "update_opportunity",
+    "convert_opportunity_to_proposal",
+    "convert_opportunity_to_project",
+    # Proposal write operations
+    "create_proposal_version",
+    "duplicate_proposal",
+    "route_proposal_for_review",
+    "approve_proposal",
+    "reject_proposal",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -76,6 +87,15 @@ TOOLS_AUTO_APPROVE = [
     # Timer operations - low risk
     "start_timer",
     "stop_timer",
+    # Opportunity read operations
+    "search_opportunities",
+    "get_opportunity_details",
+    "qualify_opportunity",
+    # Proposal read operations
+    "get_proposal_details",
+    "compare_proposal_versions",
+    "check_proposal_readiness",
+    "get_pricing_references",
     # Email read operations
     "search_emails",
     "get_email_detail",
@@ -319,6 +339,97 @@ TOOL_FIELD_SCHEMAS = {
             },
         },
         "read_only": ["order_id"],
+    },
+    "create_opportunity": {
+        "editable": {
+            "title": {"type": "text", "required": True, "label": "Opportunity Title"},
+            "opportunity_type": {
+                "type": "select",
+                "required": False,
+                "label": "Type",
+                "options": [
+                    {"value": "merchandise", "label": "Merchandise"},
+                    {"value": "design", "label": "Design"},
+                    {"value": "print", "label": "Print"},
+                    {"value": "branding", "label": "Branding"},
+                    {"value": "website", "label": "Website"},
+                    {"value": "photography", "label": "Photography"},
+                    {"value": "other", "label": "Other"},
+                ],
+            },
+            "scope_summary": {"type": "textarea", "required": False, "label": "Scope Summary"},
+            "estimated_budget": {"type": "number", "required": False, "label": "Estimated Budget ($)"},
+            "target_date": {"type": "date", "required": False, "label": "Target Date"},
+            "urgency": {
+                "type": "select",
+                "required": False,
+                "label": "Urgency",
+                "options": [
+                    {"value": "low", "label": "Low"},
+                    {"value": "normal", "label": "Normal"},
+                    {"value": "high", "label": "High"},
+                    {"value": "urgent", "label": "Urgent"},
+                ],
+            },
+            "source": {"type": "text", "required": False, "label": "Source (referral, email, etc.)"},
+            "notes": {"type": "textarea", "required": False, "label": "Internal Notes"},
+        },
+        "read_only": ["client_id"],
+    },
+    "update_opportunity": {
+        "editable": {
+            "status": {
+                "type": "select",
+                "required": False,
+                "label": "Status",
+                "options": [
+                    {"value": "new", "label": "New"},
+                    {"value": "qualified", "label": "Qualified"},
+                    {"value": "proposal_requested", "label": "Proposal Requested"},
+                    {"value": "converted", "label": "Converted"},
+                    {"value": "lost", "label": "Lost"},
+                    {"value": "archived", "label": "Archived"},
+                ],
+            },
+            "scope_summary": {"type": "textarea", "required": False, "label": "Scope Summary"},
+            "estimated_budget": {"type": "number", "required": False, "label": "Estimated Budget ($)"},
+            "target_date": {"type": "date", "required": False, "label": "Target Date"},
+            "notes": {"type": "textarea", "required": False, "label": "Notes"},
+        },
+        "read_only": ["opportunity_id"],
+    },
+    "create_proposal_version": {
+        "editable": {
+            "change_summary": {"type": "textarea", "required": True, "label": "What Changed"},
+            "change_reason": {"type": "text", "required": False, "label": "Why It Changed"},
+            "est_price": {"type": "number", "required": False, "label": "Estimated Price ($)"},
+            "est_delivery_date": {"type": "date", "required": False, "label": "Estimated Delivery Date"},
+            "scope_notes": {"type": "textarea", "required": False, "label": "Scope Notes"},
+            "proposal_title": {"type": "text", "required": False, "label": "Proposal Title"},
+            "approach": {"type": "textarea", "required": False, "label": "Approach / Methodology"},
+            "timeline_summary": {"type": "textarea", "required": False, "label": "Timeline Summary"},
+            "terms": {"type": "textarea", "required": False, "label": "Terms & Conditions"},
+        },
+        "read_only": ["proposal_id"],
+    },
+    "approve_proposal": {
+        "editable": {
+            "notes": {"type": "textarea", "required": False, "label": "Approval Notes"},
+        },
+        "read_only": ["proposal_id"],
+    },
+    "reject_proposal": {
+        "editable": {
+            "reason": {"type": "textarea", "required": True, "label": "Rejection Reason"},
+        },
+        "read_only": ["proposal_id"],
+    },
+    "route_proposal_for_review": {
+        "editable": {
+            "notes": {"type": "textarea", "required": False, "label": "Notes for Reviewers"},
+            "due_date": {"type": "date", "required": False, "label": "Review Deadline"},
+        },
+        "read_only": ["proposal_id", "review_teams"],
     },
 }
 
