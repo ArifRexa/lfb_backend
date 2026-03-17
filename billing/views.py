@@ -56,6 +56,7 @@ from project.models import Project
 from purchase_order.constants import VendorTypeChoices
 from purchase_order.models import OrderItem as PurchaseOrderItem
 from user.constants import UserRoleChoices
+from quickbooks.objects.account import Account
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -179,6 +180,45 @@ class PayableBillViewSet(BaseModelViewSet):
         except QuickbooksException as exc:
             raise ValidationError(f"QuickBooks sync failed for payables : {str(exc)}")
         
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="get_expense_accounts",
+        url_name="get_expense_accounts",
+    )
+    def get_expense_accounts(self, request, pk=None):
+        qb_client = get_qbo_client()
+        if not qb_client:
+            next_url = get_next_page_url(self.request)
+            return response.Response(
+                {
+                    "url": get_authorization_url(next_url=next_url),
+                    "message": "QBO Authorization Needed",
+                },
+                status=status.HTTP_307_TEMPORARY_REDIRECT,
+            )
+        try:
+            expense_accounts = Account.query(
+                "SELECT * FROM Account WHERE AccountType = 'Expense'",
+                qb=qb_client,
+            )
+            serialized_accounts = [
+                {
+                    "id": account.Id,
+                    "name": account.Name,
+                    "fully_qualified_name": getattr(
+                        account, "FullyQualifiedName", ""
+                    ),
+                    "account_type": getattr(account, "AccountType", ""),
+                    "account_sub_type": getattr(account, "AccountSubType", ""),
+                    "classification": getattr(account, "Classification", ""),
+                    "active": getattr(account, "Active", True),
+                }
+                for account in expense_accounts
+            ]
+            return response.Response(serialized_accounts, status=status.HTTP_200_OK)
+        except QuickbooksException as exc:
+            raise ValidationError(f"QuickBooks sync failed while fetching accounts : {str(exc)}")
 
 class InvoiceViewSet(BaseModelViewSet):
     queryset = (
