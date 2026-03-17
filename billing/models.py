@@ -511,8 +511,12 @@ class PayableBill(NameModelMixin):
         null=True, blank=True, help_text="When bill was marked as paid"
     )
     qbo_id = models.CharField(
-        max_length=255, default="", blank=True, help_text="QuickBooks ID for this payable bill"
+        max_length=255,
+        default="",
+        blank=True,
+        help_text="QuickBooks ID for this payable bill",
     )
+
     class Meta:
         ordering = ["-bill_date", "-created_at"]
         indexes = [
@@ -687,6 +691,11 @@ class InvoiceAsset(ModelMixin):
         default=False,
         help_text="whether to send this as an email attachment with the bill",
     )
+
+
+class QBOWebhookLog(ModelMixin):
+    data = models.JSONField(blank=True, null=True)
+    
 
 
 @dispatch.receiver(signal=signals.post_save, sender=Invoice)
