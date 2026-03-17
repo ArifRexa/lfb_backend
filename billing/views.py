@@ -166,7 +166,7 @@ class PayableBillViewSet(BaseModelViewSet):
                 status=status.HTTP_307_TEMPORARY_REDIRECT,
             )
         try:
-            qbo_bill = create_qbo_bill(qb_client=qb_client, payable_bill=payable_bill)
+            qbo_bill = create_qbo_bill(qb_client=qb_client, payable_bill=payable_bill, expense_account_id=request.query_params.get("expense_account_id"))
             payable_bill.qbo_id = qbo_bill.Id
             payable_bill.status = BillStatusChoices.APPROVED
             payable_bill.save()

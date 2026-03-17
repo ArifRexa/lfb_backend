@@ -580,8 +580,11 @@ def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:
         return vendor
     return existing_with_same_name[0]
 
-def create_qbo_bill(qb_client, payable_bill: PayableBill):
+def create_qbo_bill(qb_client, payable_bill: PayableBill, expense_account_id: str):
    
+    if not expense_account_id:
+        raise ValidationError("Expense account ID is required to create a bill in QuickBooks.")
+
     bill = Bill()
 
     vendor = vendor_get_or_create(qb_client=qb_client, payable_bill=payable_bill)
@@ -599,7 +602,7 @@ def create_qbo_bill(qb_client, payable_bill: PayableBill):
 
         line.AccountBasedExpenseLineDetail = AccountBasedExpenseLineDetail()
         line.AccountBasedExpenseLineDetail.AccountRef = Ref()
-        line.AccountBasedExpenseLineDetail.AccountRef.value = "70"
+        line.AccountBasedExpenseLineDetail.AccountRef.value = expense_account_id
 
         bill_lines.append(line)
 
