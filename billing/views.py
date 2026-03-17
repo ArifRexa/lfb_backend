@@ -1,7 +1,8 @@
+from app.utils.parsers import CloudEventsJSONParser
 import os
 from decimal import Decimal
 from urllib.parse import urljoin
-
+from rest_framework.parsers import JSONParser
 import requests
 from django.core.cache import cache
 from django.db import transaction
@@ -31,7 +32,7 @@ from billing.integrations.quickbooks import (
     get_authorization_url,
     get_qbo_client,
     get_qbo_invoice,
-    create_qbo_bill
+    create_qbo_bill,
 )
 from billing.models import (
     Bill,
@@ -148,13 +149,13 @@ class PayableBillViewSet(BaseModelViewSet):
     filterset_class = PayableBillFilterSet
 
     @decorators.action(
-    methods=["post"],
-    detail=True,
-    url_path="approve",
-    url_name="approve",
+        methods=["post"],
+        detail=True,
+        url_path="approve",
+        url_name="approve",
     )
     def approve(self, request, pk=None):
-        ''' Add approved payables to quickbooks as bills '''
+        """Add approved payables to quickbooks as bills"""
         payable_bill: PayableBill = self.get_object()
         if payable_bill.status == BillStatusChoices.APPROVED:
             raise ValidationError("Bill is already approved")
@@ -176,10 +177,9 @@ class PayableBillViewSet(BaseModelViewSet):
             return response.Response(
                 {
                     "message": "Payable Bills approved and saved in quickbooks",
-                   
                 },
-            status=status.HTTP_200_OK,
-        )
+                status=status.HTTP_200_OK,
+            )
         except QuickbooksException as exc:
             raise ValidationError(f"QuickBooks sync failed for payables : {str(exc)}")
         
@@ -232,6 +232,7 @@ class PayableBillViewSet(BaseModelViewSet):
             return response.Response(serialized_accounts, status=status.HTTP_200_OK)
         except QuickbooksException as exc:
             raise ValidationError(f"QuickBooks sync failed while fetching accounts : {str(exc)}")
+
 
 class InvoiceViewSet(BaseModelViewSet):
     queryset = (
@@ -478,6 +479,7 @@ class InvoiceAssetViewSet(BaseModelViewSet):
 class QuickBooksIntegrationView(viewsets.GenericViewSet):
     authentication_classes = []
     permission_classes = []
+    parser_classes = [CloudEventsJSONParser, JSONParser]
 
     @decorators.action(methods=["post", "get"], detail=False, url_path="authorize-code")
     def authorize_code(self, request, *args, **kwargs):
@@ -510,9 +512,12 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
     @decorators.action(methods=["post", "get"], detail=False, url_path="listen-webhook")
     def listen_qbo_webhook(self, request):
         print(request.data)
+
+        # Enable cloud event payload format on the webhooks
         qb_client = get_qbo_client()
         try:
             execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
         except Exception as e:
+            print(e)
             raise ValidationError(str(e))
         return response.Response()

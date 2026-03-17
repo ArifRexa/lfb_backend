@@ -342,6 +342,7 @@ class BillableOrderItemSerializer(BaseModelSerializer):
         qs = instance.purchase_order_items.annotate(
             vendor_name=F("order__vendor__name"),
             po_id=F("order_id"),
+            po_code=F("order__code"),
             po_service_type=F("order__vendor__vendor_type"),
             item_name=Coalesce(
                 Case(
@@ -596,7 +597,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 total_price += unit_price * qty
                 total_cost += qty * unit_cost
                 to_create_sub_lines.append(sub_line)
-                
+
             parent_line.quantity = total_qty
 
             if total_qty:
@@ -746,6 +747,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "markup_type",
                 "markup",
                 "ref_co_item",
+                "unit_cost_breakdown",
             ],
         )
 

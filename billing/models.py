@@ -517,7 +517,10 @@ class PayableBill(NameModelMixin):
         null=True, blank=True, help_text="When bill was marked as paid"
     )
     qbo_id = models.CharField(
-        max_length=255, default="", blank=True, help_text="QuickBooks ID for this payable bill"
+        max_length=255,
+        default="",
+        blank=True,
+        help_text="QuickBooks ID for this payable bill",
     )
     approved_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was approved"
@@ -528,6 +531,7 @@ class PayableBill(NameModelMixin):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
             setattr(self, f"{value}_at", timezone.now())
         return value
+
     class Meta:
         ordering = ["-bill_date", "-created_at"]
         indexes = [
@@ -584,6 +588,13 @@ class InvoiceProductLineItem(ModelMixin):
     ref_co_item = models.ForeignKey(
         "client.OrderItem", on_delete=models.SET_NULL, null=True, blank=True
     )
+
+    unit_cost_breakdown = models.JSONField(
+        default=dict,
+        null=True,
+        blank=True,
+        help_text="For auditing- how the unit cost was built for this item",
+    )  # saving billing.views.InvoiceViewSet.get_project_co_items:unit_cost_breakdown for reference as it contributed to calculate the unit_cost
 
 
 class InvoiceVendorServiceLine(ModelMixin):
@@ -695,6 +706,11 @@ class InvoiceAsset(ModelMixin):
         default=False,
         help_text="whether to send this as an email attachment with the bill",
     )
+
+
+class QBOWebhookLog(ModelMixin):
+    data = models.JSONField(blank=True, null=True)
+    
 
 
 @dispatch.receiver(signal=signals.post_save, sender=Invoice)
