@@ -36,7 +36,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         null_value=None,
         method="filter_proposal_status",
     )
-    approaching_billing = filters.BooleanFilter(method="filter_approaching_billing")
+    # approaching_billing = filters.BooleanFilter(method="filter_approaching_billing")
     status = filters.ChoiceFilter(
         method="filter_by_status", choices=ProjectStatusChoices.choices
     )
@@ -132,7 +132,11 @@ class ProjectFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = Project
-        fields = ["status", "client", "approaching_billing"]
+        fields = [
+            "status",
+            "client",
+            # "approaching_billing",
+        ]
 
 
 class TaskFilterSet(BaseModelFilterSet):
