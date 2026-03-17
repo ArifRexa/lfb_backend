@@ -121,10 +121,13 @@ class ProjectFilterSet(BaseModelFilterSet):
                 elif value == ProjectStatusChoices.BILLED:
                     return queryset.filter(
                         Q(latest_invoice__status=BillStatusChoices.APPROVED)
+                        | Q(latest_invoice__status=BillStatusChoices.SENT)
+                        | Q(status__in=[ProjectStatusChoices.BILLED])
                     )
                 elif value == ProjectStatusChoices.PAID:
                     return queryset.filter(
-                        Q(latest_invoice__status=BillStatusChoices.PAID)
+                        Q(status=ProjectStatusChoices.PAID)
+                        | Q(latest_invoice__status=BillStatusChoices.PAID)
                     )
             status_list = [status.strip() for status in value.split(",")]
             return queryset.filter(status__in=status_list)
