@@ -513,6 +513,9 @@ class PayableBill(NameModelMixin):
     qbo_id = models.CharField(
         max_length=255, default="", blank=True, help_text="QuickBooks ID for this payable bill"
     )
+    approved_at = models.DateTimeField(
+        null=True, blank=True, help_text="When bill was approved"
+    )
     class Meta:
         ordering = ["-bill_date", "-created_at"]
         indexes = [
