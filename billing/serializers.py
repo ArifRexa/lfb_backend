@@ -502,7 +502,6 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
                 "color",
                 "unit_cost",
                 "unit_price",
-                "unit_cost_breakdown",
             ]
 
     id = serializers.IntegerField(required=False)
@@ -598,7 +597,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 total_price += unit_price * qty
                 total_cost += qty * unit_cost
                 to_create_sub_lines.append(sub_line)
-                
+
             parent_line.quantity = total_qty
 
             if total_qty:
