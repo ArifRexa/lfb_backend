@@ -427,6 +427,12 @@ class BillVendorInvoice(ModelMixin):
 class PayableBill(NameModelMixin):
     """Model for bills that can be paid to vendors/other parties."""
 
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
     code = models.CharField(max_length=255, default="", blank=True)
 
     content_type = models.ForeignKey(
@@ -516,6 +522,12 @@ class PayableBill(NameModelMixin):
     approved_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was approved"
     )
+
+    def clean_status(self, value):
+        """Set timestamp when status changes."""
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
     class Meta:
         ordering = ["-bill_date", "-created_at"]
         indexes = [
