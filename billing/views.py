@@ -30,6 +30,7 @@ from billing.integrations.quickbooks import (
     get_authorization_url,
     get_qbo_client,
     get_qbo_invoice,
+    create_qbo_bill
 )
 from billing.models import (
     Bill,
@@ -142,6 +143,42 @@ class PayableBillViewSet(BaseModelViewSet):
     serializer_class = PayableBillSerializer
     filterset_class = PayableBillFilterSet
 
+    @decorators.action(
+    methods=["post"],
+    detail=True,
+    url_path="approve",
+    url_name="approve",
+    )
+    def approve(self, request, pk=None):
+        ''' Add approved payables to quickbooks as bills '''
+        payable_bill: PayableBill = self.get_object()
+        if payable_bill.status == BillStatusChoices.APPROVED:
+            raise ValidationError("Bill is already approved")
+        qb_client = get_qbo_client()
+        if not qb_client:
+            next_url = get_next_page_url(self.request)
+            return response.Response(
+                {
+                    "url": get_authorization_url(next_url=next_url),
+                    "message": "QBO Authorization Needed",
+                },
+                status=status.HTTP_307_TEMPORARY_REDIRECT,
+            )
+        try:
+            qbo_bill = create_qbo_bill(qb_client=qb_client, payable_bill=payable_bill)
+            payable_bill.qbo_id = qbo_bill.Id
+            payable_bill.status = BillStatusChoices.APPROVED
+            payable_bill.save()
+            return response.Response(
+                {
+                    "message": "Payable Bills approved and saved in quickbooks",
+                   
+                },
+            status=status.HTTP_200_OK,
+        )
+        except QuickbooksException as exc:
+            raise ValidationError(f"QuickBooks sync failed for payables : {str(exc)}")
+        
 
 class InvoiceViewSet(BaseModelViewSet):
     queryset = (

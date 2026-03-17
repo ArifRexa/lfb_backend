@@ -32,6 +32,12 @@ from purchase_order.serializers.vendor import (
     VendorMiniSerializer,
 )
 from user.serializers import UserBasicInfoSerializer
+from project.serializers.project import ProjectMiniSerializer
+from purchase_order.serializers.vendor import (
+    MiniVendorServiceSerializer,
+    VendorMiniSerializer,
+)
+from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
 from rest_framework.exceptions import ValidationError
 
@@ -592,7 +598,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 total_price += unit_price * qty
                 total_cost += qty * unit_cost
                 to_create_sub_lines.append(sub_line)
-
+                
             parent_line.quantity = total_qty
 
             if total_qty:
