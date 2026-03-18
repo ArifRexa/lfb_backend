@@ -698,10 +698,10 @@ class InvoiceSerializer(BaseModelSerializer):
                     )
 
                 _total_sub_line_qty += _sub_line.quantity
-                _total_sub_line_price_amount += _sub_line.quantity * sub_line_data.pop(
+                _total_sub_line_price_amount += _sub_line.quantity * sub_line_data.get(
                     "unit_price", 0
                 )
-                _total_sub_line_cost_amount += _sub_line.quantity * sub_line_data.pop(
+                _total_sub_line_cost_amount += _sub_line.quantity * sub_line_data.get(
                     "unit_cost", 0
                 )
 
