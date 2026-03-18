@@ -527,7 +527,6 @@ def get_qbo_invoice(qb_client, qbo_invoice_id: int) -> Invoice:
 
 
 def execute_qbo_webhook_signal(qb_client, data):
-    try:
         to_create_invoice_payments = []
         to_update_invoice_payments = []
 
@@ -565,10 +564,7 @@ def execute_qbo_webhook_signal(qb_client, data):
                                         )
         InvoicePayment.objects.bulk_create(to_create_invoice_payments)
         InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])
-        return True, "Success"
-    except Exception as exc:
-        return False, str(exc)
-
+        
 
 def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:   
     existing_with_same_name = Vendor.filter(DisplayName=str(payable_bill.payee), qb=qb_client)

@@ -518,18 +518,16 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
         qbLogInstance.data = request.data
         # Enable cloud event payload format on the webhooks
         qb_client = get_qbo_client()
-        msg = "No action taken"
         try:
-            execution_result, msg = execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
-            if execution_result:
-                qbLogInstance.passed_at = timezone.now()
-            else:
-                qbLogInstance.failed_at = timezone.now()
-                qbLogInstance.error_msg = msg
-            qbLogInstance.save()
-
-
+            execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
+            qbLogInstance.passed_at = timezone.now()
+        
         except Exception as e:
             print(e)
-            raise ValidationError(str(e))
-        return response.Response({"message": msg}, status=status.HTTP_200_OK)
+            qbLogInstance.failed_at = timezone.now()
+            qbLogInstance.error_msg = str(e)
+            qbLogInstance.failed_at = timezone.now()
+        
+        finally:
+            qbLogInstance.save()
+        return response.Response()
