@@ -526,7 +526,6 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
             print(e)
             qbLogInstance.failed_at = timezone.now()
             qbLogInstance.error_msg = str(e)
-            qbLogInstance.failed_at = timezone.now()
         
         finally:
             qbLogInstance.save()
