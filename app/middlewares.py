@@ -1,5 +1,4 @@
 from django.http import JsonResponse
-from django.utils import timezone
 
 
 class OverrideContentTypeMiddleware:
@@ -17,6 +16,5 @@ class OverrideContentTypeMiddleware:
             request.META["CONTENT_TYPE"] = (
                 "application/json"  # Set Content-Type as application/json
             )
-        request.started_at = timezone.now()
         response = self.get_response(request)
         return response

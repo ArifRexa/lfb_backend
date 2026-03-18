@@ -14,6 +14,7 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_sche
 from quickbooks.exceptions import QuickbooksException
 from rest_framework import decorators, parsers, response, status, viewsets
 from rest_framework.exceptions import ValidationError
+from django.utils import timezone
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
@@ -521,9 +522,9 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
         try:
             execution_result, msg = execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
             if execution_result:
-                qbLogInstance.passed_at = request.started_at
+                qbLogInstance.passed_at = timezone.now()
             else:
-                qbLogInstance.failed_at = request.started_at
+                qbLogInstance.failed_at = timezone.now()
                 qbLogInstance.error_msg = msg
             qbLogInstance.save()
 
