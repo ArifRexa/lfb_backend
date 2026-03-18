@@ -378,7 +378,7 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 ASGI_APPLICATION = "app.asgi.application"
 
-CHANNEL_REDIS_HOST = env.str("CHANNEL_REDIS_HOST", "redis://localhost:6379")
+CHANNEL_REDIS_HOST = env.str("CHANNEL_REDIS_HOST", "localhost")
 
 # Redis backend for pub/sub
 CHANNEL_LAYERS = {
@@ -462,6 +462,6 @@ APP_FRONTEND_BASE_URL = os.getenv("APP_FRONTEND_BASE_URL", "lfb.new901.io")
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
-        "LOCATION": CHANNEL_REDIS_HOST,
+        "LOCATION": os.getenv("REDIS_CACHE_URL", "redis://localhost:6379"),
     }
 }
