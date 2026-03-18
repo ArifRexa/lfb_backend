@@ -4,7 +4,7 @@ from decimal import Decimal
 import pandas as pd
 from collections import defaultdict
 from rest_framework import serializers
-from app.utils.serializers import BaseModelSerializer
+from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
 from billing.models import (
     Bill,
     Invoice,
@@ -323,6 +323,7 @@ class PayableBillSerializer(BaseModelSerializer):
     total_amount = serializers.DecimalField(
         max_digits=16, decimal_places=2, read_only=True
     )
+    content_type = ContentTypeByNameSerializer(required=False)
 
     class Meta:
         model = PayableBill
