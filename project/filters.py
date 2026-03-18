@@ -103,6 +103,33 @@ class ProjectFilterSet(BaseModelFilterSet):
         return value
 
     def filter_by_status(self, queryset, name, value):
+        q_billable = Q(
+            Q(status=ProjectStatusChoices.BILLABLE)
+            | Q(latest_invoice__status=BillStatusChoices.DRAFT)
+        ) | Q(
+            Q(tasks__is_billable=True)
+            | Q(tasks__invoice_task_line__invoice__isnull=True)
+            & ~Q(
+                Q(
+                    latest_invoice__status__in=[
+                        BillStatusChoices.APPROVED,
+                        BillStatusChoices.SENT,
+                    ]
+                )
+            )
+            | Q(status=ProjectStatusChoices.BILLED)
+        ) & ~Q(
+            Q(latest_invoice__status=BillStatusChoices.PAID)
+            | Q(status=ProjectStatusChoices.PAID)
+        )
+        q_billed = (
+            Q(latest_invoice__status=BillStatusChoices.APPROVED)
+            | Q(latest_invoice__status=BillStatusChoices.SENT)
+            | Q(status__in=[ProjectStatusChoices.BILLED])
+        )
+        q_paid = Q(status=ProjectStatusChoices.PAID) | Q(
+            latest_invoice__status=BillStatusChoices.PAID
+        )
         if value:
             if value in [
                 ProjectStatusChoices.BILLABLE,
@@ -110,25 +137,11 @@ class ProjectFilterSet(BaseModelFilterSet):
                 ProjectStatusChoices.PAID,
             ]:
                 if value == ProjectStatusChoices.BILLABLE:
-                    return queryset.filter(
-                        Q(status=ProjectStatusChoices.BILLABLE)
-                        | Q(latest_invoice__status=BillStatusChoices.DRAFT)
-                        | (
-                            Q(tasks__is_billable=True)
-                            & Q(tasks__invoice_task_line__isnull=True)
-                        )
-                    )
+                    return queryset.filter(q_billable)
                 elif value == ProjectStatusChoices.BILLED:
-                    return queryset.filter(
-                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
-                        | Q(latest_invoice__status=BillStatusChoices.SENT)
-                        | Q(status__in=[ProjectStatusChoices.BILLED])
-                    )
+                    return queryset.filter(q_billed)
                 elif value == ProjectStatusChoices.PAID:
-                    return queryset.filter(
-                        Q(status=ProjectStatusChoices.PAID)
-                        | Q(latest_invoice__status=BillStatusChoices.PAID)
-                    )
+                    return queryset.filter(q_paid)
             status_list = [status.strip() for status in value.split(",")]
             return queryset.filter(status__in=status_list)
         return queryset

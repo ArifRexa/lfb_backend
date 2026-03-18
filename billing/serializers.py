@@ -421,7 +421,7 @@ class BillableOrderItemSerializer(BaseModelSerializer):
         df = pd.DataFrame(qs)
 
         for service_type, group in df.groupby("po_service_type"):
-            total_quantity = group["quantity"].sum()
+            total_quantity = group["quantity"].mean()
             if service_type == "product":
                 actual_unit_cost = group["calculated_unit_cost"].mean()
 
