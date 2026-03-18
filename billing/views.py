@@ -41,6 +41,7 @@ from billing.models import (
     InvoicePayment,
     InvoiceProductLineItem,
     PayableBill,
+    QBOWebhookLog,
 )
 from billing.serializers import (
     BillableOrderItemSerializer,
@@ -512,12 +513,22 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
     @decorators.action(methods=["post", "get"], detail=False, url_path="listen-webhook")
     def listen_qbo_webhook(self, request):
         print(request.data)
-
+        qbLogInstance = QBOWebhookLog()
+        qbLogInstance.data = request.data
         # Enable cloud event payload format on the webhooks
         qb_client = get_qbo_client()
+        msg = "No action taken"
         try:
-            execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
+            execution_result, msg = execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
+            if execution_result:
+                qbLogInstance.passed_at = request.started_at
+            else:
+                qbLogInstance.failed_at = request.started_at
+                qbLogInstance.error_msg = msg
+            qbLogInstance.save()
+
+
         except Exception as e:
             print(e)
             raise ValidationError(str(e))
-        return response.Response()
+        return response.Response({"message": msg}, status=status.HTTP_200_OK)

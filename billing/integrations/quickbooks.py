@@ -527,43 +527,47 @@ def get_qbo_invoice(qb_client, qbo_invoice_id: int) -> Invoice:
 
 
 def execute_qbo_webhook_signal(qb_client, data):
-    to_create_invoice_payments = []
-    to_update_invoice_payments = []
+    try:
+        to_create_invoice_payments = []
+        to_update_invoice_payments = []
 
-    for i in data:
-        # now = strptime(
-        #     i.get("time", ""),
-        #     "%Y-%m-%dT%H:%M:%SZ",
-        # )
-        txn_type = i.get("type", "")
-        if txn_type.startswith("qbo.payment"):
-            qbo_payment_id = i.get("intuitentityid")
-            payment = Payment.get(id=qbo_payment_id, qb=qb_client)
-            for line in payment.Line:
-                for txn in line.LinkedTxn:
-                    if txn.TxnType == "Invoice":
-                        if invoice_instance := InvoiceModel.objects.filter(
-                            qbo_id=txn.TxnId
-                        ).first():
-                            invoice_payment = InvoicePayment.objects.filter(
-                                invoice=invoice_instance, qbo_id=qbo_payment_id
-                            ).first()
-                            if txn_type.startswith(
-                                "qbo.payment.created"
-                            ) or txn_type.startswith("qbo.payment.updated"):
-                                if invoice_payment:
-                                    invoice_payment.amount = line.Amount
-                                    to_update_invoice_payments.append(invoice_payment)
-                                else:
-                                    to_create_invoice_payments.append(
-                                        InvoicePayment(
-                                            invoice=invoice_instance,
-                                            amount=line.Amount,
-                                            qbo_id=txn.TxnId,
+        for i in data:
+            # now = strptime(
+            #     i.get("time", ""),
+            #     "%Y-%m-%dT%H:%M:%SZ",
+            # )
+            txn_type = i.get("type", "")
+            if txn_type.startswith("qbo.payment"):
+                qbo_payment_id = i.get("intuitentityid")
+                payment = Payment.get(id=qbo_payment_id, qb=qb_client)
+                for line in payment.Line:
+                    for txn in line.LinkedTxn:
+                        if txn.TxnType == "Invoice":
+                            if invoice_instance := InvoiceModel.objects.filter(
+                                qbo_id=txn.TxnId
+                            ).first():
+                                invoice_payment = InvoicePayment.objects.filter(
+                                    invoice=invoice_instance, qbo_id=qbo_payment_id
+                                ).first()
+                                if txn_type.startswith(
+                                    "qbo.payment.created"
+                                ) or txn_type.startswith("qbo.payment.updated"):
+                                    if invoice_payment:
+                                        invoice_payment.amount = line.Amount
+                                        to_update_invoice_payments.append(invoice_payment)
+                                    else:
+                                        to_create_invoice_payments.append(
+                                            InvoicePayment(
+                                                invoice=invoice_instance,
+                                                amount=line.Amount,
+                                                qbo_id=txn.TxnId,
+                                            )
                                         )
-                                    )
-    InvoicePayment.objects.bulk_create(to_create_invoice_payments)
-    InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])
+        InvoicePayment.objects.bulk_create(to_create_invoice_payments)
+        InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])
+        return True, "Success"
+    except Exception as exc:
+        return False, str(exc)
 
 
 def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:   
