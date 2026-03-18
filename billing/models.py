@@ -433,6 +433,7 @@ class PayableBill(NameModelMixin):
         super().__init__(*args, **kwargs)
         if self.pk:
             self._old_status = self.status
+
     code = models.CharField(max_length=255, default="", blank=True)
 
     content_type = models.ForeignKey(
@@ -710,7 +711,9 @@ class InvoiceAsset(ModelMixin):
 
 class QBOWebhookLog(ModelMixin):
     data = models.JSONField(blank=True, null=True)
-    
+    failed_at = models.DateTimeField(null=True, blank=True)
+    passed_at = models.DateTimeField(null=True, blank=True)
+    error_msg = models.TextField(blank=True, default="")
 
 
 @dispatch.receiver(signal=signals.post_save, sender=Invoice)
