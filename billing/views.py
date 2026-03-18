@@ -4,6 +4,7 @@ from decimal import Decimal
 from urllib.parse import urljoin
 from rest_framework.parsers import JSONParser
 import requests
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Case, F, Prefetch, Q, Sum, When
 from django.db.models.functions import Coalesce
@@ -57,6 +58,7 @@ from project.models import Project
 from purchase_order.constants import VendorTypeChoices
 from purchase_order.models import OrderItem as PurchaseOrderItem
 from user.constants import UserRoleChoices
+from quickbooks.objects.account import Account
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -68,6 +70,8 @@ SUPPORTED_INVOICE_EXTENSIONS = {
     ".gif",
     ".bmp",
 }
+
+QBO_EXPENSE_ACCOUNTS_CACHE_TIMEOUT_SECONDS = 60 * 60 * 24
 
 
 def get_next_page_url(request):
@@ -166,7 +170,7 @@ class PayableBillViewSet(BaseModelViewSet):
                 status=status.HTTP_307_TEMPORARY_REDIRECT,
             )
         try:
-            qbo_bill = create_qbo_bill(qb_client=qb_client, payable_bill=payable_bill)
+            qbo_bill = create_qbo_bill(qb_client=qb_client, payable_bill=payable_bill, expense_account_id=request.query_params.get("expense_account_id"))
             payable_bill.qbo_id = qbo_bill.Id
             payable_bill.status = BillStatusChoices.APPROVED
             payable_bill.save()
@@ -178,6 +182,56 @@ class PayableBillViewSet(BaseModelViewSet):
             )
         except QuickbooksException as exc:
             raise ValidationError(f"QuickBooks sync failed for payables : {str(exc)}")
+        
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="get_expense_accounts",
+        url_name="get_expense_accounts",
+    )
+    def get_expense_accounts(self, request, pk=None):
+        cache_key = "billing:qbo:expense_accounts"
+        cached_accounts = cache.get(cache_key)
+        if cached_accounts is not None:
+            return response.Response(cached_accounts, status=status.HTTP_200_OK)
+
+        qb_client = get_qbo_client()
+        if not qb_client:
+            next_url = get_next_page_url(self.request)
+            return response.Response(
+                {
+                    "url": get_authorization_url(next_url=next_url),
+                    "message": "QBO Authorization Needed",
+                },
+                status=status.HTTP_307_TEMPORARY_REDIRECT,
+            )
+        try:
+            expense_accounts = Account.query(
+                "SELECT * FROM Account WHERE AccountType = 'Expense'",
+                qb=qb_client,
+            )
+            serialized_accounts = [
+                {
+                    "id": account.Id,
+                    "name": account.Name,
+                    "fully_qualified_name": getattr(
+                        account, "FullyQualifiedName", ""
+                    ),
+                    "account_type": getattr(account, "AccountType", ""),
+                    "account_sub_type": getattr(account, "AccountSubType", ""),
+                    "classification": getattr(account, "Classification", ""),
+                    "active": getattr(account, "Active", True),
+                }
+                for account in expense_accounts
+            ]
+            cache.set(
+                cache_key,
+                serialized_accounts,
+                timeout=QBO_EXPENSE_ACCOUNTS_CACHE_TIMEOUT_SECONDS,
+            )
+            return response.Response(serialized_accounts, status=status.HTTP_200_OK)
+        except QuickbooksException as exc:
+            raise ValidationError(f"QuickBooks sync failed while fetching accounts : {str(exc)}")
 
 
 class InvoiceViewSet(BaseModelViewSet):
