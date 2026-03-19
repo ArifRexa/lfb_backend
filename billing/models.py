@@ -527,7 +527,7 @@ class PayableBill(NameModelMixin):
         null=True, blank=True, help_text="When bill was approved"
     )
     is_recurring = models.BooleanField(
-        default=True, help_text="is_recurring"
+        default=False, help_text="is_recurring"
     )
 
     def clean_status(self, value):
