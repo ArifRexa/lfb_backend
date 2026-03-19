@@ -667,7 +667,18 @@ class InvoiceTaskLine(ModelMixin):
         null=True,
     )
     description = models.TextField(default="", blank=True)
-    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    elapsed_hour = models.FloatField(default=0)
+    hourly_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("elapsed_hour") * F("hourly_rate"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
     is_taxable = models.BooleanField(default=False)
 
 

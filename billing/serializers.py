@@ -450,6 +450,7 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
 class InvoiceTaskLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
 
     class Meta:
         model = InvoiceTaskLine
@@ -883,7 +884,12 @@ class InvoiceSerializer(BaseModelSerializer):
                 )
             InvoiceTaskLine.objects.bulk_create(to_create_task_lines)
             InvoiceTaskLine.objects.bulk_update(
-                to_update_task_lines, fields=["description", "amount"]
+                to_update_task_lines,
+                fields=[
+                    "description",
+                    "elapsed_hour",
+                    "hourly_rate",
+                ],
             )
 
             # deleting the rest of the lines from the existing lines
