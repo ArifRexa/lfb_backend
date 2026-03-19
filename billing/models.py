@@ -526,6 +526,9 @@ class PayableBill(NameModelMixin):
     approved_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was approved"
     )
+    is_recurring = models.BooleanField(
+        default=True, help_text="is_recurring"
+    )
 
     def clean_status(self, value):
         """Set timestamp when status changes."""

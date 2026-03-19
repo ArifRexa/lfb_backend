@@ -6,9 +6,55 @@ from celery import shared_task
 import logging
 from django.core.mail import EmailMultiAlternatives
 from django.conf import settings
-from billing.models import Bill
-
+from billing.models import Bill, PayableBill
+from datetime import datetime
+from billing.integrations.quickbooks import get_qbo_client, vendor_get_or_create
 logger = logging.getLogger(__name__)
+from django.utils import timezone
+from quickbooks.objects.bill import  Bill as QickbooksBill, Ref, QBOWebhookLog
+from quickbooks.objects.detailline import (
+    AccountBasedExpenseLine,
+    AccountBasedExpenseLineDetail,
+)
+
+@shared_task(name="billing.recurring_quickbooks")
+def recurring_quickbooks():
+    try:
+        todays_payable_list = PayableBill.objects.filter(is_recurring=True)
+        print(f"Recurring Quickbooks Task: Found {todays_payable_list.count()} bills created today.")
+        qb_client = get_qbo_client()
+        logger.info("quickbook client has created", qb_client)
+        logger.info(f"Recurring Quickbooks Task: Found {todays_payable_list.count()} bills created today.")
+        for payable_bill in todays_payable_list:
+            bill = QickbooksBill()
+            vendor = vendor_get_or_create(qb_client=qb_client, payable_bill=payable_bill)
+            bill.VendorRef = Ref()
+            bill.VendorRef.value = vendor.Id
+
+            line_items = payable_bill.line_items
+            bill_lines = []
+            for line_item in line_items:
+                line = AccountBasedExpenseLine()
+                line.Amount = (line_item.get("amount", 0.00))
+                line.Description = line_item.get("description", "")
+
+                line.AccountBasedExpenseLineDetail = AccountBasedExpenseLineDetail()
+                line.AccountBasedExpenseLineDetail.AccountRef = Ref()
+                line.AccountBasedExpenseLineDetail.AccountRef.value = line_item.get("express_account", "70")
+
+                bill_lines.append(line)
+
+            bill.Line = bill_lines
+            bill.save(qb=qb_client)
+            print(bill.Id)
+    except Exception as e:
+        logger.error(f"Error in recurring_quickbooks task: {str(e)}")
+        print(f"Error in recurring_quickbooks task: {str(e)}")
+        qb_log_instance = QBOWebhookLog()
+        qb_log_instance.failed_at = timezone.now()
+        qb_log_instance.error_msg = str(e)
+        qb_log_instance.save()
+
 
 
 @shared_task(name='billing.send_bill_email')
