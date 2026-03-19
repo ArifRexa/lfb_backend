@@ -234,7 +234,7 @@ CELERY_ACCEPT_CONTENT = ["json", "pickle"]
 CELERY_BEAT_SCHEDULE = {
     "billing-recurring-quickbooks": {
         "task": "billing.recurring_quickbooks",
-        "schedule": crontab(minute="*/2"),
+        "schedule": crontab(hour=23, minute=0),
     },
     # AI Agent: Slack Project Task Agent - runs every 30 minutes
     "run-slack-project-task-agent": {
