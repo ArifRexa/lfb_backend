@@ -33,11 +33,11 @@ class ProductFilterSet(BaseModelFilterSet):
     def filter_is_low_stock(self, queryset, name, value):
         if value is True:
             return queryset.filter(
-                Q(quantity__lte=F("alert_on_quantity"))
+                Q(total_quantity__lte=F("alert_on_quantity"))
             )  # returns only the low stock items
         elif value is False:
             return queryset.filter(
-                Q(quantity__gt=F("alert_on_quantity"))
+                Q(total_quantity__gt=F("alert_on_quantity"))
             )  # returns only the non-low stock items
         return queryset
 

@@ -477,3 +477,11 @@ BRAVO_COST_LIMITS = {
 EMAIL_BACKEND = "app.utils.backends.email.GmailBackend"
 DEFAULT_FROM_EMAIL = "scout@wearelfb.com"
 APP_FRONTEND_BASE_URL = os.getenv("APP_FRONTEND_BASE_URL", "lfb.new901.io")
+
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": os.getenv("REDIS_CACHE_URL", "redis://localhost:6379"),
+    }
+}

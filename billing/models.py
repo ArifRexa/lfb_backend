@@ -427,6 +427,13 @@ class BillVendorInvoice(ModelMixin):
 class PayableBill(NameModelMixin):
     """Model for bills that can be paid to vendors/other parties."""
 
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
     code = models.CharField(max_length=255, default="", blank=True)
 
     content_type = models.ForeignKey(
@@ -510,6 +517,21 @@ class PayableBill(NameModelMixin):
     paid_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was marked as paid"
     )
+    qbo_id = models.CharField(
+        max_length=255,
+        default="",
+        blank=True,
+        help_text="QuickBooks ID for this payable bill",
+    )
+    approved_at = models.DateTimeField(
+        null=True, blank=True, help_text="When bill was approved"
+    )
+
+    def clean_status(self, value):
+        """Set timestamp when status changes."""
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
 
     class Meta:
         ordering = ["-bill_date", "-created_at"]
@@ -567,6 +589,13 @@ class InvoiceProductLineItem(ModelMixin):
     ref_co_item = models.ForeignKey(
         "client.OrderItem", on_delete=models.SET_NULL, null=True, blank=True
     )
+
+    unit_cost_breakdown = models.JSONField(
+        default=dict,
+        null=True,
+        blank=True,
+        help_text="For auditing- how the unit cost was built for this item",
+    )  # saving billing.views.InvoiceViewSet.get_project_co_items:unit_cost_breakdown for reference as it contributed to calculate the unit_cost
 
 
 class InvoiceVendorServiceLine(ModelMixin):
@@ -678,6 +707,13 @@ class InvoiceAsset(ModelMixin):
         default=False,
         help_text="whether to send this as an email attachment with the bill",
     )
+
+
+class QBOWebhookLog(ModelMixin):
+    data = models.JSONField(blank=True, null=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
+    passed_at = models.DateTimeField(null=True, blank=True)
+    error_msg = models.TextField(blank=True, default="")
 
 
 @dispatch.receiver(signal=signals.post_save, sender=Invoice)
