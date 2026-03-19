@@ -52,6 +52,12 @@ TOOLS_REQUIRE_APPROVAL = [
     "route_proposal_for_review",
     "approve_proposal",
     "reject_proposal",
+    # Purchase Order write operations
+    "create_purchase_order",
+    "update_purchase_order_status",
+    "create_vendor",
+    # Inventory write operations
+    "create_stock_movement",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -107,6 +113,26 @@ TOOLS_AUTO_APPROVE = [
     "get_recent_emails",
     "prepare_project_from_email",
     "remember_preference",
+    # Purchase Order read operations
+    "search_purchase_orders",
+    "get_purchase_order_details",
+    "search_vendors",
+    "get_vendor_details",
+    "get_vendor_service_pricing",
+    # Inventory read operations
+    "search_inventory_products",
+    "get_inventory_product_details",
+    "get_inventory_summary",
+    "get_low_stock_products",
+    "get_stock_movements",
+    "search_inventory_locations",
+    # Billing read operations
+    "search_invoices",
+    "get_invoice_details",
+    "get_billable_projects",
+    "search_payable_bills",
+    "get_invoice_payments",
+    "get_billing_summary",
 ]
 
 
@@ -430,6 +456,72 @@ TOOL_FIELD_SCHEMAS = {
             "due_date": {"type": "date", "required": False, "label": "Review Deadline"},
         },
         "read_only": ["proposal_id", "review_teams"],
+    },
+    "create_purchase_order": {
+        "editable": {
+            "order_date": {"type": "date", "required": True, "label": "Order Date"},
+            "due_date": {"type": "date", "required": False, "label": "Expected Delivery"},
+            "message_to_vendor": {"type": "textarea", "required": False, "label": "Message to Vendor"},
+        },
+        "read_only": ["vendor_id", "items"],
+    },
+    "update_purchase_order_status": {
+        "editable": {
+            "new_status": {
+                "type": "select",
+                "required": True,
+                "label": "New Status",
+                "options": [
+                    {"value": "pending", "label": "Pending"},
+                    {"value": "placed", "label": "Placed"},
+                    {"value": "accepted", "label": "Accepted"},
+                    {"value": "in_transit", "label": "In Transit"},
+                    {"value": "out_for_delivery", "label": "Out for Delivery"},
+                    {"value": "delivered", "label": "Delivered"},
+                    {"value": "returned", "label": "Returned"},
+                ],
+            },
+            "tracking_number": {"type": "text", "required": False, "label": "Tracking Number"},
+            "status_description": {"type": "textarea", "required": False, "label": "Status Notes"},
+        },
+        "read_only": ["po_id"],
+    },
+    "create_vendor": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Vendor Name"},
+            "vendor_type": {
+                "type": "select",
+                "required": True,
+                "label": "Vendor Type",
+                "options": [
+                    {"value": "product", "label": "Product"},
+                    {"value": "service", "label": "Service"},
+                    {"value": "other", "label": "Other"},
+                ],
+            },
+            "email": {"type": "text", "required": False, "label": "Email"},
+            "phone_number": {"type": "text", "required": False, "label": "Phone"},
+            "website": {"type": "text", "required": False, "label": "Website"},
+            "notes": {"type": "textarea", "required": False, "label": "Notes"},
+        },
+        "read_only": [],
+    },
+    "create_stock_movement": {
+        "editable": {
+            "quantity_delta": {"type": "number", "required": True, "label": "Quantity Change"},
+            "movement_type": {
+                "type": "select",
+                "required": True,
+                "label": "Movement Type",
+                "options": [
+                    {"value": "adjustment", "label": "Adjustment"},
+                    {"value": "shipment_in", "label": "Shipment In"},
+                    {"value": "shipment_out", "label": "Shipment Out"},
+                ],
+            },
+            "note": {"type": "textarea", "required": False, "label": "Note / Reason"},
+        },
+        "read_only": ["product_id", "location_id"],
     },
 }
 

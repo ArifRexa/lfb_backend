@@ -70,6 +70,18 @@ AGENT_REGISTRY = {
         "class": "ai_agents.agents.proposal_agent.ProposalAgent",
         "description": "Proposal lifecycle: versions, readiness, review routing, approval/rejection",
     },
+    "purchase_order_management": {
+        "class": "ai_agents.agents.purchase_order_agent.PurchaseOrderAgent",
+        "description": "Purchase order lifecycle, vendor management, shipment tracking",
+    },
+    "inventory_management": {
+        "class": "ai_agents.agents.inventory_agent.InventoryAgent",
+        "description": "Product inventory, stock levels, low-stock alerts, stock movements",
+    },
+    "billing_management": {
+        "class": "ai_agents.agents.billing_agent.BillingAgent",
+        "description": "Invoice lookup, billing summary, payable bills, payment tracking",
+    },
 }
 
 
@@ -169,6 +181,15 @@ Route to the correct specialist by responding with ONLY the route marker:
 
 - [ROUTE:proposal_management] -- proposal lifecycle management: view proposals, create revisions, compare versions, check readiness, route for review, approve/reject proposals, pricing references
   Examples: "show proposal for project C001", "revise the proposal", "compare proposal versions", "is the proposal ready?", "approve the proposal", "reject proposal", "route proposal for review", "pricing reference for similar work"
+
+- [ROUTE:purchase_order_management] -- purchase order lifecycle, vendor management, PO tracking, shipment receiving
+  Examples: "show pending POs", "create a purchase order", "find vendor", "PO status", "track shipment"
+
+- [ROUTE:inventory_management] -- product inventory, stock levels, low-stock alerts, stock adjustments, warehouse locations
+  Examples: "check stock for product", "low stock items", "inventory summary", "adjust inventory", "product details"
+
+- [ROUTE:billing_management] -- invoice lookup, billing summary, payable bills, payment tracking, billable projects
+  Examples: "show unpaid invoices", "billing summary", "vendor bills", "invoice payments", "billable projects"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]

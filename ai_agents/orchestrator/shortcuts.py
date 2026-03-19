@@ -158,6 +158,99 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "proposal_management",
         None,
     ),
+    # Purchase Order management
+    (
+        re.compile(r"\b(create|add|new)\b.+\b(purchase\s*order|PO)\b", re.I),
+        "purchase_order_management",
+        "create_purchase_order",
+    ),
+    (
+        re.compile(r"\b(search|find|show|list|get)\b.+\b(purchase\s*orders?|POs?)\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(pending|placed|delivered)\b\s+(purchase\s*orders?|POs?)\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(search|find|show|list)\b.+\bvendors?\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    (
+        re.compile(r"\bvendor\s+(details?|services?|pricing)\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    (
+        re.compile(r"\btrack.*shipment\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    # Inventory management
+    (
+        re.compile(r"\b(check|show|get)\b.+\b(stock|inventory)\b", re.I),
+        "inventory_management",
+        None,
+    ),
+    (
+        re.compile(r"\blow[\s-]?stock\b", re.I),
+        "inventory_management",
+        None,
+    ),
+    (
+        re.compile(r"\binventory\s+(summary|levels?|report)\b", re.I),
+        "inventory_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(adjust|move)\b.+\b(stock|inventory)\b", re.I),
+        "inventory_management",
+        None,
+    ),
+    (
+        re.compile(r"\bstock\s+movement", re.I),
+        "inventory_management",
+        None,
+    ),
+    (
+        re.compile(r"\bwarehouse\s+locations?\b", re.I),
+        "inventory_management",
+        None,
+    ),
+    # Billing management
+    (
+        re.compile(r"\b(search|find|show|list|get)\b.+\binvoices?\b", re.I),
+        "billing_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(unpaid|overdue|outstanding)\b.+\binvoices?\b", re.I),
+        "billing_management",
+        None,
+    ),
+    (
+        re.compile(r"\bbilling\s+(summary|report|stats)\b", re.I),
+        "billing_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(payable|vendor)\s+bills?\b", re.I),
+        "billing_management",
+        None,
+    ),
+    (
+        re.compile(r"\bbillable\s+projects?\b", re.I),
+        "billing_management",
+        None,
+    ),
+    (
+        re.compile(r"\binvoice\s+payments?\b", re.I),
+        "billing_management",
+        None,
+    ),
 ]
 
 
