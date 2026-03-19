@@ -14,6 +14,7 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_sche
 from quickbooks.exceptions import QuickbooksException
 from rest_framework import decorators, parsers, response, status, viewsets
 from rest_framework.exceptions import ValidationError
+from django.utils import timezone
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
@@ -42,6 +43,7 @@ from billing.models import (
     InvoicePayment,
     InvoiceProductLineItem,
     PayableBill,
+    QBOWebhookLog,
 )
 from billing.serializers import (
     BillableOrderItemSerializer,
@@ -523,12 +525,19 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
     @decorators.action(methods=["post", "get"], detail=False, url_path="listen-webhook")
     def listen_qbo_webhook(self, request):
         print(request.data)
-
+        qbLogInstance = QBOWebhookLog()
+        qbLogInstance.data = request.data
         # Enable cloud event payload format on the webhooks
         qb_client = get_qbo_client()
         try:
             execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
+            qbLogInstance.passed_at = timezone.now()
+        
         except Exception as e:
             print(e)
-            raise ValidationError(str(e))
+            qbLogInstance.failed_at = timezone.now()
+            qbLogInstance.error_msg = str(e)
+        
+        finally:
+            qbLogInstance.save()
         return response.Response()
