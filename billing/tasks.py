@@ -6,12 +6,12 @@ from celery import shared_task
 import logging
 from django.core.mail import EmailMultiAlternatives
 from django.conf import settings
-from billing.models import Bill, PayableBill
+from billing.models import Bill, PayableBill, QBOWebhookLog
 from datetime import datetime
 from billing.integrations.quickbooks import get_qbo_client, vendor_get_or_create
 logger = logging.getLogger(__name__)
 from django.utils import timezone
-from quickbooks.objects.bill import  Bill as QickbooksBill, Ref, QBOWebhookLog
+from quickbooks.objects.bill import  Bill as QickbooksBill, Ref
 from quickbooks.objects.detailline import (
     AccountBasedExpenseLine,
     AccountBasedExpenseLineDetail,
@@ -46,6 +46,8 @@ def recurring_quickbooks():
 
             bill.Line = bill_lines
             bill.save(qb=qb_client)
+            payable_bill.is_recurring = False
+            payable_bill.save()
             print(bill.Id)
     except Exception as e:
         logger.error(f"Error in recurring_quickbooks task: {str(e)}")
