@@ -77,13 +77,14 @@ def build_client_preview(workflow_state: dict) -> dict:
 
 def execute_create_client(workflow_state: dict) -> dict:
     """
-    Create the client record using the existing tool.
+    Create the client user record directly.
 
     No LLM — direct DB operation.
+    Clients are User objects with role=CLIENT, plus an optional ClientProfile.
     """
-    from ai_agents.tools.client_tools import CreateClientTool
+    from client.models import ClientProfile
+    from user.models import User, UserRoleChoices
 
-    tool = CreateClientTool()
     payload = workflow_state.get("draft_payload", {}).get("preview", {})
 
     if not payload.get("name"):
@@ -92,7 +93,36 @@ def execute_create_client(workflow_state: dict) -> dict:
             "error": "Client name is required",
         }
 
-    result = tool._run(**payload)
+    try:
+        # Create the User with CLIENT role
+        user = User(
+            name=payload["name"],
+            email=payload.get("email", ""),
+            phone=payload.get("phone", ""),
+            address=payload.get("address", ""),
+            role=UserRoleChoices.CLIENT,
+        )
+        user.full_clean()
+        user.save()
+
+        # Create ClientProfile if company_name provided
+        company_name = payload.get("company_name", "")
+        if company_name:
+            ClientProfile.objects.create(
+                user=user,
+                company_name=company_name,
+            )
+
+        result = {
+            "success": True,
+            "client_id": user.id,
+            "name": user.name,
+            "email": user.email,
+            "message": f"Client '{user.name}' created successfully.",
+        }
+    except Exception as e:
+        logger.error("Failed to create client: %s", e)
+        result = {"success": False, "error": str(e)}
 
     return {
         **workflow_state,

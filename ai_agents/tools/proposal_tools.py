@@ -720,6 +720,9 @@ class GetPricingReferencesTool(BaseTool):
         if client_id:
             qs = qs.filter(project__client_id=client_id)
 
+        if opportunity_type:
+            qs = qs.filter(opportunities__opportunity_type=opportunity_type)
+
         references = []
         for proposal in qs[:limit]:
             project = proposal.project
