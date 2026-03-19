@@ -529,7 +529,22 @@ class PayableBill(NameModelMixin):
     is_recurring = models.BooleanField(
         default=False, help_text="is_recurring"
     )
-
+    next_recurring_date = models.DateField(
+        null=True, blank=True, help_text="next_recurring_date"
+    )
+    end_date = models.DateField(
+        null=True, blank=True, help_text="end_date for recurring bill"
+    )
+    run_day = models.PositiveBigIntegerField(
+        null=True, blank=True, help_text="Day of month to run recurring bill (1-28)"
+    )
+    parent = models.ForeignKey(
+        "self",
+        related_name="recurring_bills",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+    )
     def clean_status(self, value):
         """Set timestamp when status changes."""
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):

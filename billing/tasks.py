@@ -16,17 +16,30 @@ from quickbooks.objects.detailline import (
     AccountBasedExpenseLine,
     AccountBasedExpenseLineDetail,
 )
+from datetime import date
 
 @shared_task(name="billing.recurring_quickbooks")
 def recurring_quickbooks():
     try:
-        todays_payable_list = PayableBill.objects.filter(is_recurring=True)
-        print(f"Recurring Quickbooks Task: Found {todays_payable_list.count()} bills created today.")
+        todays_recurring_payable_list = PayableBill.objects.filter(is_recurring=True, run_day=date.today().day)
+        print(f"Recurring Quickbooks Task: Found {todays_recurring_payable_list.count()} bills created today.")
         qb_client = get_qbo_client()
         logger.info("quickbook client has created", qb_client)
-        logger.info(f"Recurring Quickbooks Task: Found {todays_payable_list.count()} bills created today.")
-        for payable_bill in todays_payable_list:
+        logger.info(f"Recurring Quickbooks Task: Found {todays_recurring_payable_list.count()} bills created today.")
+        for payable_bill in todays_recurring_payable_list:
+
+            if payable_bill.end_date and date.today() > payable_bill.end_date:
+                payable_bill.is_recurring = False
+                payable_bill.save()
+                logger.info(f"Recurring Quickbooks Task: Skipping bill {payable_bill.id} as it has passed its end date.")
+                continue
+
             bill = QickbooksBill()
+            payable_instance = PayableBill.objects.get(pk=payable_bill.pk)
+            payable_instance.pk = None
+
+            
+
             vendor = vendor_get_or_create(qb_client=qb_client, payable_bill=payable_bill)
             bill.VendorRef = Ref()
             bill.VendorRef.value = vendor.Id
@@ -46,8 +59,11 @@ def recurring_quickbooks():
 
             bill.Line = bill_lines
             bill.save(qb=qb_client)
-            payable_bill.is_recurring = False
-            payable_bill.save()
+            
+            payable_instance.is_recurring = False
+            payable_instance.parent = payable_bill
+            payable_instance.qbo_id = bill.Id
+            payable_instance.save()
             print(bill.Id)
     except Exception as e:
         logger.error(f"Error in recurring_quickbooks task: {str(e)}")
