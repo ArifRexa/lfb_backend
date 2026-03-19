@@ -23,6 +23,7 @@ from billing.filters import (
     InvoiceAssetFilterSet,
     InvoiceFilterSet,
     PayableBillFilterSet,
+    BillableProjectFilterSet,
 )
 from billing.integrations.quickbooks import (
     attach_invoice_assets_to_qbo,
@@ -49,6 +50,7 @@ from billing.serializers import (
     InvoicePaymentSerializer,
     InvoiceSerializer,
     PayableBillSerializer,
+    InvoiceStatusUpdateSerializer,
 )
 from billing.tasks import send_bill_email_task
 from client.models import OrderItem
@@ -138,7 +140,7 @@ class BillableProjectViewSet(BaseModelViewSet):
             ),
         )
     )
-    filterset_class = ProjectFilterSet
+    filterset_class = BillableProjectFilterSet
     serializer_class = BillableProjectSerializer
     http_method_names = ["get"]
 
@@ -170,7 +172,11 @@ class PayableBillViewSet(BaseModelViewSet):
                 status=status.HTTP_307_TEMPORARY_REDIRECT,
             )
         try:
-            qbo_bill = create_qbo_bill(qb_client=qb_client, payable_bill=payable_bill, expense_account_id=request.query_params.get("expense_account_id"))
+            qbo_bill = create_qbo_bill(
+                qb_client=qb_client,
+                payable_bill=payable_bill,
+                expense_account_id=request.query_params.get("expense_account_id"),
+            )
             payable_bill.qbo_id = qbo_bill.Id
             payable_bill.status = BillStatusChoices.APPROVED
             payable_bill.save()
@@ -182,7 +188,7 @@ class PayableBillViewSet(BaseModelViewSet):
             )
         except QuickbooksException as exc:
             raise ValidationError(f"QuickBooks sync failed for payables : {str(exc)}")
-        
+
     @decorators.action(
         methods=["get"],
         detail=False,
@@ -214,9 +220,7 @@ class PayableBillViewSet(BaseModelViewSet):
                 {
                     "id": account.Id,
                     "name": account.Name,
-                    "fully_qualified_name": getattr(
-                        account, "FullyQualifiedName", ""
-                    ),
+                    "fully_qualified_name": getattr(account, "FullyQualifiedName", ""),
                     "account_type": getattr(account, "AccountType", ""),
                     "account_sub_type": getattr(account, "AccountSubType", ""),
                     "classification": getattr(account, "Classification", ""),
@@ -231,7 +235,9 @@ class PayableBillViewSet(BaseModelViewSet):
             )
             return response.Response(serialized_accounts, status=status.HTTP_200_OK)
         except QuickbooksException as exc:
-            raise ValidationError(f"QuickBooks sync failed while fetching accounts : {str(exc)}")
+            raise ValidationError(
+                f"QuickBooks sync failed while fetching accounts : {str(exc)}"
+            )
 
 
 class InvoiceViewSet(BaseModelViewSet):
@@ -254,6 +260,7 @@ class InvoiceViewSet(BaseModelViewSet):
     action_serializers = {
         "get_project_co_items": BillableOrderItemSerializer,
         "cl_payments": InvoicePaymentSerializer,  # create/list payments
+        "update_status": InvoiceStatusUpdateSerializer,
     }
     serializer_class = InvoiceSerializer
 
@@ -468,6 +475,10 @@ class InvoiceViewSet(BaseModelViewSet):
 
         page = self.paginate_queryset(InvoicePayment.objects.filter(invoice_id=pk))
         return self.get_paginated_response(self.get_serializer(page, many=True).data)
+
+    @decorators.action(methods=["patch"], detail=True, url_path="update-status")
+    def update_status(self, request, pk):
+        return super().update(request)
 
 
 class InvoiceAssetViewSet(BaseModelViewSet):

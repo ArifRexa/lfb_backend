@@ -417,29 +417,26 @@ class BillableOrderItemSerializer(BaseModelSerializer):
             "tax_per_unit",
             "calculated_unit_cost",
         )
-
-        df = pd.DataFrame(qs)
-
-        for service_type, group in df.groupby("po_service_type"):
-            total_quantity = group["quantity"].mean()
-            if service_type == "product":
-                actual_unit_cost = group["calculated_unit_cost"].mean()
-
-            else:
-                actual_unit_cost = group["calculated_unit_cost"].sum()
-
-            result.append(
-                {
-                    "service_type": service_type,
-                    "unit_cost": round(Decimal(actual_unit_cost), 2),
-                    "quantity": total_quantity,
-                    "entries": group.to_dict("records"),
-                }
-            )
-
-        calculated_unit_cost = round(sum([item["unit_cost"] for item in result]), 2)
-        final_result = {"unit_cost": calculated_unit_cost, "groups": result}
-        return final_result
+        if qs:
+            df = pd.DataFrame(qs)
+            for service_type, group in df.groupby("po_service_type"):
+                total_quantity = group["quantity"].mean()
+                if service_type == "product":
+                    actual_unit_cost = group["calculated_unit_cost"].mean()
+                else:
+                    actual_unit_cost = group["calculated_unit_cost"].sum()
+                result.append(
+                    {
+                        "service_type": service_type,
+                        "unit_cost": round(Decimal(actual_unit_cost), 2),
+                        "quantity": total_quantity,
+                        "entries": group.to_dict("records"),
+                    }
+                )
+            calculated_unit_cost = round(sum([item["unit_cost"] for item in result]), 2)
+            final_result = {"unit_cost": calculated_unit_cost, "groups": result}
+            return final_result
+        return {}
 
     class Meta:
         model = OrderItem
@@ -946,3 +943,9 @@ class InvoiceAssetSerializer(BaseModelSerializer):
     class Meta:
         model = InvoiceAsset
         fields = "__all__"
+
+
+class InvoiceStatusUpdateSerializer(BaseModelSerializer):
+    class Meta:
+        model = Invoice
+        fields = ["status"]
