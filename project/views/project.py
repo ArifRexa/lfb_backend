@@ -456,7 +456,7 @@ class ProjectViewSet(BaseModelViewSet):
         ],
     )
     @decorators.action(methods=["get"], detail=False, url_path="time-tracking")
-    def get_total_billable_timer(self, request, *args, **kwargs):
+    def list_total_billable_timer(self, request, *args, **kwargs):
         qs = self.filter_queryset(
             Project.objects.alias(
                 total_tasks_elapsed_time=(
@@ -496,10 +496,59 @@ class ProjectViewSet(BaseModelViewSet):
                     2,
                 ),
             )
-            .values("id", "name", "total_elapsed_hour")
+            .values("id", "name", "total_elapsed_hour", "hourly_rate")
             .order_by("-total_elapsed_hour")
         )
         return self.get_paginated_response(self.paginate_queryset(qs))
+
+    @decorators.action(methods=["get"], detail=True, url_path="time-tracking")
+    def retrieve_total_billable_timer(self, request, pk, *args, **kwargs):
+        qs = (
+            Project.objects.alias(
+                total_tasks_elapsed_time=(
+                    Sum(
+                        "tasks__timer_elapsed",
+                        filter=Q(tasks__is_timer_running=False)
+                        & Q(tasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_subtask_elapsed_time=(
+                    Sum(
+                        "tasks__subtasks__timer_elapsed",
+                        filter=Q(tasks__subtasks__is_timer_running=False)
+                        & Q(tasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_revision_elapsed_time=(
+                    Sum(
+                        "tasks__revisions__timer_elapsed",
+                        filter=Q(tasks__revisions__is_timer_running=False)
+                        & Q(tasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+            )
+            .annotate(
+                total_duration=F("total_tasks_elapsed_time")
+                + F("total_subtask_elapsed_time")
+                + F("total_revision_elapsed_time"),
+                total_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_duration", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+            )
+            .values("id", "name", "total_elapsed_hour", "hourly_rate")
+            .order_by("-total_elapsed_hour")
+            .filter(id=pk)
+            .first()
+        )
+        print(qs)
+        return response.Response(qs)
 
     # TODO: REMOVE THE upload-asana-project METHOD IF NOT NEEDED ANYMORE. UNSAFE
     @decorators.action(

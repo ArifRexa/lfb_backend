@@ -8,7 +8,7 @@ from billing.constants import BillStatusChoices
 from billing.models import Bill, InvoiceAsset, PayableBill
 from project.constants import ProjectStatusChoices
 from project.models import Project, Task
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Exists, OuterRef, Q, Sum, Case, When, F
 
 
 class InvoiceFilterSet(django_filters.FilterSet):
@@ -45,14 +45,19 @@ class BillableProjectFilterSet(BaseModelFilterSet):
 
     def filter_by_status(self, queryset, name, value):
         if value:
-            queryset = queryset.annotate(
+            queryset = queryset.alias(
                 has_billable_task=Exists(
                     Task.objects.filter(
                         project_id=OuterRef("pk"),
                         invoice_task_line__isnull=True,
                         is_billable=True,
                     )
-                )
+                ),
+                total_paid=Sum("latest_invoice__payments__amount"),
+                is_paid=Case(
+                    When(Q(total_paid=F("latest_invoice__total_amount")), then=True),
+                    default=False,
+                ),
             )
             if value == "almost_ready_to_bill":
                 return queryset.filter(has_billable_task=True)
@@ -70,7 +75,7 @@ class BillableProjectFilterSet(BaseModelFilterSet):
                     )
                 )
             elif value == "billed":
-                return queryset.filter(
+                return queryset.exclude(is_paid=True).filter(
                     Q(status=ProjectStatusChoices.BILLED)
                     | Q(
                         latest_invoice__status__in=[
@@ -88,6 +93,7 @@ class BillableProjectFilterSet(BaseModelFilterSet):
                             BillStatusChoices.DEPOSITED,
                         ]
                     )
+                    | Q(is_paid=True)
                 )
             elif value == "cancelled":
                 return queryset.filter(
