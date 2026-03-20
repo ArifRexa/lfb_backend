@@ -12,7 +12,7 @@ from app.utils.filters import (
     ProximityOrderingFilter,
 )
 from app.utils.pagination import DummyPagination
-from app.utils.views import BaseModelViewSet
+from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
     TaskAssetFilterSet,
@@ -74,7 +74,64 @@ role_audience_lookups = {
 }
 
 
-class TaskViewSet(BaseModelViewSet):
+class TaskReportViewSet(ExportMixin):
+    report_querysets = {
+        "get_billable_tasks": Task.objects.filter(is_billable=True).values(
+            "id",
+            "name",
+            "project_id",
+            "project__name",
+            "assignee__name",
+            "invoice_task_line__invoice_id",
+        )
+    }
+
+    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
+    def get_billable_tasks(self, request):
+        # returns total project hour per client
+
+        return response.Response(self.report_querysets.get("get_billable_tasks"))
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/billable-tasks/export/xlsx",
+    )
+    def export_project_time_tracking(self, request):
+        qs = self.report_querysets.get("get_billable_tasks")
+        return ExportMixin.export_xlsx(
+            self,
+            request=request,
+            queryset=qs,
+            columns=[
+                "id",
+                "name",
+                "project_id",
+                "project__name",
+                "assignee__name",
+                "invoice_task_line__invoice_id",
+            ],
+            rename_columns={
+                "id": "Task ID",
+                "name": "Task Name",
+                "project_id": "Project ID",
+                "project__name": "Project Name",
+                "assignee__name": "Assignee",
+                "invoice_task_line__invoice_id": "Invoice ID",
+            },
+            ordered_column=[
+                "id",
+                "name",
+                "project_id",
+                "project__name",
+                "assignee__name",
+                "invoice_task_line__invoice_id",
+            ],
+            filename=f"Billable Tasks Report {timezone.now()}",
+        )
+
+
+class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
     queryset = (
         Task.objects.select_related(
             "parent",

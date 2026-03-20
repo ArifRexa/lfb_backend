@@ -212,6 +212,7 @@ class ExportMixin:
         exclude_columns=None,
         change_types=None,
         format_types=None,
+        filename="",
         *args,
         **kwargs,
     ):
@@ -263,7 +264,7 @@ class ExportMixin:
 
         with StyleFrame.ExcelWriter(bytes_io) as writer:
             sf.to_excel(writer, best_fit=list(df.columns))
-        filename = f"{self.get_export_file_name()}.xlsx"
+        filename = f"{filename or self.get_export_file_name()}.xlsx"
         response = HttpResponse(
             bytes_io.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
