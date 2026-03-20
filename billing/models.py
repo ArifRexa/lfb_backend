@@ -332,7 +332,18 @@ class Bill(ModelMixin):
 
     def save(self, *args, **kwargs):
         """Save the bill instance."""
-        return super().save(*args, **kwargs)
+        super().save(*args, **kwargs)
+
+        if self.status in [BillStatusChoices.DRAFT]:
+            self.project.status = ProjectStatusChoices.BILLABLE
+        elif self.status in [BillStatusChoices.APPROVED, BillStatusChoices.SENT]:
+            self.project.status = ProjectStatusChoices.BILLED
+        elif self.status in [
+            BillStatusChoices.PAID,
+            BillStatusChoices.DEPOSITED,
+        ] and self.project.billing_type not in [ClientBillingTypeChoices.RETAINER]:
+            self.project.status = ProjectStatusChoices.PAID
+        self.project.save()
 
     def __str__(self):
         return f"{self.code} - {self.client.name} - {self.total_amount}"
@@ -526,7 +537,25 @@ class PayableBill(NameModelMixin):
     approved_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was approved"
     )
-
+    is_recurring = models.BooleanField(
+        default=False, help_text="is_recurring"
+    )
+    next_recurring_date = models.DateField(
+        null=True, blank=True, help_text="next_recurring_date"
+    )
+    end_date = models.DateField(
+        null=True, blank=True, help_text="end_date for recurring bill"
+    )
+    run_day = models.PositiveBigIntegerField(
+        null=True, blank=True, help_text="Day of month to run recurring bill (1-28)"
+    )
+    parent = models.ForeignKey(
+        "self",
+        related_name="recurring_bills",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+    )
     def clean_status(self, value):
         """Set timestamp when status changes."""
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
@@ -656,7 +685,18 @@ class InvoiceTaskLine(ModelMixin):
         null=True,
     )
     description = models.TextField(default="", blank=True)
-    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    elapsed_hour = models.FloatField(default=0)
+    hourly_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("elapsed_hour") * F("hourly_rate"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
     is_taxable = models.BooleanField(default=False)
 
 

@@ -81,7 +81,7 @@ class InvoiceProductLineItemAdmin(admin.ModelAdmin):
 
 @admin.register(InvoiceTaskLine)
 class InvoiceTaskLineAdmin(admin.ModelAdmin):
-    list_display = ("id", "invoice", "task", "amount", "is_taxable")
+    list_display = ("id", "invoice", "task", "is_taxable")
     list_filter = ("is_taxable",)
     search_fields = ("invoice__code", "task__name", "task__id", "task__project__name")
     list_select_related = ("invoice", "task", "task__project")
