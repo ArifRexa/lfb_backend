@@ -317,6 +317,7 @@ class BillableProjectSerializer(BaseModelSerializer):
             "billing_type",
             "billing_type_display",
             "latest_invoice",
+            "related_tasks",
         ]
 
 
