@@ -15,7 +15,6 @@ from quickbooks.exceptions import QuickbooksException
 from rest_framework import decorators, parsers, response, status, viewsets
 from rest_framework.exceptions import ValidationError
 from django.utils import timezone
-from django.contrib.postgres.aggregates import ArrayAgg
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
@@ -123,15 +122,6 @@ class BillableProjectViewSet(BaseModelViewSet):
         )  # ignoring the projects that don't have client
         .select_related("client", "proposal")
         .annotate(
-            related_tasks=Case(
-                When(
-                    latest_invoice__isnull=False,
-                    then=ArrayAgg(F('latest_invoice__task_lines__task__name'),
-                                  filter=Q(latest_invoice__task_lines__task__name__isnull=False), distinct=True)
-                ), default=ArrayAgg(F('tasks__name'),
-                                    filter=Q(tasks__is_billable=True, tasks__invoice_task_line__isnull=True),
-                                    distinct=True)
-            ),
             computed_billing_type=Coalesce(
                 F("billing_type"), F("client__billing_type")
             ),
@@ -541,12 +531,12 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
         try:
             execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
             qbLogInstance.passed_at = timezone.now()
-        
+
         except Exception as e:
             print(e)
             qbLogInstance.failed_at = timezone.now()
             qbLogInstance.error_msg = str(e)
-        
+
         finally:
             qbLogInstance.save()
         return response.Response()

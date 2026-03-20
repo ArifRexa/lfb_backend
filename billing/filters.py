@@ -9,6 +9,7 @@ from billing.models import Bill, InvoiceAsset, PayableBill
 from project.constants import ProjectStatusChoices
 from project.models import Project, Task
 from django.db.models import Exists, OuterRef, Q, Sum, Case, When, F
+from django.contrib.postgres.aggregates import ArrayAgg
 
 
 class InvoiceFilterSet(django_filters.FilterSet):
@@ -60,9 +61,24 @@ class BillableProjectFilterSet(BaseModelFilterSet):
                 ),
             )
             if value == "almost_ready_to_bill":
-                return queryset.filter(has_billable_task=True)
+                return queryset.annotate(
+                    related_tasks=ArrayAgg(
+                        F("tasks__name"),
+                        filter=Q(
+                            tasks__is_billable=True,
+                            tasks__invoice_task_line__isnull=True,
+                        ),
+                        distinct=True,
+                    ),
+                ).filter(has_billable_task=True)
             elif value == "billable":
-                return queryset.filter(
+                return queryset.annotate(
+                    related_tasks=ArrayAgg(
+                        F("latest_invoice__task_lines__task__name"),
+                        filter=Q(latest_invoice__task_lines__task__name__isnull=False),
+                        distinct=True,
+                    ),
+                ).filter(
                     Q(status=ProjectStatusChoices.BILLABLE)
                     | Q(latest_invoice__status=BillStatusChoices.DRAFT)
                     & ~(
@@ -75,13 +91,25 @@ class BillableProjectFilterSet(BaseModelFilterSet):
                     )
                 )
             elif value == "billed":
-                return queryset.exclude(is_paid=True).filter(
-                    Q(status=ProjectStatusChoices.BILLED)
-                    | Q(
-                        latest_invoice__status__in=[
-                            BillStatusChoices.APPROVED,
-                            BillStatusChoices.SENT,
-                        ]
+                return (
+                    queryset.exclude(is_paid=True)
+                    .annotate(
+                        related_tasks=ArrayAgg(
+                            F("latest_invoice__task_lines__task__name"),
+                            filter=Q(
+                                latest_invoice__task_lines__task__name__isnull=False
+                            ),
+                            distinct=True,
+                        ),
+                    )
+                    .filter(
+                        Q(status=ProjectStatusChoices.BILLED)
+                        | Q(
+                            latest_invoice__status__in=[
+                                BillStatusChoices.APPROVED,
+                                BillStatusChoices.SENT,
+                            ]
+                        )
                     )
                 )
             elif value == "paid":
