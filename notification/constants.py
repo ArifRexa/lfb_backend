@@ -20,6 +20,8 @@ class NotificationTypeChoices(TextChoices):
     AI_SALES_ORDER_CREATED = "ai_sales_order_created", "AI Sales Order Created"
     USER_MENTIONED = "user_mentioned", "User Mentioned"
 
+    NEW_COMMENT = "new_comment", "New Comment"
+
     OTHER = "other", "Other"
 
     @classmethod
