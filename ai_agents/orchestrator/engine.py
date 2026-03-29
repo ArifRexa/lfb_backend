@@ -186,7 +186,7 @@ class AgentOrchestrator:
                 await self._route_to_agent("project_creation", user_message, state)
                 return
 
-            # Shortcut routing (Task 1.9): try regex shortcuts before supervisor
+            # Shortcut routing: try regex shortcuts before supervisor
             if getattr(settings, "USE_WORKFLOW_ENGINE", False):
                 from ai_agents.orchestrator.shortcuts import match_shortcut
 
@@ -217,7 +217,17 @@ class AgentOrchestrator:
         except Exception as e:
             if not self._cancelled:
                 logger.error("Error processing message: %s", e, exc_info=True)
-                await self.callbacks.on_error(f"Error processing message: {str(e)}")
+                error_msg = str(e)
+                # Provide user-friendly messages for common API errors
+                if "429" in error_msg or "insufficient_quota" in error_msg or "rate_limit" in error_msg.lower():
+                    error_msg = "Bravo's AI service is temporarily unavailable due to rate limits. Please try again in a moment."
+                elif "401" in error_msg or "invalid_api_key" in error_msg:
+                    error_msg = "Bravo's AI service is not configured properly. Please contact an administrator."
+                elif "timeout" in error_msg.lower() or "timed out" in error_msg.lower():
+                    error_msg = "The request took too long. Please try again or simplify your request."
+                else:
+                    error_msg = f"Something went wrong while processing your request. Please try again."
+                await self.callbacks.on_error(error_msg)
                 await self.callbacks.on_status("error")
         finally:
             self._processing = False
@@ -849,7 +859,12 @@ class AgentOrchestrator:
 
         except Exception as e:
             logger.error("Error resuming after approval: %s", e, exc_info=True)
-            await self.callbacks.on_error(f"Error resuming after approval: {str(e)}")
+            error_msg = str(e)
+            if "429" in error_msg or "insufficient_quota" in error_msg or "rate_limit" in error_msg.lower():
+                error_msg = "Bravo's AI service is temporarily unavailable due to rate limits. Please try again in a moment."
+            else:
+                error_msg = "Something went wrong while processing the approved action. Please try again."
+            await self.callbacks.on_error(error_msg)
             await self.callbacks.on_status("error")
         finally:
             self._processing = False

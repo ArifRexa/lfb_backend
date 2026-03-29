@@ -156,7 +156,7 @@ WORKFLOW_REGISTRY = {
         "allowed_roles": _ALL_INTERNAL_ROLES,
     },
     # -------------------------------------------------------------------------
-    # Phase 3: Opportunity Workflows
+    # Opportunity Workflows
     # -------------------------------------------------------------------------
     "create_opportunity": {
         "id": "create_opportunity",
@@ -239,7 +239,7 @@ WORKFLOW_REGISTRY = {
         "allowed_roles": _STAFF_ROLES,
     },
     # -------------------------------------------------------------------------
-    # Phase 3: Proposal Workflows
+    # Proposal Workflows
     # -------------------------------------------------------------------------
     "prepare_proposal": {
         "id": "prepare_proposal",

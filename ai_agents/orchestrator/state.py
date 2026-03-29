@@ -48,7 +48,7 @@ class AgentState(BaseModel):
     # User preferences from UserContext
     user_context: list = Field(default_factory=list)
 
-    # Delegation stack for multi-agent handoffs (Phase 2+)
+    # Delegation stack for multi-agent handoffs
     delegation_stack: list[DelegationFrame] = Field(default_factory=list)
 
     # Token/cost tracking for current session

@@ -70,6 +70,37 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "project_management",
         None,
     ),
+    # Purchase Order management
+    (
+        re.compile(r"\b(create|add|new)\b.+\b(purchase\s*order|PO)\b", re.I),
+        "purchase_order_management",
+        "create_purchase_order",
+    ),
+    (
+        re.compile(r"\b(search|find|show|list|get)\b.+\b(purchase\s*orders?|POs?)\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(pending|placed|delivered)\b\s+(purchase\s*orders?|POs?)\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(search|find|show|list)\b.+\bvendors?\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    (
+        re.compile(r"\bvendor\s+(details?|services?|pricing)\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
+    (
+        re.compile(r"\btrack.*shipment\b", re.I),
+        "purchase_order_management",
+        None,
+    ),
     # Order management
     (re.compile(r"\b(create|add|new)\b.+\border\b", re.I), "order_management", None),
     (
@@ -156,37 +187,6 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
     (
         re.compile(r"\bpricing\s+reference\b", re.I),
         "proposal_management",
-        None,
-    ),
-    # Purchase Order management
-    (
-        re.compile(r"\b(create|add|new)\b.+\b(purchase\s*order|PO)\b", re.I),
-        "purchase_order_management",
-        "create_purchase_order",
-    ),
-    (
-        re.compile(r"\b(search|find|show|list|get)\b.+\b(purchase\s*orders?|POs?)\b", re.I),
-        "purchase_order_management",
-        None,
-    ),
-    (
-        re.compile(r"\b(pending|placed|delivered)\b\s+(purchase\s*orders?|POs?)\b", re.I),
-        "purchase_order_management",
-        None,
-    ),
-    (
-        re.compile(r"\b(search|find|show|list)\b.+\bvendors?\b", re.I),
-        "purchase_order_management",
-        None,
-    ),
-    (
-        re.compile(r"\bvendor\s+(details?|services?|pricing)\b", re.I),
-        "purchase_order_management",
-        None,
-    ),
-    (
-        re.compile(r"\btrack.*shipment\b", re.I),
-        "purchase_order_management",
         None,
     ),
     # Inventory management

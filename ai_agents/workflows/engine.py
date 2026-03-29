@@ -51,7 +51,7 @@ class WorkflowEngine:
         """
         workflow_type = config["id"]
 
-        # Role check (Task 1.13)
+        # Role check
         allowed_roles = config.get("allowed_roles", [])
         if allowed_roles and hasattr(self.user, "role"):
             if self.user.role not in allowed_roles:
@@ -226,7 +226,7 @@ class WorkflowEngine:
 
     def execute_workflow_writes(self, draft: WorkflowDraft) -> dict:
         """
-        Execute all pending writes atomically (Task 1.11).
+        Execute all pending writes atomically.
 
         All writes are wrapped in transaction.atomic(). On failure,
         the entire transaction is rolled back.

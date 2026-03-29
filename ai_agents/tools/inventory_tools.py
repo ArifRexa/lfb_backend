@@ -1,10 +1,8 @@
 """
 LangChain tools for inventory and product management.
 
-Existing tools:
+Tools:
 - SearchProductsTool (search_products) — fuzzy search for order management
-
-Phase 4 additions:
 - SearchInventoryProductsTool — broader product search for inventory agent
 - GetInventoryProductDetailsTool — full product details with variants/locations
 - GetInventorySummaryTool — summary stats
@@ -215,7 +213,7 @@ class SearchProductsTool(BaseTool):
 
 
 # =============================================================================
-# Phase 4: SEARCH INVENTORY PRODUCTS (broader, for inventory agent)
+# SEARCH INVENTORY PRODUCTS (broader, for inventory agent)
 # =============================================================================
 
 
