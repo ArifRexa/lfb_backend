@@ -15,7 +15,6 @@ from quickbooks.exceptions import QuickbooksException
 from rest_framework import decorators, parsers, response, status, viewsets
 from rest_framework.exceptions import ValidationError
 from django.utils import timezone
-
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
@@ -532,12 +531,12 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
         try:
             execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
             qbLogInstance.passed_at = timezone.now()
-        
+
         except Exception as e:
             print(e)
             qbLogInstance.failed_at = timezone.now()
             qbLogInstance.error_msg = str(e)
-        
+
         finally:
             qbLogInstance.save()
         return response.Response()

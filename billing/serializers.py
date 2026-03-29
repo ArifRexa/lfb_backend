@@ -297,6 +297,7 @@ class BillableProjectSerializer(BaseModelSerializer):
     billing_type_display = serializers.SerializerMethodField()
     billable_amount = serializers.ReadOnlyField(source="computed_billing_amount")
     latest_invoice = BillMiniSerializer(read_only=True)
+    related_tasks = serializers.ListField(read_only=True)
     # def get_billable_amount(self, obj):
     #     if obj.client.billing_type == ClientBillingTypeChoices.RETAINER:
     #         return obj.client.retainer_amount
@@ -316,6 +317,7 @@ class BillableProjectSerializer(BaseModelSerializer):
             "billing_type",
             "billing_type_display",
             "latest_invoice",
+            "related_tasks",
         ]
 
 
