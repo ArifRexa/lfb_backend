@@ -609,6 +609,12 @@ class TaskViewSet(BaseModelViewSet):
         if tracker:
             tracker.stop()
 
+        user_total_duration = TimeTracker.objects.filter(
+            task=task,
+            user=request.user,
+        ).aggregate(total=Sum("total_duration"))["total"] or timedelta()
+
+
         return response.Response(
             {
                 "message": "Timer Stopped",
@@ -617,6 +623,7 @@ class TaskViewSet(BaseModelViewSet):
                 "total_duration": str(task.timer_elapsed),
                 "current_duration": 0,
                 "combined_duration": str(task.timer_elapsed),
+                "user_total_duration": str(user_total_duration),
             }
         )
 
@@ -633,6 +640,14 @@ class TaskViewSet(BaseModelViewSet):
             current_duration = now - task.timer_started_at
 
         combined_duration = task.timer_elapsed + current_duration
+        user_total_duration = TimeTracker.objects.filter(
+            task=task,
+            user=request.user,
+        ).aggregate(total=Sum("total_duration"))["total"] or timedelta()
+
+        user_current_duration = timedelta()
+        if task.is_timer_running and task.timer_started_at:
+            user_current_duration = now - task.timer_started_at 
 
         return response.Response(
             {
@@ -641,6 +656,8 @@ class TaskViewSet(BaseModelViewSet):
                 "total_duration": str(task.timer_elapsed),
                 "current_duration": str(current_duration),
                 "combined_duration": str(combined_duration),
+                "user_total_duration": str(user_total_duration),
+                "user_current_duration": str(user_current_duration),
             }
         )
 
