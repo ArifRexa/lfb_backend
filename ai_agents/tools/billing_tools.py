@@ -166,6 +166,26 @@ class GetInvoiceDetailsTool(BaseTool):
                 "amount": float(af.amount) if af.amount else None,
             })
 
+        task_lines = []
+        for tl in inv.task_lines.select_related("task").all():
+            task_lines.append({
+                "task": tl.task.name if tl.task else None,
+                "description": tl.description,
+                "elapsed_hour": tl.elapsed_hour,
+                "hourly_rate": float(tl.hourly_rate),
+                "amount": float(tl.amount) if tl.amount else None,
+                "is_taxable": tl.is_taxable,
+            })
+
+        project_tracker_lines = []
+        for ptl in inv.project_tracker_lines.select_related("project").all():
+            project_tracker_lines.append({
+                "project": ptl.project.name if ptl.project else None,
+                "elapsed_hour": ptl.elapsed_hour,
+                "hourly_rate": float(ptl.hourly_rate),
+                "amount": float(ptl.amount) if ptl.amount else None,
+            })
+
         payments = []
         total_paid = 0
         for pay in inv.payments.all():
@@ -198,6 +218,8 @@ class GetInvoiceDetailsTool(BaseTool):
             "product_lines": product_lines,
             "vendor_service_lines": vendor_service_lines,
             "additional_fee_lines": additional_fee_lines,
+            "task_lines": task_lines,
+            "project_tracker_lines": project_tracker_lines,
             "payments": payments,
         }
 
@@ -258,6 +280,7 @@ class GetBillableProjectsTool(BaseTool):
                 "status": project.status,
                 "billing_type": billing_type or None,
                 "billing_amount": float(project.billing_amount) if project.billing_amount else None,
+                "hourly_rate": float(project.hourly_rate) if project.hourly_rate else None,
             })
 
         if not results:
@@ -312,6 +335,7 @@ class SearchPayableBillsTool(BaseTool):
                 "total_amount": float(pb.total_amount) if pb.total_amount else None,
                 "bill_date": str(pb.bill_date) if pb.bill_date else None,
                 "due_date": str(pb.due_date) if pb.due_date else None,
+                "is_recurring": pb.is_recurring,
             })
 
         if not results:
