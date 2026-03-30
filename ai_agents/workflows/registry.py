@@ -337,6 +337,166 @@ WORKFLOW_REGISTRY = {
         "confirm_required": False,
         "allowed_roles": _STAFF_ROLES,
     },
+    # -------------------------------------------------------------------------
+    # Purchase Order Workflows
+    # -------------------------------------------------------------------------
+    "create_purchase_order": {
+        "id": "create_purchase_order",
+        "name": "Create Purchase Order",
+        "type": "guided_write",
+        "agent": "purchase_order_management",
+        "triggers": [
+            "create a purchase order",
+            "new purchase order",
+            "create a po",
+            "new po for",
+            "place an order with vendor",
+        ],
+        "required_entities": ["vendor_id", "items"],
+        "optional_entities": [
+            "project_id",
+            "client_id",
+            "due_date",
+            "notes",
+            "ship_via",
+        ],
+        "steps": [
+            {
+                "name": "resolve_vendor",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.resolve_vendor",
+            },
+            {
+                "name": "collect_po_details",
+                "type": "llm",
+                "description": "Gather vendor, items (product, quantity, unit cost), project link, due date",
+            },
+            {
+                "name": "build_po_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.build_po_preview",
+            },
+            {
+                "name": "confirm_po",
+                "type": "hitl",
+                "description": "User confirms PO details before placing the order",
+            },
+            {
+                "name": "execute_create_purchase_order",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.execute_create_purchase_order",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "receive_shipment": {
+        "id": "receive_shipment",
+        "name": "Receive Shipment",
+        "type": "guided_write",
+        "agent": "purchase_order_management",
+        "triggers": [
+            "receive shipment",
+            "receive against po",
+            "record receiving",
+            "shipment arrived",
+            "receive items for po",
+        ],
+        "required_entities": ["po_id", "received_items"],
+        "optional_entities": ["notes"],
+        "steps": [
+            {
+                "name": "resolve_po",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.resolve_po_for_receiving",
+            },
+            {
+                "name": "collect_received_quantities",
+                "type": "llm",
+                "description": "Show PO items and ask user which items and quantities were received",
+            },
+            {
+                "name": "build_receiving_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.build_receiving_preview",
+            },
+            {
+                "name": "confirm_receiving",
+                "type": "hitl",
+                "description": "User confirms received quantities before updating inventory",
+            },
+            {
+                "name": "execute_receive_shipment",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.execute_receive_shipment",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Billing Workflows
+    # -------------------------------------------------------------------------
+    "create_invoice": {
+        "id": "create_invoice",
+        "name": "Create Invoice",
+        "type": "guided_write",
+        "agent": "billing_management",
+        "triggers": [
+            "create an invoice",
+            "new invoice",
+            "invoice this project",
+            "bill the client",
+            "generate invoice",
+        ],
+        "required_entities": ["project_id"],
+        "optional_entities": [
+            "product_lines",
+            "vendor_service_lines",
+            "additional_fee_lines",
+            "task_lines",
+            "notes",
+            "due_date",
+            "tax_type",
+            "tax_value",
+            "discount_type",
+            "discount_value",
+        ],
+        "steps": [
+            {
+                "name": "resolve_project",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.billing_handlers.resolve_project_for_invoice",
+            },
+            {
+                "name": "get_billable_items",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.billing_handlers.get_billable_items",
+            },
+            {
+                "name": "collect_invoice_details",
+                "type": "llm",
+                "description": "Present billable items and gather line items, fees, terms, and due date",
+            },
+            {
+                "name": "build_invoice_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.billing_handlers.build_invoice_preview",
+            },
+            {
+                "name": "confirm_invoice",
+                "type": "hitl",
+                "description": "User confirms invoice details before creating",
+            },
+            {
+                "name": "execute_create_invoice",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.billing_handlers.execute_create_invoice",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
 }
 
 

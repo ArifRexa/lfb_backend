@@ -82,6 +82,22 @@ AGENT_REGISTRY = {
         "class": "ai_agents.agents.billing_agent.BillingAgent",
         "description": "Invoice lookup, billing summary, payable bills, payment tracking",
     },
+    "handoff_management": {
+        "class": "ai_agents.agents.handoff_agent.HandoffAgent",
+        "description": "Cross-functional handoff readiness checks between teams (sales, merch, production, shipping, billing)",
+    },
+    "shipment_management": {
+        "class": "ai_agents.agents.shipment_agent.ShipmentAgent",
+        "description": "Shipment tracking, delivery status, delayed shipments, logistics",
+    },
+    "dashboard": {
+        "class": "ai_agents.agents.dashboard_agent.DashboardAgent",
+        "description": "Daily attention items, weekly risk review, today's changes, personal work summary",
+    },
+    "data_hygiene": {
+        "class": "ai_agents.agents.data_hygiene_agent.DataHygieneAgent",
+        "description": "Duplicate detection, missing data audit, stale record review for data quality",
+    },
 }
 
 
@@ -190,6 +206,18 @@ Route to the correct specialist by responding with ONLY the route marker:
 
 - [ROUTE:billing_management] -- invoice lookup, billing summary, payable bills, payment tracking, billable projects
   Examples: "show unpaid invoices", "billing summary", "vendor bills", "invoice payments", "billable projects"
+
+- [ROUTE:handoff_management] -- cross-functional readiness checks, handoff between teams
+  Examples: "is this ready for production?", "hand this off to merch", "what's missing before we can ship?", "readiness check"
+
+- [ROUTE:shipment_management] -- shipment tracking, delivery status, delayed shipments, logistics
+  Examples: "track shipment", "delayed shipments", "shipment status", "where is the shipment?", "delivery summary"
+
+- [ROUTE:dashboard] -- daily attention items, risk review, today's changes, personal work summary
+  Examples: "what needs attention today?", "what's at risk this week?", "what changed today?", "my work summary"
+
+- [ROUTE:data_hygiene] -- duplicate detection, missing data audit, stale record review
+  Examples: "find duplicate clients", "audit missing data", "stale projects", "data quality check"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]

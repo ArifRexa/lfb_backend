@@ -98,7 +98,7 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
     ),
     (
         re.compile(r"\btrack.*shipment\b", re.I),
-        "purchase_order_management",
+        "shipment_management",
         None,
     ),
     # Order management
@@ -249,6 +249,105 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
     (
         re.compile(r"\binvoice\s+payments?\b", re.I),
         "billing_management",
+        None,
+    ),
+    # Handoff management
+    (
+        re.compile(r"\b(ready|readiness)\s+(for|check)\s+(production|merch|shipping|billing)\b", re.I),
+        "handoff_management",
+        None,
+    ),
+    (
+        re.compile(r"\bhand\s*(off|over)\b.+\b(to|for)\b", re.I),
+        "handoff_management",
+        None,
+    ),
+    (
+        re.compile(r"\bwhat.+missing\s+(before|for)\b", re.I),
+        "handoff_management",
+        None,
+    ),
+    (
+        re.compile(r"\bhandoff\s+(history|checklist|status)\b", re.I),
+        "handoff_management",
+        None,
+    ),
+    # Shipment management
+    (
+        re.compile(r"\b(search|find|show|list|get)\b.+\bshipments?\b", re.I),
+        "shipment_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(delayed|late|overdue)\b.+\bshipments?\b", re.I),
+        "shipment_management",
+        None,
+    ),
+    (
+        re.compile(r"\bshipment\s+(status|details?|summary|tracking)\b", re.I),
+        "shipment_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(delivery|deliveries)\s+(status|summary)\b", re.I),
+        "shipment_management",
+        None,
+    ),
+    # Dashboard / Executive
+    (
+        re.compile(r"\bwhat\s+(needs?\s+)?attention\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\bwhat.+(at\s+)?risk\s+(this\s+)?week\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\bwhat\s+changed\s+today\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\b(my|personal)\s+(work\s+)?summary\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\boverdue\s+(tasks?|items?|work)\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\bdaily\s+(review|summary|report)\b", re.I),
+        "dashboard",
+        None,
+    ),
+    # Data Hygiene
+    (
+        re.compile(r"\b(find|detect|check)\b.+\bduplicates?\b", re.I),
+        "data_hygiene",
+        None,
+    ),
+    (
+        re.compile(r"\bduplicate\s+(clients?|products?|vendors?)\b", re.I),
+        "data_hygiene",
+        None,
+    ),
+    (
+        re.compile(r"\b(missing|incomplete)\s+data\b", re.I),
+        "data_hygiene",
+        None,
+    ),
+    (
+        re.compile(r"\bdata\s+(quality|audit|hygiene|cleanup)\b", re.I),
+        "data_hygiene",
+        None,
+    ),
+    (
+        re.compile(r"\bstale\s+(records?|projects?|opportunities?)\b", re.I),
+        "data_hygiene",
         None,
     ),
 ]

@@ -58,6 +58,9 @@ TOOLS_REQUIRE_APPROVAL = [
     "create_vendor",
     # Inventory write operations
     "create_stock_movement",
+    # Handoff write operations
+    "create_handoff_checklist",
+    "complete_handoff",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -133,6 +136,23 @@ TOOLS_AUTO_APPROVE = [
     "search_payable_bills",
     "get_invoice_payments",
     "get_billing_summary",
+    # Handoff read operations
+    "check_handoff_readiness",
+    "get_handoff_history",
+    # Shipment read operations
+    "search_shipments",
+    "get_shipment_details",
+    "get_delayed_shipments",
+    "get_shipment_summary",
+    # Dashboard read operations
+    "get_attention_items",
+    "get_weekly_risk",
+    "get_today_changes",
+    "get_personal_summary",
+    # Data hygiene read operations
+    "detect_duplicates",
+    "missing_data_audit",
+    "stale_record_review",
 ]
 
 

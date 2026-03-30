@@ -15,6 +15,7 @@ from .project import (
     ProjectProposal,
     ProjectStatusTracking,
 )
+from .handoff import HandoffChecklist
 from .proposal_version import ProposalVersion
 from .task import (
     SubTask,
@@ -33,6 +34,8 @@ __all__ = [
     "DeliveryMethod",
     "MerchItem",
     "WorkType",
+    # Handoff
+    "HandoffChecklist",
     # Opportunity
     "Opportunity",
     # Project models/managers
