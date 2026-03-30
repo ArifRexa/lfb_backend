@@ -1,3 +1,5 @@
+from django_filters import filterset
+
 from app.utils.parsers import CloudEventsJSONParser
 import os
 from decimal import Decimal
@@ -6,8 +8,17 @@ from rest_framework.parsers import JSONParser
 import requests
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Case, F, Prefetch, Q, Sum, When
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    Case,
+    F,
+    Prefetch,
+    Q,
+    Sum,
+    When,
+    ExpressionWrapper,
+    DecimalField,
+)
+from django.db.models.functions import Coalesce, JSONObject, Round, Extract
 from django.shortcuts import redirect
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -24,6 +35,7 @@ from billing.filters import (
     InvoiceFilterSet,
     PayableBillFilterSet,
     BillableProjectFilterSet,
+    BillableTaskFilterSet,
 )
 from billing.integrations.quickbooks import (
     attach_invoice_assets_to_qbo,
@@ -58,8 +70,9 @@ from client.models import OrderItem
 from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
 from project.filters import ProjectFilterSet
 from project.models import Project
+from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
-from purchase_order.models import OrderItem as PurchaseOrderItem
+from purchase_order.models import OrderItem as PurchaseOrderItem, Order as PurchaseOrder
 from user.constants import UserRoleChoices
 from quickbooks.objects.account import Account
 
@@ -480,6 +493,103 @@ class InvoiceViewSet(BaseModelViewSet):
     @decorators.action(methods=["patch"], detail=True, url_path="update-status")
     def update_status(self, request, pk):
         return super().update(request)
+
+    @extend_schema(
+        methods=["get"],
+        parameters=[  OpenApiParameter(
+                name="id",
+                description="Task ID",
+                required=False,
+                type=OpenApiTypes.INT,
+            ),
+            OpenApiParameter(
+                name="project",
+                description="Project ID",
+                required=True,
+                type=OpenApiTypes.INT,
+            )
+        ],
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="billable-tasks",
+        filterset_class=BillableTaskFilterSet,
+    )
+    def get_billable_tasks(self, request):
+        """Fetch billable tasks for a given project (is_billable=True and no existing invoice item)"""  # TODO: check for existing invoice items to avoid double billing
+
+        queryset = (
+            Task.objects.filter(
+                purchase_order__isnull=False,
+                is_billable=True,
+            )
+            .annotate(
+                amt_total_product=Sum(
+                    "purchase_order__items__amount",
+                    filter=Q(
+                        purchase_order__vendor__vendor_type=VendorTypeChoices.PRODUCT
+                    ),
+                    default=0,
+                ),
+                amt_total_service=Sum(
+                    "purchase_order__vendor_services__amount", default=0
+                ),
+                amt_total_time=ExpressionWrapper(
+                    Extract("timer_elapsed", "epoch")
+                    / 3600
+                    * F("project__hourly_rate"),
+                    output_field=DecimalField(),
+                ),
+                amt_total_shipping=F("purchase_order__shipping_cost"),
+                amt_total_tax=F("purchase_order__tax_amount"),
+                subtotal=Round(
+                    F("amt_total_product")
+                    + F("amt_total_service")
+                    + F("amt_total_time")
+                    + F("amt_total_shipping")
+                    + F("amt_total_tax"),
+                    2,
+                ), 
+                puchase_order = JSONObject(
+                    id=F("purchase_order__id"),
+                    code=F("purchase_order__code"),
+                    vendor_name=F("purchase_order__vendor__name"),
+                    vendor_type=F("purchase_order__vendor__vendor_type"),
+                    subtotal=Round(
+                    F("amt_total_product")
+                    + F("amt_total_service")
+                    + F("amt_total_tax"),
+                    2,
+                )  
+                ),
+                shipping=JSONObject(
+                    ship_via=F("purchase_order__ship_via"),
+                    shipping_cost=F("purchase_order__shipping_cost"),
+                    tracking_number=F("purchase_order__tracking_number"),
+                ),
+                time_tracking=JSONObject(
+                    elapsed_hours=Round(Extract("timer_elapsed", "epoch") / 3600,2),
+                    hourly_rate=F("project__hourly_rate"),
+                )
+            )
+            .values(
+                "id",
+                "name",
+                "amt_total_product",
+                "amt_total_service",
+                "amt_total_time",
+                "amt_total_shipping",
+                "amt_total_tax",
+                "subtotal",
+                "puchase_order",
+                "shipping",
+                "time_tracking",
+                "project",
+            )
+        )
+        page = self.paginate_queryset(self.filter_queryset(queryset))
+        return self.get_paginated_response(page)
 
 
 class InvoiceAssetViewSet(BaseModelViewSet):
