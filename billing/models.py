@@ -555,6 +555,9 @@ class PayableBill(NameModelMixin):
         blank=True,
     )
 
+    start_date = models.DateField(
+        null=True, blank=True, help_text="start_date for recurring bill"
+    )
     def clean_status(self, value):
         """Set timestamp when status changes."""
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):

@@ -20,6 +20,11 @@ class Vendor(NameModelMixin):
         default=VendorTypeChoices.OTHER,
         choices=VendorTypeChoices.choices,
     )
+    lead_time_days = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="Number of days it typically takes for this vendor to fulfill an order."
+    )
 
     path_place_order = models.CharField(
         max_length=512,
