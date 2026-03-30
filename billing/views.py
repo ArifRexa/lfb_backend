@@ -496,7 +496,8 @@ class InvoiceViewSet(BaseModelViewSet):
 
     @extend_schema(
         methods=["get"],
-        parameters=[  OpenApiParameter(
+        parameters=[
+            OpenApiParameter(
                 name="id",
                 description="Task ID",
                 required=False,
@@ -507,7 +508,7 @@ class InvoiceViewSet(BaseModelViewSet):
                 description="Project ID",
                 required=True,
                 type=OpenApiTypes.INT,
-            )
+            ),
         ],
     )
     @decorators.action(
@@ -550,28 +551,29 @@ class InvoiceViewSet(BaseModelViewSet):
                     + F("amt_total_shipping")
                     + F("amt_total_tax"),
                     2,
-                ), 
-                puchase_order = JSONObject(
+                ),
+                puchase_order=JSONObject(
                     id=F("purchase_order__id"),
                     code=F("purchase_order__code"),
                     vendor_name=F("purchase_order__vendor__name"),
                     vendor_type=F("purchase_order__vendor__vendor_type"),
                     subtotal=Round(
-                    F("amt_total_product")
-                    + F("amt_total_service")
-                    + F("amt_total_tax"),
-                    2,
-                )  
+                        F("amt_total_product")
+                        + F("amt_total_service")
+                        + F("amt_total_tax"),
+                        2,
+                    ),
                 ),
                 shipping=JSONObject(
+                    purchase_order=F("purchase_order__id"),
                     ship_via=F("purchase_order__ship_via"),
                     shipping_cost=F("purchase_order__shipping_cost"),
                     tracking_number=F("purchase_order__tracking_number"),
                 ),
                 time_tracking=JSONObject(
-                    elapsed_hours=Round(Extract("timer_elapsed", "epoch") / 3600,2),
+                    elapsed_hours=Round(Extract("timer_elapsed", "epoch") / 3600, 2),
                     hourly_rate=F("project__hourly_rate"),
-                )
+                ),
             )
             .values(
                 "id",

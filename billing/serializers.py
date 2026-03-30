@@ -10,6 +10,7 @@ from billing.models import (
     Invoice,
     InvoiceAdditionalFeeLine,
     InvoiceAsset,
+    InvoicePOLine,
     InvoicePayment,
     InvoiceProductLineItem,
     InvoiceTaskLine,
@@ -537,6 +538,15 @@ class InvoiceProductLineItemSerializer(BaseModelSerializer):
         ]
 
 
+class InvoicePOLineSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = InvoicePOLine
+        exclude = ["invoice"]
+
+
 class InvoiceSerializer(BaseModelSerializer):
     amount_paid = serializers.ReadOnlyField()
 
@@ -545,6 +555,7 @@ class InvoiceSerializer(BaseModelSerializer):
     additional_fee_lines = InvoiceAdditionalFeeLineSerializer(many=True, required=False)
     project_tracker_lines = ProjectTrackerLineSerializer(many=True, required=False)
     task_lines = InvoiceTaskLineSerializer(many=True, required=False)
+    purchase_order_lines = InvoicePOLineSerializer(many=True, required=False)
 
     representor_serializers = {
         "project": ProjectMiniSerializer,
@@ -900,6 +911,39 @@ class InvoiceSerializer(BaseModelSerializer):
                 id__in=[i.id for i in existing_task_line_items.values()]
             ).delete()
 
+    def _upsert_purchase_order_lines(self, instance, purchase_order_lines: list):
+        if purchase_order_lines is None:
+            return
+
+        to_create = []
+        to_update = []
+
+        existing_po_lines = instance.purchase_order_lines.in_bulk()
+
+        for i in purchase_order_lines:
+            item_data = i.copy()
+
+            if line := existing_po_lines.pop(item_data.get("id"), None):
+                to_update.append(line)
+            else:
+                line = InvoicePOLine(invoice=instance)
+                to_create.append(line)
+            for attr, value in item_data.items():
+                setattr(line, attr, value)
+
+        InvoicePOLine.objects.bulk_create(to_create, batch_size=1500)
+        InvoicePOLine.objects.bulk_update(
+            to_update,
+            fields=[
+                "purchase_order",
+                "description",
+                "quantity",
+                "unit_price",
+                "is_taxable",
+            ],
+        )
+        InvoicePOLine.objects.filter(id__in=list(existing_po_lines.keys())).delete()
+
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
 
@@ -907,6 +951,7 @@ class InvoiceSerializer(BaseModelSerializer):
         vendor_service_lines = validated_data.pop("vendor_service_lines", [])
         additional_fee_lines = validated_data.pop("additional_fee_lines", [])
         project_tracker_lines = validated_data.pop("project_tracker_lines", [])
+        purchase_order_lines = validated_data.pop("purchase_order_lines", [])
 
         invoice = Invoice.objects.create(**validated_data)
 
@@ -915,6 +960,7 @@ class InvoiceSerializer(BaseModelSerializer):
         self._add_additional_fee_lines(invoice, additional_fee_lines)
         self._add_project_tracker_lines(invoice, project_tracker_lines)
         self._add_task_lines(invoice, task_lines)
+        self._upsert_purchase_order_lines(invoice, purchase_order_lines)
 
         return invoice
 
@@ -925,6 +971,7 @@ class InvoiceSerializer(BaseModelSerializer):
         vendor_service_lines = validated_data.pop("vendor_service_lines", None)
         additional_fee_lines = validated_data.pop("additional_fee_lines", None)
         project_tracker_lines = validated_data.pop("project_tracker_lines", None)
+        purchase_order_lines = validated_data.pop("purchase_order_lines", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -935,6 +982,7 @@ class InvoiceSerializer(BaseModelSerializer):
         self._update_additional_fee_lines(instance, additional_fee_lines)
         self._update_project_tracker_lines(instance, project_tracker_lines)
         self._update_task_lines(instance, task_lines)
+        self._upsert_purchase_order_lines(instance, purchase_order_lines)
 
         return instance
 
