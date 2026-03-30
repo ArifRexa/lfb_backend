@@ -248,3 +248,40 @@ def notify_on_mention(sender, instance, created, **kwargs):
                 notification.recipients.set([user])
     except Exception as e:
         pass
+
+
+
+@receiver(post_save, sender=TaskComment)
+def notify_to_asssignee_and_assigne_by_on_comment(sender, instance, created, **kwargs):
+
+    if not created:
+        return
+
+    try:
+        task = instance.task
+        recipients = set()
+        if task.assignee:
+            recipients.add(task.assignee)
+        if task.assigned_by:
+            recipients.add(task.assigned_by)
+
+        # Remove the comment creator from recipients to avoid self-notification
+        if instance.created_by in recipients:
+            recipients.remove(instance.created_by)
+
+        if not recipients:
+            return
+        
+
+        title = f"New comment on task: {task.name[:50]}{'...' if len(task.name) > 50 else ''}"
+        message = f"{instance.created_by.name} commented on task: {task.name}"
+
+        notification = Notification.objects.create(
+            title=title,
+            message=message,
+            content_object=instance,  # Link to the comment
+            notification_type=NotificationTypeChoices.NEW_COMMENT,
+        )
+        notification.recipients.set(recipients)
+    except Exception as e:
+        pass
