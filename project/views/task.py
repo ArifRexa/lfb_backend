@@ -638,6 +638,11 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         )
         tracker.start()
 
+        user_total_duration = TimeTracker.objects.filter(
+            task=task,
+            user=request.user,
+        ).aggregate(total=Sum("total_duration"))["total"] or timedelta()
+
         return response.Response(
             {
                 "message": "Timer Started",
@@ -646,6 +651,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "total_duration": str(task.timer_elapsed),
                 "current_duration": 0,
                 "combined_duration": str(task.timer_elapsed),
+                "user_total_duration": str(user_total_duration),
             }
         )
 
