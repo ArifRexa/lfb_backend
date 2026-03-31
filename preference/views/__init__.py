@@ -1,0 +1,1 @@
+from .menuPreference import MenuPreferenceViewSet
