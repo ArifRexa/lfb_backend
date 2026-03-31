@@ -537,9 +537,7 @@ class PayableBill(NameModelMixin):
     approved_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was approved"
     )
-    is_recurring = models.BooleanField(
-        default=False, help_text="is_recurring"
-    )
+    is_recurring = models.BooleanField(default=False, help_text="is_recurring")
     next_recurring_date = models.DateField(
         null=True, blank=True, help_text="next_recurring_date"
     )
@@ -555,6 +553,10 @@ class PayableBill(NameModelMixin):
         on_delete=models.CASCADE,
         null=True,
         blank=True,
+    )
+
+    start_date = models.DateField(
+        null=True, blank=True, help_text="start_date for recurring bill"
     )
     def clean_status(self, value):
         """Set timestamp when status changes."""
@@ -715,6 +717,28 @@ class ProjectTimeTrackerLine(ModelMixin):
             F("elapsed_hour") * F("hourly_rate"),
             output_field=DecimalField(max_digits=16, decimal_places=2),
         ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
+
+
+class InvoicePOLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="purchase_order_lines"
+    )
+    purchase_order = models.ForeignKey(
+        "purchase_order.Order", on_delete=models.DO_NOTHING
+    )
+    description = models.TextField(default="", blank=True)
+    quantity = models.PositiveIntegerField(default=1)
+    unit_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    unit_price = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+
+    amount = models.GeneratedField(
+        expression=F("unit_price") * F("quantity"),
         output_field=DecimalField(max_digits=16, decimal_places=2),
         db_persist=True,
     )

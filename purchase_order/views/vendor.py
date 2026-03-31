@@ -1,7 +1,7 @@
 from app.utils.views import BaseModelViewSet
 from purchase_order.filters import VendorServiceFilterSet, VendorFilterSet
 from purchase_order.models import Vendor
-from purchase_order.serializers import VendorSerializer
+from purchase_order.serializers.vendor import VendorSerializer
 from purchase_order.models.vendor import VendorService, PricingGroup
 from purchase_order.serializers.vendor import (
     PricingGroupSerializer,

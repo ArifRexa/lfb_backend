@@ -132,3 +132,9 @@ class BillableProjectFilterSet(BaseModelFilterSet):
     class Meta:
         model = Project
         fields = ["status"]
+
+
+class BillableTaskFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = Task
+        fields = ["project"]

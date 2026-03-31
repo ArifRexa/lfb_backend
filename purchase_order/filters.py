@@ -32,4 +32,4 @@ class VendorFilterSet(BaseModelFilterSet):
 class OrderVendorServiceFilterSet(BaseModelFilterSet):
     class Meta:
         model = OrderVendorService
-        fields = ["project"]
+        fields = ['id', 'project']
