@@ -14,9 +14,12 @@ from django.db.models import (
     Case,
     F,
     FloatField,
+    OuterRef,
     Prefetch,
     Q,
+    Subquery,
     Sum,
+    Value,
     When,
     ExpressionWrapper,
     DecimalField,
@@ -75,7 +78,11 @@ from project.filters import ProjectFilterSet
 from project.models import Project
 from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
-from purchase_order.models import OrderItem as PurchaseOrderItem, Order as PurchaseOrder
+from purchase_order.models import (
+    OrderItem as PurchaseOrderItem,
+    Order as PurchaseOrder,
+    OrderVendorService,
+)
 from user.constants import UserRoleChoices
 from quickbooks.objects.account import Account
 
@@ -564,18 +571,27 @@ class InvoiceViewSet(BaseModelViewSet):
                     ),
                     2,
                 ),
+                po_items_total=Subquery(
+                    PurchaseOrderItem.objects.filter(
+                        order__tasks=OuterRef("purchase_order"),
+                        order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
+                    )
+                    .values("order")
+                    .annotate(total=(Sum("amount", default=Decimal(0))))
+                    .values("total"),
+                ),
+                po_services_total=Subquery(
+                    OrderVendorService.objects.filter(
+                        order=OuterRef("purchase_order"),
+                    )
+                    .values("order")
+                    .annotate(total=Sum("amount", default=Decimal(0)))
+                    .values("total")
+                ),
             )
             .annotate(
-                amt_total_product=Sum(
-                    "purchase_order__items__amount",
-                    filter=Q(
-                        purchase_order__vendor__vendor_type=VendorTypeChoices.PRODUCT
-                    ),
-                    default=Decimal(0),
-                ),
-                amt_total_service=Sum(
-                    "purchase_order__vendor_services__amount", default=Decimal(0)
-                ),
+                amt_total_product=Coalesce(F("po_items_total"), Decimal(0)),
+                amt_total_service=Coalesce(F("po_services_total"), Decimal(0)),
                 amt_total_time=ExpressionWrapper(
                     F("total_elapsed_hour") * F("project__hourly_rate"),
                     output_field=DecimalField(),
