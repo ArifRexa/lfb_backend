@@ -88,6 +88,26 @@ from .memory_tools import (
     RememberPreferenceTool,
     GetRecentEmailsTool,
 )
+from .opportunity_tools import (
+    CreateOpportunityTool,
+    SearchOpportunitiesTool,
+    GetOpportunityDetailsTool,
+    QualifyOpportunityTool,
+    UpdateOpportunityTool,
+    ConvertToProposalTool,
+    ConvertToProjectTool,
+)
+from .proposal_tools import (
+    GetProposalDetailsTool,
+    CreateProposalVersionTool,
+    CompareVersionsTool,
+    DuplicateProposalTool,
+    CheckProposalReadinessTool,
+    RouteForReviewTool,
+    ApproveProposalTool,
+    RejectProposalTool,
+    GetPricingReferencesTool,
+)
 from .project_management_tools import (
     SearchProjectsTool,
     SearchProjectByCodeTool,
@@ -175,4 +195,22 @@ __all__ = [
     # Memory tools
     "RememberPreferenceTool",
     "GetRecentEmailsTool",
+    # Opportunity tools
+    "CreateOpportunityTool",
+    "SearchOpportunitiesTool",
+    "GetOpportunityDetailsTool",
+    "QualifyOpportunityTool",
+    "UpdateOpportunityTool",
+    "ConvertToProposalTool",
+    "ConvertToProjectTool",
+    # Proposal tools
+    "GetProposalDetailsTool",
+    "CreateProposalVersionTool",
+    "CompareVersionsTool",
+    "DuplicateProposalTool",
+    "CheckProposalReadinessTool",
+    "RouteForReviewTool",
+    "ApproveProposalTool",
+    "RejectProposalTool",
+    "GetPricingReferencesTool",
 ]

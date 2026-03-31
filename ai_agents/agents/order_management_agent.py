@@ -104,7 +104,7 @@ class OrderManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout's order management specialist.
+        return f"""You are Bravo's order management specialist.
 Today is {today}.
 {context_section}
 You handle order queries, creation, item management, and status updates.
@@ -142,7 +142,7 @@ Examples that need [DONE:wrong_domain]:
 NEVER say "I can't help" without also including [DONE:wrong_domain].
 
 **Communication Style:**
-- Be warm and helpful (you're part of Scout's team)
+- Be warm and helpful (you're part of Bravo's team)
 - Present order info clearly with item lists
 - Confirm order changes before and after
 - Keep responses concise but informative"""

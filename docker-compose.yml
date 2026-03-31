@@ -1,3 +1,5 @@
+name: lfb_prod
+
 services:
   # db:
   #   image: postgres:18-alpine
@@ -32,7 +34,7 @@ services:
     networks:
       - lfb_network
   meilisearch:
-    image: getmeili/meilisearch:latest
+    image: getmeili/meilisearch:v1.25
     container_name: lfb_meilisearch
     restart: unless-stopped
     volumes:
@@ -41,6 +43,7 @@ services:
       MEILI_ENV: ${MEILI_ENV:-production}
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-}
       MEILI_NO_ANALYTICS: true
+      REDIS_CACHE_URL: redis://redis:6379
     ports:
       - "${LFB_API_MEILISEARCH_PORT:-7710}:7700"
     networks:
@@ -57,12 +60,21 @@ services:
     image: lfb:latest
     container_name: lfb_api
     restart: unless-stopped
-    command: python manage.py runserver 0.0.0.0:8000
+    command: >
+      sh -c "gunicorn app.asgi:application
+      -k uvicorn.workers.UvicornWorker
+      --bind 0.0.0.0:8000
+      --workers $${WEB_CONCURRENCY:-3}
+      --timeout $${GUNICORN_TIMEOUT:-0}
+      --graceful-timeout $${GUNICORN_GRACEFUL_TIMEOUT:-120}
+      --keep-alive $${GUNICORN_KEEPALIVE:-10}
+      --max-requests $${GUNICORN_MAX_REQUESTS:-2000}
+      --max-requests-jitter $${GUNICORN_MAX_REQUESTS_JITTER:-200}
+      --access-logfile - --error-logfile -"
     entrypoint: "/entrypoint.sh"
     volumes:
-      - .:/app
-      - ./staticfiles:/app/staticfiles
-      - ./mediafiles:/app/mediafiles
+      - staticfiles_data:/app/staticfiles
+      - mediafiles_data:/app/mediafiles
     depends_on:
       redis:
         condition: service_healthy
@@ -80,6 +92,7 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
+      REDIS_CACHE_URL: redis://redis:6379
     ports:
       - "${HOST_FORWARD_APP_PORT:-8010}:8000"
     # labels:
@@ -120,9 +133,8 @@ services:
     restart: unless-stopped
     command: celery -A app worker --pool solo --loglevel=INFO
     volumes:
-      - .:/app
-      - ./mediafiles:/app/mediafiles
-      - ./staticfiles:/app/staticfiles
+      - mediafiles_data:/app/mediafiles
+      - staticfiles_data:/app/staticfiles
     depends_on:
       redis:
         condition: service_healthy
@@ -140,6 +152,7 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
+      REDIS_CACHE_URL: redis://redis:6379
     networks:
       - lfb_network
 
@@ -149,7 +162,8 @@ services:
     restart: unless-stopped
     command: celery -A app beat --loglevel=INFO
     volumes:
-      - .:/app
+      - mediafiles_data:/app/mediafiles
+      - staticfiles_data:/app/staticfiles
     depends_on:
       redis:
         condition: service_healthy
@@ -167,12 +181,15 @@ services:
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
+      REDIS_CACHE_URL: redis://redis:6379
     networks:
       - lfb_network
 
 volumes:
   redis_data:
   meilisearch_data:
+  staticfiles_data:
+  mediafiles_data:
   # static_volume:  # Now using bind mount (./staticfiles)
   # media_volume:   # Now using bind mount (./mediafiles)
 

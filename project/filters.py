@@ -1,9 +1,15 @@
-from django.db.models import Count, F, Q
+from django.db.models import Count, F, Q, TextField, Value
 from django.utils.timezone import now
 from django_filters import filters
 from rest_framework.filters import BaseFilterBackend
-from django.db.models.functions import Greatest
-from django.contrib.postgres.search import SearchVector, SearchQuery, SearchRank, TrigramSimilarity
+from django.db.models.functions import Cast, Coalesce, Greatest
+from django.contrib.postgres.search import (
+    SearchVector,
+    SearchQuery,
+    SearchRank,
+    TrigramSimilarity,
+    TrigramWordSimilarity,
+)
 
 
 from app.utils.filters import BaseModelFilterSet
@@ -30,7 +36,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         null_value=None,
         method="filter_proposal_status",
     )
-    approaching_billing = filters.BooleanFilter(method="filter_approaching_billing")
+    # approaching_billing = filters.BooleanFilter(method="filter_approaching_billing")
     status = filters.ChoiceFilter(
         method="filter_by_status", choices=ProjectStatusChoices.choices
     )
@@ -82,7 +88,6 @@ class ProjectFilterSet(BaseModelFilterSet):
                         BillStatusChoices.SENT,
                         BillStatusChoices.APPROVED,
                         BillStatusChoices.CANCELLED,
-                        BillStatusChoices.OVERDUE,
                         BillStatusChoices.PAID,
                     ]
                 )
@@ -99,31 +104,17 @@ class ProjectFilterSet(BaseModelFilterSet):
 
     def filter_by_status(self, queryset, name, value):
         if value:
-            if value in [
-                ProjectStatusChoices.BILLABLE,
-                ProjectStatusChoices.BILLED,
-                ProjectStatusChoices.PAID,
-            ]:
-                if value == ProjectStatusChoices.BILLABLE:
-                    return queryset.exclude(
-                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
-                        | Q(latest_invoice__status=BillStatusChoices.PAID)
-                    ).filter(Q(status=ProjectStatusChoices.BILLABLE))
-                elif value == ProjectStatusChoices.BILLED:
-                    return queryset.filter(
-                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
-                    )
-                elif value == ProjectStatusChoices.PAID:
-                    return queryset.filter(
-                        Q(latest_invoice__status=BillStatusChoices.PAID)
-                    )
             status_list = [status.strip() for status in value.split(",")]
             return queryset.filter(status__in=status_list)
         return queryset
 
     class Meta:
         model = Project
-        fields = ["status", "client", "approaching_billing"]
+        fields = [
+            "status",
+            "client",
+            # "approaching_billing",
+        ]
 
 
 class TaskFilterSet(BaseModelFilterSet):
@@ -162,6 +153,31 @@ class TaskFilterSet(BaseModelFilterSet):
     exclude_outdated = filters.BooleanFilter(
         method="filter_exclude_outdated",
     )
+    invoice_status = filters.ChoiceFilter(
+        choices=(
+            ("generated", "Generated"),
+            ("billed", "billed"),
+            ("paid", "Paid"),
+        ),
+        method="filter_invoice_status",
+    )
+
+    def filter_invoice_status(self, queryset, name, value):
+        if value:
+            if value == "generated":
+                return queryset.filter(
+                    Q(invoice_task_line__isnull=True)
+                    | Q(invoice_task_line__invoice__status=BillStatusChoices.DRAFT)
+                )
+            elif value == "billed":
+                return queryset.filter(
+                    invoice_task_line__invoice__status=BillStatusChoices.APPROVED
+                )
+            elif value == "paid":
+                return queryset.filter(
+                    invoice_task_line__invoice__status=BillStatusChoices.PAID
+                )
+        return queryset
 
     def filter_has_due_at(self, queryset, name, value):
         if value:
@@ -216,8 +232,14 @@ class TaskFilterSet(BaseModelFilterSet):
         return queryset
 
     def filter_has_parent(self, queryset, name, value):
-        "if true: hide the subtasks else show all. this is basically `hide subtasks`"
+        """
+        true: show only subtasks
+        false: show only main tasks (hide subtasks)
+        none: return queryset
+        """
         if value:
+            return queryset.filter(parent__isnull=False)
+        if value is False:
             return queryset.filter(parent__isnull=True)
         return queryset
 
@@ -267,56 +289,68 @@ class TaskFilterSet(BaseModelFilterSet):
             "client",
             "assigned_by",
             "section",
+            "is_billable",
         ]
+
 
 class TaskSearchFilter(SearchFilter):
     search_param = "search"
-
-    def get_search_fields(self, view):
-        return getattr(view, "search_fields", [])
-
-    def get_trigram_fields(self, view):
-        trigram_fields = getattr(view, "trigram_search_fields", None)
-        if trigram_fields is not None:
-            return trigram_fields
-        return [f for f in self.get_search_fields(view) if "__" not in f]
+    search_config = "simple"
+    search_type = "websearch"
+    min_rank = 0.50
+    min_similarity = 0.60
 
     def filter_queryset(self, request, queryset, view):
-        query = request.query_params.get(self.search_param, "").strip()
-        if not query:
+        q = request.query_params.get(self.search_param, "").strip()
+        print("here")
+        if not q:
             return queryset
-
-        search_fields = self.get_search_fields(view)
-        trigram_fields = self.get_trigram_fields(view)
-
-        if not search_fields:
-            return queryset
-
-        weight_map = {0: "A", 1: "B", 2: "C", 3: "D"}
-        vector = None
-        for i, field in enumerate(search_fields):
-            weight = weight_map.get(i, "D")
-            sv = SearchVector(field, weight=weight)
-            vector = sv if vector is None else vector + sv
-
-        fts_query = SearchQuery(query, search_type="websearch")
-
-        annotations = {
-            "_search_rank": SearchRank(vector, fts_query),
-        }
-
-        filters = Q(_search_rank__gte=0.05)
-        if trigram_fields:
-            sim = Greatest(*[TrigramSimilarity(f, query) for f in trigram_fields]) \
-                if len(trigram_fields) > 1 \
-                else TrigramSimilarity(trigram_fields[0], query)
-            annotations["_search_sim"] = sim
-            filters |= Q(_search_sim__gte=0.2)
-            order_fields = ["-_search_rank", "-_search_sim"]
-        else:
-            order_fields = ["-_search_rank"]
-
-        return queryset.annotate(**annotations).filter(filters).order_by(*order_fields)
+        query = SearchQuery(q, search_type="websearch", config="simple")
+        queryset = (
+            queryset.alias(
+                name_text=Coalesce(
+                    Cast("name", TextField()), Value(""), output_field=TextField()
+                ),
+                desc_text=Coalesce(
+                    Cast("description_text", TextField()),
+                    Value(""),
+                    output_field=TextField(),
+                ),
+                vendor_name_text=Coalesce(
+                    Cast("purchase_order__vendor__name", TextField()),
+                    Value(""),
+                    output_field=TextField(),
+                ),
+                po_code_text=Coalesce(
+                    Cast("purchase_order__code", TextField()),
+                    Value(""),
+                    output_field=TextField(),
+                ),
+            )
+            .annotate(
+                search=(
+                    SearchVector("name_text", weight="A", config="simple")
+                    + SearchVector("desc_text", weight="B", config="simple")
+                    + SearchVector("po_code_text", weight="C", config="simple")
+                    + SearchVector("vendor_name_text", weight="D", config="simple")
+                ),
+                rank=SearchRank(F("search"), query, normalization=2),
+                sim=Greatest(
+                    TrigramSimilarity("name_text", q),
+                    TrigramWordSimilarity(q, "desc_text"),
+                    TrigramSimilarity("desc_text", q),
+                    TrigramSimilarity("vendor_name_text", q),
+                    TrigramSimilarity("po_code_text", q),
+                ),
+            )
+            .filter(
+                Q(rank__gte=self.min_rank)
+                | Q(sim__gte=self.min_similarity)
+                | Q(name__icontains=q)
+                | Q(desc_text__icontains=q)
+            )
+        )
+        return queryset.order_by("-rank", "-sim")
 
 
 class TaskAssetFilterSet(BaseModelFilterSet):

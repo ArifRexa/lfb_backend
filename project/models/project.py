@@ -189,7 +189,9 @@ class Project(ModelMixin):
         related_name="+",
         help_text="The most recent invoice generated for this project, if any.",
     )
-
+    hourly_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
     objects: ProjectModelManager = ProjectModelManager()
 
     def generate_code(self):

@@ -16,7 +16,7 @@ from project.serializers.project import ProjectMiniSerializer
 from project.serializers.section import SectionSerializer
 from user.serializers import UserBasicInfoSerializer
 from user.constants import UserRoleChoices
-from purchase_order.serializers import OrderMiniSerializer as POMiniSerializer
+from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
 from client.serializers import OrderMiniSerializer as COMiniSerializer
 
 
@@ -71,20 +71,22 @@ class TaskMiniSerializer(BaseModelSerializer):
 
 
 class TaskSerializer(BaseModelSerializer):
-    from billing.serializers import BillMiniSerializer
+    @property
+    def representor_serializers(self):
+        from billing.serializers import BillMiniSerializer
 
-    representor_serializers = {
-        "assignee": UserBasicInfoSerializer,
-        "assigned_by": UserBasicInfoSerializer,
-        # "project": ProjectMiniSerializer,
-        "revisions": TaskRevisionSerializer,
-        "depends_on": TaskMiniSerializer,
-        "parent": TaskMiniSerializer,
-        "section": SectionSerializer,
-        "purchase_order": POMiniSerializer,
-        "customer_order": COMiniSerializer,
-        "billing": BillMiniSerializer,
-    }
+        return {
+            "assignee": UserBasicInfoSerializer,
+            "assigned_by": UserBasicInfoSerializer,
+            # "project": ProjectMiniSerializer,
+            "revisions": TaskRevisionSerializer,
+            "depends_on": TaskMiniSerializer,
+            "parent": TaskMiniSerializer,
+            "section": SectionSerializer,
+            "purchase_order": POMiniSerializer,
+            "customer_order": COMiniSerializer,
+            "billing": BillMiniSerializer,
+        }
     count_subtasks = serializers.IntegerField(read_only=True)
     count_completed_subtasks = serializers.IntegerField(read_only=True)
     count_action_required = serializers.IntegerField(read_only=True)

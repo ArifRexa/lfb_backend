@@ -301,3 +301,37 @@ class ProjectProposalStatusChoices(models.TextChoices):
     APPROVED = "approved", "Approved by Client"
     REJECTED = "rejected", "Rejected by Client"
     REVIEW = "review", "Review Requested by Client"
+
+
+class OpportunityTypeChoices(models.TextChoices):
+    MERCHANDISE = "merchandise", "Merchandise"
+    DESIGN = "design", "Design"
+    PRINT = "print", "Print"
+    BRANDING = "branding", "Branding"
+    WEBSITE = "website", "Website"
+    PHOTOGRAPHY = "photography", "Photography"
+    OTHER = "other", "Other"
+
+
+class UrgencyChoices(models.TextChoices):
+    LOW = "low", "Low"
+    NORMAL = "normal", "Normal"
+    HIGH = "high", "High"
+    URGENT = "urgent", "Urgent"
+
+
+class OpportunityStatusChoices(models.TextChoices):
+    NEW = "new", "New"
+    QUALIFIED = "qualified", "Qualified"
+    PROPOSAL_REQUESTED = "proposal_requested", "Proposal Requested"
+    CONVERTED = "converted", "Converted"
+    LOST = "lost", "Lost"
+    ARCHIVED = "archived", "Archived"
+
+
+class ProposalVersionStatusChoices(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    SENT = "sent", "Sent to Client"
+    APPROVED = "approved", "Approved by Client"
+    REJECTED = "rejected", "Rejected by Client"
+    SUPERSEDED = "superseded", "Superseded by New Version"

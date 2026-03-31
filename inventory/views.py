@@ -4,15 +4,17 @@ from django.db.models.functions import Coalesce
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from django.db.models.aggregates import Count
-from django.db.models import F, Q, IntegerField, Sum, Value
+from django.db.models import F, Q, IntegerField, Sum, Value, OuterRef, Subquery
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
+from app.utils.pagination import StandardCursorPagination, StandardPagination
 from inventory.filters import (
     InventoryLocationFilterSet,
     ProductFilterSet,
+    ProductVariantFilterSet,
     StockMovementFilterSet,
 )
 from inventory.integration.shopify import get_access_token, list_shopify_locations
@@ -21,9 +23,11 @@ from app.utils.views import BaseModelViewSet
 from inventory.models import InventoryLocation, Location, Product, StockMovement
 from inventory.serializers import (
     InventoryLocationSerializer,
+    ListProductSerializer,
     LocationSerializer,
     ProductSerializer,
     StockMovementSerializer,
+    ProductVariantSerializer,
 )
 from user.models import ClientUser
 from rest_framework import decorators, status
@@ -64,6 +68,8 @@ class ProductViewSet(BaseModelViewSet):
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
+        "list_mini": ListProductSerializer,
+        "list_variants": ProductVariantSerializer,
     }
     ordering = ["name"]
 
@@ -72,6 +78,98 @@ class ProductViewSet(BaseModelViewSet):
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="list-mini",
+        pagination_class=StandardCursorPagination,
+    )
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="pagination_type",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Pagination type. Use `standard` for page number pagination; default uses cursor pagination.",
+            )
+        ]
+    )
+    def list_mini(self, request: Request, *args, **kwargs) -> Response:
+        variant_count_subquery = (
+            Product.objects.filter(parent_id=OuterRef("pk"))
+            .values("parent_id")
+            .annotate(total=Count("id"))
+            .values("total")[:1]
+        )
+        total_quantity_subquery = (
+            InventoryLocation.objects.filter(product__parent_id=OuterRef("pk"))
+            .values("product__parent_id")
+            .annotate(total=Sum("quantity"))
+            .values("total")[:1]
+        )
+        queryset = self.filter_queryset(
+            Product.objects.select_related("supplier")
+            .annotate(
+                count_variant=Coalesce(
+                    Subquery(variant_count_subquery, output_field=IntegerField()),
+                    Value(0),
+                ),
+                total_quantity=Coalesce(
+                    Subquery(total_quantity_subquery, output_field=IntegerField()),
+                    Value(0),
+                ),
+            )
+            .filter(parent__isnull=True)
+        )
+        pagination_type = request.query_params.get("pagination_type", "").lower()
+        paginator = (
+            StandardPagination()
+            if pagination_type == "page_number"
+            else StandardCursorPagination()
+        )
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = self.get_serializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
+
+    @decorators.action(
+        methods=["get"],
+        detail=True,
+        url_path="variants",
+        pagination_class=StandardCursorPagination,
+    )
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="pagination_type",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                description="Pagination type. Use `standard` for page number pagination; default uses cursor pagination.",
+            )
+        ]
+    )
+    def list_variants(self, request: Request, pk) -> Response:
+        queryset = ProductVariantFilterSet(
+            data=request.query_params,
+            queryset=(
+                Product.objects.with_mismatch_annotations()
+                .select_related("client")
+                .prefetch_related("variants", "inventory_locations")
+                .filter(parent_id=pk)
+            ),
+            request=request,
+        ).qs
+        pagination_type = request.query_params.get("pagination_type", "").lower()
+        paginator = (
+            StandardPagination()
+            if pagination_type == "page_number"
+            else StandardCursorPagination()
+        )
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        serializer = self.get_serializer(page, many=True)
+        return paginator.get_paginated_response(serializer.data)
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(methods=["get"], detail=False, url_path="brands")

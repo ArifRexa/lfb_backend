@@ -1,7 +1,9 @@
+import re
 from django.db.models import F, Q
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
 from inventory.models import InventoryLocation, Product, StockMovement
+from django.db.models.expressions import RawSQL
 
 
 class ProductFilterSet(BaseModelFilterSet):
@@ -31,11 +33,11 @@ class ProductFilterSet(BaseModelFilterSet):
     def filter_is_low_stock(self, queryset, name, value):
         if value is True:
             return queryset.filter(
-                Q(quantity__lte=F("alert_on_quantity"))
+                Q(total_quantity__lte=F("alert_on_quantity"))
             )  # returns only the low stock items
         elif value is False:
             return queryset.filter(
-                Q(quantity__gt=F("alert_on_quantity"))
+                Q(total_quantity__gt=F("alert_on_quantity"))
             )  # returns only the non-low stock items
         return queryset
 
@@ -49,6 +51,32 @@ class ProductFilterSet(BaseModelFilterSet):
             "brand",
             "category",
         ]
+
+
+class ProductVariantFilterSet(BaseModelFilterSet):
+    name = filters.CharFilter(field_name="name", lookup_expr="icontains")
+    sku = filters.CharFilter(field_name="sku", lookup_expr="icontains")
+    colors = filters.CharFilter(method="filter_colors")
+
+    def filter_colors(self, queryset, name, value):
+        if not value:
+            return queryset
+        # Support both comma-separated and space-separated values:
+        # "black,red", "black red", or mixed forms.
+        colors = [item.strip().lower() for item in re.split(r"[,\s]+", value) if item.strip()]
+        if not colors:
+            return queryset
+        table_name = queryset.model._meta.db_table
+        return queryset.annotate(
+            has_color=RawSQL(
+                f'EXISTS (SELECT 1 FROM unnest("{table_name}"."colors") c WHERE lower(c) = ANY(%s))',
+                (colors,),
+            )
+        ).filter(has_color=True)
+
+    class Meta:
+        model = Product
+        fields = ["name", "sku", "colors"]
 
 
 class InventoryLocationFilterSet(BaseModelFilterSet):

@@ -184,6 +184,7 @@ class Product(ModelMixin):
         related_name="products",
         blank=True,
         null=True,
+        db_index=True,
     )
     name = models.CharField(
         max_length=512,
@@ -224,7 +225,7 @@ class Product(ModelMixin):
         max_digits=16,
         help_text="Selling price per unit of the product",
     )
-    category = models.CharField(max_length=512, default="", blank=True)
+    category = models.CharField(max_length=512, default="", blank=True, db_index=True)
     shopify_integration = models.JSONField(
         blank=True,
         default=dict,
@@ -255,7 +256,7 @@ class Product(ModelMixin):
         blank=True,
         null=True,
     )
-    storefront_url = models.URLField(blank=True, null=True)
+    storefront_url = models.URLField(blank=True, null=True, db_index=True)
 
     objects: ProductModelManager = ProductModelManager()
 

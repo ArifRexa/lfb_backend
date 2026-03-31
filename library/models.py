@@ -78,6 +78,13 @@ def asset_upload_path(instance: "Asset", filename: str) -> str:
                 filename=filename
             )
 
+    # Email attachments — organized by year/month with UUID prefix to avoid collisions
+    if getattr(instance, "asset_type", None) == "email_attachment":
+        import uuid
+        from django.utils import timezone as tz
+        now = tz.now()
+        return f"assets/emails/{now.year}/{now.month:02d}/{uuid.uuid4().hex[:8]}/{filename}"
+
     # Default path
     return f"assets/{filename}"
 

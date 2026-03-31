@@ -12,7 +12,7 @@ from app.utils.filters import (
     ProximityOrderingFilter,
 )
 from app.utils.pagination import DummyPagination
-from app.utils.views import BaseModelViewSet
+from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
     TaskAssetFilterSet,
@@ -74,7 +74,64 @@ role_audience_lookups = {
 }
 
 
-class TaskViewSet(BaseModelViewSet):
+class TaskReportViewSet(ExportMixin):
+    report_querysets = {
+        "get_billable_tasks": Task.objects.filter(is_billable=True).values(
+            "id",
+            "name",
+            "project_id",
+            "project__name",
+            "assignee__name",
+            "invoice_task_line__invoice_id",
+        )
+    }
+
+    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
+    def get_billable_tasks(self, request):
+        # returns total project hour per client
+
+        return response.Response(self.report_querysets.get("get_billable_tasks"))
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/billable-tasks/export/xlsx",
+    )
+    def export_project_time_tracking(self, request):
+        qs = self.report_querysets.get("get_billable_tasks")
+        return ExportMixin.export_xlsx(
+            self,
+            request=request,
+            queryset=qs,
+            columns=[
+                "id",
+                "name",
+                "project_id",
+                "project__name",
+                "assignee__name",
+                "invoice_task_line__invoice_id",
+            ],
+            rename_columns={
+                "id": "Task ID",
+                "name": "Task Name",
+                "project_id": "Project ID",
+                "project__name": "Project Name",
+                "assignee__name": "Assignee",
+                "invoice_task_line__invoice_id": "Invoice ID",
+            },
+            ordered_column=[
+                "id",
+                "name",
+                "project_id",
+                "project__name",
+                "assignee__name",
+                "invoice_task_line__invoice_id",
+            ],
+            filename=f"Billable Tasks Report {timezone.now()}",
+        )
+
+
+class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
     queryset = (
         Task.objects.select_related(
             "parent",
@@ -151,7 +208,7 @@ class TaskViewSet(BaseModelViewSet):
         "stop_time_tracker": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
     }
-    ordering = ["=due_at"]
+    # ordering = ["=due_at"]
     ordering_fields = [
         "name",
         "created_at",
@@ -159,14 +216,6 @@ class TaskViewSet(BaseModelViewSet):
         "priority",
     ]
     # audience_lookups = role_audience_lookups
-
-    search_fields = [
-        "name", 
-        "assignee__name",
-        "purchase_order__code",
-        "purchase_order__vendor__name",
-    ]
-    trigram_search_fields = ["name"]
 
     def get_queryset(self):
         user = self.request.user
@@ -616,7 +665,13 @@ class TaskViewSet(BaseModelViewSet):
 
         if tracker:
             tracker.stop()
-        
+
+        user_total_duration = TimeTracker.objects.filter(
+            task=task,
+            user=request.user,
+        ).aggregate(total=Sum("total_duration"))["total"] or timedelta()
+
+
         return response.Response(
             {
                 "message": "Timer Stopped",
@@ -625,6 +680,7 @@ class TaskViewSet(BaseModelViewSet):
                 "total_duration": str(task.timer_elapsed),
                 "current_duration": 0,
                 "combined_duration": str(task.timer_elapsed),
+                "user_total_duration": str(user_total_duration),
             }
         )
 
@@ -641,6 +697,14 @@ class TaskViewSet(BaseModelViewSet):
             current_duration = now - task.timer_started_at
 
         combined_duration = task.timer_elapsed + current_duration
+        user_total_duration = TimeTracker.objects.filter(
+            task=task,
+            user=request.user,
+        ).aggregate(total=Sum("total_duration"))["total"] or timedelta()
+
+        user_current_duration = timedelta()
+        if task.is_timer_running and task.timer_started_at:
+            user_current_duration = now - task.timer_started_at 
 
         return response.Response(
             {
@@ -649,6 +713,8 @@ class TaskViewSet(BaseModelViewSet):
                 "total_duration": str(task.timer_elapsed),
                 "current_duration": str(current_duration),
                 "combined_duration": str(combined_duration),
+                "user_total_duration": str(user_total_duration),
+                "user_current_duration": str(user_current_duration),
             }
         )
 

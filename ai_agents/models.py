@@ -452,6 +452,221 @@ class BusinessOperation(ModelMixin):
         return f"{self.operation_type}: {name}"
 
 
+# =============================================================================
+# Bravo Workflow Engine Models
+# =============================================================================
+
+
+class WorkflowDraft(ModelMixin):
+    """
+    Persists in-progress Bravo workflows for resume capability.
+
+    Tracks workflow state across steps so workflows can be resumed if
+    the user disconnects or switches sessions.
+    """
+
+    class Status(models.TextChoices):
+        IN_PROGRESS = "in_progress", "In Progress"
+        COMPLETED = "completed", "Completed"
+        ABANDONED = "abandoned", "Abandoned"
+
+    session = models.ForeignKey(
+        BusinessSession,
+        on_delete=models.CASCADE,
+        related_name="workflow_drafts",
+    )
+
+    workflow_type = models.CharField(
+        max_length=100,
+        help_text="Workflow identifier, e.g. 'create_client', 'prepare_proposal'",
+    )
+
+    current_step = models.CharField(
+        max_length=100,
+        help_text="Currently active step in the workflow",
+    )
+
+    completed_steps = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="List of step names already completed",
+    )
+
+    collected_entities = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Data gathered so far (resolved names, IDs, etc.)",
+    )
+
+    unresolved_ambiguities = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Questions still pending for the user",
+    )
+
+    draft_payload = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="The object being built (e.g. client record, proposal)",
+    )
+
+    pending_writes = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Collected write operations for atomic execution",
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.IN_PROGRESS,
+    )
+
+    abandoned_reason = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Why this workflow was abandoned (timeout, user_cancelled, error)",
+    )
+
+    expires_at = models.DateTimeField(
+        help_text="Auto-cleanup deadline (default: created_at + 7 days)",
+    )
+
+    # Entity lock tracking
+    locked_entity_type = models.CharField(
+        max_length=50,
+        blank=True,
+        help_text="Entity type being locked (e.g. 'client', 'proposal')",
+    )
+    locked_entity_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="ID of the locked entity",
+    )
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [
+            models.Index(fields=["session", "-updated_at"]),
+            models.Index(fields=["status", "expires_at"]),
+            models.Index(fields=["workflow_type", "status"]),
+        ]
+
+    def __str__(self):
+        return f"WorkflowDraft({self.workflow_type}, step={self.current_step}, {self.status})"
+
+
+class BravoAuditEvent(ModelMixin):
+    """
+    Complete audit trail of every Bravo workflow action.
+
+    Extends BusinessOperation (which tracks individual tool calls) by tracking
+    higher-level workflow events: start, step completion, confirmation, errors.
+    """
+
+    session = models.ForeignKey(
+        BusinessSession,
+        on_delete=models.CASCADE,
+        related_name="audit_events",
+    )
+
+    # What happened
+    event_type = models.CharField(
+        max_length=50,
+        help_text="Event type: workflow_started, step_completed, entity_resolved, "
+        "action_proposed, user_confirmed, action_executed, error",
+    )
+
+    workflow_type = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Workflow identifier (e.g. 'create_client')",
+    )
+
+    # Context
+    input_request = models.TextField(
+        blank=True,
+        help_text="Original user request that triggered this event",
+    )
+
+    resolved_entities = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Entities resolved during this event (e.g. client_id, project_id)",
+    )
+
+    sources_referenced = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Data sources used (e.g. 'client_table', 'email_search')",
+    )
+
+    # Action details
+    action_proposed = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="What action was proposed to the user",
+    )
+
+    user_confirmation = models.CharField(
+        max_length=20,
+        blank=True,
+        help_text="User's response: approved, rejected, edited",
+    )
+
+    action_executed = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="What action was actually executed",
+    )
+
+    # Result
+    outputs = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Results of the action (e.g. created entity IDs)",
+    )
+
+    error_message = models.TextField(
+        blank=True,
+        help_text="Error details if the action failed",
+    )
+
+    # Cost tracking
+    llm_calls_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of LLM calls made during this event",
+    )
+
+    llm_tokens_input = models.PositiveIntegerField(
+        default=0,
+        help_text="Total input tokens consumed",
+    )
+
+    llm_tokens_output = models.PositiveIntegerField(
+        default=0,
+        help_text="Total output tokens consumed",
+    )
+
+    estimated_cost_usd = models.DecimalField(
+        max_digits=8,
+        decimal_places=6,
+        default=0,
+        help_text="Estimated LLM cost in USD",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["session", "-created_at"]),
+            models.Index(fields=["workflow_type", "-created_at"]),
+            models.Index(fields=["event_type", "-created_at"]),
+        ]
+
+    def __str__(self):
+        return f"BravoAuditEvent({self.event_type}, workflow={self.workflow_type})"
+
+
 class UserContext(ModelMixin):
     """
     Per-user context store. One row per user; all key-value pairs in context_data.

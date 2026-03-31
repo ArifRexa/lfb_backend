@@ -3,38 +3,138 @@ Filters for billing app.
 """
 
 import django_filters
-from billing.models import Bill, PayableBill
+from app.utils.filters import BaseModelFilterSet
+from billing.constants import BillStatusChoices
+from billing.models import Bill, InvoiceAsset, PayableBill
+from project.constants import ProjectStatusChoices
+from project.models import Project, Task
+from django.db.models import Exists, OuterRef, Q, Sum, Case, When, F
+from django.contrib.postgres.aggregates import ArrayAgg
 
 
 class InvoiceFilterSet(django_filters.FilterSet):
     """FilterSet for Bill model with query parameters."""
 
-    client = django_filters.NumberFilter(
-        field_name="client", help_text="Filter by client ID"
-    )
-    project = django_filters.NumberFilter(
-        field_name="project", help_text="Filter by project ID"
-    )
-    order = django_filters.NumberFilter(
-        field_name="order", help_text="Filter by sales order ID"
-    )
-    purchase_order = django_filters.NumberFilter(
-        field_name="purchase_order", help_text="Filter by purchase order ID"
-    )
-    status = django_filters.CharFilter(
-        field_name="status",
-        help_text="Filter by bill status (draft, approved, sent, paid, cancelled, overdue)",
-    )
-    is_mailed = django_filters.BooleanFilter(
-        field_name="is_mailed", help_text="Filter by email status (true/false)"
-    )
-
     class Meta:
         model = Bill
-        fields = ["client", "project", "order", "purchase_order", "status", "is_mailed"]
+        fields = ["client", "project", "order", "status", "is_mailed"]
 
 
 class PayableBillFilterSet(django_filters.FilterSet):
     class Meta:
         model = PayableBill
         fields = ["status"]
+
+
+class InvoiceAssetFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = InvoiceAsset
+        fields = ["invoice", "is_email_attachment"]
+
+
+class BillableProjectFilterSet(BaseModelFilterSet):
+    status = django_filters.ChoiceFilter(
+        method="filter_by_status",
+        choices=[
+            ("almost_ready_to_bill", "Almost Ready To Bill"),
+            ("billable", "Billable"),
+            ("billed", "Billed"),
+            ("paid", "Paid"),
+            ("cancelled", "Cancelled"),
+        ],
+    )
+
+    def filter_by_status(self, queryset, name, value):
+        if value:
+            queryset = queryset.alias(
+                has_billable_task=Exists(
+                    Task.objects.filter(
+                        project_id=OuterRef("pk"),
+                        invoice_task_line__isnull=True,
+                        is_billable=True,
+                    )
+                ),
+                total_paid=Sum("latest_invoice__payments__amount"),
+                is_paid=Case(
+                    When(Q(total_paid=F("latest_invoice__total_amount")), then=True),
+                    default=False,
+                ),
+            )
+            if value == "almost_ready_to_bill":
+                return queryset.annotate(
+                    related_tasks=ArrayAgg(
+                        F("tasks__name"),
+                        filter=Q(
+                            tasks__is_billable=True,
+                            tasks__invoice_task_line__isnull=True,
+                        ),
+                        distinct=True,
+                    ),
+                ).filter(has_billable_task=True)
+            elif value == "billable":
+                return queryset.annotate(
+                    related_tasks=ArrayAgg(
+                        F("latest_invoice__task_lines__task__name"),
+                        filter=Q(latest_invoice__task_lines__task__name__isnull=False),
+                        distinct=True,
+                    ),
+                ).filter(
+                    Q(status=ProjectStatusChoices.BILLABLE)
+                    | Q(latest_invoice__status=BillStatusChoices.DRAFT)
+                    & ~(
+                        Q(latest_invoice__status=BillStatusChoices.APPROVED)
+                        | Q(status=ProjectStatusChoices.BILLED)
+                    )
+                    & ~(
+                        Q(latest_invoice__status=BillStatusChoices.PAID)
+                        | Q(status=ProjectStatusChoices.PAID)
+                    )
+                )
+            elif value == "billed":
+                return (
+                    queryset.exclude(is_paid=True)
+                    .annotate(
+                        related_tasks=ArrayAgg(
+                            F("latest_invoice__task_lines__task__name"),
+                            filter=Q(
+                                latest_invoice__task_lines__task__name__isnull=False
+                            ),
+                            distinct=True,
+                        ),
+                    )
+                    .filter(
+                        Q(status=ProjectStatusChoices.BILLED)
+                        | Q(
+                            latest_invoice__status__in=[
+                                BillStatusChoices.APPROVED,
+                                BillStatusChoices.SENT,
+                            ]
+                        )
+                    )
+                )
+            elif value == "paid":
+                return queryset.filter(
+                    Q(status=ProjectStatusChoices.PAID)
+                    | Q(
+                        latest_invoice__status__in=[
+                            BillStatusChoices.PAID,
+                            BillStatusChoices.DEPOSITED,
+                        ]
+                    )
+                    | Q(is_paid=True)
+                )
+            elif value == "cancelled":
+                return queryset.filter(
+                    Q(latest_invoice__status__in=[BillStatusChoices.CANCELLED])
+                )
+        return queryset
+
+    class Meta:
+        model = Project
+        fields = ["status"]
+
+
+class BillableTaskFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = Task
+        fields = ["project"]

@@ -16,6 +16,7 @@ from inventory.models import InventoryLocation, Location, Product, StockMovement
 from inventory.tasks import sync_with_shopify
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
+from purchase_order.serializers.vendor import VendorMiniSerializer
 
 
 logger = logging.getLogger(__name__)
@@ -502,3 +503,52 @@ class ProductSerializer(ProductVariantSerializer):
         except Exception as e:
             logger.error(str(e))
         return instance
+
+
+class ListProductSerializer(BaseModelSerializer):
+    # class ListProductVariantSerializer(BaseModelSerializer):
+    #     class Meta:
+    #         model = Product
+    #         fields = ["id", "name", "sku", "unit_price", "unit_cost", "image", "colors"]
+
+    supplier = VendorMiniSerializer(read_only=True)
+    count_variant = serializers.ReadOnlyField()
+    total_quantity = serializers.ReadOnlyField()
+
+    # variants = ListProductVariantSerializer(many=True, read_only=True)
+
+    class Meta:
+        fields = [
+            "id",
+            "name",
+            "category",
+            "supplier",
+            "storefront_url",
+            "image",
+            "brand",
+            "count_variant",
+            "total_quantity",
+        ]
+        model = Product
+
+
+class ListMiniProductSerializer(BaseModelSerializer):
+    supplier = VendorMiniSerializer(read_only=True)
+
+    class Meta:
+        fields = "__all__"
+        model = Product
+
+
+class ProductOnlyMiniSerializer(BaseModelSerializer):
+    representor_serializers = {"supplier": VendorMiniSerializer}
+
+    class Meta:
+        model = Product
+        fields = ["id", "name", "sku", "image", "brand", "category", "supplier"]
+
+
+class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Product
+        fields = ["id", "name", "sku", "image"]

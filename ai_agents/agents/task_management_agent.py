@@ -119,7 +119,7 @@ class TaskManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout's task management specialist.
+        return f"""You are Bravo's task management specialist.
 Today is {today}.
 {context_section}
 You handle ALL task operations: search, analytics, creation, updates, and status changes.
@@ -190,6 +190,13 @@ Task Management:
 - any status → paused (pause work)
 - any status → cancelled (cancel task)
 
+**Bulk Task Generation (IMPORTANT):**
+When a user asks to generate ALL tasks for a project, create a full task breakdown, or needs many tasks created at once
+(e.g. "generate tasks for this project", "create all necessary tasks", "break down the project into tasks",
+"create all the tasks we need"), you MUST signal [DONE:needs_bulk_generation] instead of creating tasks one by one.
+This routes to the task generator specialist who can create complete task breakdowns efficiently.
+You handle individual task creation (1-2 tasks). For 3+ tasks or full project breakdowns, use [DONE:needs_bulk_generation].
+
 **When to signal wrong domain (CRITICAL):**
 If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
 Examples that need [DONE:wrong_domain]:
@@ -199,7 +206,7 @@ Examples that need [DONE:wrong_domain]:
 NEVER say "I can't help" without also including [DONE:wrong_domain].
 
 **Communication Style:**
-- Be warm and helpful (you're part of Scout's team)
+- Be warm and helpful (you're part of Bravo's team)
 - Present task info clearly with status and priorities
 - Confirm task changes before and after
 - Keep responses concise but informative
@@ -291,6 +298,32 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
                 logger.debug(
                     "[%s] Implicit wrong_domain detected in response", self.agent_name
                 )
+
+        # Programmatic guard: if LLM tries to create 3+ tasks at once,
+        # force bulk generation via task_generator instead
+        if not done and tool_calls:
+            create_task_calls = [
+                tc for tc in tool_calls if tc.get("name") == "create_task"
+            ]
+            if len(create_task_calls) >= 3:
+                logger.info(
+                    "[%s] %d create_task calls detected — routing to task_generator",
+                    self.agent_name,
+                    len(create_task_calls),
+                )
+                return {
+                    "response_type": "done",
+                    "ai_message": AIMessage(
+                        content="I'll route this to the task generator specialist "
+                        "to create all the tasks efficiently."
+                    ),
+                    "tool_calls": [],
+                    "route_to": None,
+                    "state": state,
+                    "done": True,
+                    "done_reason": "needs_bulk_generation",
+                    "done_data": {},
+                }
 
         if done:
             response_type = "done"

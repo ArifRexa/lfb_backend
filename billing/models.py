@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import json
 from typing import Any
 from django import dispatch
@@ -22,7 +22,6 @@ from project.constants import ProjectStatusChoices
 from user.constants import UserRoleChoices
 from django.db.models.signals import post_save
 from django.dispatch import receiver
-from billing.integrations.quickbooks import sync_bill_to_quickbooks
 
 
 class Bill(ModelMixin):
@@ -65,12 +64,12 @@ class Bill(ModelMixin):
         help_text="Optional: Sales order this bill is for",
     )
 
-    purchase_orders = models.ManyToManyField(
-        "purchase_order.Order",
-        blank=True,
-        related_name="bills",
-        help_text="Optional: Purchase orders this bill is for (can be multiple)",
-    )
+    # purchase_orders = models.ManyToManyField(
+    #     "purchase_order.Order",
+    #     blank=True,
+    #     related_name="bills",
+    #     help_text="Optional: Purchase orders this bill is for (can be multiple)",
+    # )
 
     project = models.ForeignKey(
         "project.Project",
@@ -226,11 +225,11 @@ class Bill(ModelMixin):
     paid_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was marked as paid"
     )
+    deposited_at = models.DateTimeField(
+        null=True, blank=True, help_text="When bill was marked as paid"
+    )
     cancelled_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was cancelled"
-    )
-    overdue_at = models.DateTimeField(
-        null=True, blank=True, help_text="When bill became overdue"
     )
 
     # Source tracking (for auto-generated bills from email)
@@ -254,6 +253,10 @@ class Bill(ModelMixin):
         "library.Asset",
         related_query_name="bills",
         help_text="Generated PDF bills and related documents",
+    )
+
+    qbo_id = models.CharField(
+        default="", blank=True, help_text="QBO invoice id", max_length=255
     )
 
     def generate_code(self) -> str:
@@ -329,7 +332,18 @@ class Bill(ModelMixin):
 
     def save(self, *args, **kwargs):
         """Save the bill instance."""
-        return super().save(*args, **kwargs)
+        super().save(*args, **kwargs)
+
+        if self.status in [BillStatusChoices.DRAFT]:
+            self.project.status = ProjectStatusChoices.BILLABLE
+        elif self.status in [BillStatusChoices.APPROVED, BillStatusChoices.SENT]:
+            self.project.status = ProjectStatusChoices.BILLED
+        elif self.status in [
+            BillStatusChoices.PAID,
+            BillStatusChoices.DEPOSITED,
+        ] and self.project.billing_type not in [ClientBillingTypeChoices.RETAINER]:
+            self.project.status = ProjectStatusChoices.PAID
+        self.project.save()
 
     def __str__(self):
         return f"{self.code} - {self.client.name} - {self.total_amount}"
@@ -424,6 +438,15 @@ class BillVendorInvoice(ModelMixin):
 class PayableBill(NameModelMixin):
     """Model for bills that can be paid to vendors/other parties."""
 
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
+    code = models.CharField(max_length=255, default="", blank=True)
+
     content_type = models.ForeignKey(
         ContentType,
         on_delete=models.CASCADE,
@@ -482,7 +505,7 @@ class PayableBill(NameModelMixin):
         help_text="Calculated discount amount",
     )
     total_amount = models.GeneratedField(
-        expression=F("subtotal") + F("discount_total") - F("tax_total"),
+        expression=F("subtotal") + F("tax_total") - F("discount_total"),
         output_field=DecimalField(max_digits=16, decimal_places=2),
         db_persist=True,
     )
@@ -505,6 +528,41 @@ class PayableBill(NameModelMixin):
     paid_at = models.DateTimeField(
         null=True, blank=True, help_text="When bill was marked as paid"
     )
+    qbo_id = models.CharField(
+        max_length=255,
+        default="",
+        blank=True,
+        help_text="QuickBooks ID for this payable bill",
+    )
+    approved_at = models.DateTimeField(
+        null=True, blank=True, help_text="When bill was approved"
+    )
+    is_recurring = models.BooleanField(default=False, help_text="is_recurring")
+    next_recurring_date = models.DateField(
+        null=True, blank=True, help_text="next_recurring_date"
+    )
+    end_date = models.DateField(
+        null=True, blank=True, help_text="end_date for recurring bill"
+    )
+    run_day = models.PositiveBigIntegerField(
+        null=True, blank=True, help_text="Day of month to run recurring bill (1-28)"
+    )
+    parent = models.ForeignKey(
+        "self",
+        related_name="recurring_bills",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+    )
+
+    start_date = models.DateField(
+        null=True, blank=True, help_text="start_date for recurring bill"
+    )
+    def clean_status(self, value):
+        """Set timestamp when status changes."""
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
 
     class Meta:
         ordering = ["-bill_date", "-created_at"]
@@ -516,6 +574,210 @@ class PayableBill(NameModelMixin):
 class Invoice(Bill):
     class Meta:
         proxy = True
+
+
+class InvoiceProductLineItem(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, related_name="product_lines", on_delete=models.CASCADE
+    )
+    product = models.ForeignKey(
+        "inventory.Product",
+        related_name="+",
+        on_delete=models.CASCADE,
+    )
+
+    description = models.TextField(default="", blank=True)
+    parent = models.ForeignKey(
+        "self",
+        related_name="sub_lines",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+    )
+
+    is_taxable = models.BooleanField(default=False)
+
+    quantity = models.PositiveIntegerField(default=1)
+    unit_price = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+    unit_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+
+    markup_type = models.CharField(
+        max_length=16, choices=DiscountTypeChoices.choices, blank=True, default=""
+    )
+    markup = models.FloatField(null=True, blank=True)
+
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("unit_price") * F("quantity"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+
+    ref_co_item = models.ForeignKey(
+        "client.OrderItem", on_delete=models.SET_NULL, null=True, blank=True
+    )
+
+    unit_cost_breakdown = models.JSONField(
+        default=dict,
+        null=True,
+        blank=True,
+        help_text="For auditing- how the unit cost was built for this item",
+    )  # saving billing.views.InvoiceViewSet.get_project_co_items:unit_cost_breakdown for reference as it contributed to calculate the unit_cost
+
+
+class InvoiceVendorServiceLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="vendor_service_lines"
+    )
+    vendor_service = models.ForeignKey(
+        "purchase_order.VendorService", on_delete=models.DO_NOTHING
+    )
+    description = models.TextField(default="", blank=True)
+    rate = models.DecimalField(max_digits=16, decimal_places=2)
+    quantity = models.IntegerField(default=1)
+    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+
+    is_taxable = models.BooleanField(default=False)
+
+    ref_po_vendor_service = models.ForeignKey(
+        "purchase_order.OrderVendorService",
+        on_delete=models.DO_NOTHING,
+        null=True,
+        blank=True,
+    )
+
+
+class InvoiceAdditionalFeeLine(NameModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="additional_fee_lines"
+    )
+    description = models.TextField(default="", blank=True)
+    quantity = models.PositiveIntegerField(default=1)
+    unit_price = models.DecimalField(max_digits=16, decimal_places=2)
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("unit_price") * F("quantity"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
+
+    ref_project_additional_service = models.ForeignKey(
+        "project.ProjectAdditionalFee",
+        on_delete=models.DO_NOTHING,
+        null=True,
+        blank=True,
+    )
+
+
+class InvoiceTaskLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, related_name="task_lines", on_delete=models.CASCADE
+    )
+    task = models.OneToOneField(
+        "project.Task",
+        related_name="invoice_task_line",
+        on_delete=models.SET_NULL,
+        null=True,
+    )
+    description = models.TextField(default="", blank=True)
+    elapsed_hour = models.FloatField(default=0)
+    hourly_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("elapsed_hour") * F("hourly_rate"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
+
+
+class ProjectTimeTrackerLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="project_tracker_lines"
+    )
+    project = models.ForeignKey("project.Project", on_delete=models.DO_NOTHING)
+    elapsed_hour = models.FloatField(default=0)
+    hourly_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("elapsed_hour") * F("hourly_rate"),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
+
+
+class InvoicePOLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="purchase_order_lines"
+    )
+    purchase_order = models.ForeignKey(
+        "purchase_order.Order", on_delete=models.DO_NOTHING
+    )
+    description = models.TextField(default="", blank=True)
+    quantity = models.PositiveIntegerField(default=1)
+    unit_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    unit_price = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal(0)
+    )
+
+    amount = models.GeneratedField(
+        expression=F("unit_price") * F("quantity"),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
+
+
+class InvoicePayment(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="payments"
+    )
+    amount = models.DecimalField(
+        max_digits=16, decimal_places=2, help_text="Amount of the payment"
+    )
+    qbo_id = models.CharField(
+        max_length=512, default="", blank=True, help_text="QuickBooks ID"
+    )
+
+
+class InvoiceAsset(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="invoice_assets"
+    )
+    asset = models.ForeignKey(
+        "library.Asset",
+        on_delete=models.DO_NOTHING,
+        related_name="+",
+        help_text="Vendor invoice asset",
+    )
+    is_email_attachment = models.BooleanField(
+        default=False,
+        help_text="whether to send this as an email attachment with the bill",
+    )
+
+
+class QBOWebhookLog(ModelMixin):
+    data = models.JSONField(blank=True, null=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
+    passed_at = models.DateTimeField(null=True, blank=True)
+    error_msg = models.TextField(blank=True, default="")
 
 
 @dispatch.receiver(signal=signals.post_save, sender=Invoice)
@@ -633,15 +895,3 @@ def post_save_invoice(sender, instance: Invoice, created=False, **kwargs):
             )
 
             payable.save()
-
-
-# @receiver(post_save, sender=Bill)
-# def sync_bill_to_quickbooks_on_save(sender, instance, created, **kwargs):
-#     """
-#     Sync bill to QuickBooks when bill is created or when status changes to 'sent' or 'paid'.
-#     """
-#     # Also check if we have the required environment variables
-#     import os
-#     if os.getenv("QUICKBOOKS_COMPANY_ID") and os.getenv("QUICKBOOKS_ACCESS_TOKEN"):
-#         # Directly call the QuickBooks sync function
-#         sync_bill_to_quickbooks(instance)

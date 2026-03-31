@@ -1,7 +1,7 @@
 from typing import Any
 from app.utils.serializers import BaseModelSerializer
-from purchase_order.models import Vendor
-from purchase_order.models.vendor import (
+from purchase_order.models import (
+    Vendor,
     PricingGroup,
     VendorService,
     VendorServicePricing,
@@ -20,6 +20,12 @@ class VendorSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
+class VendorMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Vendor
+        fields = ["id", "name", "vendor_type"]
+
+
 class VendorServicePricingSerializer(BaseModelSerializer):
     representor_serializers = {"group": PricingGroupSerializer}
 
@@ -30,6 +36,7 @@ class VendorServicePricingSerializer(BaseModelSerializer):
 
 class VendorServiceSerializer(BaseModelSerializer):
     pricing = VendorServicePricingSerializer(many=True, required=False)
+    representor_serializers = {"vendor": VendorMiniSerializer}
 
     class Meta:
         model = VendorService
@@ -88,12 +95,8 @@ class VendorServiceSerializer(BaseModelSerializer):
 
 
 class MiniVendorServiceSerializer(BaseModelSerializer):
+    representor_serializers = {"vendor": VendorMiniSerializer}
+
     class Meta:
         model = VendorService
         fields = "__all__"
-
-
-class VendorMiniSerializer(BaseModelSerializer):
-    class Meta:
-        model = Vendor
-        fields = ["id", "name"]

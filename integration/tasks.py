@@ -881,6 +881,174 @@ def process_service_account_pubsub_task(config_id: int, new_history_id: str):
         return {"status": "error", "error": str(e)}
 
 
+@shared_task(name="integration.retry_failed_attachments")
+def retry_failed_attachments_task(email_id: int):
+    """
+    Retry downloading and saving attachments for a single email where saving
+    previously failed (asset_id missing from attachments_metadata).
+
+    Skips attachments that already have a valid asset_id.
+    Updates attachments_metadata and re-indexes in Meilisearch on success.
+    """
+    from integration.models import GmailEmail
+    from integration.services import GmailAttachmentService
+    from integration.search import add_or_update_email_document
+    from integration.search.types import EmailDocument
+
+    logger.info(f"Retrying attachments for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.select_related(
+            "gmail_account", "client", "project"
+        ).get(id=email_id, is_active=True)
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email {email_id} not found for attachment retry")
+        return {"status": "error", "error": "Email not found"}
+
+    existing_meta = email.attachments_metadata or []
+
+    # Build set of attachment_ids already saved successfully
+    already_saved = {a["attachment_id"] for a in existing_meta if a.get("asset_id")}
+
+    # Find which attachments still need saving
+    needs_retry = [a for a in existing_meta if not a.get("asset_id")]
+
+    if not needs_retry and existing_meta:
+        logger.info(f"Email {email_id}: all attachments already saved, skipping")
+        return {"status": "skipped", "reason": "all attachments already saved"}
+
+    try:
+        email_context = {
+            "email_id": email.id,
+            "subject": email.subject or "",
+            "sender_email": email.sender_email or "",
+            "client_id": email.client_id,
+            "project_id": email.project_id,
+        }
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        if needs_retry:
+            # Only re-download the ones that failed
+            saved = loop.run_until_complete(
+                GmailAttachmentService.download_and_save_all_attachments(
+                    email.gmail_account,
+                    email.message_id,
+                    attachments=needs_retry,
+                    email_context=email_context,
+                )
+            )
+        else:
+            # No metadata at all — re-fetch everything
+            saved = loop.run_until_complete(
+                GmailAttachmentService.download_and_save_all_attachments(
+                    email.gmail_account,
+                    email.message_id,
+                    email_context=email_context,
+                )
+            )
+
+        loop.close()
+
+        # Merge: keep already-saved entries, replace failed ones with new results
+        already_saved_entries = [a for a in existing_meta if a.get("asset_id")]
+        merged = already_saved_entries + saved
+        email.attachments_metadata = merged
+        email.save(update_fields=["attachments_metadata"])
+
+        newly_saved = [a for a in saved if a.get("asset_id")]
+        logger.info(
+            f"Email {email_id}: saved {len(newly_saved)}/{len(needs_retry or saved)} attachments"
+        )
+
+        # Re-index in Meilisearch with updated attachment data
+        try:
+            attachment_names = " ".join(
+                a.get("filename", "") for a in merged if a.get("filename")
+            )
+            attachment_types = [
+                a.get("mime_type", "") for a in merged if a.get("mime_type")
+            ]
+            attachment_asset_ids = [a["asset_id"] for a in merged if a.get("asset_id")]
+
+            doc = EmailDocument(
+                id=email.id,
+                message_id=email.message_id,
+                thread_id=email.thread_id,
+                subject=email.subject or "",
+                body_text=email.body_text or "",
+                sender_email=email.sender_email,
+                sender_name=email.sender_name or "",
+                client_id=email.client_id,
+                client_name=email.client.name if email.client else "",
+                project_id=email.project_id,
+                project_name=email.project.name if email.project else "",
+                received_at=email.received_at,
+                has_attachments=email.attachments_count > 0,
+                attachments_count=email.attachments_count,
+                attachment_names=attachment_names,
+                attachment_types=attachment_types,
+                attachment_asset_ids=attachment_asset_ids,
+                is_processed_by_ai=email.is_processed_by_ai,
+            )
+            add_or_update_email_document(doc)
+            email.is_indexed = True
+            email.save(update_fields=["is_indexed"])
+        except Exception as idx_err:
+            logger.warning(f"Email {email_id}: Meilisearch re-index failed: {idx_err}")
+
+        return {
+            "status": "success",
+            "email_id": email_id,
+            "newly_saved": len(newly_saved),
+            "total_attachments": len(merged),
+        }
+
+    except Exception as e:
+        logger.error(
+            f"Attachment retry failed for email {email_id}: {e}", exc_info=True
+        )
+        return {"status": "error", "error": str(e)}
+
+
+@shared_task(name="integration.retry_all_failed_attachments")
+def retry_all_failed_attachments_task(limit: int = 200):
+    """
+    Find all emails with missing attachment assets and queue retry tasks.
+    Safe to run multiple times — skips emails where all attachments are already saved.
+
+    Configure in CELERY_BEAT_SCHEDULE for periodic catch-up:
+    'retry-failed-attachments': {
+        'task': 'integration.retry_all_failed_attachments',
+        'schedule': crontab(hour=3, minute=0),  # Daily at 3 AM
+    }
+    """
+    from integration.models import GmailEmail
+
+    # Find emails that have attachments but at least one is missing asset_id
+    candidates = GmailEmail.objects.filter(
+        attachments_count__gt=0,
+        is_active=True,
+    ).only("id", "attachments_metadata")[: limit * 2]  # over-fetch to filter in Python
+
+    queued = 0
+    skipped = 0
+    for email in candidates:
+        meta = email.attachments_metadata or []
+        needs_retry = not meta or any(a for a in meta if not a.get("asset_id"))
+        if needs_retry:
+            retry_failed_attachments_task.delay(email.id)
+            queued += 1
+        else:
+            skipped += 1
+        if queued >= limit:
+            break
+
+    logger.info(f"retry_all_failed_attachments: queued={queued}, already_ok={skipped}")
+    return {"status": "success", "queued": queued, "already_ok": skipped}
+
+
 @shared_task(name="integration.renew_gmail_watches")
 def renew_gmail_watches_task():
     """

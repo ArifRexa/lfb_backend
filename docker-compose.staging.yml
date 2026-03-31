@@ -16,7 +16,7 @@ services:
       - lfb_staging_network
 
   meilisearch_staging:
-    image: getmeili/meilisearch:latest
+    image: getmeili/meilisearch:v1.25
     container_name: lfb_staging_meilisearch
     restart: unless-stopped
     volumes:
@@ -27,6 +27,7 @@ services:
       MEILI_ENV: ${MEILI_ENV:-production}
       MEILI_MASTER_KEY: ${MEILI_MASTER_KEY:-}
       MEILI_NO_ANALYTICS: true
+      REDIS_CACHE_URL: redis://redis_staging:6379
     networks:
       - lfb_staging_network
 
@@ -40,12 +41,21 @@ services:
     image: lfb_staging:latest
     container_name: lfb_staging_api
     restart: unless-stopped
-    command: python manage.py runserver 0.0.0.0:8000
+    command: >
+      sh -c "gunicorn app.asgi:application
+      -k uvicorn.workers.UvicornWorker
+      --bind 0.0.0.0:8000
+      --workers $${WEB_CONCURRENCY:-3}
+      --timeout $${GUNICORN_TIMEOUT:-0}
+      --graceful-timeout $${GUNICORN_GRACEFUL_TIMEOUT:-120}
+      --keep-alive $${GUNICORN_KEEPALIVE:-10}
+      --max-requests $${GUNICORN_MAX_REQUESTS:-2000}
+      --max-requests-jitter $${GUNICORN_MAX_REQUESTS_JITTER:-200}
+      --access-logfile - --error-logfile -"
     entrypoint: "/entrypoint.sh"
     volumes:
-      - .:/app
-      - ./staticfiles:/app/staticfiles
-      - ./mediafiles:/app/mediafiles
+      - staging_staticfiles_data:/app/staticfiles
+      - staging_mediafiles_data:/app/mediafiles
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -58,6 +68,7 @@ services:
       CHANNEL_REDIS_HOST: redis_staging
       CHANNEL_REDIS_DB: 1
       MEILISEARCH_URL: http://meilisearch_staging:7700
+      REDIS_CACHE_URL: redis://redis_staging:6379
     ports:
       - "8075:8000"
     healthcheck:
@@ -78,9 +89,8 @@ services:
     restart: unless-stopped
     command: celery -A app worker --pool solo --loglevel=INFO
     volumes:
-      - .:/app
-      - ./mediafiles:/app/mediafiles
-      - ./staticfiles:/app/staticfiles
+      - staging_mediafiles_data:/app/mediafiles
+      - staging_staticfiles_data:/app/staticfiles
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -93,6 +103,7 @@ services:
       CHANNEL_REDIS_HOST: redis_staging
       CHANNEL_REDIS_DB: 1
       MEILISEARCH_URL: http://meilisearch_staging:7700
+      REDIS_CACHE_URL: redis://redis_staging:6379
     networks:
       - lfb_staging_network
 
@@ -102,7 +113,8 @@ services:
     restart: unless-stopped
     command: celery -A app beat --loglevel=INFO
     volumes:
-      - .:/app
+      - staging_mediafiles_data:/app/mediafiles
+      - staging_staticfiles_data:/app/staticfiles
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -115,12 +127,15 @@ services:
       CHANNEL_REDIS_HOST: redis_staging
       CHANNEL_REDIS_DB: 1
       MEILISEARCH_URL: http://meilisearch_staging:7700
+      REDIS_CACHE_URL: redis://redis_staging:6379
     networks:
       - lfb_staging_network
 
 volumes:
   staging_redis_data:
   staging_meilisearch_data:
+  staging_staticfiles_data:
+  staging_mediafiles_data:
 
 networks:
   lfb_staging_network:

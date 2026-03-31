@@ -61,10 +61,7 @@ def merge_context_update(
 
         # Build the focus entry with only allowed fields
         allowed = required + FOCUS_OPTIONAL_FIELDS.get(entity_type, [])
-        entry = {
-            k: v for k, v in entity_data.items()
-            if k in allowed and v is not None
-        }
+        entry = {k: v for k, v in entity_data.items() if k in allowed and v is not None}
         entry["updated_at"] = now
         entry["updated_by"] = updated_by
 

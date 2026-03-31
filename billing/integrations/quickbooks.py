@@ -1,563 +1,612 @@
-import logging
-import requests
-from typing import Dict, Any, Optional
 import os
-from decimal import Decimal
+import time
+import mimetypes
+import logging
+from collections import defaultdict
+from typing import Iterator, Literal
+
+from django.core.cache import cache
+from intuitlib.client import AuthClient
+from intuitlib.enums import Scopes
+from quickbooks import QuickBooks
+from quickbooks.exceptions import QuickbooksException
+from quickbooks.objects.base import Ref
+from quickbooks.objects.attachable import Attachable, AttachableRef
+from quickbooks.objects.customer import Customer
+from quickbooks.objects.detailline import (
+    DiscountLine,
+    DiscountLineDetail,
+    SalesItemLineDetail,
+)
+from quickbooks.objects.invoice import Invoice, SalesItemLine
+from quickbooks.objects.item import Item
+from quickbooks.objects.tax import TxnTaxDetail
+from quickbooks.objects.base import Address
+
+from rest_framework.exceptions import ValidationError
+
+from billing.constants import DiscountTypeChoices
+from billing.models import (
+    Invoice as InvoiceModel,
+    InvoiceAdditionalFeeLine,
+    InvoiceAsset,
+    InvoicePayment,
+    InvoiceProductLineItem,
+    InvoiceTaskLine,
+    InvoiceVendorServiceLine,
+    ProjectTimeTrackerLine,
+    PayableBill,
+)
+from user.models import User
+from quickbooks.objects import Payment
+from quickbooks.objects.vendor import Vendor
+from quickbooks.objects.bill import Bill
+from quickbooks.objects.detailline import (
+    AccountBasedExpenseLine,
+    AccountBasedExpenseLineDetail,
+)
 
 logger = logging.getLogger(__name__)
 
+qbo_auth_client = AuthClient(
+    client_id=os.getenv("QBO_APP_CLIENT_ID", ""),
+    client_secret=os.getenv("QBO_APP_SECRET", ""),
+    environment=os.getenv("QBO_APP_ENVIRONMENT", ""),
+    redirect_uri=os.getenv("QBO_APP_AUTH_REDIRECT_URI", ""),
+)
+QBO_AUTH_CACHE_KEY = "billing:qbo:auth_tokens"
+QBO_AUTH_CACHE_TIMEOUT_SECONDS = 60 * 60 * 24 * 90
 
-def get_valid_access_token() -> Optional[str]:
-    """
-    Get a valid QuickBooks access token.
-    First checks environment variable, then falls back to database/cache if available.
-    
-    Returns:
-        Valid access token or None
-    """
-    access_token = os.getenv("QUICKBOOKS_ACCESS_TOKEN")
-    
-    if not access_token:
-        logger.error("❌ QUICKBOOKS_ACCESS_TOKEN environment variable is not set!")
-        logger.error("Please set it in your .env file or environment variables")
+
+def _get_access_token_expiry_ts() -> int | None:
+    expiry = getattr(qbo_auth_client, "access_token_expires_at", None)
+    if not expiry:
         return None
-    
-    # Basic validation - check if token looks valid (not empty or placeholder)
-    if access_token in ["", "your_token_here", "PLACEHOLDER"]:
-        logger.error("❌ QUICKBOOKS_ACCESS_TOKEN appears to be a placeholder. Please set a real token.")
-        return None
-    
-    logger.info(f"✅ Access token found (length: {len(access_token)})")
-    return access_token
+    if isinstance(expiry, (int, float)):
+        return int(expiry)
+    if hasattr(expiry, "timestamp"):
+        return int(expiry.timestamp())
+    return None
 
 
-def search_quickbooks_customer_by_email(email: str, company_id: str = None, access_token: str = None) -> Optional[Dict[str, Any]]:
-    """
-    Search for a customer in QuickBooks by email address.
-    
-    Args:
-        email: Customer email to search for
-        company_id: QuickBooks company ID
-        access_token: QuickBooks access token
-        
-    Returns:
-        Customer data if found, None otherwise
-    """
-    if not company_id:
-        company_id = os.getenv("QUICKBOOKS_COMPANY_ID")
-    
-    if not access_token:
-        access_token = get_valid_access_token()
-    
-    if not company_id or not access_token:
-        logger.error("❌ Missing QuickBooks credentials (company_id or access_token)")
-        logger.error("Please check your .env file has:")
-        logger.error("  - QUICKBOOKS_COMPANY_ID")
-        logger.error("  - QUICKBOOKS_ACCESS_TOKEN")
-        return None
-    
-    if not email:
-        logger.error("Email is required to search customer")
-        return None
-    
-    # QuickBooks query to find customer by email
-    query = f"select * from Customer where PrimaryEmailAddr = '{email}'"
-    
-    url = f"https://sandbox-quickbooks.api.intuit.com/v3/company/{company_id}/query"
-    
-    headers = {
-        "Accept": "application/json",
-        "Authorization": f"Bearer {access_token}",
-    }
-    
-    params = {
-        "query": query,
-        "minorversion": "75"
-    }
-    
-    logger.info(f"Searching QuickBooks for customer with email: {email}")
-    
-    try:
-        response = requests.get(url, headers=headers, params=params, timeout=30)
-        
-        if response.status_code == 200:
-            data = response.json()
-            customers = data.get("QueryResponse", {}).get("Customer", [])
-            
-            if customers and len(customers) > 0:
-                customer = customers[0]
-                logger.info(f"✅ Found existing QuickBooks customer: {customer.get('DisplayName')} (ID: {customer.get('Id')})")
-                return customer
-            else:
-                logger.info(f"No QuickBooks customer found with email: {email}")
-                return None
-        
-        elif response.status_code == 401:
-            logger.error("❌ AUTHENTICATION FAILED - Your QuickBooks access token has EXPIRED!")
-            logger.error("=" * 80)
-            logger.error("TO FIX THIS:")
-            logger.error("1. Go to QuickBooks Developer Portal: https://developer.intuit.com/")
-            logger.error("2. Sign in and go to your app")
-            logger.error("3. Get a new Access Token (OAuth Playground or refresh your token)")
-            logger.error("4. Update your .env file with the new token:")
-            logger.error("   QUICKBOOKS_ACCESS_TOKEN=your_new_token_here")
-            logger.error("5. Restart your Django server")
-            logger.error("=" * 80)
-            return None
-        
-        else:
-            logger.error(f"Failed to search QuickBooks customer: {response.status_code}")
-            logger.error(f"Response: {response.text}")
-            return None
-            
-    except requests.exceptions.Timeout:
-        logger.error("❌ Request to QuickBooks timed out")
-        return None
-    except requests.exceptions.ConnectionError:
-        logger.error("❌ Could not connect to QuickBooks API")
-        return None
-    except Exception as e:
-        logger.error(f"❌ Error searching QuickBooks customer: {str(e)}")
-        return None
-
-
-def create_quickbooks_customer(customer_data: Dict[str, Any], company_id: str = None, access_token: str = None) -> Optional[Dict[str, Any]]:
-    """
-    Create a new customer in QuickBooks.
-    
-    Args:
-        customer_data: Customer information formatted for QuickBooks API
-        company_id: QuickBooks company ID
-        access_token: QuickBooks access token
-        
-    Returns:
-        Created customer data or None if failed
-    """
-    if not company_id:
-        company_id = os.getenv("QUICKBOOKS_COMPANY_ID")
-    
-    if not access_token:
-        access_token = get_valid_access_token()
-    
-    if not company_id or not access_token:
-        logger.error("❌ Missing QuickBooks credentials")
-        return None
-    
-    url = f"https://sandbox-quickbooks.api.intuit.com/v3/company/{company_id}/customer?minorversion=75"
-    
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "Authorization": f"Bearer {access_token}",
-    }
-    
-    import json
-    logger.info(f"Creating QuickBooks customer: {json.dumps(customer_data, indent=2)}")
-    
-    try:
-        response = requests.post(url, json=customer_data, headers=headers, timeout=30)
-        
-        if response.status_code in [200, 201]:
-            data = response.json()
-            customer = data.get("Customer")
-            logger.info(f"✅ Successfully created QuickBooks customer: {customer.get('DisplayName')} (ID: {customer.get('Id')})")
-            return customer
-        
-        elif response.status_code == 401:
-            logger.error("❌ AUTHENTICATION FAILED - Your QuickBooks access token has EXPIRED!")
-            logger.error("Please get a new access token and update your .env file")
-            return None
-        
-        else:
-            logger.error(f"Failed to create QuickBooks customer: {response.status_code}")
-            logger.error(f"Response: {response.text}")
-            return None
-            
-    except Exception as e:
-        logger.error(f"Error creating QuickBooks customer: {str(e)}")
-        return None
-
-
-def format_customer_for_quickbooks(client_user) -> Dict[str, Any]:
-    """
-    Format a Django User (client) instance for QuickBooks Customer API.
-    
-    Args:
-        client_user: Django User model instance with role=CLIENT
-        
-    Returns:
-        Dictionary formatted for QuickBooks Customer API
-    """
-    # Build customer data - DisplayName is required
-    customer_data = {
-        "DisplayName": client_user.name or client_user.username or client_user.email.split('@')[0],
-    }
-    
-    # Split name into GivenName and FamilyName if possible
-    if client_user.name:
-        name_parts = client_user.name.split(maxsplit=1)
-        customer_data["GivenName"] = name_parts[0]
-        if len(name_parts) > 1:
-            customer_data["FamilyName"] = name_parts[1]
-    else:
-        # Use email username as GivenName if no name
-        customer_data["GivenName"] = client_user.email.split('@')[0]
-    
-    # Add email
-    if client_user.email:
-        customer_data["PrimaryEmailAddr"] = {
-            "Address": client_user.email
-        }
-    
-    # Add phone
-    if client_user.phone:
-        customer_data["PrimaryPhone"] = {
-            "FreeFormNumber": client_user.phone
-        }
-    
-    # Add billing address if available
-    billing_address = client_user.addresses.filter(is_billing_address=True).first()
-    if billing_address:
-        customer_data["BillAddr"] = {
-            "Line1": billing_address.address_line1,
-            "City": billing_address.city,
-            "CountrySubDivisionCode": billing_address.state,
-            "PostalCode": billing_address.postal_code,
-            "Country": "USA"
-        }
-        
-        if billing_address.address_line2:
-            customer_data["BillAddr"]["Line2"] = billing_address.address_line2
-    
-    # Add shipping address if available (and different from billing)
-    shipping_address = client_user.addresses.filter(is_shipping_address=True).first()
-    if shipping_address and shipping_address != billing_address:
-        customer_data["ShipAddr"] = {
-            "Line1": shipping_address.address_line1,
-            "City": shipping_address.city,
-            "CountrySubDivisionCode": shipping_address.state,
-            "PostalCode": shipping_address.postal_code,
-            "Country": "USA"
-        }
-        
-        if shipping_address.address_line2:
-            customer_data["ShipAddr"]["Line2"] = shipping_address.address_line2
-    
-    logger.info(f"Formatted customer data for QuickBooks: {customer_data}")
-    return customer_data
-
-
-def get_or_create_quickbooks_customer(client_user) -> Optional[str]:
-    """
-    Search for existing QuickBooks customer by email.
-    If not found, create new customer.
-    Return the QuickBooks customer ID.
-    
-    Args:
-        client_user: Django User model instance with role=CLIENT
-        
-    Returns:
-        QuickBooks customer ID (string) or None if failed
-    """
-    if not client_user or not client_user.email:
-        logger.error("Client user or email is missing")
-        return None
-    
-    # Search for existing customer by email
-    logger.info(f"🔍 Searching for QuickBooks customer with email: {client_user.email}")
-    existing_customer = search_quickbooks_customer_by_email(client_user.email)
-    
-    # If customer exists, return their ID
-    if existing_customer:
-        customer_id = existing_customer.get("Id")
-        logger.info(f"✅ Using existing QuickBooks customer ID: {customer_id}")
-        return customer_id
-    
-    # Customer doesn't exist, create new one
-    logger.info(f"❌ Customer not found. Creating new customer for: {client_user.name or client_user.email}")
-    customer_data = format_customer_for_quickbooks(client_user)
-    new_customer = create_quickbooks_customer(customer_data)
-    
-    if new_customer:
-        customer_id = new_customer.get("Id")
-        logger.info(f"✅ Created new QuickBooks customer with ID: {customer_id}")
-        return customer_id
-    else:
-        logger.error(f"❌ Failed to create QuickBooks customer for {client_user.email}")
-        return None
-
-
-def create_quickbooks_invoice(
-    invoice_data: Dict[str, Any],
-    company_id: str = None,
-    access_token: str = None
-) -> Optional[Dict[str, Any]]:
-    """
-    Creates an invoice in QuickBooks using the provided invoice data.
-
-    Args:
-        invoice_data: Dictionary containing invoice information formatted for QuickBooks API
-        company_id: QuickBooks company ID (defaults to environment variable)
-        access_token: QuickBooks access token (defaults to environment variable)
-
-    Returns:
-        Response from QuickBooks API or None if request failed
-    """
-    if not company_id:
-        company_id = os.getenv("QUICKBOOKS_COMPANY_ID")
-    
-    if not access_token:
-        access_token = get_valid_access_token()
-
-    if not company_id or not access_token:
-        logger.error("Missing QuickBooks credentials (company_id or access_token)")
-        return None
-
-    url = f"https://sandbox-quickbooks.api.intuit.com/v3/company/{company_id}/invoice?minorversion=75"
-
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-        "Authorization": f"Bearer {access_token}",
-    }
-
-    import json
-    logger.info(f"Sending QuickBooks API request to: {url}")
-    logger.info(f"Payload: {json.dumps(invoice_data, indent=2)}")
-
-    try:
-        response = requests.post(url, json=invoice_data, headers=headers, timeout=30)
-        
-        logger.info(f"QuickBooks API Response Status: {response.status_code}")
-        
-        if response.status_code in [200, 201]:
-            response_data = response.json()
-            invoice_id = response_data.get("Invoice", {}).get("Id")
-            logger.info(f"✅ Successfully created invoice in QuickBooks (Invoice ID: {invoice_id})")
-            return response_data
-        
-        elif response.status_code == 401:
-            logger.error("❌ AUTHENTICATION FAILED - Your QuickBooks access token has EXPIRED!")
-            logger.error("Please get a new access token and update your .env file")
-            return None
-        
-        else:
-            logger.error(f"❌ Failed to create invoice in QuickBooks: {response.status_code}")
-            logger.error(f"Response content: {response.text}")
-            return None
-
-    except requests.exceptions.RequestException as e:
-        logger.error(f"❌ Failed to create invoice in QuickBooks: {str(e)}")
-        logger.error(f"Response content: {getattr(e.response, 'text', 'No response content')}")
-        return None
-    except Exception as e:
-        logger.error(f"❌ Unexpected error when creating invoice in QuickBooks: {str(e)}")
-        return None
-
-
-def format_invoice_for_quickbooks(bill_instance) -> Dict[str, Any]:
-    """
-    Formats a Django Bill instance to match QuickBooks Invoice API requirements.
-    Automatically searches for or creates the customer.
-
-    Args:
-        bill_instance: Django Bill model instance
-
-    Returns:
-        Dictionary formatted for QuickBooks Invoice API or None if failed
-    """
-    logger.info(f"📝 Formatting bill {bill_instance.code} for QuickBooks invoice sync")
-    
-    # Check if client exists
-    if not bill_instance.client:
-        logger.error(f"❌ No client found for bill {bill_instance.code}")
-        return None
-    
-    # Get or create QuickBooks customer using client's email
-    customer_id = get_or_create_quickbooks_customer(bill_instance.client)
-    
-    if not customer_id:
-        logger.error(f"❌ Failed to get or create QuickBooks customer for bill {bill_instance.code}")
-        return None
-
-    logger.info(f"✅ Using QuickBooks customer ID {customer_id} for bill {bill_instance.code}")
-
-    # Prepare line items from the bill's line_items JSON
-    line_items = []
-    
-    # Parse line_items if it's a string
-    parsed_line_items = bill_instance.line_items
-    if isinstance(bill_instance.line_items, str):
-        import json
-        try:
-            parsed_line_items = json.loads(bill_instance.line_items)
-        except json.JSONDecodeError:
-            logger.error("❌ Could not parse line_items as JSON")
-            parsed_line_items = []
-    
-    # Handle different structures of line_items
-    if isinstance(parsed_line_items, list):
-        for item in parsed_line_items:
-            line_item = _create_line_item(item)
-            if line_item:
-                line_items.append(line_item)
-    
-    elif isinstance(parsed_line_items, dict):
-        for category, items in parsed_line_items.items():
-            if isinstance(items, list):
-                for item in items:
-                    line_item = _create_line_item(item)
-                    if line_item:
-                        line_items.append(line_item)
-
-    if not line_items:
-        logger.error(f"❌ No line items found for bill {bill_instance.code}")
-        return None
-
-    # Build the invoice data structure
-    invoice_data = {
-        "Line": line_items,
-        "CustomerRef": {
-            "value": str(customer_id)
+def _store_auth_tokens():
+    cache.set(
+        QBO_AUTH_CACHE_KEY,
+        {
+            "access_token": qbo_auth_client.access_token,
+            "refresh_token": qbo_auth_client.refresh_token,
+            "access_token_expires_at": _get_access_token_expiry_ts(),
+            "x_refresh_token_expires_in": getattr(
+                qbo_auth_client, "x_refresh_token_expires_in", None
+            ),
         },
-        "DocNumber": bill_instance.code,
-    }
-    
-    # Add optional fields
-    if bill_instance.due_date:
-        invoice_data["DueDate"] = str(bill_instance.due_date)
-    
-    if bill_instance.total_amount:
-        invoice_data["TotalAmt"] = float(bill_instance.total_amount)
-    
-    # Add notes if exist
-    if bill_instance.notes:
-        invoice_data["PrivateNote"] = bill_instance.notes[:4000]
-
-    logger.info(f"✅ Formatted invoice data for QuickBooks with {len(line_items)} line items")
-    return invoice_data
+        timeout=QBO_AUTH_CACHE_TIMEOUT_SECONDS,
+    )
 
 
-def _create_line_item(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """
-    Create a QuickBooks line item from a bill line item.
-    
-    Args:
-        item: Line item dictionary
-        
-    Returns:
-        Formatted QuickBooks line item or None
-    """
-    if not isinstance(item, dict):
+def _load_auth_tokens():
+    cached_tokens = cache.get(QBO_AUTH_CACHE_KEY) or {}
+
+    refresh_token = cached_tokens.get("refresh_token") or os.getenv(
+        "QBO_APP_REFRESH_TOKEN"
+    )
+    access_token = cached_tokens.get("access_token") or os.getenv(
+        "QBO_APP_ACCESS_TOKEN"
+    )
+    access_token_expires_at = cached_tokens.get("access_token_expires_at")
+
+    if refresh_token:
+        qbo_auth_client.refresh_token = refresh_token
+
+    # Avoid using an already-expired access token from cache.
+    if access_token and (
+        not access_token_expires_at or int(access_token_expires_at) > int(time.time())
+    ):
+        qbo_auth_client.access_token = access_token
+
+
+def get_authorization_url(next_url: str | None = None):
+    return qbo_auth_client.get_authorization_url(
+        [
+            Scopes.ACCOUNTING,
+            Scopes.OPENID,
+            Scopes.PROFILE,
+            Scopes.PAYMENT,
+        ],
+        state_token=next_url,
+    )
+
+
+def authorize_user(code):
+    qbo_auth_client.get_bearer_token(
+        auth_code=code, realm_id=os.getenv("QBO_APP_COMPANY_ID")
+    )
+    _store_auth_tokens()
+
+
+def get_qbo_client():
+    company_id = os.getenv("QBO_APP_COMPANY_ID")
+    if not company_id:
         return None
-    
-    # Calculate amount and get quantity/rate
-    amount = Decimal("0.00")
-    quantity = Decimal("1.00")
-    unit_price = Decimal("0.00")
-    
-    # Try to get amount directly
-    if 'amount' in item:
-        amount = Decimal(str(item['amount']))
-        if 'quantity' in item and item['quantity']:
-            quantity = Decimal(str(item['quantity']))
-            if quantity > 0:
-                unit_price = amount / quantity
-    # Calculate from quantity and unit_price
-    elif 'quantity' in item and 'unit_price' in item:
-        quantity = Decimal(str(item['quantity']))
-        unit_price = Decimal(str(item['unit_price']))
-        amount = quantity * unit_price
-    # Calculate from quantity and rate
-    elif 'quantity' in item and 'rate' in item:
-        quantity = Decimal(str(item['quantity']))
-        unit_price = Decimal(str(item['rate']))
-        amount = quantity * unit_price
-    # Use total
-    elif 'total' in item:
-        amount = Decimal(str(item['total']))
-    
-    if amount == 0:
-        logger.warning("⚠️ Line item has zero amount, skipping")
+
+    _load_auth_tokens()
+
+    refresh_token = qbo_auth_client.refresh_token
+    access_token = qbo_auth_client.access_token
+    if not refresh_token and not access_token:
         return None
-    
-    # Build the line item
-    line_item = {
-        "DetailType": "SalesItemLineDetail",
-        "Amount": float(amount),
-        "SalesItemLineDetail": {
-            "ItemRef": {
-                "value": os.getenv("QUICKBOOKS_DEFAULT_ITEM_ID", "1"),
-                "name": os.getenv("QUICKBOOKS_DEFAULT_ITEM_NAME", "Services")
-            }
-        }
-    }
-    
-    # Add quantity and unit price if available
-    if quantity and unit_price:
-        line_item["SalesItemLineDetail"]["Qty"] = float(quantity)
-        line_item["SalesItemLineDetail"]["UnitPrice"] = float(unit_price)
-    
-    # Add tax code if item is taxable
-    if item.get('is_taxable'):
-        line_item["SalesItemLineDetail"]["TaxCodeRef"] = {"value": "TAX"}
+
+    if refresh_token:
+        qbo_auth_client.refresh_token = refresh_token
+    if access_token:
+        qbo_auth_client.access_token = access_token
+
+    # For long-running listeners (e.g., webhooks), always try refresh-token grant first
+    # so we keep a fresh access token and persist the latest rotated refresh token.
+    if refresh_token:
+        try:
+            qbo_auth_client.refresh(refresh_token=refresh_token)
+            refresh_token = qbo_auth_client.refresh_token
+            access_token = qbo_auth_client.access_token
+            _store_auth_tokens()
+        except Exception:
+            # If refresh fails but we still have an access token, let QuickBooks SDK try it.
+            if not access_token:
+                return None
+
+    if access_token or refresh_token:
+        _store_auth_tokens()
+
+    return QuickBooks(
+        auth_client=qbo_auth_client,
+        refresh_token=refresh_token,
+        company_id=company_id,
+        environment=os.getenv("QBO_APP_ENVIRONMENT"),
+    )
+
+
+def get_item_ref(
+    qb_client,
+    name,
+):
+    items = Item.filter(Name=name, qb=qb_client)
+    if items:
+        item = items[0]
+        return {"value": item.Id, "name": item.Name}
+
+
+def build_qbo_product_lines(qb_client, items: Iterator[InvoiceProductLineItem]):
+    lines = []
+    category_cache = {}
+    for item in items:
+
+        amount = item.amount
+        description = item.description
+        qty = item.quantity
+        unit_price = item.unit_price
+        product = item.product
+        base_product = product.parent if product and product.parent else product
+        category = base_product.category if base_product else None
+
+        item_ref = None
+        if category:
+            if category not in category_cache:
+                category_cache[category] = get_item_ref(
+                    qb_client=qb_client,
+                    name=category,
+                )
+            item_ref = category_cache[category]
+
+        line = SalesItemLine()
+        line.Amount = amount
+        line.Description = description
+        detail = SalesItemLineDetail()
+        detail.Qty = qty
+        detail.UnitPrice = unit_price
+        if item_ref:
+            detail.ItemRef = item_ref
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+
+    return lines
+
+
+def build_qbo_discount_line(invoice_instance: InvoiceModel):
+    discount_total = float(invoice_instance.discount_total or 0)
+    if discount_total <= 0:
+        return None
+
+    line = DiscountLine()
+    line.Amount = round(discount_total, 2)
+    line.Description = "Discount"
+
+    detail = DiscountLineDetail()
+    if invoice_instance.discount_type == DiscountTypeChoices.PERCENTAGE:
+        detail.PercentBased = True
+        detail.DiscountPercent = float(invoice_instance.discount_value or 0)
     else:
-        line_item["SalesItemLineDetail"]["TaxCodeRef"] = {"value": "NON"}
-    
-    # Add description
-    description_fields = ['description', 'product_name', 'name']
-    for field in description_fields:
-        if item.get(field):
-            desc = str(item[field])
-            # Add variant/color info
-            if item.get('color'):
-                desc += f" - {item['color']}"
-            elif item.get('variant_label'):
-                desc += f" (Size: {item['variant_label']})"
-            line_item["Description"] = desc[:4000]
-            break
-    
-    return line_item
+        detail.PercentBased = False
+
+    line.DiscountLineDetail = detail
+    return line
 
 
-def sync_bill_to_quickbooks(bill_instance) -> bool:
+def build_qbo_vendor_service_lines(
+    qb_client, items: Iterator[InvoiceVendorServiceLine]
+):
+    lines = []
+    for item in items:
+        service_name = item.vendor_service.name if item.vendor_service else ""
+        if not service_name:
+            continue
+
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description
+        detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=service_name)
+        detail.Qty = item.quantity
+        detail.UnitPrice = item.rate
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
+def build_qbo_additional_service_lines(
+    qb_client, items: Iterator[InvoiceAdditionalFeeLine]
+):
+    lines = []
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description
+        detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.name)
+        detail.Qty = item.quantity
+        detail.UnitPrice = item.unit_price
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
+def build_qbo_project_tracking_lines(
+    qb_client, items: Iterator[ProjectTimeTrackerLine]
+):
+    lines = []
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = "Tracked project hours"
+        detail = SalesItemLineDetail()
+        detail.Qty = item.elapsed_hour
+        detail.UnitPrice = item.hourly_rate
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
+def build_qbo_task_lines(qb_client, items: Iterator[InvoiceTaskLine]):
+    lines = []
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description
+        detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.task.name)
+        detail.Qty = 1
+        detail.UnitPrice = item.amount
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
+def get_us_tax_code_ref(taxable: bool):
+    # QBO US expects literal line tax code values: TAX or NON
+    return {"value": "TAX" if taxable else "NON"}
+
+
+def get_or_create_customer_ref(qb_client, user: User):
     """
-    Synchronizes a Django Bill instance to QuickBooks as an Invoice.
-    Automatically searches for existing customer by email or creates new one.
-
-    Args:
-        bill_instance: Django Bill model instance to sync
-
-    Returns:
-        True if sync was successful, False otherwise
+    user: User instance
+    returns: {"value": customer_id, "name": display_name}
     """
-    logger.info(f"🚀 Starting QuickBooks invoice sync for bill {bill_instance.code}")
-    
+
+    if user.email:
+        existing = Customer.filter(PrimaryEmailAddr=user.email, qb=qb_client)
+
+        if existing:
+            customer = existing[0]
+            return {
+                "value": customer.Id,
+                "name": customer.DisplayName,
+            }
+
+    customer = Customer()
+
+    customer.DisplayName = user.name or user.email
+    customer.GivenName = user.name
+    customer.PrimaryEmailAddr = {"Address": user.email} if user.email else None
+    customer.PrimaryPhone = {"FreeFormNumber": user.phone} if user.phone else None
+
     try:
-        # Format the invoice data - this will search/create customer automatically
-        quickbooks_data = format_invoice_for_quickbooks(bill_instance)
-        
-        if quickbooks_data is None:
-            logger.error(f"❌ Could not format bill {bill_instance.code} for QuickBooks")
-            return False
-        
-        logger.info(f"📤 Sending bill {bill_instance.code} to QuickBooks API")
-        
-        # Create the invoice in QuickBooks
-        response = create_quickbooks_invoice(quickbooks_data)
-        
-        if response:
-            qb_invoice_id = response.get("Invoice", {}).get("Id")
-            logger.info(f"✅ Successfully synced bill {bill_instance.code} to QuickBooks (Invoice ID: {qb_invoice_id})")
-            return True
+        customer.save(qb=qb_client)
+
+    except QuickbooksException:
+        # race condition fallback
+        existing = Customer.filter(PrimaryEmailAddr=user.email, qb=qb_client)
+        if existing:
+            customer = existing[0]
         else:
-            logger.error(f"❌ Failed to sync bill {bill_instance.code} to QuickBooks")
-            return False
-            
-    except Exception as e:
-        logger.error(f"❌ Error syncing bill {bill_instance.code} to QuickBooks: {str(e)}")
-        import traceback
-        logger.error(traceback.format_exc())
-        return False
+            raise
+
+    return {
+        "value": customer.Id,
+        "name": customer.DisplayName,
+    }
 
 
+def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
+    instance_billing_address = invoice_instance.billing_address
+
+    if not instance_billing_address:
+        raise ValidationError("Billing address not set")
+
+    lines = (
+        build_qbo_product_lines(
+            qb_client=qb_client,
+            items=invoice_instance.product_lines.select_related(
+                "product", "product__parent"
+            ).filter(parent__isnull=True),
+        )
+        + build_qbo_vendor_service_lines(
+            qb_client=qb_client,
+            items=invoice_instance.vendor_service_lines.select_related(
+                "vendor_service"
+            ).all(),
+        )
+        + build_qbo_project_tracking_lines(
+            qb_client=qb_client, items=invoice_instance.project_tracker_lines.all()
+        )
+        + build_qbo_additional_service_lines(
+            qb_client=qb_client, items=invoice_instance.additional_fee_lines.all()
+        )
+        + build_qbo_task_lines(
+            qb_client=qb_client, items=invoice_instance.task_lines.all()
+        )
+    )
+
+    has_tax = float(invoice_instance.tax_total or 0) > 0
+    taxable_tax_code_ref = get_us_tax_code_ref(taxable=True)
+    non_taxable_tax_code_ref = get_us_tax_code_ref(taxable=False)
+
+    for line in lines:
+        if not line.Amount:
+            continue
+        if line.DetailType != "SalesItemLineDetail":
+            continue
+        line_detail = line.SalesItemLineDetail
+        if not line_detail:
+            continue
+        line_detail.TaxCodeRef = (
+            taxable_tax_code_ref if has_tax else non_taxable_tax_code_ref
+        )
+
+    discount_line = build_qbo_discount_line(invoice_instance)
+    if discount_line:
+        lines.append(discount_line)
+
+    invoice = Invoice()
+
+    # # Customer Ref
+    invoice.CustomerRef = get_or_create_customer_ref(
+        qb_client=qb_client, user=invoice_instance.client
+    )
+
+    invoice.CustomerMemo = {"value": invoice_instance.notes}
+    if invoice_instance.client and invoice_instance.client.email:
+        invoice.BillEmail = {"Address": invoice_instance.client.email}
+        invoice.EmailStatus = "NeedToSend"
+    invoice.AllowOnlineCreditCardPayment = True
+    invoice.AllowOnlineACHPayment = True
+
+    billing_address = Address()
+
+    billing_address.Line1 = instance_billing_address.address_line1
+    billing_address.Line2 = instance_billing_address.address_line2
+    billing_address.City = instance_billing_address.city
+    billing_address.PostalCode = instance_billing_address.postal_code
+    billing_address.CountrySubDivisionCode = instance_billing_address.state
+
+    invoice.BillAddr = billing_address
+    invoice.DocNumber = invoice_instance.code
+
+    invoice.Line = lines
+
+    invoice.DueDate = str(invoice_instance.due_date)
+
+    txn_tax = TxnTaxDetail()
+    txn_tax.TotalTax = round(float(invoice_instance.tax_total or 0), 2)
+    txn_tax.TxnTaxCodeRef = (
+        taxable_tax_code_ref if has_tax else non_taxable_tax_code_ref
+    )
+
+    invoice.TxnTaxDetail = txn_tax
+    invoice.GlobalTaxCalculation = "TaxExcluded"
+
+    invoice.save(qb=qb_client)
+    # if invoice_instance.client and invoice_instance.client.email:
+    #     invoice.send(qb=qb_client, send_to=invoice_instance.client.email)
+
+    attach_invoice_assets_to_qbo(
+        qb_client=qb_client, qbo_invoice=invoice, invoice_instance=invoice_instance
+    )
+
+    return invoice
+
+
+def _attach_asset_to_qbo_invoice(
+    *,
+    qb_client,
+    qbo_invoice: Invoice,
+    invoice_asset: InvoiceAsset,
+    include_on_send: bool,
+) -> None:
+    asset = invoice_asset.asset
+    if not asset or not asset.file:
+        return
+
+    file_name = os.path.basename(asset.file.name) or f"asset-{asset.id}"
+    content_type = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+
+    attachable_ref = AttachableRef()
+    attachable_ref.EntityRef = Ref()
+    attachable_ref.EntityRef.type = "Invoice"
+    attachable_ref.EntityRef.value = str(qbo_invoice.Id)
+    attachable_ref.IncludeOnSend = include_on_send
+
+    attachable = Attachable()
+    attachable.FileName = file_name
+    attachable.ContentType = content_type
+    attachable.AttachableRef = [attachable_ref]
+
+    asset.file.open("rb")
+    try:
+        attachable._FileBytes = asset.file.read()
+    finally:
+        asset.file.close()
+
+    attachable.save(qb=qb_client)
+
+
+def attach_invoice_assets_to_qbo(
+    *,
+    qb_client,
+    qbo_invoice: Invoice,
+    invoice_instance: InvoiceModel,
+    attachment_scope: Literal["all", "email_only", "non_email_only"] = "all",
+) -> dict[str, int]:
+    invoice_assets = list(
+        InvoiceAsset.objects.select_related("asset")
+        .filter(invoice=invoice_instance)
+        .order_by("id")
+    )
+    if attachment_scope == "email_only":
+        invoice_assets = [i for i in invoice_assets if i.is_email_attachment]
+    elif attachment_scope == "non_email_only":
+        invoice_assets = [i for i in invoice_assets if not i.is_email_attachment]
+
+    uploaded_count = 0
+    failed_count = 0
+
+    for invoice_asset in invoice_assets:
+        try:
+            _attach_asset_to_qbo_invoice(
+                qb_client=qb_client,
+                qbo_invoice=qbo_invoice,
+                invoice_asset=invoice_asset,
+                include_on_send=invoice_asset.is_email_attachment,
+            )
+            uploaded_count += 1
+        except Exception as exc:
+            failed_count += 1
+            logger.warning(
+                "Failed to attach invoice asset %s to QBO invoice %s: %s",
+                invoice_asset.id,
+                getattr(qbo_invoice, "Id", ""),
+                exc,
+            )
+
+    return {"uploaded_count": uploaded_count, "failed_count": failed_count}
+
+
+def get_qbo_invoice(qb_client, qbo_invoice_id: int) -> Invoice:
+    try:
+        return Invoice.get(id=qbo_invoice_id, qb=qb_client)
+    except Exception:
+        raise ValidationError("Object not found")
+
+
+def execute_qbo_webhook_signal(qb_client, data):
+        to_create_invoice_payments = []
+        to_update_invoice_payments = []
+
+        for i in data:
+            # now = strptime(
+            #     i.get("time", ""),
+            #     "%Y-%m-%dT%H:%M:%SZ",
+            # )
+            txn_type = i.get("type", "")
+            if txn_type.startswith("qbo.payment"):
+                qbo_payment_id = i.get("intuitentityid")
+                payment = Payment.get(id=qbo_payment_id, qb=qb_client)
+                for line in payment.Line:
+                    for txn in line.LinkedTxn:
+                        if txn.TxnType == "Invoice":
+                            if invoice_instance := InvoiceModel.objects.filter(
+                                qbo_id=txn.TxnId
+                            ).first():
+                                invoice_payment = InvoicePayment.objects.filter(
+                                    invoice=invoice_instance, qbo_id=qbo_payment_id
+                                ).first()
+                                if txn_type.startswith(
+                                    "qbo.payment.created"
+                                ) or txn_type.startswith("qbo.payment.updated"):
+                                    if invoice_payment:
+                                        invoice_payment.amount = line.Amount
+                                        to_update_invoice_payments.append(invoice_payment)
+                                    else:
+                                        to_create_invoice_payments.append(
+                                            InvoicePayment(
+                                                invoice=invoice_instance,
+                                                amount=line.Amount,
+                                                qbo_id=txn.TxnId,
+                                            )
+                                        )
+        InvoicePayment.objects.bulk_create(to_create_invoice_payments)
+        InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])
+        
+
+def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:   
+    existing_with_same_name = Vendor.filter(DisplayName=str(payable_bill.payee), qb=qb_client)
+    print("Attempting to get or create vendor for bill: ", payable_bill.payee)
+    if not existing_with_same_name:
+        vendor = Vendor()
+        vendor.DisplayName = str(payable_bill.payee)
+        try:
+            vendor.save(qb=qb_client)
+            print("Vendor created successfully: ", vendor.DisplayName)
+        except QuickbooksException as e:
+            print("Error creating vendor: ", e)
+        return vendor
+    return existing_with_same_name[0]
+
+def create_qbo_bill(qb_client, payable_bill: PayableBill, expense_account_id: str):
+   
+    if not expense_account_id:
+        raise ValidationError("Expense account ID is required to create a bill in QuickBooks.")
+
+    bill = Bill()
+
+    vendor = vendor_get_or_create(qb_client=qb_client, payable_bill=payable_bill)
+
+
+    bill.VendorRef = Ref()
+    bill.VendorRef.value = vendor.Id
+
+    line_items = payable_bill.line_items
+    bill_lines = []
+    for line_item in line_items:
+        line = AccountBasedExpenseLine()
+        line.Amount = (line_item.get("amount", 0.00))
+        line.Description = line_item.get("description", "")
+
+        line.AccountBasedExpenseLineDetail = AccountBasedExpenseLineDetail()
+        line.AccountBasedExpenseLineDetail.AccountRef = Ref()
+        line.AccountBasedExpenseLineDetail.AccountRef.value = expense_account_id
+
+        bill_lines.append(line)
+
+    bill.Line = bill_lines
+    bill.save(qb=qb_client)
+    print(bill.Id)
+    return bill

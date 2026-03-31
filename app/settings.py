@@ -43,6 +43,7 @@ CORE_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "django.contrib.humanize",
+    "django.contrib.postgres",
 ]
 THIRD_PARTY_APPS = [
     "rest_framework",
@@ -231,6 +232,10 @@ CELERY_RESULT_SERIALIZER = "json"
 CELERY_TASK_SERIALIZER = "json"
 CELERY_ACCEPT_CONTENT = ["json", "pickle"]
 CELERY_BEAT_SCHEDULE = {
+    "billing-recurring-quickbooks": {
+        "task": "billing.recurring_quickbooks",
+        "schedule": crontab(hour=23, minute=0),
+    },
     # AI Agent: Slack Project Task Agent - runs every 30 minutes
     "run-slack-project-task-agent": {
         "task": "ai_agents.run_slack_project_task_agent",
@@ -259,6 +264,11 @@ CELERY_BEAT_SCHEDULE = {
     "stop-all-running-timers": {
         "task": "project.tasks.stop_all_running_timers",
         "schedule": crontab(hour=19, minute=0),  # Daily at 7:00 PM
+    },
+    # Bravo: Cleanup abandoned workflow drafts daily at 3 AM
+    "cleanup-abandoned-workflow-drafts": {
+        "task": "ai_agents.cleanup_abandoned_workflow_drafts",
+        "schedule": crontab(hour=3, minute=0),  # Daily at 3:00 AM
     },
 }
 LOGGING = {
@@ -436,7 +446,9 @@ GMAIL_PUBSUB_SUBSCRIPTION = env.str(
     f"projects/{GCP_PROJECT_ID}/subscriptions/gmail-notifications-subscription",
 )
 
-GMAIL_SERVICE_ACCOUNT_FILE = env.str("GMAIL_SERVICE_ACCOUNT_FILE", ".secrets/google_service_account.json")
+GMAIL_SERVICE_ACCOUNT_FILE = env.str(
+    "GMAIL_SERVICE_ACCOUNT_FILE", ".secrets/google_service_account.json"
+)
 GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 
 # ========================================
@@ -448,9 +460,32 @@ GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
 
 # ========================================
+# Bravo Workflow Engine Configuration
+# ========================================
+
+# Feature flags for Bravo workflow system (Phase 1)
+USE_WORKFLOW_ENGINE = env.bool("USE_WORKFLOW_ENGINE", False)
+USE_HIERARCHICAL_ROUTING = env.bool("USE_HIERARCHICAL_ROUTING", False)
+
+# Cost governance: per-session and per-user LLM call limits
+BRAVO_COST_LIMITS = {
+    "max_llm_calls_per_session": env.int("BRAVO_MAX_LLM_CALLS_PER_SESSION", 50),
+    "max_llm_calls_per_user_per_day": env.int("BRAVO_MAX_LLM_CALLS_PER_USER_PER_DAY", 500),
+    "max_llm_calls_per_workflow": env.int("BRAVO_MAX_LLM_CALLS_PER_WORKFLOW", 20),
+}
+
+# ========================================
 # Email Configuration
 # ========================================
 
 EMAIL_BACKEND = "app.utils.backends.email.GmailBackend"
 DEFAULT_FROM_EMAIL = "scout@wearelfb.com"
 APP_FRONTEND_BASE_URL = os.getenv("APP_FRONTEND_BASE_URL", "lfb.new901.io")
+
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": os.getenv("REDIS_CACHE_URL", "redis://localhost:6379"),
+    }
+}

@@ -1,10 +1,18 @@
+import logging
+
 from django.db.models.signals import post_save, pre_save
 from django.template import Context, Template
-
+from django.db.models import Q
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.constants import ProjectStatusChoices, TaskStatusChoices
-from project.models import Project, ProjectStatusTracking, Task, TaskStatusTracking, TaskComment
+from project.models import (
+    Project,
+    ProjectStatusTracking,
+    Task,
+    TaskStatusTracking,
+    TaskComment,
+)
 from project.utils import extract_mentions
 from django.utils import timezone
 from django.dispatch import receiver
@@ -32,7 +40,7 @@ SUBTASKS_PARENT_TASK_ALL_MATCH_MAP = {
 }
 
 
-def notify_on_status_change(instance):
+def notify_on_project_status_change(instance):
     messages = {
         ProjectStatusChoices.PENDING: {
             # UserRoleChoices.PROJECT_MANAGER: f"New request added for {instance.name}. Please review.",
@@ -83,7 +91,9 @@ def add_project_status_tracking(sender, instance: Project, created, *args, **kwa
 
 
 @receiver(signal=post_save, sender=Project)
-def trigger_product_order_on_approval(sender, instance: Project, created, *args, **kwargs):
+def trigger_product_order_on_approval(
+    sender, instance: Project, created, *args, **kwargs
+):
 
     if created:
         return
@@ -99,7 +109,9 @@ def trigger_product_order_on_approval(sender, instance: Project, created, *args,
             generate_product_order_from_project_task.delay(instance.id)
 
         except Exception as e:
-            print(f"⚠️ Failed to queue product order generation for {instance.code}: {e}")
+            print(
+                f"⚠️ Failed to queue product order generation for {instance.code}: {e}"
+            )
 
 
 @receiver(signal=post_save, sender=Task)
@@ -162,21 +174,44 @@ def notify_on_project_update(sender, instance: Project, created, **kwargs):
         )
     else:
         if instance.has_status_changed:
-            notify_on_status_change(instance)
+            notify_on_project_status_change(instance)
 
 
 @receiver(post_save, sender=Task)
 def notify_on_task_update(sender, instance: Task, created: bool, **kwargs):
-    if instance.assignee and (instance._old_assignee != instance.assignee):
-        Notification.add_notification_for_type(
-            notification_type=NotificationTypeChoices.TASK_ASSIGNED,
-            content_object=instance,
-            recipients=[instance.assignee],
-            context=Context({
-                "name": instance.assignee.name,
-                "task_name": instance.name
-            }),
-        )
+    try:
+        if instance.assignee and (instance._old_assignee != instance.assignee):
+            Notification.add_notification_for_type(
+                notification_type=NotificationTypeChoices.TASK_ASSIGNED,
+                content_object=instance,
+                recipients=[instance.assignee],
+                context=Context(
+                    {"name": instance.assignee.name, "task_name": instance.name}
+                ),
+            )
+        if instance.has_status_changed and not created:
+            if instance.status == TaskStatusChoices.SUBMITTED:
+                # Notify leads when a task is submitted for review
+                assignee_role = instance.assignee.role if instance.assignee else None
+                recipient_q = Q(assigned_by=instance.assigned_by)
+                if reporting_role := UserRoleChoices.get_reporting_role(
+                    role=assignee_role
+                ):
+                    recipient_q |= Q(role=reporting_role)
+                recipients = User.objects.filter(recipient_q).distinct()
+                Notification.add_notification_for_type(
+                    notification_type=NotificationTypeChoices.TASK_STATUS_UPDATED,
+                    content_object=instance,
+                    recipients=recipients,
+                    context=Context(
+                        {
+                            "task_name": instance.name,
+                            "new_status": instance.status,
+                        }
+                    ),
+                )
+    except Exception as e:
+        logging.error(f"Error sending notification for task update: {e}")
 
 
 @receiver(post_save, sender=TaskComment)
@@ -193,13 +228,13 @@ def notify_on_mention(sender, instance, created, **kwargs):
         if not mentions:
             return
 
-        mentioned_user_ids = [mention['id'] for mention in mentions]
+        mentioned_user_ids = [mention["id"] for mention in mentions]
         mentioned_users = User.objects.filter(id__in=mentioned_user_ids)
 
         task = instance.task
 
         for user in mentioned_users:
-            user_mention = next((m for m in mentions if m['id'] == user.id), None)
+            user_mention = next((m for m in mentions if m["id"] == user.id), None)
             if user_mention:
                 title = f"You were mentioned in a comment on task: {task.name[:50]}{'...' if len(task.name) > 50 else ''}"
                 message = f"{instance.created_by.name} mentioned you in a comment on task: {task.name}"
@@ -211,5 +246,42 @@ def notify_on_mention(sender, instance, created, **kwargs):
                     notification_type=NotificationTypeChoices.USER_MENTIONED,
                 )
                 notification.recipients.set([user])
+    except Exception as e:
+        pass
+
+
+
+@receiver(post_save, sender=TaskComment)
+def notify_to_asssignee_and_assigne_by_on_comment(sender, instance, created, **kwargs):
+
+    if not created:
+        return
+
+    try:
+        task = instance.task
+        recipients = set()
+        if task.assignee:
+            recipients.add(task.assignee)
+        if task.assigned_by:
+            recipients.add(task.assigned_by)
+
+        # Remove the comment creator from recipients to avoid self-notification
+        if instance.created_by in recipients:
+            recipients.remove(instance.created_by)
+
+        if not recipients:
+            return
+        
+
+        title = f"New comment on task: {task.name[:50]}{'...' if len(task.name) > 50 else ''}"
+        message = f"{instance.created_by.name} commented on task: {task.name}"
+
+        notification = Notification.objects.create(
+            title=title,
+            message=message,
+            content_object=instance,  # Link to the comment
+            notification_type=NotificationTypeChoices.NEW_COMMENT,
+        )
+        notification.recipients.set(recipients)
     except Exception as e:
         pass

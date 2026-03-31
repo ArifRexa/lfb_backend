@@ -1,11 +1,25 @@
+from datetime import timedelta
+
 from django.contrib.auth import get_user_model
-from django.db.models import F, Q, Count, Case, When, IntegerField
+from django.db.models import (
+    F,
+    Q,
+    Count,
+    Case,
+    When,
+    IntegerField,
+    Value,
+    ExpressionWrapper,
+    Sum,
+    FloatField,
+)
+from django.db.models.functions import Extract, Round
 from rest_framework import decorators, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
-from app.utils.views import BaseListView, BaseModelViewSet
+from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from client.filters import BrandKitFilterSet, OrderFilterSet, OrderItemFilterSet
 from client.models import BrandKit, Order, OrderItem, Shipment
 from client.serializers import (
@@ -18,9 +32,11 @@ from client.serializers import OrderItemSerializer
 from project.constants import TaskStatusChoices
 from project.models import Task, Project
 from project.serializers import TaskSerializer
+from user.constants import UserRoleChoices
 from user.models import User
 from user.serializers import UserBasicInfoSerializer
 
+from django.utils.timezone import now
 
 User = get_user_model()
 
@@ -78,17 +94,124 @@ class ActionRequiredTaskViewSet(BaseModelViewSet):
         return self.queryset.filter(client_filter).filter(review_filter)
 
 
-class ClientDetailsViewSet(ViewSet):
-    """
-    ViewSet to get summary details about a specific client
-    """
+class ClientReportsViewSetMixin(ExportMixin):
+    report_querysets = {
+        "get_project_time_tracking": (
+            User.objects.filter(role="client")
+            .values("id")
+            .annotate(
+                name=F("name"),
+                total_tasks_elapsed_time=(
+                    Sum(
+                        "project__tasks__timer_elapsed",
+                        filter=Q(project__tasks__is_timer_running=False)
+                        & Q(project__tasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_subtask_elapsed_time=(
+                    Sum(
+                        "project__tasks__subtasks__timer_elapsed",
+                        filter=Q(project__tasks__subtasks__is_timer_running=False)
+                        & Q(project__tasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_revision_elapsed_time=(
+                    Sum(
+                        "project__tasks__revisions__timer_elapsed",
+                        filter=Q(project__tasks__revisions__is_timer_running=False)
+                        & Q(project__tasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+            )
+            .annotate(
+                total_duration=F("total_tasks_elapsed_time")
+                + F("total_subtask_elapsed_time")
+                + F("total_revision_elapsed_time"),
+                total_tasks_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_tasks_elapsed_time", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                total_subtask_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_subtask_elapsed_time", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                total_revision_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_revision_elapsed_time", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                total_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_duration", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+            )
+            .order_by("-total_elapsed_hour")
+        )
+    }
 
-    def get_object(self):
-        """
-        Get the client user object by primary key
-        """
-        pk = self.kwargs.get("pk")
-        return User.objects.filter(role="client").get(pk=pk)
+    @decorators.action(
+        methods=["get"], detail=False, url_path="reports/projects-time-tracking"
+    )
+    def get_project_time_tracking(self, request):
+        # returns total project hour per client
+
+        return Response(self.report_querysets.get("get_project_time_tracking"))
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/projects-time-tracking/export/xlsx",
+    )
+    def export_project_time_tracking(self, request):
+        qs = self.report_querysets.get("get_project_time_tracking")
+        return ExportMixin.export_xlsx(
+            self,
+            request=request,
+            queryset=qs,
+            columns=[
+                "id",
+                "name",
+                "total_tasks_elapsed_hour",
+                "total_subtask_elapsed_hour",
+                "total_revision_elapsed_hour",
+                "total_elapsed_hour",
+            ],
+            rename_columns={
+                "id": "Client ID",
+                "name": "Client Name",
+                "total_tasks_elapsed_hour": "Task Hours",
+                "total_subtask_elapsed_hour": "Subtask Hours",
+                "total_revision_elapsed_hour": "Revision Hours",
+                "total_elapsed_hour": "Total Hours",
+            },
+            ordered_column=[
+                "id",
+                "name",
+                "total_tasks_elapsed_hour",
+                "total_subtask_elapsed_hour",
+                "total_revision_elapsed_hour",
+                "total_elapsed_hour",
+            ],
+            filename=f"Client-Project Time Tracking Report {now()}",
+        )
+
+
+class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
+    queryset = User.objects.filter(role=UserRoleChoices.CLIENT)
 
     @decorators.action(detail=True, methods=["get"], url_path="summary")
     def summary(self, request, pk=None):

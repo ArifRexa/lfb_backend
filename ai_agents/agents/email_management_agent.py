@@ -108,7 +108,7 @@ class EmailManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout's email management specialist.
+        return f"""You are Bravo's email management specialist.
 Today is {today}.
 {context_section}
 You handle email search, thread viewing, attachment content, project/client email listings,

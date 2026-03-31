@@ -1,13 +1,9 @@
 import django.db.transaction
 from inventory.constants import MovementTypeChoices
-from inventory.serializers import MiniProductSerializer, StockMovementSerializer
 from project.serializers import ProjectMiniSerializer
 from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
-)
-from project.serializers.project import (
-    OnlyProjectDetailsMiniSerializer,
 )
 from inventory.models import StockMovement
 from user.models import User
@@ -19,18 +15,25 @@ from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers.vendor import VendorSerializer
 from rest_framework import serializers
 from client.serializers import (
-    OrderMiniSerializer as ClientOrderMiniSerializer,
     OrderItemSerializer as ClientOrderItemSerializer,
 )
 
 
 class OrderItemSerializer(BaseModelSerializer):
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
-    representor_serializers = {
-        "product": MiniProductSerializer,
-        "client_order_item": ClientOrderItemSerializer,
-        "client": MiniUserSerializer,
-    }
+    project = ProjectMiniSerializer(
+        source="client_order_item.order.project", read_only=True
+    )
+
+    @property
+    def representor_serializers(self):
+        from inventory.serializers import MiniProductSerializer
+
+        return {
+            "product": MiniProductSerializer,
+            "client_order_item": ClientOrderItemSerializer,
+            "client": MiniUserSerializer,
+        }
 
     class Meta:
         model = OrderItem
@@ -43,7 +46,10 @@ class OrderItemSerializer(BaseModelSerializer):
 
 
 class OrderVendorServiceSerializer(BaseModelSerializer):
-    representor_serializers = {"vendor_service": MiniVendorServiceSerializer}
+    representor_serializers = {
+        "vendor_service": MiniVendorServiceSerializer,
+        "project": ProjectMiniSerializer,
+    }
 
     class Meta:
         model = OrderVendorService
@@ -58,9 +64,8 @@ class OrderSerializer(BaseModelSerializer):
     items = OrderItemSerializer(many=True, required=False)
     vendor_services = OrderVendorServiceSerializer(many=True)
     representor_serializers = {
-        "project": OnlyProjectDetailsMiniSerializer,
         "vendor": VendorSerializer,
-        "client": MiniUserSerializer,
+        # "client": MiniUserSerializer,
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
@@ -215,11 +220,19 @@ class OrderSerializer(BaseModelSerializer):
 
 
 class OrderReceiveShipmentSerializer(serializers.Serializer):
-    stock_movements = StockMovementSerializer(many=True)
     staff = serializers.PrimaryKeyRelatedField(queryset=User.objects.all())
     purchase_order = serializers.PrimaryKeyRelatedField(queryset=Order.objects.all())
 
+    def get_fields(self):
+        fields = super().get_fields()
+        from inventory.serializers import StockMovementSerializer
+
+        fields["stock_movements"] = StockMovementSerializer(many=True)
+        return fields
+
     def create(self, validated_data: Any) -> Any:
+        from inventory.serializers import StockMovementSerializer
+
         to_create_stock_movements: list[StockMovement] = []
         stock_movements_data = validated_data.pop("stock_movements", [])
         purchase_order = validated_data.get("purchase_order")
@@ -266,9 +279,8 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
 class OrderMiniSerializer(BaseModelSerializer):
     representor_serializers = {
         "vendor": VendorMiniSerializer,
-        "project": ProjectMiniSerializer,
     }
 
     class Meta:
         model = Order
-        fields = ["id", "code", "vendor", "project"]
+        fields = ["id", "code", "vendor"]

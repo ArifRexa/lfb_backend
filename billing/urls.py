@@ -1,13 +1,25 @@
 from rest_framework.routers import DefaultRouter
-from billing.views import PayableBillViewSet, BillableProjectViewSet, InvoiceViewSet
+from billing.views import (
+    BillableProjectViewSet,
+    InvoiceAssetViewSet,
+    InvoiceViewSet,
+    PayableBillViewSet,
+    QuickBooksIntegrationView,
+)
 
 app_name = "billing"
 
 router = DefaultRouter()
 router.register(r"bills", PayableBillViewSet, basename="bill")
 router.register(r"invoices", InvoiceViewSet, basename="invoice")
+router.register(r"invoice-assets", InvoiceAssetViewSet, basename="invoice_asset")
 router.register(
     "billable-projects", BillableProjectViewSet, basename="billable-projects"
+)
+router.register(
+    "quickbooks-integration",
+    QuickBooksIntegrationView,
+    basename="quickbooks-integration",
 )
 
 urlpatterns = router.urls
