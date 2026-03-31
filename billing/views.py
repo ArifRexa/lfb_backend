@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django_filters import filterset
 
 from app.utils.parsers import CloudEventsJSONParser
@@ -11,6 +13,7 @@ from django.db import transaction
 from django.db.models import (
     Case,
     F,
+    FloatField,
     Prefetch,
     Q,
     Sum,
@@ -522,8 +525,45 @@ class InvoiceViewSet(BaseModelViewSet):
 
         queryset = (
             Task.objects.filter(
-                purchase_order__isnull=False,
+                # purchase_order__isnull=False,
                 is_billable=True,
+            )
+            .alias(
+                total_elapsed_time=(
+                    Sum(
+                        "timer_elapsed",
+                        filter=Q(is_timer_running=False) & Q(is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_subtask_elapsed_time=(
+                    Sum(
+                        "subtasks__timer_elapsed",
+                        filter=Q(subtasks__is_timer_running=False)
+                        & Q(is_timer_billable=True),
+                        # & Q(subtasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_revision_elapsed_time=(
+                    Sum(
+                        "revisions__timer_elapsed",
+                        filter=Q(revisions__is_timer_running=False)
+                        & Q(is_timer_billable=True),
+                        # & Q(revisions__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_duration=F("total_elapsed_time")
+                + F("total_subtask_elapsed_time")
+                + F("total_revision_elapsed_time"),
+                total_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_duration", "epoch") / (3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
             )
             .annotate(
                 amt_total_product=Sum(
@@ -531,19 +571,19 @@ class InvoiceViewSet(BaseModelViewSet):
                     filter=Q(
                         purchase_order__vendor__vendor_type=VendorTypeChoices.PRODUCT
                     ),
-                    default=0,
+                    default=Decimal(0),
                 ),
                 amt_total_service=Sum(
-                    "purchase_order__vendor_services__amount", default=0
+                    "purchase_order__vendor_services__amount", default=Decimal(0)
                 ),
                 amt_total_time=ExpressionWrapper(
-                    Extract("timer_elapsed", "epoch")
-                    / 3600
-                    * F("project__hourly_rate"),
+                    F("total_elapsed_hour") * F("project__hourly_rate"),
                     output_field=DecimalField(),
                 ),
-                amt_total_shipping=F("purchase_order__shipping_cost"),
-                amt_total_tax=F("purchase_order__tax_amount"),
+                amt_total_shipping=Coalesce(
+                    F("purchase_order__shipping_cost"), Decimal(0)
+                ),
+                amt_total_tax=Coalesce(F("purchase_order__tax_amount"), Decimal(0)),
                 subtotal=Round(
                     F("amt_total_product")
                     + F("amt_total_service")
@@ -571,7 +611,7 @@ class InvoiceViewSet(BaseModelViewSet):
                     tracking_number=F("purchase_order__tracking_number"),
                 ),
                 time_tracking=JSONObject(
-                    elapsed_hours=Round(Extract("timer_elapsed", "epoch") / 3600, 2),
+                    elapsed_hours=F("total_elapsed_hour"),
                     hourly_rate=F("project__hourly_rate"),
                 ),
             )
