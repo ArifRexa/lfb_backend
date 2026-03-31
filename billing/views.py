@@ -1,3 +1,4 @@
+import purchase_order
 from datetime import timedelta
 
 from django_filters import filterset
@@ -596,10 +597,14 @@ class InvoiceViewSet(BaseModelViewSet):
                     F("total_elapsed_hour") * F("project__hourly_rate"),
                     output_field=DecimalField(),
                 ),
-                amt_total_shipping=Coalesce(
+                amt_total_shipping=Coalesce(F("shipment__amount"), Decimal(0))
+                + Coalesce(
                     F("purchase_order__shipping_cost"), Decimal(0)
-                ),
-                amt_total_tax=Coalesce(F("purchase_order__tax_amount"), Decimal(0)),
+                ),  # total shipping from both purchase order and shipping as both can be billed to client
+                amt_total_tax=Coalesce(F("purchase_order__tax_amount"), Decimal(0))
+                + Coalesce(
+                    F("shipment__tax_amount"), Decimal(0)
+                ),  # total tax from both purchase order and shipping as both can be billed to client
                 subtotal=Round(
                     F("amt_total_product")
                     + F("amt_total_service")
@@ -608,27 +613,50 @@ class InvoiceViewSet(BaseModelViewSet):
                     + F("amt_total_tax"),
                     2,
                 ),
-                puchase_order=JSONObject(
-                    id=F("purchase_order__id"),
-                    code=F("purchase_order__code"),
-                    vendor_name=F("purchase_order__vendor__name"),
-                    vendor_type=F("purchase_order__vendor__vendor_type"),
-                    subtotal=Round(
-                        F("amt_total_product")
-                        + F("amt_total_service")
-                        + F("amt_total_tax"),
-                        2,
-                    ),
-                ),
-                shipping=JSONObject(
-                    purchase_order=F("purchase_order__id"),
-                    ship_via=F("purchase_order__ship_via"),
-                    shipping_cost=F("purchase_order__shipping_cost"),
-                    tracking_number=F("purchase_order__tracking_number"),
-                ),
                 time_tracking=JSONObject(
                     elapsed_hours=F("total_elapsed_hour"),
                     hourly_rate=F("project__hourly_rate"),
+                ),
+                _purchase_order=Case(
+                    When(
+                        purchase_order__isnull=False,
+                        then=JSONObject(
+                            id=F("purchase_order__id"),
+                            code=F("purchase_order__code"),
+                            vendor_name=F("purchase_order__vendor__name"),
+                            vendor_type=F("purchase_order__vendor__vendor_type"),
+                            subtotal=Round(
+                                F("amt_total_product")
+                                + F("amt_total_service")
+                                + F("purchase_order__shipping_cost")
+                                + F("amt_total_tax"),
+                                2,
+                            ),
+                            shipping_cost=F("purchase_order__shipping_cost"),
+                            tax_amount=F("purchase_order__tax_amount"),
+                            amount=Round(
+                                F("amt_total_product")
+                                + F("amt_total_service")
+                                + F("purchase_order__shipping_cost")
+                                + F("amt_total_tax"),
+                                2,
+                            ),
+                        ),
+                    ),
+                ),
+                shipping=Case(
+                    When(
+                        shipment__isnull=False,
+                        then=JSONObject(
+                            id=F("shipment_id"),
+                            ship_via=F("shipment__ship_via"),
+                            tracking_number=F("shipment__tracking_number"),
+                            subtotal=F("shipment__subtotal"),
+                            tax_amount=F("shipment__tax_amount"),
+                            amount=F("shipment__amount"),
+                        ),
+                    ),
+                    default=Value(None),
                 ),
             )
             .values(
@@ -640,13 +668,17 @@ class InvoiceViewSet(BaseModelViewSet):
                 "amt_total_shipping",
                 "amt_total_tax",
                 "subtotal",
-                "puchase_order",
-                "shipping",
                 "time_tracking",
                 "project",
+                "shipping",
+                "_purchase_order",
             )
         )
         page = self.paginate_queryset(self.filter_queryset(queryset))
+
+        for item in page:
+            item["purchase_order"] = item.pop("_purchase_order", None)
+
         return self.get_paginated_response(page)
 
 
