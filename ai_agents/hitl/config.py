@@ -61,6 +61,11 @@ TOOLS_REQUIRE_APPROVAL = [
     # Handoff write operations
     "create_handoff_checklist",
     "complete_handoff",
+    # Email action write operations
+    "create_task_from_email",
+    "create_project_from_email",
+    # Slack write operations
+    "send_slack_message",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -153,6 +158,17 @@ TOOLS_AUTO_APPROVE = [
     "detect_duplicates",
     "missing_data_audit",
     "stale_record_review",
+    # Email analysis read operations
+    "classify_email_intent",
+    "extract_action_items",
+    "summarize_email_thread",
+    "get_unprocessed_emails",
+    "suggest_email_response",
+    # Slack read operations
+    "search_slack_messages",
+    "get_slack_channels",
+    "get_project_slack_channel",
+    "get_slack_messages",
 ]
 
 

@@ -153,6 +153,12 @@ class AgentOrchestrator:
 
             # Load current state
             state = await self.load_state()
+
+            # Context resolution: resolve entity codes and pronouns before routing
+            if getattr(settings, "USE_WORKFLOW_ENGINE", False):
+                from ai_agents.orchestrator.context_resolver import resolve_context
+                state = await sync_to_async(resolve_context)(user_message, state)
+
             current_agent_name = state.get("current_agent", "supervisor")
 
             if self._cancelled:
@@ -544,6 +550,28 @@ class AgentOrchestrator:
                 logger.info("Routing to task_generator for bulk task creation")
                 await self._route_to_agent("task_generator", user_message, state)
                 return
+
+        # Delegation: agent explicitly requests another agent handle the task
+        if done_reason == "delegate" and self._reroute_depth < 3:
+            from ai_agents.orchestrator.delegation import is_delegation, get_delegation_target
+
+            if is_delegation(decision):
+                delegate_to, context = get_delegation_target(decision)
+                self._reroute_depth += 1
+                state = await self.load_state()
+                # Use delegation context as the message, or fall back to last user message
+                user_message = context or self._get_last_user_message(state)
+                if delegate_to and user_message and not self._cancelled:
+                    logger.info(
+                        "Delegation from '%s' to '%s': %s...",
+                        agent_name, delegate_to, user_message[:80],
+                    )
+                    # Send the agent's response first (if any), then delegate
+                    ai_message = decision.get("ai_message")
+                    if ai_message and ai_message.content:
+                        await self.callbacks.on_response(ai_message.content, agent_name)
+                    await self._route_to_agent(delegate_to, user_message, state)
+                    return
 
         # Auto-reroute on wrong_domain
         if done_reason == "wrong_domain" and self._reroute_depth < 2:

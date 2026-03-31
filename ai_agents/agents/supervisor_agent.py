@@ -98,6 +98,18 @@ AGENT_REGISTRY = {
         "class": "ai_agents.agents.data_hygiene_agent.DataHygieneAgent",
         "description": "Duplicate detection, missing data audit, stale record review for data quality",
     },
+    "email_analysis": {
+        "class": "ai_agents.agents.email_analysis_agent.EmailAnalysisAgent",
+        "description": "Email intent classification, action item extraction, thread summarization, unprocessed email review",
+    },
+    "email_action": {
+        "class": "ai_agents.agents.email_action_agent.EmailActionAgent",
+        "description": "Create tasks or projects from emails, draft email responses, link senders to clients/projects",
+    },
+    "slack_management": {
+        "class": "ai_agents.agents.slack_agent.SlackAgent",
+        "description": "Slack message search, channel listing, project-channel linking, send Slack messages",
+    },
 }
 
 
@@ -218,6 +230,15 @@ Route to the correct specialist by responding with ONLY the route marker:
 
 - [ROUTE:data_hygiene] -- duplicate detection, missing data audit, stale record review
   Examples: "find duplicate clients", "audit missing data", "stale projects", "data quality check"
+
+- [ROUTE:email_analysis] -- email intent analysis, action item extraction, thread summaries, unprocessed emails
+  Examples: "what does the client want in this email?", "analyze email #42", "summarize this email thread", "unprocessed emails"
+
+- [ROUTE:email_action] -- create tasks/projects from emails, draft email responses, link senders
+  Examples: "create a task from that email", "set up a project based on this email", "draft a reply", "link sender to client"
+
+- [ROUTE:slack_management] -- Slack messages, channels, project-channel linking
+  Examples: "search Slack for...", "Slack messages about...", "which Slack channel for this project?", "send Slack message"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]

@@ -350,6 +350,74 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "data_hygiene",
         None,
     ),
+    # Email Analysis
+    (
+        re.compile(r"\b(analyze|classify|what\s+does)\b.+\bemail\b", re.I),
+        "email_analysis",
+        None,
+    ),
+    (
+        re.compile(r"\bemail\s+(intent|analysis|summary)\b", re.I),
+        "email_analysis",
+        None,
+    ),
+    (
+        re.compile(r"\baction\s+items?\b.+\bemail\b", re.I),
+        "email_analysis",
+        None,
+    ),
+    (
+        re.compile(r"\bunprocessed\s+emails?\b", re.I),
+        "email_analysis",
+        None,
+    ),
+    (
+        re.compile(r"\bsummarize\b.+\b(email\s+)?thread\b", re.I),
+        "email_analysis",
+        None,
+    ),
+    # Email Action
+    (
+        re.compile(r"\b(create|add)\b.+\btask\b.+\b(from|based\s+on)\b.+\bemail\b", re.I),
+        "email_action",
+        None,
+    ),
+    (
+        re.compile(r"\b(create|start)\b.+\bproject\b.+\b(from|based\s+on)\b.+\bemail\b", re.I),
+        "email_action",
+        None,
+    ),
+    (
+        re.compile(r"\bdraft\b.+\b(reply|response)\b", re.I),
+        "email_action",
+        None,
+    ),
+    (
+        re.compile(r"\b(respond|reply)\s+to\b.+\bemail\b", re.I),
+        "email_action",
+        None,
+    ),
+    # Slack
+    (
+        re.compile(r"\bslack\s+(message|channel|notification)\b", re.I),
+        "slack_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(search|find)\b.+\bslack\b", re.I),
+        "slack_management",
+        None,
+    ),
+    (
+        re.compile(r"\bsend\b.+\bslack\b", re.I),
+        "slack_management",
+        None,
+    ),
+    (
+        re.compile(r"\bslack\s+(for|linked\s+to)\b.+\bproject\b", re.I),
+        "slack_management",
+        None,
+    ),
 ]
 
 
