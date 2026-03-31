@@ -573,7 +573,7 @@ class InvoiceViewSet(BaseModelViewSet):
                 ),
                 po_items_total=Subquery(
                     PurchaseOrderItem.objects.filter(
-                        order__tasks=OuterRef("purchase_order"),
+                        order=OuterRef("purchase_order"),
                         order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
                     )
                     .values("order")
