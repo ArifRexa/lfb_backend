@@ -13,6 +13,7 @@ from billing.models import (
     InvoicePOLine,
     InvoicePayment,
     InvoiceProductLineItem,
+    InvoiceShipmentLine,
     InvoiceTaskLine,
     InvoiceVendorServiceLine,
     PayableBill,
@@ -547,15 +548,38 @@ class InvoicePOLineSerializer(BaseModelSerializer):
         exclude = ["invoice"]
 
 
+class InvoiceShipmentLineSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
+
+    class Meta:
+        model = InvoiceShipmentLine
+        exclude = ["invoice"]
+
+
 class InvoiceSerializer(BaseModelSerializer):
     amount_paid = serializers.ReadOnlyField()
 
-    product_lines = InvoiceProductLineItemSerializer(many=True, required=False)
-    vendor_service_lines = InvoiceVendorServiceLineSerializer(many=True, required=False)
-    additional_fee_lines = InvoiceAdditionalFeeLineSerializer(many=True, required=False)
-    project_tracker_lines = ProjectTrackerLineSerializer(many=True, required=False)
-    task_lines = InvoiceTaskLineSerializer(many=True, required=False)
-    purchase_order_lines = InvoicePOLineSerializer(many=True, required=False)
+    product_lines = InvoiceProductLineItemSerializer(
+        many=True, required=False, allow_null=True, allow_empty=True
+    )
+    vendor_service_lines = InvoiceVendorServiceLineSerializer(
+        many=True, required=False, allow_null=True, allow_empty=True
+    )
+    additional_fee_lines = InvoiceAdditionalFeeLineSerializer(
+        many=True, required=False, allow_null=True, allow_empty=True
+    )
+    project_tracker_lines = ProjectTrackerLineSerializer(
+        many=True, required=False, allow_null=True, allow_empty=True
+    )
+    task_lines = InvoiceTaskLineSerializer(
+        many=True, required=False, allow_null=True, allow_empty=True
+    )
+    purchase_order_lines = InvoicePOLineSerializer(
+        many=True, required=False, allow_null=True, allow_empty=True
+    )
+    shipment_lines = InvoiceShipmentLineSerializer(
+        many=True, required=False, allow_null=True, allow_empty=True
+    )
 
     representor_serializers = {
         "project": ProjectMiniSerializer,
@@ -944,6 +968,40 @@ class InvoiceSerializer(BaseModelSerializer):
         )
         InvoicePOLine.objects.filter(id__in=list(existing_po_lines.keys())).delete()
 
+    def _upsert_shipment_lines(self, instance, shipment_lines: list):
+        if shipment_lines is None:
+            return
+
+        to_create = []
+        to_update = []
+
+        existing_shipment_lines = instance.shipment_lines.in_bulk()
+
+        for i in shipment_lines:
+            item_data = i.copy()
+
+            if line := existing_shipment_lines.pop(item_data.get("id"), None):
+                to_update.append(line)
+            else:
+                line = InvoiceShipmentLine(invoice=instance)
+                to_create.append(line)
+            for attr, value in item_data.items():
+                setattr(line, attr, value)
+
+        InvoiceShipmentLine.objects.bulk_create(to_create, batch_size=1500)
+        InvoiceShipmentLine.objects.bulk_update(
+            to_update,
+            fields=[
+                "shipment",
+                "description",
+                "amount",
+                "is_taxable",
+            ],
+        )
+        InvoiceShipmentLine.objects.filter(
+            id__in=list(existing_shipment_lines.keys())
+        ).delete()
+
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
 
@@ -952,6 +1010,7 @@ class InvoiceSerializer(BaseModelSerializer):
         additional_fee_lines = validated_data.pop("additional_fee_lines", [])
         project_tracker_lines = validated_data.pop("project_tracker_lines", [])
         purchase_order_lines = validated_data.pop("purchase_order_lines", [])
+        shipment_lines = validated_data.pop("shipment_lines", [])
 
         invoice = Invoice.objects.create(**validated_data)
 
@@ -961,7 +1020,7 @@ class InvoiceSerializer(BaseModelSerializer):
         self._add_project_tracker_lines(invoice, project_tracker_lines)
         self._add_task_lines(invoice, task_lines)
         self._upsert_purchase_order_lines(invoice, purchase_order_lines)
-
+        self._upsert_shipment_lines(invoice, shipment_lines)
         return invoice
 
     def update(self, instance, validated_data):
@@ -972,6 +1031,7 @@ class InvoiceSerializer(BaseModelSerializer):
         additional_fee_lines = validated_data.pop("additional_fee_lines", None)
         project_tracker_lines = validated_data.pop("project_tracker_lines", None)
         purchase_order_lines = validated_data.pop("purchase_order_lines", None)
+        shipment_lines = validated_data.pop("shipment_lines", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
