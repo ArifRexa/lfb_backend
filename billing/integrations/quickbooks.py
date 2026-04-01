@@ -1,3 +1,4 @@
+from purchase_order.constants import VendorTypeChoices
 import os
 import time
 import mimetypes
@@ -36,6 +37,8 @@ from billing.models import (
     InvoiceVendorServiceLine,
     ProjectTimeTrackerLine,
     PayableBill,
+    InvoicePOLine,
+    InvoiceShipmentLine,
 )
 from user.models import User
 from quickbooks.objects import Payment
@@ -179,7 +182,6 @@ def build_qbo_product_lines(qb_client, items: Iterator[InvoiceProductLineItem]):
     lines = []
     category_cache = {}
     for item in items:
-
         amount = item.amount
         description = item.description
         qty = item.quantity
@@ -300,6 +302,46 @@ def build_qbo_task_lines(qb_client, items: Iterator[InvoiceTaskLine]):
     return lines
 
 
+def build_qbo_po_lines(qb_client, items: Iterator[InvoicePOLine]):
+    lines = []
+
+    def __get_ref_name(po_line: InvoicePOLine):
+        po = item.purchase_order
+        return (
+            "Material"
+            if po and po.vendor and po.vendor.vendor_type == VendorTypeChoices.PRODUCT
+            else "Service"
+        )
+
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description
+        detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client, __get_ref_name(item))
+        detail.Qty = item.quantity
+        detail.UnitPrice = item.unit_price
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
+def build_qbo_shipment_lines(qb_client, items: Iterator[InvoiceShipmentLine]):
+    lines = []
+
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description
+        detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(qb_client, name=item.shipment.ship_via)
+        detail.Qty = 1
+        detail.UnitPrice = item.amount
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+    return lines
+
+
 def get_us_tax_code_ref(taxable: bool):
     # QBO US expects literal line tax code values: TAX or NON
     return {"value": "TAX" if taxable else "NON"}
@@ -371,7 +413,18 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
             qb_client=qb_client, items=invoice_instance.additional_fee_lines.all()
         )
         + build_qbo_task_lines(
-            qb_client=qb_client, items=invoice_instance.task_lines.all()
+            qb_client=qb_client,
+            items=invoice_instance.task_lines.select_related("task").all(),
+        )
+        + build_qbo_po_lines(
+            qb_client=qb_client,
+            items=invoice_instance.purchase_order_lines.select_related(
+                "purchase_order"
+            ).all(),
+        )
+        + build_qbo_shipment_lines(
+            qb_client=qb_client,
+            items=invoice_instance.shipment_lines.all(),
         )
     )
 
@@ -527,47 +580,49 @@ def get_qbo_invoice(qb_client, qbo_invoice_id: int) -> Invoice:
 
 
 def execute_qbo_webhook_signal(qb_client, data):
-        to_create_invoice_payments = []
-        to_update_invoice_payments = []
+    to_create_invoice_payments = []
+    to_update_invoice_payments = []
 
-        for i in data:
-            # now = strptime(
-            #     i.get("time", ""),
-            #     "%Y-%m-%dT%H:%M:%SZ",
-            # )
-            txn_type = i.get("type", "")
-            if txn_type.startswith("qbo.payment"):
-                qbo_payment_id = i.get("intuitentityid")
-                payment = Payment.get(id=qbo_payment_id, qb=qb_client)
-                for line in payment.Line:
-                    for txn in line.LinkedTxn:
-                        if txn.TxnType == "Invoice":
-                            if invoice_instance := InvoiceModel.objects.filter(
-                                qbo_id=txn.TxnId
-                            ).first():
-                                invoice_payment = InvoicePayment.objects.filter(
-                                    invoice=invoice_instance, qbo_id=qbo_payment_id
-                                ).first()
-                                if txn_type.startswith(
-                                    "qbo.payment.created"
-                                ) or txn_type.startswith("qbo.payment.updated"):
-                                    if invoice_payment:
-                                        invoice_payment.amount = line.Amount
-                                        to_update_invoice_payments.append(invoice_payment)
-                                    else:
-                                        to_create_invoice_payments.append(
-                                            InvoicePayment(
-                                                invoice=invoice_instance,
-                                                amount=line.Amount,
-                                                qbo_id=txn.TxnId,
-                                            )
+    for i in data:
+        # now = strptime(
+        #     i.get("time", ""),
+        #     "%Y-%m-%dT%H:%M:%SZ",
+        # )
+        txn_type = i.get("type", "")
+        if txn_type.startswith("qbo.payment"):
+            qbo_payment_id = i.get("intuitentityid")
+            payment = Payment.get(id=qbo_payment_id, qb=qb_client)
+            for line in payment.Line:
+                for txn in line.LinkedTxn:
+                    if txn.TxnType == "Invoice":
+                        if invoice_instance := InvoiceModel.objects.filter(
+                            qbo_id=txn.TxnId
+                        ).first():
+                            invoice_payment = InvoicePayment.objects.filter(
+                                invoice=invoice_instance, qbo_id=qbo_payment_id
+                            ).first()
+                            if txn_type.startswith(
+                                "qbo.payment.created"
+                            ) or txn_type.startswith("qbo.payment.updated"):
+                                if invoice_payment:
+                                    invoice_payment.amount = line.Amount
+                                    to_update_invoice_payments.append(invoice_payment)
+                                else:
+                                    to_create_invoice_payments.append(
+                                        InvoicePayment(
+                                            invoice=invoice_instance,
+                                            amount=line.Amount,
+                                            qbo_id=txn.TxnId,
                                         )
-        InvoicePayment.objects.bulk_create(to_create_invoice_payments)
-        InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])
-        
+                                    )
+    InvoicePayment.objects.bulk_create(to_create_invoice_payments)
+    InvoicePayment.objects.bulk_update(to_update_invoice_payments, ["amount"])
 
-def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:   
-    existing_with_same_name = Vendor.filter(DisplayName=str(payable_bill.payee), qb=qb_client)
+
+def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:
+    existing_with_same_name = Vendor.filter(
+        DisplayName=str(payable_bill.payee), qb=qb_client
+    )
     print("Attempting to get or create vendor for bill: ", payable_bill.payee)
     if not existing_with_same_name:
         vendor = Vendor()
@@ -580,15 +635,17 @@ def vendor_get_or_create(qb_client, payable_bill: PayableBill) -> Vendor:
         return vendor
     return existing_with_same_name[0]
 
+
 def create_qbo_bill(qb_client, payable_bill: PayableBill, expense_account_id: str):
-   
+
     if not expense_account_id:
-        raise ValidationError("Expense account ID is required to create a bill in QuickBooks.")
+        raise ValidationError(
+            "Expense account ID is required to create a bill in QuickBooks."
+        )
 
     bill = Bill()
 
     vendor = vendor_get_or_create(qb_client=qb_client, payable_bill=payable_bill)
-
 
     bill.VendorRef = Ref()
     bill.VendorRef.value = vendor.Id
@@ -597,7 +654,7 @@ def create_qbo_bill(qb_client, payable_bill: PayableBill, expense_account_id: st
     bill_lines = []
     for line_item in line_items:
         line = AccountBasedExpenseLine()
-        line.Amount = (line_item.get("amount", 0.00))
+        line.Amount = line_item.get("amount", 0.00)
         line.Description = line_item.get("description", "")
 
         line.AccountBasedExpenseLineDetail = AccountBasedExpenseLineDetail()
