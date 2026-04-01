@@ -558,6 +558,7 @@ class PayableBill(NameModelMixin):
     start_date = models.DateField(
         null=True, blank=True, help_text="start_date for recurring bill"
     )
+
     def clean_status(self, value):
         """Set timestamp when status changes."""
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
@@ -742,6 +743,16 @@ class InvoicePOLine(ModelMixin):
         output_field=DecimalField(max_digits=16, decimal_places=2),
         db_persist=True,
     )
+    is_taxable = models.BooleanField(default=False)
+
+
+class InvoiceShipmentLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="shipment_lines"
+    )
+    shipment = models.ForeignKey("client.Shipment", on_delete=models.PROTECT)
+    description = models.TextField(default="", blank=True)
+    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
     is_taxable = models.BooleanField(default=False)
 
 

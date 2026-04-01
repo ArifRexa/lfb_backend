@@ -1,3 +1,6 @@
+import purchase_order
+from datetime import timedelta
+
 from django_filters import filterset
 
 from app.utils.parsers import CloudEventsJSONParser
@@ -11,9 +14,13 @@ from django.db import transaction
 from django.db.models import (
     Case,
     F,
+    FloatField,
+    OuterRef,
     Prefetch,
     Q,
+    Subquery,
     Sum,
+    Value,
     When,
     ExpressionWrapper,
     DecimalField,
@@ -72,7 +79,11 @@ from project.filters import ProjectFilterSet
 from project.models import Project
 from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
-from purchase_order.models import OrderItem as PurchaseOrderItem, Order as PurchaseOrder
+from purchase_order.models import (
+    OrderItem as PurchaseOrderItem,
+    Order as PurchaseOrder,
+    OrderVendorService,
+)
 from user.constants import UserRoleChoices
 from quickbooks.objects.account import Account
 
@@ -522,28 +533,78 @@ class InvoiceViewSet(BaseModelViewSet):
 
         queryset = (
             Task.objects.filter(
-                purchase_order__isnull=False,
+                # purchase_order__isnull=False,
                 is_billable=True,
             )
-            .annotate(
-                amt_total_product=Sum(
-                    "purchase_order__items__amount",
-                    filter=Q(
-                        purchase_order__vendor__vendor_type=VendorTypeChoices.PRODUCT
+            .alias(
+                total_elapsed_time=(
+                    Sum(
+                        "timer_elapsed",
+                        filter=Q(is_timer_running=False) & Q(is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_subtask_elapsed_time=(
+                    Sum(
+                        "subtasks__timer_elapsed",
+                        filter=Q(subtasks__is_timer_running=False)
+                        & Q(is_timer_billable=True),
+                        # & Q(subtasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_revision_elapsed_time=(
+                    Sum(
+                        "revisions__timer_elapsed",
+                        filter=Q(revisions__is_timer_running=False)
+                        & Q(is_timer_billable=True),
+                        # & Q(revisions__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_duration=F("total_elapsed_time")
+                + F("total_subtask_elapsed_time")
+                + F("total_revision_elapsed_time"),
+                total_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_duration", "epoch") / (3600.0),
+                        output_field=FloatField(),
                     ),
-                    default=0,
+                    2,
                 ),
-                amt_total_service=Sum(
-                    "purchase_order__vendor_services__amount", default=0
+                po_items_total=Subquery(
+                    PurchaseOrderItem.objects.filter(
+                        order=OuterRef("purchase_order"),
+                        order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
+                    )
+                    .values("order")
+                    .annotate(total=(Sum("amount", default=Decimal(0))))
+                    .values("total"),
                 ),
+                po_services_total=Subquery(
+                    OrderVendorService.objects.filter(
+                        order=OuterRef("purchase_order"),
+                    )
+                    .values("order")
+                    .annotate(total=Sum("amount", default=Decimal(0)))
+                    .values("total")
+                ),
+            )
+            .annotate(
+                amt_total_product=Coalesce(F("po_items_total"), Decimal(0)),
+                amt_total_service=Coalesce(F("po_services_total"), Decimal(0)),
                 amt_total_time=ExpressionWrapper(
-                    Extract("timer_elapsed", "epoch")
-                    / 3600
-                    * F("project__hourly_rate"),
+                    F("total_elapsed_hour") * F("project__hourly_rate"),
                     output_field=DecimalField(),
                 ),
-                amt_total_shipping=F("purchase_order__shipping_cost"),
-                amt_total_tax=F("purchase_order__tax_amount"),
+                amt_total_shipping=Coalesce(F("shipment__amount"), Decimal(0))
+                + Coalesce(
+                    F("purchase_order__shipping_cost"), Decimal(0)
+                ),  # total shipping from both purchase order and shipping as both can be billed to client
+                amt_total_tax=Coalesce(F("purchase_order__tax_amount"), Decimal(0))
+                + Coalesce(
+                    F("shipment__tax_amount"), Decimal(0)
+                ),  # total tax from both purchase order and shipping as both can be billed to client
                 subtotal=Round(
                     F("amt_total_product")
                     + F("amt_total_service")
@@ -552,27 +613,50 @@ class InvoiceViewSet(BaseModelViewSet):
                     + F("amt_total_tax"),
                     2,
                 ),
-                puchase_order=JSONObject(
-                    id=F("purchase_order__id"),
-                    code=F("purchase_order__code"),
-                    vendor_name=F("purchase_order__vendor__name"),
-                    vendor_type=F("purchase_order__vendor__vendor_type"),
-                    subtotal=Round(
-                        F("amt_total_product")
-                        + F("amt_total_service")
-                        + F("amt_total_tax"),
-                        2,
+                time_tracking=JSONObject(
+                    elapsed_hours=F("total_elapsed_hour"),
+                    hourly_rate=F("project__hourly_rate"),
+                ),
+                _purchase_order=Case(
+                    When(
+                        purchase_order__isnull=False,
+                        then=JSONObject(
+                            id=F("purchase_order__id"),
+                            code=F("purchase_order__code"),
+                            vendor_name=F("purchase_order__vendor__name"),
+                            vendor_type=F("purchase_order__vendor__vendor_type"),
+                            subtotal=Round(
+                                F("amt_total_product")
+                                + F("amt_total_service")
+                                + F("purchase_order__shipping_cost")
+                                + F("amt_total_tax"),
+                                2,
+                            ),
+                            shipping_cost=F("purchase_order__shipping_cost"),
+                            tax_amount=F("purchase_order__tax_amount"),
+                            amount=Round(
+                                F("amt_total_product")
+                                + F("amt_total_service")
+                                + F("purchase_order__shipping_cost")
+                                + F("amt_total_tax"),
+                                2,
+                            ),
+                        ),
                     ),
                 ),
-                shipping=JSONObject(
-                    purchase_order=F("purchase_order__id"),
-                    ship_via=F("purchase_order__ship_via"),
-                    shipping_cost=F("purchase_order__shipping_cost"),
-                    tracking_number=F("purchase_order__tracking_number"),
-                ),
-                time_tracking=JSONObject(
-                    elapsed_hours=Round(Extract("timer_elapsed", "epoch") / 3600, 2),
-                    hourly_rate=F("project__hourly_rate"),
+                shipping=Case(
+                    When(
+                        shipment__isnull=False,
+                        then=JSONObject(
+                            id=F("shipment_id"),
+                            ship_via=F("shipment__ship_via"),
+                            tracking_number=F("shipment__tracking_number"),
+                            subtotal=F("shipment__subtotal"),
+                            tax_amount=F("shipment__tax_amount"),
+                            amount=F("shipment__amount"),
+                        ),
+                    ),
+                    default=Value(None),
                 ),
             )
             .values(
@@ -584,13 +668,17 @@ class InvoiceViewSet(BaseModelViewSet):
                 "amt_total_shipping",
                 "amt_total_tax",
                 "subtotal",
-                "puchase_order",
-                "shipping",
                 "time_tracking",
                 "project",
+                "shipping",
+                "_purchase_order",
             )
         )
         page = self.paginate_queryset(self.filter_queryset(queryset))
+
+        for item in page:
+            item["purchase_order"] = item.pop("_purchase_order", None)
+
         return self.get_paginated_response(page)
 
 
