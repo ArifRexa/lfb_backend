@@ -1,3 +1,6 @@
+from project.serializers.task import TaskMiniSerializer
+from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
+from client.serializers import ShipmentMiniSerializer
 from django.db.models import When, Case, Sum, F, DecimalField, Value
 from django.db.models.functions import Round, Coalesce, Concat
 from decimal import Decimal
@@ -457,6 +460,8 @@ class InvoiceTaskLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
 
+    representor_serializers = {"task": TaskMiniSerializer}
+
     class Meta:
         model = InvoiceTaskLine
         exclude = ["invoice"]
@@ -543,6 +548,8 @@ class InvoicePOLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
 
+    representor_serializers = {"purchase_order": POMiniSerializer}
+
     class Meta:
         model = InvoicePOLine
         exclude = ["invoice"]
@@ -550,6 +557,8 @@ class InvoicePOLineSerializer(BaseModelSerializer):
 
 class InvoiceShipmentLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
+
+    representor_serializers = {"shipment": ShipmentMiniSerializer}
 
     class Meta:
         model = InvoiceShipmentLine
