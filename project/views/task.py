@@ -1,4 +1,5 @@
 from django.db.models import Count, F, Q, Sum, Value
+from django.utils.dateparse import parse_duration
 from django.utils import timezone
 from django.utils.timezone import timedelta
 from django_filters.rest_framework import DjangoFilterBackend
@@ -149,6 +150,7 @@ class TaskViewSet(BaseModelViewSet):
         "get_or_set_status": TaskUpdateStatusSerializer,
         "start_time_tracker": None,
         "stop_time_tracker": None,
+        "update-user-tracker-timer": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
     }
     # ordering = ["=due_at"]
@@ -678,6 +680,52 @@ class TaskViewSet(BaseModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
+    @extend_schema(tags=["Update User Tracker Timer"])
+    @decorators.action(methods=["patch"], detail=True, url_path="update-user-tracker-timer")
+    def update_user_tracker_timer(self, request, pk, *args, **kwargs):
+        task: Task = Task.objects.get(id=pk)
+        today = timezone.now().date()
+
+        #delete all the existing timetracker for that task and that user
+        TimeTracker.objects.filter(
+            task=task,
+            user=request.user).delete()
+
+        tracker_obj_for_user, _ = TimeTracker.objects.get_or_create(
+            task=task,
+            user=request.user,
+            date=today,
+        )
+        tracker_obj_for_user.start()
+        tracker_obj_for_user.stop()
+
+        previous_user_time = request.data.get("previous_user_time")
+        updated_user_time = request.data.get("updated_user_time")
+
+        previous_user_duration = (
+            parse_duration(previous_user_time)
+            if isinstance(previous_user_time, str)
+            else previous_user_time
+        ) or timedelta()
+        updated_user_duration = (
+            parse_duration(updated_user_time)
+            if isinstance(updated_user_time, str)
+            else updated_user_time
+        ) or tracker_obj_for_user.total_duration
+
+        tracker_obj_for_user.total_duration = updated_user_duration
+        tracker_obj_for_user.save()
+
+        task.timer_elapsed = task.timer_elapsed - previous_user_duration
+        task.timer_elapsed += updated_user_duration
+        task.save()
+        return response.Response(
+            {
+                "message": "User tracker timer updated successfully",
+                "user_current_duration": str(updated_user_duration),
+                "total_duration": str(task.timer_elapsed),
+            }
+        )
 
 class ArchivedTaskViewSet(TaskViewSet):
     queryset = queryset = (
