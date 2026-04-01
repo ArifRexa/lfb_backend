@@ -722,7 +722,7 @@ class TaskViewSet(BaseModelViewSet):
         return response.Response(
             {
                 "message": "User tracker timer updated successfully",
-                "user_current_duration": str(updated_user_duration),
+                "user_total_duration": str(updated_user_duration),
                 "total_duration": str(task.timer_elapsed),
             }
         )
