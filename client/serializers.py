@@ -389,6 +389,7 @@ class ShipmentItemSerializer(BaseModelSerializer):
 
 class ShipmentSerializer(BaseModelSerializer):
     items = ShipmentItemSerializer(many=True, required=False)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     representor_serializers = {
         "ship_from_address": AddressSerializer,
         "ship_to_address": AddressSerializer,
@@ -470,5 +471,3 @@ class ShipmentSerializer(BaseModelSerializer):
             )
 
         ShipmentItem.objects.filter(id__in=existing_items.keys()).delete()
-
-

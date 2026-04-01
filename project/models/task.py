@@ -287,6 +287,14 @@ class Task(ModelMixin, Timer):
         related_name="tasks",
     )
 
+    shipment = models.ForeignKey(
+        to="client.Shipment",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="tasks",
+    )
+
     is_billable = models.BooleanField(
         default=False, help_text="if the task is ready for billing."
     )
