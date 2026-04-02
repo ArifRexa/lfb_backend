@@ -1,0 +1,1 @@
+from preference.serializers.menuPreferenceConfig import MenuPreferenceConfigSerializer
