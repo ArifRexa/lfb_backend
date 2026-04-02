@@ -281,6 +281,20 @@ class TaskViewSet(BaseModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
+    @decorators.action(methods=["delete"], detail=True, url_path=r"delete-asset/(?P<task_asset_id>[^/.]+)")
+    def delete_asset(self, request, pk=None, task_asset_id=None, *args, **kwargs):
+        
+        try:
+            task_asset = TaskAsset.objects.get(id=task_asset_id, task_id=pk)
+            task_asset.delete()
+            return response.Response(
+                {"detail": "Asset deleted successfully."},
+                status=status.HTTP_204_NO_CONTENT,
+            )
+        except TaskAsset.DoesNotExist:
+            return response.Response(
+                {"detail": "Asset not found."}, status=status.HTTP_404_NOT_FOUND
+            )
     @decorators.action(methods=["patch"], detail=True, url_path="update-status")
     def update_status(self, request, pk=None, *args, **kwargs):
         serializer = self.get_serializer(
