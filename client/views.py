@@ -20,7 +20,12 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
-from client.filters import BrandKitFilterSet, OrderFilterSet, OrderItemFilterSet
+from client.filters import (
+    BrandKitFilterSet,
+    OrderFilterSet,
+    OrderItemFilterSet,
+    ShipmentFilterSet,
+)
 from client.models import BrandKit, Order, OrderItem, Shipment
 from client.serializers import (
     BrandKitSerializer,
@@ -298,6 +303,7 @@ class ShipmentViewSet(BaseModelViewSet):
         "tracking_number",
         "order",
     ]
+    filterset_class = ShipmentFilterSet
 
     @decorators.action(
         detail=False, methods=["get", "post"], url_path="shipstation-tracking-webhook"
