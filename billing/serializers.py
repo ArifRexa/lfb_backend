@@ -547,8 +547,53 @@ class InvoiceProductLineItemSerializer(BaseModelSerializer):
 class InvoicePOLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    entries = serializers.SerializerMethodField()
 
     representor_serializers = {"purchase_order": POMiniSerializer}
+
+    def get_entries(self, obj):
+        line_data = []
+        po_shipping_cost = obj.purchase_order.shipping_cost or Decimal("0")
+        po_tax = obj.purchase_order.tax_amount or Decimal("0")
+
+        for j in obj.purchase_order.items.all():
+            quantity = j.quantity or 0
+            if quantity == 0:
+                continue
+
+            per_unit_extra = (obj.markup_amount + po_shipping_cost + po_tax) / quantity
+            unit_price = j.unit_cost + per_unit_extra
+            total = quantity * unit_price
+
+            line_data.append(
+                {
+                    "name": j.product.category,
+                    "description": obj.description,
+                    "quantity": quantity,
+                    "unit_price": round(unit_price, 2),
+                    "amount": total,
+                }
+            )
+
+        for j in obj.purchase_order.vendor_services.all():
+            quantity = j.quantity or 0
+            if quantity == 0:
+                continue
+
+            per_unit_extra = (obj.markup_amount + po_shipping_cost + po_tax) / quantity
+            unit_price = j.rate + per_unit_extra
+            total = quantity * unit_price
+
+            line_data.append(
+                {
+                    "name": j.vendor_service.name,
+                    "description": obj.description,
+                    "quantity": quantity,
+                    "unit_price": round(unit_price, 2),
+                    "amount": total,
+                }
+            )
+        return line_data
 
     class Meta:
         model = InvoicePOLine
@@ -1055,6 +1100,7 @@ class InvoiceSerializer(BaseModelSerializer):
         self._update_project_tracker_lines(instance, project_tracker_lines)
         self._update_task_lines(instance, task_lines)
         self._upsert_purchase_order_lines(instance, purchase_order_lines)
+        self._upsert_shipment_lines(instance, shipment_lines)
 
         return instance
 
