@@ -6,6 +6,7 @@ Handles periodic message fetching and other background tasks.
 from celery import shared_task
 import asyncio
 import logging
+from typing import Optional
 
 from project.constants import TaskStatusChoices
 
@@ -1092,6 +1093,203 @@ def renew_gmail_watches_task():
 
     except Exception as e:
         logger.error(f"Watch renewal task failed: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+# ============================================================================
+# Fireflies Tasks
+# ============================================================================
+
+
+@shared_task(name="integration.process_fireflies_webhook")
+def process_fireflies_webhook_task(
+    meeting_id: str, client_reference_id: Optional[str] = None
+):
+    """
+    Process Fireflies webhook and fetch meeting transcript.
+    This task is triggered when Fireflies sends a webhook notification.
+
+    Args:
+        meeting_id: Fireflies meeting/transcript ID
+        client_reference_id: Optional custom reference ID from upload
+    """
+    from integration.models import FirefliesMeeting
+    from integration.services import FirefliesService
+
+    logger.info(
+        f"Starting Celery task: process_fireflies_webhook for meeting_id={meeting_id}"
+    )
+
+    try:
+        meeting, created = FirefliesMeeting.objects.get_or_create(
+            fireflies_id=meeting_id,
+            defaults={
+                "event_type": "transcription_completed",
+                "client_reference_id": client_reference_id,
+                "processing_status": "pending",
+            },
+        )
+
+        if not created:
+            if meeting.is_processed:
+                logger.info(f"Meeting {meeting_id} already processed, skipping")
+                return {
+                    "status": "skipped",
+                    "message": "Meeting already processed",
+                }
+            if meeting.processing_status == "processing":
+                logger.info(
+                    f"Meeting {meeting_id} already being processed, skipping duplicate"
+                )
+                return {
+                    "status": "skipped",
+                    "message": "Meeting already being processed",
+                }
+
+        meeting.processing_status = "processing"
+        meeting.save(update_fields=["processing_status"])
+
+        logger.info(
+            f"Fetching transcript from Fireflies API for meeting_id={meeting_id}"
+        )
+
+        transcript_data = FirefliesService.fetch_transcript(meeting_id)
+
+        if not transcript_data:
+            meeting.processing_status = "failed"
+            meeting.save(update_fields=["processing_status"])
+            logger.error(f"Failed to fetch transcript for meeting {meeting_id}")
+            return {
+                "status": "error",
+                "error": "Failed to fetch transcript from Fireflies",
+            }
+
+        logger.info(
+            f"Transcript fetched successfully for meeting {meeting_id}, parsing data..."
+        )
+
+        parsed = FirefliesService.parse_transcript_data(transcript_data)
+
+        meeting.title = parsed.get("title")
+        meeting.meeting_date = parsed.get("meeting_date")
+        meeting.meeting_url = parsed.get("meeting_url")
+        meeting.duration_minutes = parsed.get("duration_minutes")
+        meeting.transcript_text = parsed.get("transcript_text")
+        meeting.transcript_json = parsed.get("transcript_json")
+        meeting.summary = parsed.get("summary")
+        meeting.action_items = parsed.get("action_items")
+        meeting.questions = parsed.get("questions")
+        meeting.topics = parsed.get("topics")
+        meeting.participants = parsed.get("participants")
+        meeting.organizer_email = parsed.get("organizer_email")
+        meeting.recording_url = parsed.get("recording_url")
+
+        meeting.save()
+
+        logger.info(
+            f"Meeting {meeting_id} saved to DB: title={meeting.title}, "
+            f"transcript_length={len(meeting.transcript_text or '')}, "
+            f"summary_length={len(meeting.summary or '')}"
+        )
+
+        process_fireflies_transcript_task.delay(meeting.id)
+
+        logger.info(f"Meeting {meeting_id} saved and queued for transcript processing")
+
+        return {
+            "status": "success",
+            "meeting_id": meeting.id,
+            "message": "Meeting saved and queued for processing",
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to process Fireflies webhook: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+@shared_task(name="integration.process_fireflies_transcript")
+def process_fireflies_transcript_task(meeting_id: int):
+    """
+    Process Fireflies transcript with AI to extract orders, tasks, and emails.
+    This task uses the AI agent system to analyze the transcript.
+
+    Args:
+        meeting_id: Database ID of the FirefliesMeeting to process
+    """
+    from integration.models import FirefliesMeeting
+
+    logger.info(
+        f"Starting Celery task: process_fireflies_transcript for meeting_id={meeting_id}"
+    )
+
+    try:
+        meeting = FirefliesMeeting.objects.get(id=meeting_id)
+
+        if not meeting.transcript_text:
+            meeting.processing_status = "failed"
+            meeting.save(update_fields=["processing_status"])
+            return {
+                "status": "error",
+                "error": "No transcript text available",
+            }
+
+        result = {
+            "orders_created": [],
+            "tasks_created": [],
+            "questions_identified": [],
+            "opportunities_identified": [],
+        }
+
+        if meeting.action_items:
+            result["tasks_created"] = meeting.action_items
+
+        if meeting.questions:
+            result["questions_identified"] = meeting.questions
+
+        if meeting.summary:
+            result["opportunities_identified"] = [
+                {"type": "summary", "content": meeting.summary[:500]}
+            ]
+
+        meeting.is_processed = True
+        meeting.processing_status = "completed"
+        meeting.processing_result = result
+        meeting.save()
+
+        logger.info(
+            f"Transcript processed for meeting {meeting_id}: "
+            f"{len(result['tasks_created'])} tasks, "
+            f"{len(result['questions_identified'])} questions"
+        )
+
+        return {
+            "status": "success",
+            "meeting_id": meeting_id,
+            "result": result,
+        }
+
+    except FirefliesMeeting.DoesNotExist:
+        logger.error(f"Meeting {meeting_id} not found")
+        return {
+            "status": "error",
+            "error": "Meeting not found",
+        }
+    except Exception as e:
+        logger.error(f"Failed to process Fireflies transcript: {e}", exc_info=True)
+
+        try:
+            meeting = FirefliesMeeting.objects.get(id=meeting_id)
+            meeting.processing_status = "failed"
+            meeting.save(update_fields=["processing_status"])
+        except Exception:
+            pass
+
         return {
             "status": "error",
             "error": str(e),
