@@ -973,6 +973,9 @@ class InvoiceSerializer(BaseModelSerializer):
                 "quantity",
                 "unit_price",
                 "is_taxable",
+                "markup_type",
+                "markup",
+                "cost_tax",
             ],
         )
         InvoicePOLine.objects.filter(id__in=list(existing_po_lines.keys())).delete()
