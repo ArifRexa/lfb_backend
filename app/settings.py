@@ -420,6 +420,12 @@ SLACK_REDIRECT_URI = env.str(
 SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
 
 # ========================================
+# Fireflies.ai Integration Configuration
+# ========================================
+FIREFLIES_API_KEY = env.str("FIREFLIES_API_KEY", "")
+FIREFLIES_WEBHOOK_SECRET = env.str("FIREFLIES_WEBHOOK_SECRET", "")
+
+# ========================================
 # Gmail Integration Configuration
 # ========================================
 # "oauth" = Use per-user OAuth flow (legacy)
@@ -470,7 +476,9 @@ USE_HIERARCHICAL_ROUTING = env.bool("USE_HIERARCHICAL_ROUTING", False)
 # Cost governance: per-session and per-user LLM call limits
 BRAVO_COST_LIMITS = {
     "max_llm_calls_per_session": env.int("BRAVO_MAX_LLM_CALLS_PER_SESSION", 50),
-    "max_llm_calls_per_user_per_day": env.int("BRAVO_MAX_LLM_CALLS_PER_USER_PER_DAY", 500),
+    "max_llm_calls_per_user_per_day": env.int(
+        "BRAVO_MAX_LLM_CALLS_PER_USER_PER_DAY", 500
+    ),
     "max_llm_calls_per_workflow": env.int("BRAVO_MAX_LLM_CALLS_PER_WORKFLOW", 20),
 }
 

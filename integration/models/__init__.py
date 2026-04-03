@@ -13,6 +13,7 @@ from .gmail import (
     SenderClientMapping,
     SenderProjectMapping,
 )
+from .fireflies import FirefliesMeeting
 
 __all__ = [
     # Slack
@@ -30,4 +31,6 @@ __all__ = [
     "EmailThread",
     "SenderClientMapping",
     "SenderProjectMapping",
+    # Fireflies
+    "FirefliesMeeting",
 ]
