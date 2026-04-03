@@ -567,7 +567,7 @@ class InvoicePOLineSerializer(BaseModelSerializer):
 
             line_data.append(
                 {
-                    "name": j.product.category,
+                    "name": j.product.category or j.product.parent.category,
                     "description": obj.description,
                     "quantity": quantity,
                     "unit_price": round(unit_price, 2),
