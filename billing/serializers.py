@@ -609,7 +609,7 @@ class InvoicePOLineSerializer(BaseModelSerializer):
 
             line_data.append(
                 {
-                    "name": j.vendor_service.name,
+                    "name": j.vendor_service.name if j.vendor_service else "",
                     "description": obj.description,
                     "quantity": quantity,
                     "unit_price": round(unit_price, 2),
