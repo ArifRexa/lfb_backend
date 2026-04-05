@@ -1,3 +1,4 @@
+from purchase_order.constants import VendorTypeChoices
 from project.serializers.task import TaskMiniSerializer
 from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
 from client.serializers import ShipmentMiniSerializer
@@ -556,31 +557,53 @@ class InvoicePOLineSerializer(BaseModelSerializer):
         po_shipping_cost = obj.purchase_order.shipping_cost or Decimal("0")
         po_tax = obj.purchase_order.tax_amount or Decimal("0")
 
-        for j in obj.purchase_order.items.all():
-            quantity = j.quantity or 0
-            if quantity == 0:
-                continue
+        item_qty_in_po = (
+            obj.purchase_order.items.aggregate(total_qty=Sum("quantity", default=0))[
+                "total_qty"
+            ]
+            if obj.purchase_order.vendor.vendor_type == VendorTypeChoices.PRODUCT
+            else 0
+        )
+        service_qty_in_po = (
+            obj.purchase_order.vendor_services.aggregate(total_qty=Sum("quantity"))[
+                "total_qty"
+            ]
+            or 0
+        )
 
-            per_unit_extra = (obj.markup_amount + po_shipping_cost + po_tax) / quantity
-            unit_price = j.unit_cost + per_unit_extra
-            total = quantity * unit_price
+        total_qty_in_po = item_qty_in_po + service_qty_in_po
 
-            line_data.append(
-                {
-                    "name": j.product.category or j.product.parent.category,
-                    "description": obj.description,
-                    "quantity": quantity,
-                    "unit_price": round(unit_price, 2),
-                    "amount": total,
-                }
-            )
+        if obj.purchase_order.vendor.vendor_type == VendorTypeChoices.PRODUCT:
+            # considering products only when vendor type is product
+            for j in obj.purchase_order.items.all():
+                quantity = j.quantity or 0
+                if quantity == 0:
+                    continue
+
+                per_unit_extra = (
+                    obj.markup_amount + po_shipping_cost + po_tax
+                ) / total_qty_in_po
+                unit_price = j.unit_cost + per_unit_extra
+                total = quantity * unit_price
+
+                line_data.append(
+                    {
+                        "name": j.product.category,
+                        "description": obj.description,
+                        "quantity": quantity,
+                        "unit_price": unit_price,
+                        "amount": total,
+                    }
+                )
 
         for j in obj.purchase_order.vendor_services.all():
             quantity = j.quantity or 0
             if quantity == 0:
                 continue
 
-            per_unit_extra = (obj.markup_amount + po_shipping_cost + po_tax) / quantity
+            per_unit_extra = (
+                obj.markup_amount + po_shipping_cost + po_tax
+            ) / total_qty_in_po
             unit_price = j.rate + per_unit_extra
             total = quantity * unit_price
 
