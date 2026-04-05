@@ -18,6 +18,11 @@ from library.models import Asset
 from library.constants import AssetTypeChoices
 
 
+class InvoicePOLineItemInline(admin.TabularInline):
+    model = InvoiceProductLineItem
+    extra = 0
+
+
 class InvoiceProductLineItemInline(admin.TabularInline):
     model = InvoiceProductLineItem
     extra = 0
@@ -92,10 +97,11 @@ class InvoiceTaskLineAdmin(admin.ModelAdmin):
 class InvoiceAdmin(admin.ModelAdmin):
     search_fields = ("=id", "code")
     inlines = [
-        InvoiceProductLineItemInline,
-        InvoiceVendorServiceLineItemInline,
+        # InvoiceProductLineItemInline,
+        # InvoiceVendorServiceLineItemInline,
         InvoiceAdditionalFeeLineItemInline,
-        ProjectTimeTrackerLineItemInline,
+        # ProjectTimeTrackerLineItemInline,
         InvoiceTaskLineItemInline,
-        InvoiceAssetInline,
+        # InvoiceAssetInline,
+        InvoicePOLineItemInline,
     ]
