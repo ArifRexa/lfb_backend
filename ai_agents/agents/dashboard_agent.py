@@ -53,12 +53,16 @@ class DashboardAgent:
         self.tools = self._get_tools()
 
     def _get_tools(self) -> list[BaseTool]:
+        from ai_agents.tools.badge_tools import GetBadgeCountTool, GetBadgesTool
+
         return [
             GetAttentionItemsTool(),
             GetWeeklyRiskTool(),
             GetTodayChangesTool(),
             GetPersonalSummaryTool(),
             RememberPreferenceTool(),
+            GetBadgesTool(),
+            GetBadgeCountTool(),
         ]
 
     def _get_system_prompt(self, state: dict) -> str:
