@@ -13,13 +13,14 @@ from billing.models import (
     InvoiceVendorServiceLine,
     PayableBill,
     ProjectTimeTrackerLine,
+    InvoicePOLine,
 )
 from library.models import Asset
 from library.constants import AssetTypeChoices
 
 
 class InvoicePOLineItemInline(admin.TabularInline):
-    model = InvoiceProductLineItem
+    model = InvoicePOLine
     extra = 0
 
 
