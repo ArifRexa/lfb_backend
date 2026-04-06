@@ -779,13 +779,18 @@ class ArchivedTaskViewSet(TaskViewSet):
     http_method_names = ["get"]
 
 
-class ClientWiseTaskViewSet(BaseModelViewSet):
-    serializer_class = ClientWiseTaskSerializer
-    http_method_names = ["get", "head", "options"]
+class ProductionTaskPipeline(BaseModelViewSet):
+    queryset = Project.objects.none()
+    # serializer_class = ProjectWiseTaskSerializer
+    action_serializers = {
+        "clientwise_tasks": ClientWiseTaskSerializer,
+        "projectwise_tasks": ProjectWiseTaskSerializer,
+    }
+    http_method_names = ["get"]
     ordering = ["name"]
-    ordering_fields = ["name", "total_tasks", "completion_percentage"]
+    ordering_fields = ["name", "total_tasks"]
 
-    def get_queryset(self):
+    def get_clientwise_queryset(self):
         task_filter = Q(customer_order__isnull=False) | Q(purchase_order__isnull=False)
         user_task_filter = Q(project__tasks__customer_order__isnull=False) | Q(
             project__tasks__purchase_order__isnull=False
@@ -846,14 +851,7 @@ class ClientWiseTaskViewSet(BaseModelViewSet):
             .order_by("name")
         )
 
-
-class ProjectWiseTaskViewSet(BaseModelViewSet):
-    serializer_class = ProjectWiseTaskSerializer
-    http_method_names = ["get", "head", "options"]
-    ordering = ["name"]
-    ordering_fields = ["name", "total_tasks", "completion_percentage"]
-
-    def get_queryset(self):
+    def get_projectwise_queryset(self):
         task_filter = Q(customer_order__isnull=False) | Q(purchase_order__isnull=False)
         project_task_filter = Q(tasks__customer_order__isnull=False) | Q(
             tasks__purchase_order__isnull=False
@@ -891,6 +889,20 @@ class ProjectWiseTaskViewSet(BaseModelViewSet):
             )
             .order_by("name")
         )
+
+    @decorators.action(methods=["get"], detail=False, url_path="clientwise-tasks")
+    def clientwise_tasks(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_clientwise_queryset())
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["get"], detail=False, url_path="projectwise-tasks")
+    def projectwise_tasks(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_projectwise_queryset())
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class TimeTrackerViewSet(BaseModelViewSet):
