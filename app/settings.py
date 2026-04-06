@@ -75,8 +75,9 @@ APPS = [
     "integration",
     "purchase_order",
     "inventory",
-    "ai_agents",
+    "ai_agents.apps.AiAgentsConfig",
     "billing",
+    "preference",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS
@@ -269,6 +270,16 @@ CELERY_BEAT_SCHEDULE = {
     "cleanup-abandoned-workflow-drafts": {
         "task": "ai_agents.cleanup_abandoned_workflow_drafts",
         "schedule": crontab(hour=3, minute=0),  # Daily at 3:00 AM
+    },
+    # Bravo: Daily badge digest at 8 AM
+    "daily-badge-digest": {
+        "task": "ai_agents.generate_daily_badge_digests",
+        "schedule": crontab(hour=8, minute=0),  # Daily at 8:00 AM
+    },
+    # Bravo: Check for badge escalations every hour
+    "check-badge-escalations": {
+        "task": "ai_agents.check_badge_escalations",
+        "schedule": crontab(minute=0),  # Every hour at :00
     },
 }
 LOGGING = {

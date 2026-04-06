@@ -471,3 +471,9 @@ class ShipmentSerializer(BaseModelSerializer):
             )
 
         ShipmentItem.objects.filter(id__in=existing_items.keys()).delete()
+
+
+class ShipmentMiniSerializer(BaseModelSerializer):
+    class Meta:
+        model = Shipment
+        fields = ["id", "tracking_number", "status", "ship_via"]

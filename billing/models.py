@@ -1,3 +1,4 @@
+from django.db.models.functions import Cast, Coalesce
 from decimal import Decimal, ROUND_HALF_UP
 import json
 from typing import Any
@@ -5,7 +6,7 @@ from django import dispatch
 from django.contrib.contenttypes.fields import GenericForeignKey, GenericRelation
 from django.contrib.contenttypes.models import ContentType
 from django.db import models, transaction
-from django.db.models import F, DecimalField, signals
+from django.db.models import F, DecimalField, signals, Case, When, Value
 from django.utils import timezone
 import re
 
@@ -737,9 +738,55 @@ class InvoicePOLine(ModelMixin):
     unit_price = models.DecimalField(
         max_digits=16, decimal_places=2, default=Decimal(0)
     )
-
+    cost_tax = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    markup = models.FloatField(null=True, blank=True)
+    markup_type = models.CharField(
+        max_length=16, choices=DiscountTypeChoices.choices, blank=True, default=""
+    )
+    markup_amount = models.GeneratedField(
+        expression=Case(
+            When(
+                markup_type=DiscountTypeChoices.PERCENTAGE,
+                then=(
+                    F("unit_cost")
+                    * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2))
+                    * F("markup")
+                    / Value(100)
+                ),
+            ),
+            When(
+                markup_type=DiscountTypeChoices.AMOUNT,
+                then=F("markup")
+                * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2)),
+            ),
+            default=Value(Decimal("0.00")),
+            output_field=DecimalField(max_digits=16, decimal_places=2),
+        ),
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
     amount = models.GeneratedField(
-        expression=F("unit_price") * F("quantity"),
+        expression=(
+            F("unit_price") * F("quantity")
+            + Coalesce(F("cost_tax"), Value(0))
+            + Case(
+                When(
+                    markup_type=DiscountTypeChoices.PERCENTAGE,
+                    then=(
+                        F("unit_cost")
+                        * F("quantity")
+                        * Coalesce(F("markup"), Value(0))
+                        / Value(100)
+                    ),
+                ),
+                When(
+                    markup_type=DiscountTypeChoices.AMOUNT,
+                    then=Coalesce(F("markup"), Value(0)) * F("quantity"),
+                ),
+                default=Value(Decimal("0.00")),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            )
+        ),
         output_field=DecimalField(max_digits=16, decimal_places=2),
         db_persist=True,
     )

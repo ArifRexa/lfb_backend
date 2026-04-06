@@ -66,6 +66,9 @@ TOOLS_REQUIRE_APPROVAL = [
     "create_project_from_email",
     # Slack write operations
     "send_slack_message",
+    # Badge write operations
+    "create_badge",
+    "resolve_badge",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -169,6 +172,9 @@ TOOLS_AUTO_APPROVE = [
     "get_slack_channels",
     "get_project_slack_channel",
     "get_slack_messages",
+    # Badge read operations
+    "get_badges",
+    "get_badge_count",
 ]
 
 
@@ -558,6 +564,29 @@ TOOL_FIELD_SCHEMAS = {
             "note": {"type": "textarea", "required": False, "label": "Note / Reason"},
         },
         "read_only": ["product_id", "location_id"],
+    },
+    "create_badge": {
+        "editable": {
+            "badge_type": {
+                "type": "select",
+                "required": True,
+                "label": "Badge Type",
+                "options": [
+                    {"value": "blocking", "label": "Blocking"},
+                    {"value": "warning", "label": "Warning"},
+                    {"value": "info", "label": "Info"},
+                    {"value": "bravo", "label": "Bravo Can Help"},
+                ],
+            },
+            "description": {"type": "textarea", "required": True, "label": "Description"},
+        },
+        "read_only": ["object_type", "object_id", "owner_id", "rule_key"],
+    },
+    "resolve_badge": {
+        "editable": {
+            "resolution_note": {"type": "textarea", "required": False, "label": "Resolution Note"},
+        },
+        "read_only": ["badge_id"],
     },
 }
 

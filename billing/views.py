@@ -628,8 +628,8 @@ class InvoiceViewSet(BaseModelViewSet):
                             subtotal=Round(
                                 F("amt_total_product")
                                 + F("amt_total_service")
-                                + F("purchase_order__shipping_cost")
-                                + F("amt_total_tax"),
+                                + F("purchase_order__shipping_cost"),
+                                # + F("amt_total_tax"),
                                 2,
                             ),
                             shipping_cost=F("purchase_order__shipping_cost"),

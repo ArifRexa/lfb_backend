@@ -6,6 +6,7 @@ Admin interface for viewing and managing chat sessions.
 
 from django.contrib import admin
 from ai_agents.models import (
+    Badge,
     ChatSession,
     ChatMessage,
     ChatSessionEvent,
@@ -244,3 +245,32 @@ class UserContextAdmin(admin.ModelAdmin):
     list_display = ["id", "user", "updated_at"]
     search_fields = ["user__username", "user__email"]
     raw_id_fields = ["user"]
+
+
+# =============================================================================
+# Badge System Admin
+# =============================================================================
+
+
+@admin.register(Badge)
+class BadgeAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "badge_type",
+        "description_short",
+        "rule_key",
+        "owner",
+        "content_type",
+        "object_id",
+        "resolved_at",
+        "escalated",
+        "created_at",
+    ]
+    list_filter = ["badge_type", "resolved_at", "escalated", "rule_key", "created_at"]
+    search_fields = ["description", "rule_key", "owner__name", "owner__email"]
+    readonly_fields = ["created_at", "updated_at"]
+    raw_id_fields = ["owner", "escalated_to"]
+
+    def description_short(self, obj):
+        return obj.description[:60] + "..." if len(obj.description) > 60 else obj.description
+    description_short.short_description = "Description"

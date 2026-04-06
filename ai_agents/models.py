@@ -4,6 +4,8 @@ AI Agents Models
 Database models for storing AI chatbot conversations and sessions.
 """
 
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from app.utils.mixins.models import ModelMixin
 from project.models import Project
@@ -689,3 +691,154 @@ class UserContext(ModelMixin):
 
     def __str__(self):
         return f"UserContext for {self.user_id}"
+
+
+# ---------------------------------------------------------------------------
+# Badge System (WF13) — operational alerts for missing/wrong data
+# ---------------------------------------------------------------------------
+
+
+class BadgeType(models.TextChoices):
+    BLOCKING = "blocking", "Blocking"
+    WARNING = "warning", "Warning"
+    INFO = "info", "Info"
+    BRAVO_CAN_HELP = "bravo", "Bravo Can Help"
+
+
+class BadgeResolutionMethod(models.TextChoices):
+    HUMAN = "human", "Human"
+    AUTO = "auto", "Automatic"
+    BRAVO = "bravo", "Bravo Assisted"
+
+
+class Badge(ModelMixin):
+    """
+    First-class object representing something missing, wrong, or needing attention.
+
+    Attached to ANY model via GenericForeignKey (Project, Task, PO, Invoice, etc.).
+    Each Badge has exactly ONE owner responsible for resolving it.
+    Blocking badges prevent stage transitions on the parent object.
+    """
+
+    badge_type = models.CharField(
+        max_length=16,
+        choices=BadgeType.choices,
+        db_index=True,
+    )
+
+    # GenericFK to parent object
+    content_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.CASCADE,
+        related_name="badges",
+    )
+    object_id = models.PositiveIntegerField()
+    parent_object = GenericForeignKey("content_type", "object_id")
+
+    # Badge details
+    description = models.TextField(
+        help_text="Human-readable description of what's missing/wrong",
+    )
+    rule_key = models.CharField(
+        max_length=64,
+        help_text="Machine key for the rule that created this badge (e.g. 'co_no_in_hands_date')",
+        db_index=True,
+    )
+
+    # Ownership — exactly ONE person
+    owner = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="owned_badges",
+    )
+
+    # Resolution
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution_method = models.CharField(
+        max_length=16,
+        choices=BadgeResolutionMethod.choices,
+        null=True,
+        blank=True,
+    )
+    resolution_note = models.TextField(blank=True)
+
+    # Escalation
+    escalated = models.BooleanField(default=False)
+    escalated_at = models.DateTimeField(null=True, blank=True)
+    escalated_to = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="escalated_badges",
+    )
+
+    # Bravo suggestion (for BRAVO_CAN_HELP type)
+    suggested_action = models.TextField(
+        blank=True,
+        help_text="What Bravo suggests to resolve this",
+    )
+    suggested_tool = models.CharField(
+        max_length=128,
+        blank=True,
+        help_text="Tool Bravo would use to resolve this",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["content_type", "object_id"]),
+            models.Index(fields=["owner", "badge_type", "resolved_at"]),
+            models.Index(fields=["resolved_at"]),
+            models.Index(fields=["rule_key", "content_type", "object_id"]),
+        ]
+
+    def __str__(self):
+        status = "OPEN" if not self.resolved_at else "RESOLVED"
+        return f"[{self.badge_type.upper()}] {self.description[:50]} ({status})"
+
+    @property
+    def is_resolved(self):
+        return self.resolved_at is not None
+
+    @property
+    def is_blocking(self):
+        return self.badge_type == BadgeType.BLOCKING and not self.is_resolved
+
+    @property
+    def hours_open(self):
+        if self.is_resolved:
+            return 0
+        from django.utils import timezone
+        delta = timezone.now() - self.created_at
+        return delta.total_seconds() / 3600
+
+    @property
+    def needs_escalation(self):
+        """Blocking badges unresolved >48 hours need escalation."""
+        return (
+            self.badge_type == BadgeType.BLOCKING
+            and not self.is_resolved
+            and not self.escalated
+            and self.hours_open >= 48
+        )
+
+    def resolve(self, method="human", note=""):
+        """Resolve this badge."""
+        from django.utils import timezone
+        self.resolved_at = timezone.now()
+        self.resolution_method = method
+        self.resolution_note = note
+        self.save(update_fields=[
+            "resolved_at", "resolution_method", "resolution_note", "updated_at",
+        ])
+
+    def escalate(self, escalate_to_user):
+        """Escalate to next level up."""
+        from django.utils import timezone
+        self.escalated = True
+        self.escalated_at = timezone.now()
+        self.escalated_to = escalate_to_user
+        self.save(update_fields=[
+            "escalated", "escalated_at", "escalated_to", "updated_at",
+        ])

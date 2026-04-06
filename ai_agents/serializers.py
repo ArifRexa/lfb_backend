@@ -6,6 +6,9 @@ Serializers for chat sessions and messages.
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from ai_agents.models import (
+    Badge,
+    BadgeType,
+    BadgeResolutionMethod,
     ChatSession,
     ChatMessage,
     ChatSessionEvent,
@@ -265,3 +268,63 @@ class BusinessSessionDetailSerializer(BaseModelSerializer):
         if obj.title:
             return obj.title
         return obj.generate_title_from_first_message()
+
+
+# ---------------------------------------------------------------------------
+# Badge serializers
+# ---------------------------------------------------------------------------
+
+
+class BadgeListSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "owner": UserBasicInfoSerializer,
+        "escalated_to": UserBasicInfoSerializer,
+    }
+    parent_object_display = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Badge
+        fields = [
+            "id",
+            "badge_type",
+            "description",
+            "rule_key",
+            "owner",
+            "resolved_at",
+            "resolution_method",
+            "escalated",
+            "content_type",
+            "object_id",
+            "parent_object_display",
+            "suggested_action",
+            "suggested_tool",
+        ]
+        read_only_fields = fields
+        ignore_always_exclude_fields = ["created_at"]
+
+    def get_parent_object_display(self, obj) -> dict:
+        ct = obj.content_type
+        return {
+            "type": ct.model,
+            "app": ct.app_label,
+            "id": obj.object_id,
+            "str": str(obj.parent_object) if obj.parent_object else None,
+        }
+
+
+class BadgeDetailSerializer(BadgeListSerializer):
+    class Meta(BadgeListSerializer.Meta):
+        fields = BadgeListSerializer.Meta.fields + [
+            "resolution_note",
+            "escalated_at",
+            "escalated_to",
+        ]
+        read_only_fields = fields
+
+
+class BadgeResolveSerializer(serializers.Serializer):
+    resolution_note = serializers.CharField(required=False, default="", allow_blank=True)
+    resolution_method = serializers.ChoiceField(
+        choices=BadgeResolutionMethod.choices,
+        default=BadgeResolutionMethod.HUMAN,
+    )
