@@ -990,6 +990,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "description",
                 "quantity",
                 "unit_price",
+                "unit_cost",
                 "is_taxable",
                 "markup_type",
                 "markup",
