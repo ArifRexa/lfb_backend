@@ -604,3 +604,119 @@ class GetClientStatsTool(BaseTool):
             "with_recent_projects": with_recent_projects,
             "with_recent_orders": with_recent_orders,
         }
+
+
+# =============================================================================
+# CLIENT CREATION TOOLS
+# =============================================================================
+
+
+class CreateClientInput(BaseModel):
+    """Input schema for CreateClientTool."""
+
+    name: str = Field(description="Full name of the client contact person")
+    email: str = Field(description="Email address of the client")
+    company_name: Optional[str] = Field(
+        default=None, description="Company name (if different from email domain)"
+    )
+    phone: Optional[str] = Field(default=None, description="Phone number if available")
+    address: Optional[str] = Field(
+        default=None, description="Shipping/billing address if available"
+    )
+
+
+class CreateClientTool(BaseTool):
+    """
+    Create a new client in the system.
+    Use this when extracting orders from transcripts and the client doesn't exist.
+    """
+
+    name: str = "create_client"
+    description: str = """
+    Create a new client in the system.
+    Use this when processing order intake and the client doesn't already exist.
+    The client will be created with CLIENT role and can place orders.
+
+    Returns: The created client details including ID for use in order creation.
+    """
+    args_schema: Type[BaseModel] = CreateClientInput
+
+    def _run(
+        self,
+        name: str,
+        email: str,
+        company_name: Optional[str] = None,
+        phone: Optional[str] = None,
+        address: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._create_client_sync(name, email, company_name, phone, address)
+
+    async def _arun(
+        self,
+        name: str,
+        email: str,
+        company_name: Optional[str] = None,
+        phone: Optional[str] = None,
+        address: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._create_client_sync)(
+            name, email, company_name, phone, address
+        )
+
+    def _create_client_sync(
+        self,
+        name: str,
+        email: str,
+        company_name: Optional[str] = None,
+        phone: Optional[str] = None,
+        address: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create a new client."""
+        from django.db import transaction
+        from django.contrib.auth.hashers import make_password
+        import uuid
+
+        try:
+            with transaction.atomic():
+                # Generate username from email (before @)
+                username = email.split("@")[0] + "_" + str(uuid.uuid4())[:8]
+
+                # Generate a temporary password (user will change later)
+                temp_password = make_password(uuid.uuid4().hex)
+
+                # Create the user with CLIENT role
+                user = User.objects.create(
+                    username=username,
+                    name=name,
+                    email=email,
+                    phone=phone,
+                    password=temp_password,  # Required field
+                    role=UserRoleChoices.CLIENT,
+                )
+
+                # Create client profile if we have company/address info
+                if company_name or address:
+                    from client.models import ClientProfile
+
+                    ClientProfile.objects.create(
+                        user=user,
+                        company_name=company_name,
+                        address=address,
+                    )
+
+                return {
+                    "success": True,
+                    "client_id": user.id,
+                    "client_name": user.name,
+                    "client_email": user.email,
+                    "client_username": user.username,
+                    "company_name": company_name,
+                    "message": f"Client {user.name} ({user.email}) created successfully",
+                }
+
+        except Exception as e:
+            return {
+                "success": False,
+                "error": str(e),
+                "message": "Failed to create client",
+            }

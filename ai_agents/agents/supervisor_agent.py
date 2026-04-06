@@ -110,6 +110,10 @@ AGENT_REGISTRY = {
         "class": "ai_agents.agents.slack_agent.SlackAgent",
         "description": "Slack message search, channel listing, project-channel linking, send Slack messages",
     },
+    "fireflies_management": {
+        "class": "ai_agents.agents.fireflies_management_agent.FirefliesManagementAgent",
+        "description": "Fireflies meeting queries, transcript search, participant lookup, meeting statistics",
+    },
 }
 
 
@@ -239,6 +243,9 @@ Route to the correct specialist by responding with ONLY the route marker:
 
 - [ROUTE:slack_management] -- Slack messages, channels, project-channel linking
   Examples: "search Slack for...", "Slack messages about...", "which Slack channel for this project?", "send Slack message"
+
+- [ROUTE:fireflies_management] -- Fireflies meeting queries, transcript search, participant lookup, meeting statistics
+  Examples: "today's fireflies meetings", "meetings with steve.adams@adventuregear.com", "fireflies meeting stats", "what meetings did John attend", "details of yesterday's meeting"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]
