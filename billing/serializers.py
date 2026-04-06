@@ -572,6 +572,7 @@ class InvoiceShipmentLineSerializer(BaseModelSerializer):
 
 
 class InvoiceSerializer(BaseModelSerializer):
+    code = serializers.CharField(read_only=True)
     amount_paid = serializers.ReadOnlyField()
 
     product_lines = InvoiceProductLineItemSerializer(
@@ -611,11 +612,12 @@ class InvoiceSerializer(BaseModelSerializer):
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
-    read_only_fields = ["qbo_id"]
+    # read_only_fields = ["qbo_id", "code"]
 
     class Meta:
         model = Invoice
         fields = "__all__"
+        read_only_fields = ["qbo_id", "code"]
 
     def _add_product_lines(self, invoice, data: list):
         if not data:
