@@ -70,7 +70,15 @@ class MiniProductSerializer(BaseModelSerializer):
 
     class Meta:
         model = Product
-        fields = ["id", "name", "unit_price", "unit_cost", "sku", "inventory_locations"]
+        fields = [
+            "id",
+            "name",
+            "unit_price",
+            "unit_cost",
+            "sku",
+            "inventory_locations",
+            "category",
+        ]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
