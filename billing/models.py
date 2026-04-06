@@ -25,19 +25,33 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 
 
+_expr_invoice_tax_total = Case(
+    When(
+        tax_type=TaxTypeChoices.PERCENTAGE,
+        then=F("taxable_amount") * F("tax_value") / Value(100),
+    ),
+    When(
+        tax_type=TaxTypeChoices.AMOUNT,
+        then=F("tax_value"),
+    ),
+    default=Value(Decimal("0.00")),
+    output_field=DecimalField(max_digits=16, decimal_places=2),
+)  # expression for Invoice.tax_amount GeneratedField, defined here to reduce redundancy.  Default is 0.00 instead of null to simplify calculations
+
+_expr_invoice_discount_total = Case(
+    When(
+        discount_type=DiscountTypeChoices.PERCENTAGE,
+        then=F("subtotal") * F("discount_value") / Value(100),
+    ),
+    When(discount_type=DiscountTypeChoices.AMOUNT, then=F("discount_value")),
+    default=Value(Decimal("0.00")),
+    output_field=DecimalField(max_digits=16, decimal_places=2),
+)  # expression for Invoice.discount_amount GeneratedField, defined here to reduce redundancy. Default is 0.00 instead of null to simplify calculations
+
+
 class Bill(ModelMixin):
     """
-    Bill/Invoice model for client billing.
-
-    Can be linked to:
-    - A client (required)
-    - A sales order (optional)
-    - Multiple purchase orders (optional, many-to-many)
-    - A project (optional)
-
-    Stores product/service information as JSON snapshot at time of bill creation.
-    All financial calculations (subtotal, tax, total) are done on the frontend
-    and stored directly in the database.
+    Bill/Invoice model for client billing..
     """
 
     _old_status = ""
@@ -108,28 +122,12 @@ class Bill(ModelMixin):
         help_text="Unique bill number (e.g., INV-001)",
     )
 
-    # Line items as JSON (snapshot at time of creation)
-    line_items = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="""List of line items with product/service details.
-        Structure: [
-            {
-                "product_name": "T-Shirt",
-                "description": "Custom printed t-shirt",
-                "quantity": 100,
-                "rate": 15.00,
-                "amount": 1500.00
-            }
-        ]""",
-    )
-
     # Financial calculations
     subtotal = models.DecimalField(
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Subtotal before tax and markup",
+        help_text="Subtotal before tax and discount (calculated on frontend and stored here for reference)",
     )
 
     # Tax details
@@ -147,11 +145,18 @@ class Bill(ModelMixin):
         help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)",
     )
 
-    tax_total = models.DecimalField(
+    taxable_amount = models.DecimalField(
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Calculated tax amount",
+        help_text="Total amount of taxable items (used for tax calculation)",
+    )
+
+    tax_total = models.GeneratedField(
+        expression=_expr_invoice_tax_total,
+        db_persist=True,
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        help_text="Total tax amount",
     )
 
     # Discount details
@@ -169,19 +174,20 @@ class Bill(ModelMixin):
         help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)",
     )
 
-    discount_total = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
-        default=Decimal("0.00"),
-        help_text="Calculated discount amount",
+    discount_total = models.GeneratedField(
+        expression=_expr_invoice_discount_total,
+        db_persist=True,
+        output_field=DecimalField(max_digits=16, decimal_places=2),
     )
 
     # Total amount
-    total_amount = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
-        default=Decimal("0.00"),
-        help_text="Total amount (subtotal - discount + tax)",
+    total_amount = models.GeneratedField(
+        expression=F("subtotal")
+        + _expr_invoice_tax_total
+        - _expr_invoice_discount_total,
+        db_persist=True,
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        help_text="Total amount after tax and discount",
     )
 
     # Bill dates
