@@ -667,6 +667,13 @@ class InvoicePOLine(ModelMixin):
     purchase_order = models.ForeignKey(
         "purchase_order.Order", on_delete=models.DO_NOTHING
     )
+    purchase_order_items = models.ManyToManyField(
+        "purchase_order.OrderItem",
+        through="InvoicePOLineItem",
+        blank=True,
+        related_name="invoice_po_lines",
+        help_text="Purchase order items included in this invoice PO group line",
+    )
     description = models.TextField(default="", blank=True)
     quantity = models.PositiveIntegerField(default=1)
     unit_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
@@ -726,6 +733,32 @@ class InvoicePOLine(ModelMixin):
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
+
+
+class InvoicePOLineItem(ModelMixin):
+    """
+    Junction model linking grouped invoice PO lines to source PO items.
+    A single invoice PO line can contain multiple PO items with the same description.
+    """
+
+    invoice_po_line = models.ForeignKey(
+        "InvoicePOLine",
+        on_delete=models.CASCADE,
+        related_name="po_item_links",
+    )
+    purchase_order_item = models.ForeignKey(
+        "purchase_order.OrderItem",
+        on_delete=models.DO_NOTHING,
+        related_name="invoice_po_item_links",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["invoice_po_line", "purchase_order_item"],
+                name="uniq_invoice_po_line_purchase_order_item",
+            )
+        ]
 
 
 class InvoiceShipmentLine(ModelMixin):

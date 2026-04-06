@@ -550,11 +550,25 @@ class InvoicePOLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     entries = serializers.SerializerMethodField()
+    purchase_order_item_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        write_only=True,
+    )
+    purchase_order_items = serializers.SerializerMethodField()
 
     representor_serializers = {"purchase_order": POMiniSerializer}
 
     def get_entries(self, obj):
         return get_po_entries_for_invoice_po_line(obj)
+
+    def get_purchase_order_items(self, obj):
+        if hasattr(obj, "_prefetched_objects_cache") and "purchase_order_items" in getattr(
+            obj, "_prefetched_objects_cache", {}
+        ):
+            return [item.id for item in obj.purchase_order_items.all()]
+        return list(obj.purchase_order_items.values_list("id", flat=True))
 
     class Meta:
         model = InvoicePOLine
@@ -618,6 +632,36 @@ class InvoiceSerializer(BaseModelSerializer):
         model = Invoice
         fields = "__all__"
         read_only_fields = ["qbo_id", "code"]
+
+    def to_representation(self, instance):
+        """
+        Keep write format unchanged, but return purchase order lines grouped by PO so
+        frontend sees one PO with multiple groups.
+        """
+        data = super().to_representation(instance)
+        po_lines = data.get("purchase_order_lines") or []
+        if not po_lines:
+            return data
+
+        grouped_by_po = {}
+        for line in po_lines:
+            po = line.get("purchase_order")
+            po_id = po.get("id") if isinstance(po, dict) else po
+            if po_id is None:
+                continue
+
+            if po_id not in grouped_by_po:
+                grouped_by_po[po_id] = {
+                    "purchase_order": po,
+                    "groups": [],
+                }
+
+            line_data = dict(line)
+            line_data.pop("purchase_order", None)
+            grouped_by_po[po_id]["groups"].append(line_data)
+
+        data["purchase_order_lines"] = list(grouped_by_po.values())
+        return data
 
     def _add_product_lines(self, invoice, data: list):
         if not data:
@@ -968,11 +1012,13 @@ class InvoiceSerializer(BaseModelSerializer):
 
         to_create = []
         to_update = []
+        line_item_links: list[tuple[InvoicePOLine, list[int] | None]] = []
 
         existing_po_lines = instance.purchase_order_lines.in_bulk()
 
         for i in purchase_order_lines:
             item_data = i.copy()
+            po_item_ids = item_data.pop("purchase_order_item_ids", None)
 
             if line := existing_po_lines.pop(item_data.get("id"), None):
                 to_update.append(line)
@@ -981,6 +1027,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 to_create.append(line)
             for attr, value in item_data.items():
                 setattr(line, attr, value)
+            line_item_links.append((line, po_item_ids))
 
         InvoicePOLine.objects.bulk_create(to_create, batch_size=1500)
         InvoicePOLine.objects.bulk_update(
@@ -997,6 +1044,48 @@ class InvoiceSerializer(BaseModelSerializer):
                 "cost_tax",
             ],
         )
+        valid_po_item_ids = {
+            int(pid)
+            for _, ids in line_item_links
+            if ids is not None
+            for pid in ids
+            if pid is not None
+        }
+        existing_po_items = {
+            item.id: item
+            for item in POItem.objects.filter(id__in=valid_po_item_ids).only("id", "order_id")
+        }
+
+        link_rows = []
+        InvoicePOLineItem = InvoicePOLine.purchase_order_items.through
+        for line, po_item_ids in line_item_links:
+            if po_item_ids is None:
+                continue
+            InvoicePOLineItem.objects.filter(invoice_po_line=line).delete()
+            if not po_item_ids:
+                continue
+
+            for po_item_id in po_item_ids:
+                po_item = existing_po_items.get(int(po_item_id))
+                if not po_item:
+                    raise ValidationError(
+                        f"Purchase order item not found: {po_item_id}"
+                    )
+                if po_item.order_id != line.purchase_order_id:
+                    raise ValidationError(
+                        f"Purchase order item {po_item_id} does not belong to purchase order {line.purchase_order_id}"
+                    )
+                link_rows.append(
+                    InvoicePOLineItem(
+                        invoice_po_line=line,
+                        purchase_order_item_id=po_item.id,
+                    )
+                )
+        if link_rows:
+            InvoicePOLine.purchase_order_items.through.objects.bulk_create(
+                link_rows, ignore_conflicts=True, batch_size=1500
+            )
+
         InvoicePOLine.objects.filter(id__in=list(existing_po_lines.keys())).delete()
 
     def _upsert_shipment_lines(self, instance, shipment_lines: list):

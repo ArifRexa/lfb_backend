@@ -43,8 +43,15 @@ def get_po_entries_for_invoice_po_line(po_line: InvoicePOLine) -> list[POEntryDi
         else Decimal("0")
     )  # distributing shipping cost and tax amount across items and services in the purchase order on per unit basis, to get a more accurate cost price for the po_line line items.
     # if the vendor type is service then we don't need to consider shipping cost and tax amount as they are not applicable for services.
+    selected_po_item_ids = set(po_line.purchase_order_items.values_list("id", flat=True))
+    po_items_qs = (
+        po_line.purchase_order.items.filter(id__in=selected_po_item_ids)
+        if selected_po_item_ids
+        else po_line.purchase_order.items.all()
+    )
+
     if po_line.purchase_order.vendor.vendor_type == VendorTypeChoices.PRODUCT:
-        for j in po_line.purchase_order.items.all():
+        for j in po_items_qs:
             quantity = j.quantity or 0
             if quantity == 0:
                 continue
@@ -73,7 +80,8 @@ def get_po_entries_for_invoice_po_line(po_line: InvoicePOLine) -> list[POEntryDi
                 }
             )
 
-    for j in po_line.purchase_order.vendor_services.all():
+    include_vendor_services = not selected_po_item_ids
+    for j in po_line.purchase_order.vendor_services.all() if include_vendor_services else []:
         quantity = j.quantity or 0
         if quantity == 0:
             continue
