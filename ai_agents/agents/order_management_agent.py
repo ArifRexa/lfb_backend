@@ -216,6 +216,7 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
                 else:
                     continue
 
+
                 # Detect successful order creation
                 if isinstance(data, dict) and data.get('success') and data.get('order_id'):
                     # Order was created successfully
