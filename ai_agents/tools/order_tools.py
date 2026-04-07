@@ -110,6 +110,8 @@ class CreateSalesOrderTool(BaseTool):
             from notification.constants import NotificationTypeChoices
             from user.models import User
             from user.constants import UserRoleChoices
+            from django.utils import timezone
+            from datetime import timedelta
 
             client = ClientUser.objects.get(id=client_id)
 
@@ -120,6 +122,34 @@ class CreateSalesOrderTool(BaseTool):
                     project = Project.objects.get(id=project_id)
                 except Project.DoesNotExist:
                     return {'error': f'Project with ID {project_id} not found'}
+
+            # Idempotency check: prevent duplicate orders within 5 minutes
+            # Same client + project + similar extraction summary
+            recent_cutoff = timezone.now() - timedelta(minutes=5)
+            recent_orders = Order.objects.filter(
+                client=client,
+                project=project,
+                is_ai_generated=True,
+                created_at__gte=recent_cutoff,
+            )
+
+            if recent_orders.exists():
+                # Check if extraction summary is similar (prevent exact duplicates)
+                for order in recent_orders:
+                    existing_notes = order.ai_processing_notes or {}
+                    existing_summary = existing_notes.get('extraction_summary', '')
+                    # Simple similarity check - if summaries share key terms
+                    if (extraction_summary and 
+                        existing_summary and 
+                        len(set(extraction_summary.lower().split()) & 
+                            set(existing_summary.lower().split())) > 3):
+                        return {
+                            'error': f'Duplicate order detected: Order #{order.id} was already created '
+                                    f'{int((timezone.now() - order.created_at).total_seconds() / 60)} minutes ago '
+                                    f'with similar details. Please use that order instead.',
+                            'existing_order_id': order.id,
+                            'is_duplicate': True,
+                        }
 
             # Validate source email if provided
             source_email = None
@@ -188,6 +218,23 @@ class CreateSalesOrderTool(BaseTool):
                 'created_at': str(order.created_at),
                 'message': f'Sales order #{order.id} created with PENDING status for PM review',
                 'notification_sent': project_managers.exists(),
+                '_context_update': {
+                    'order': {
+                        'id': order.id,
+                        'client_id': client.id,
+                        'project_id': project.id if project else None,
+                    },
+                    'client': {
+                        'id': client.id,
+                        'name': client.name,
+                    },
+                    **({'project': {
+                        'id': project.id,
+                        'name': project.name,
+                        'code': project.code,
+                        'client_id': project.client_id,
+                    }} if project else {}),
+                },
             }
 
         except ClientUser.DoesNotExist:
@@ -314,7 +361,14 @@ class AddOrderItemTool(BaseTool):
                 },
                 'quantity': quantity,
                 'stock_available': product.quantity,
-                'message': f'Added {quantity}x {product.name} to order #{order.id} (stock will be deducted after PM confirmation)'
+                'message': f'Added {quantity}x {product.name} to order #{order.id} (stock will be deducted after PM confirmation)',
+                '_context_update': {
+                    'order': {
+                        'id': order.id,
+                        'client_id': order.client_id,
+                        'project_id': order.project_id,
+                    },
+                },
             }
 
             if warning:
