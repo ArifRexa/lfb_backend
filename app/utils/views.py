@@ -189,8 +189,7 @@ class NestedViewSetMixin(BaseModelViewSet):
 
 
 class ExportMixin:
-    def __init__(self, *args, url_path="export", queryset=None, **kwargs) -> None:
-        super().__init__(*args, **kwargs)
+    def __init__(self, url_path="export", queryset=None) -> None:
         self.url_path = url_path
         self.custom_queryset = queryset
 
