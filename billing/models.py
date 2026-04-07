@@ -667,12 +667,19 @@ class InvoicePOLine(ModelMixin):
     purchase_order = models.ForeignKey(
         "purchase_order.Order", on_delete=models.DO_NOTHING
     )
-    purchase_order_items = models.ManyToManyField(
+    items = models.ManyToManyField(
         "purchase_order.OrderItem",
         through="InvoicePOLineItem",
         blank=True,
         related_name="invoice_po_lines",
         help_text="Purchase order items included in this invoice PO group line",
+    )
+    services = models.ManyToManyField(
+        "purchase_order.OrderVendorService",
+        blank=True,
+        through="InvoiceVendorServiceLineItem",
+        related_name="invoice_po_lines",
+        help_text="Purchase order vendor services included in this invoice PO group line",
     )
     description = models.TextField(default="", blank=True)
     quantity = models.PositiveIntegerField(default=1)
@@ -746,7 +753,7 @@ class InvoicePOLineItem(ModelMixin):
         on_delete=models.CASCADE,
         related_name="po_item_links",
     )
-    purchase_order_item = models.ForeignKey(
+    po_item = models.ForeignKey(
         "purchase_order.OrderItem",
         on_delete=models.DO_NOTHING,
         related_name="invoice_po_item_links",
@@ -755,8 +762,29 @@ class InvoicePOLineItem(ModelMixin):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["invoice_po_line", "purchase_order_item"],
-                name="uniq_invoice_po_line_purchase_order_item",
+                fields=["invoice_po_line", "po_item"],
+                name="uniq_invoice_po_line_po_item",
+            )
+        ]
+
+
+class InvoiceVendorServiceLineItem(ModelMixin):
+    invoice_po_line = models.ForeignKey(
+        "InvoicePOLine",
+        on_delete=models.CASCADE,
+        related_name="po_service_links",
+    )
+    po_vendor_service = models.ForeignKey(
+        "purchase_order.OrderVendorService",
+        on_delete=models.DO_NOTHING,
+        related_name="invoice_po_service_links",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["invoice_po_line", "po_vendor_service"],
+                name="uniq_invoice_po_line_po_vendor_service",
             )
         ]
 

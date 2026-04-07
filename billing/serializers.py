@@ -550,7 +550,13 @@ class InvoicePOLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
     entries = serializers.SerializerMethodField()
-    purchase_order_item_ids = serializers.ListField(
+    items = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        write_only=True,
+    )
+    services = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         required=False,
         allow_empty=True,
@@ -564,9 +570,9 @@ class InvoicePOLineSerializer(BaseModelSerializer):
         return get_po_entries_for_invoice_po_line(obj)
 
     def get_purchase_order_items(self, obj):
-        if hasattr(obj, "_prefetched_objects_cache") and "purchase_order_items" in getattr(
-            obj, "_prefetched_objects_cache", {}
-        ):
+        if hasattr(
+            obj, "_prefetched_objects_cache"
+        ) and "purchase_order_items" in getattr(obj, "_prefetched_objects_cache", {}):
             return [item.id for item in obj.purchase_order_items.all()]
         return list(obj.purchase_order_items.values_list("id", flat=True))
 
@@ -1053,7 +1059,9 @@ class InvoiceSerializer(BaseModelSerializer):
         }
         existing_po_items = {
             item.id: item
-            for item in POItem.objects.filter(id__in=valid_po_item_ids).only("id", "order_id")
+            for item in POItem.objects.filter(id__in=valid_po_item_ids).only(
+                "id", "order_id"
+            )
         }
 
         link_rows = []
