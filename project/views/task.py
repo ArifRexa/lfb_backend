@@ -1,15 +1,4 @@
-from django.db.models import (
-    Case,
-    Count,
-    ExpressionWrapper,
-    F,
-    FloatField,
-    Prefetch,
-    Q,
-    Sum,
-    Value,
-    When,
-)
+from django.db.models import Count, F, Q, Sum, Value
 from django.utils.dateparse import parse_duration
 from django.utils import timezone
 from django.utils.timezone import timedelta
@@ -58,6 +47,28 @@ from user.models import User
 from user.constants import UserRoleChoices
 
 
+from django.db.models import (
+    Case,
+    Count,
+    ExpressionWrapper,
+    F,
+    FloatField,
+    Prefetch,
+    Q,
+    Sum,
+    Value,
+    When,
+)
+
+from project.models import (
+    Project,
+    SubTask,
+    Task,
+    TaskAsset,
+    TaskComment,
+    TaskRevision,
+)
+
 def filter_leads_task(user):
     return (
         Q(assignee=user)
@@ -90,7 +101,64 @@ role_audience_lookups = {
 }
 
 
-class TaskViewSet(ExportMixin, BaseModelViewSet):
+class TaskReportViewSet(ExportMixin):
+    report_querysets = {
+        "get_billable_tasks": Task.objects.filter(is_billable=True).values(
+            "id",
+            "name",
+            "project_id",
+            "project__name",
+            "assignee__name",
+            "invoice_task_line__invoice_id",
+        )
+    }
+
+    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
+    def get_billable_tasks(self, request):
+        # returns total project hour per client
+
+        return response.Response(self.report_querysets.get("get_billable_tasks"))
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/billable-tasks/export/xlsx",
+    )
+    def export_project_time_tracking(self, request):
+        qs = self.report_querysets.get("get_billable_tasks")
+        return ExportMixin.export_xlsx(
+            self,
+            request=request,
+            queryset=qs,
+            columns=[
+                "id",
+                "name",
+                "project_id",
+                "project__name",
+                "assignee__name",
+                "invoice_task_line__invoice_id",
+            ],
+            rename_columns={
+                "id": "Task ID",
+                "name": "Task Name",
+                "project_id": "Project ID",
+                "project__name": "Project Name",
+                "assignee__name": "Assignee",
+                "invoice_task_line__invoice_id": "Invoice ID",
+            },
+            ordered_column=[
+                "id",
+                "name",
+                "project_id",
+                "project__name",
+                "assignee__name",
+                "invoice_task_line__invoice_id",
+            ],
+            filename=f"Billable Tasks Report {timezone.now()}",
+        )
+
+
+class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
     queryset = (
         Task.objects.select_related(
             "parent",
@@ -205,51 +273,6 @@ class TaskViewSet(ExportMixin, BaseModelViewSet):
         )
         return qs
 
-    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
-    def export_xlsx(self, request, *args, **kwargs):
-        return super().export_xlsx(
-            request,
-            queryset=self.filter_queryset(self.get_queryset()).order_by("due_at"),
-            columns=[
-                "id",
-                "name",
-                "status",
-                "priority",
-                "start_at",
-                "due_at",
-                "project__name",
-                "assignee__name",
-                "assigned_by__name",
-                "created_at",
-            ],
-            rename_columns={
-                "id": "ID",
-                "name": "Task",
-                "status": "Status",
-                "priority": "Priority",
-                "start_at": "Start Date",
-                "due_at": "Due Date",
-                "project__name": "Project",
-                "assignee__name": "Assignee",
-                "assigned_by__name": "Assigned By",
-                "created_at": "Created At",
-            },
-            ordered_column=[
-                "id",
-                "name",
-                "project__name",
-                "status",
-                "priority",
-                "start_at",
-                "due_at",
-                "assignee__name",
-                "assigned_by__name",
-                "created_at",
-            ],
-            *args,
-            **kwargs,
-        )
-
     @extend_schema(
         parameters=[
             OpenApiParameter(
@@ -341,9 +364,13 @@ class TaskViewSet(ExportMixin, BaseModelViewSet):
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
 
-    @decorators.action(methods=["delete"], detail=True, url_path=r"delete-asset/(?P<task_asset_id>[^/.]+)")
+    @decorators.action(
+        methods=["delete"],
+        detail=True,
+        url_path=r"delete-asset/(?P<task_asset_id>[^/.]+)",
+    )
     def delete_asset(self, request, pk=None, task_asset_id=None, *args, **kwargs):
-        
+
         try:
             task_asset = TaskAsset.objects.get(id=task_asset_id, task_id=pk)
             task_asset.delete()
@@ -355,6 +382,7 @@ class TaskViewSet(ExportMixin, BaseModelViewSet):
             return response.Response(
                 {"detail": "Asset not found."}, status=status.HTTP_404_NOT_FOUND
             )
+
     @decorators.action(methods=["patch"], detail=True, url_path="update-status")
     def update_status(self, request, pk=None, *args, **kwargs):
         serializer = self.get_serializer(
@@ -657,10 +685,13 @@ class TaskViewSet(ExportMixin, BaseModelViewSet):
         )
         tracker.start()
 
-        user_total_duration = TimeTracker.objects.filter(
-            task=task,
-            user=request.user,
-        ).aggregate(total=Sum("total_duration"))["total"] or timedelta()
+        user_total_duration = (
+            TimeTracker.objects.filter(
+                task=task,
+                user=request.user,
+            ).aggregate(total=Sum("total_duration"))["total"]
+            or timedelta()
+        )
 
         return response.Response(
             {
@@ -691,11 +722,13 @@ class TaskViewSet(ExportMixin, BaseModelViewSet):
         if tracker:
             tracker.stop()
 
-        user_total_duration = TimeTracker.objects.filter(
-            task=task,
-            user=request.user,
-        ).aggregate(total=Sum("total_duration"))["total"] or timedelta()
-
+        user_total_duration = (
+            TimeTracker.objects.filter(
+                task=task,
+                user=request.user,
+            ).aggregate(total=Sum("total_duration"))["total"]
+            or timedelta()
+        )
 
         return response.Response(
             {
@@ -722,14 +755,17 @@ class TaskViewSet(ExportMixin, BaseModelViewSet):
             current_duration = now - task.timer_started_at
 
         combined_duration = task.timer_elapsed + current_duration
-        user_total_duration = TimeTracker.objects.filter(
-            task=task,
-            user=request.user,
-        ).aggregate(total=Sum("total_duration"))["total"] or timedelta()
+        user_total_duration = (
+            TimeTracker.objects.filter(
+                task=task,
+                user=request.user,
+            ).aggregate(total=Sum("total_duration"))["total"]
+            or timedelta()
+        )
 
         user_current_duration = timedelta()
         if task.is_timer_running and task.timer_started_at:
-            user_current_duration = now - task.timer_started_at 
+            user_current_duration = now - task.timer_started_at
 
         return response.Response(
             {
@@ -755,15 +791,15 @@ class TaskViewSet(ExportMixin, BaseModelViewSet):
         return self.get_paginated_response(serializer.data)
 
     @extend_schema(tags=["Update User Tracker Timer"])
-    @decorators.action(methods=["patch"], detail=True, url_path="update-user-tracker-timer")
+    @decorators.action(
+        methods=["patch"], detail=True, url_path="update-user-tracker-timer"
+    )
     def update_user_tracker_timer(self, request, pk, *args, **kwargs):
         task: Task = Task.objects.get(id=pk)
         today = timezone.now().date()
 
-        #delete all the existing timetracker for that task and that user
-        TimeTracker.objects.filter(
-            task=task,
-            user=request.user).delete()
+        # delete all the existing timetracker for that task and that user
+        TimeTracker.objects.filter(task=task, user=request.user).delete()
 
         tracker_obj_for_user, _ = TimeTracker.objects.get_or_create(
             task=task,
@@ -801,6 +837,7 @@ class TaskViewSet(ExportMixin, BaseModelViewSet):
             }
         )
 
+
 class ArchivedTaskViewSet(TaskViewSet):
     queryset = queryset = (
         TaskArchive.objects.select_related(
@@ -837,9 +874,15 @@ class ProductionTaskPipeline(BaseModelViewSet):
     ordering_fields = ["name", "total_tasks"]
 
     def get_clientwise_queryset(self):
-        task_filter = Q(customer_order__isnull=False) | Q(purchase_order__isnull=False)
-        user_task_filter = Q(project__tasks__customer_order__isnull=False) | Q(
-            project__tasks__purchase_order__isnull=False
+        task_filter = (
+            Q(customer_order__isnull=False)
+            | Q(purchase_order__isnull=False)
+            | Q(shipment__isnull=False)
+        )
+        user_task_filter = (
+            Q(project__tasks__customer_order__isnull=False)
+            | Q(project__tasks__purchase_order__isnull=False)
+            | Q(project__tasks__shipment__isnull=False)
         )
         completed_user_task_filter = user_task_filter & Q(
             project__tasks__status=TaskStatusChoices.COMPLETED
@@ -854,6 +897,7 @@ class ProductionTaskPipeline(BaseModelViewSet):
             Project.objects.filter(
                 Q(tasks__customer_order__isnull=False)
                 | Q(tasks__purchase_order__isnull=False)
+                | Q(tasks__shipment__isnull=False)
             )
             .distinct()
             .prefetch_related(
@@ -898,16 +942,22 @@ class ProductionTaskPipeline(BaseModelViewSet):
         )
 
     def get_projectwise_queryset(self):
-        task_filter = Q(customer_order__isnull=False) | Q(purchase_order__isnull=False)
-        project_task_filter = Q(tasks__customer_order__isnull=False) | Q(
-            tasks__purchase_order__isnull=False
+        task_filter = (
+            Q(customer_order__isnull=False)
+            | Q(purchase_order__isnull=False)
+            | Q(shipment__isnull=False)
+        )
+        project_task_filter = (
+            Q(tasks__customer_order__isnull=False)
+            | Q(tasks__purchase_order__isnull=False)
+            | Q(tasks__shipment__isnull=False)
         )
         completed_project_task_filter = project_task_filter & Q(
             tasks__status=TaskStatusChoices.COMPLETED
         )
         task_qs = (
             Task.objects.filter(task_filter)
-            .select_related("project", "customer_order", "purchase_order")
+            .select_related("project")
             .order_by("id")
         )
 
