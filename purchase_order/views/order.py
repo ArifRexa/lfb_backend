@@ -48,6 +48,68 @@ class OrderViewSet(BaseModelViewSet):
         return response.Response({"code": Order.generate_code()})
 
     @extend_schema(
+        operation_id="prepopulate_po_from_task",
+        summary="Pre-populate PO from a Task",
+        description=(
+            "Given a task_id, return pre-populated PO fields derived from the task's "
+            "linked customer order and project. Includes auto-calculated due date based on "
+            "vendor lead time (in_hands_date - lead_time_days - 2 buffer days)."
+        ),
+        parameters=[
+            OpenApiParameter("task_id", OpenApiTypes.INT, OpenApiParameter.QUERY, required=True),
+        ],
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "vendor_id": {"type": "integer"},
+                    "vendor_name": {"type": "string"},
+                    "vendor_lead_time_days": {"type": "integer"},
+                    "items": {"type": "array"},
+                    "in_hands_date": {"type": "string"},
+                    "due_date": {"type": "string"},
+                    "due_date_warning": {"type": "string"},
+                    "ship_via": {"type": "string"},
+                    "ship_to_address": {"type": "string"},
+                    "project_id": {"type": "integer"},
+                    "task_id": {"type": "integer"},
+                },
+            },
+            400: {"description": "task_id missing or task not found"},
+        },
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="prepopulate")
+    def prepopulate(self, request, *args, **kwargs):
+        """
+        GET /api/v1/purchase-orders/orders/prepopulate/?task_id=<id>
+
+        Returns pre-populated PO data from the task's linked CO and project.
+        Jana uses this to fill the PO form without manual data entry.
+        """
+        from project.models import Task
+        from purchase_order.services.po_prepopulation import POPrePopulator
+
+        task_id = request.query_params.get("task_id")
+        if not task_id:
+            return response.Response(
+                {"error": "task_id query parameter is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            task = Task.objects.select_related(
+                "project", "customer_order", "purchase_order__vendor"
+            ).get(id=task_id)
+        except Task.DoesNotExist:
+            return response.Response(
+                {"error": f"Task {task_id} not found."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        draft = POPrePopulator().build_po_draft(task)
+        return response.Response(draft)
+
+    @extend_schema(
         operation_id="extract_and_match_invoice",
         summary="Extract invoice data and match to Purchase Order",
         description="""

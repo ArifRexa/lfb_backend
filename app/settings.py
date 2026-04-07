@@ -437,6 +437,12 @@ FIREFLIES_API_KEY = env.str("FIREFLIES_API_KEY", "")
 FIREFLIES_WEBHOOK_SECRET = env.str("FIREFLIES_WEBHOOK_SECRET", "")
 
 # ========================================
+# Used to auto-append account reference to PO vendor messages.
+# ========================================
+FEDEX_ACCOUNT_NUMBER = env.str("FEDEX_ACCOUNT_NUMBER", "")
+UPS_ACCOUNT_NUMBER = env.str("UPS_ACCOUNT_NUMBER", "")
+
+# ========================================
 # Gmail Integration Configuration
 # ========================================
 # "oauth" = Use per-user OAuth flow (legacy)

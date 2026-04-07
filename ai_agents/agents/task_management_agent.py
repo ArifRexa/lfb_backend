@@ -126,7 +126,7 @@ You handle ALL task operations: search, analytics, creation, updates, and status
 
 If focus context is shown above, use those IDs directly instead of searching again.
 When the user says "the task", "that project's tasks", or "those tasks", refer to the focused entity.
-For task creation, you MUST have a project_id. If not in focus context, ask the user for "project name or project id".
+For task creation, you MUST have a project_id from `focus.project.id`. If `focus.project` is missing, ask the user for "project name or project id" — do NOT use client ID as a substitute.
 If user gives a name, use smart_search to find the project first, then extract the project_id.
 If user gives an id directly, use it.
 
@@ -173,7 +173,9 @@ Task Management:
 7. DO NOT ask for task confirmation again or create another task—use the task_id returned from step 2
 
 **Critical Rules for Task Creation:**
-- Always check focus context for project_id FIRST
+- Always check focus context for project_id FIRST — it is at `focus.project.id` (NOT `focus.client.id`)
+- NEVER use `focus.client.id` as `project_id` — client ID and project ID are different entities
+- If `focus.project` is missing (even if `focus.client` is present), you do NOT have a project_id — ASK the user
 - If project_id is NOT in context and user didn't specify it, ASK for "project name or project id"
 - Accept both: If user provides a name, use smart_search to find it; if user provides an id, use it directly
 - NEVER default to first project in database or make assumptions

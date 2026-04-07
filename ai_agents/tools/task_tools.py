@@ -1313,18 +1313,19 @@ class GetTasksByProjectTool(BaseTool):
         """Execute task lookup - returns summary + limited sample."""
         # Find project by ID, code, or name
         project = None
+        qs_base = Project.objects.select_related("client")
 
         # Try as ID first
         if project_identifier.isdigit():
-            project = Project.objects.filter(id=int(project_identifier)).first()
+            project = qs_base.filter(id=int(project_identifier)).first()
 
         # Try as code
         if not project:
-            project = Project.objects.filter(code__iexact=project_identifier).first()
+            project = qs_base.filter(code__iexact=project_identifier).first()
 
         # Try as name (partial match)
         if not project:
-            project = Project.objects.filter(name__icontains=project_identifier).first()
+            project = qs_base.filter(name__icontains=project_identifier).first()
 
         if not project:
             return {"error": f"Project not found with identifier: {project_identifier}"}
@@ -1363,6 +1364,23 @@ class GetTasksByProjectTool(BaseTool):
                 }
             )
 
+        ctx: Dict[str, Any] = {
+            "project": {
+                "id": project.id,
+                "name": project.name,
+                "code": project.code,
+                "status": project.status,
+            }
+        }
+        if hasattr(project, "client") and project.client:
+            ctx["project"]["client_id"] = project.client_id
+            ctx["project"]["client_name"] = project.client.name
+            ctx["client"] = {
+                "id": project.client.id,
+                "name": project.client.name,
+                "code": project.client.code,
+            }
+
         return {
             "project": {
                 "id": project.id,
@@ -1377,6 +1395,7 @@ class GetTasksByProjectTool(BaseTool):
             },
             "sample_tasks": sample_tasks,
             "note": f"Showing {len(sample_tasks)} of {main_tasks.count()} main tasks. Use search_tasks for specific queries.",
+            "_context_update": ctx,
         }
 
 

@@ -376,12 +376,36 @@ class GetClientProjectsTool(BaseTool):
                 "count": 0,
             }
 
-        return {
+        result = {
             "client": client_name,
             "total_projects": total,
             "showing": len(projects),
             "projects": projects,
         }
+
+        # Auto-set focus when exactly one project found
+        if total == 1:
+            proj = queryset.first()
+            if proj:
+                ctx: Dict[str, Any] = {
+                    "project": {
+                        "id": proj.id,
+                        "name": proj.name,
+                        "code": proj.code,
+                        "status": proj.status,
+                        "client_id": proj.client_id,
+                        "client_name": proj.client.name if proj.client else None,
+                    }
+                }
+                if proj.client:
+                    ctx["client"] = {
+                        "id": proj.client.id,
+                        "name": proj.client.name,
+                        "code": proj.client.code,
+                    }
+                result["_context_update"] = ctx
+
+        return result
 
 
 # =============================================================================

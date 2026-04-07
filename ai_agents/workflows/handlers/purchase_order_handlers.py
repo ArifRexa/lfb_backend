@@ -6,8 +6,44 @@ Each receives workflow_state dict and returns updated workflow_state dict.
 """
 
 import logging
+from django.conf import settings
 
 logger = logging.getLogger(__name__)
+
+# Account number messages appended when FedEx or UPS is selected as ship_via.
+# Accounts are stored in Django settings (FEDEX_ACCOUNT_NUMBER / UPS_ACCOUNT_NUMBER).
+_SHIP_VIA_ACCOUNT_MESSAGES = {
+    "fedex": "PO number must be referenced when using FedEx account number: {account}.",
+    "ups":   "PO number must be referenced when using UPS account number: {account}.",
+}
+
+_SHIP_VIA_SETTING_KEYS = {
+    "fedex": "FEDEX_ACCOUNT_NUMBER",
+    "ups":   "UPS_ACCOUNT_NUMBER",
+}
+
+
+def _append_ship_via_message(notes: str, ship_via: str) -> str:
+    """
+    If ship_via is FedEx or UPS, append the account-number reference message.
+    Safe to call even if setting is not configured (skips silently).
+    """
+    key = (ship_via or "").lower().strip()
+    template = _SHIP_VIA_ACCOUNT_MESSAGES.get(key)
+    if not template:
+        return notes
+
+    setting_key = _SHIP_VIA_SETTING_KEYS[key]
+    account = getattr(settings, setting_key, "")
+    if not account:
+        logger.warning("Ship-via '%s' selected but %s is not configured in settings.", ship_via, setting_key)
+        return notes
+
+    message = template.format(account=account)
+    if message in (notes or ""):
+        return notes  # already present, don't duplicate
+
+    return f"{notes}\n\n{message}".strip() if notes else message
 
 
 def resolve_vendor(workflow_state: dict) -> dict:
@@ -105,14 +141,17 @@ def execute_create_purchase_order(workflow_state: dict) -> dict:
     if not payload.get("items"):
         return {**workflow_state, "error": "At least one item is required to create a purchase order"}
 
+    ship_via = payload.get("ship_via", "")
+    notes = _append_ship_via_message(payload.get("notes", ""), ship_via)
+
     result = tool._run(
         vendor_id=payload["vendor_id"],
         items=payload["items"],
         project_id=payload.get("project_id"),
         client_id=payload.get("client_id"),
         due_date=payload.get("due_date"),
-        notes=payload.get("notes", ""),
-        ship_via=payload.get("ship_via", ""),
+        notes=notes,
+        ship_via=ship_via,
     )
 
     return {

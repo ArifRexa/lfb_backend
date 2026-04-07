@@ -19,6 +19,9 @@ class UserContextService:
     # Project code preference methods
     PROJECT_CODES_KEY = "project_codes"
 
+    # Cross-session last-active entities (client, project, order, task)
+    LAST_ACTIVE_KEY = "last_active"
+
     def __init__(self, user_id: int):
         """
         Initialize service for a specific user.
@@ -98,9 +101,38 @@ class UserContextService:
         obj.save(update_fields=["context_data", "updated_at"])
         return {"updated": True, "old_subkey": old_subkey, "new_subkey": new_subkey}
 
+    def update_last_active(self, entity_type: str, data: dict) -> None:
+        """
+        Persist last-active entity for cross-session continuity.
+
+        Called automatically when focus changes (no HITL needed).
+        Stored at context_data["last_active"][entity_type].
+
+        Args:
+            entity_type: One of "client", "project", "order", "task"
+            data: Entity fields to store (id, name, code, status, etc.)
+        """
+        from datetime import datetime, timezone
+
+        entry = {k: v for k, v in data.items() if k not in ("seeded", "updated_by")}
+        entry["saved_at"] = datetime.now(timezone.utc).isoformat()
+        self.set_subvalue(self.LAST_ACTIVE_KEY, entity_type, entry)
+
+    def get_last_active(self) -> dict[str, Any]:
+        """
+        Return the last-active entities dict for seeding a new session's focus.
+
+        Returns dict like: {"client": {...}, "project": {...}, ...}
+        """
+        result = self.get_value(self.LAST_ACTIVE_KEY, {})
+        return result if isinstance(result, dict) else {}
+
     def get_context_for_ai(self) -> list[dict[str, Any]]:
-        """Format all user context for AI prompt injection. Returns list of {type, data}."""
+        """Format user context for AI prompt injection. Returns list of {type, data}.
+        Excludes last_active (handled separately via seed_focus_from_last_active)."""
         data = self.get_context()
         return [
-            {"type": k, "data": v} for k, v in data.items() if v is not None and v != {}
+            {"type": k, "data": v}
+            for k, v in data.items()
+            if v is not None and v != {} and k != self.LAST_ACTIVE_KEY
         ]

@@ -936,6 +936,24 @@ class AgentOrchestrator:
             await sync_to_async(self.session_manager.update_metadata)(
                 agent_context=agent_context,
             )
+            # Persist confirmed entities to user-level last_active (no HITL needed)
+            if self.user:
+                await self._persist_last_active(current_focus)
+
+    async def _persist_last_active(self, focus: dict) -> None:
+        """Persist confirmed (non-seeded) focus entities to UserContext.last_active."""
+        from ai_agents.services.user_context_service import UserContextService
+
+        try:
+            service = UserContextService(self.user.id)
+            for entity_type, data in focus.items():
+                if not isinstance(data, dict):
+                    continue
+                if data.get("seeded"):
+                    continue  # Skip entries that were seeded but never confirmed
+                await sync_to_async(service.update_last_active)(entity_type, data)
+        except Exception as e:
+            logger.warning("Failed to persist last_active context: %s", e)
 
     async def load_state(self) -> dict:
         """Load state from database."""
@@ -956,6 +974,17 @@ class AgentOrchestrator:
             self._cached_user_context = await sync_to_async(
                 context_service.get_context_for_ai
             )()
+
+            # Seed session focus with last-active entities for cross-session continuity
+            last_active = await sync_to_async(context_service.get_last_active)()
+            if last_active:
+                from ai_agents.context.focus import seed_focus_from_last_active
+
+                agent_context = state.setdefault("agent_context", {})
+                current_focus = agent_context.get("focus", {})
+                seeded_focus = seed_focus_from_last_active(current_focus, last_active)
+                if seeded_focus != current_focus:
+                    agent_context["focus"] = seeded_focus
 
         state["user_context"] = self._cached_user_context or []
         return state

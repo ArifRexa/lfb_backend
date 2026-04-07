@@ -2,31 +2,71 @@
 Focus Context management for shared agent state.
 
 Provides utilities for building, merging, and rendering the shared
-focus context that tracks active client/project/order across agents.
+focus context that tracks active client/project/order/task across agents.
 
 The focus context lives at state["agent_context"]["focus"] and is
-automatically updated by the consumer when tools return _context_update.
+automatically updated when tools return _context_update.
+
+Cross-session continuity: on new session start, focus is seeded from
+UserContext.last_active (entries marked seeded=True). Once a tool
+confirms the entity, _context_update overwrites the seeded entry with
+a confirmed one.
 """
 
 from datetime import datetime, timezone
 
 
 # Valid focus entity types
-FOCUS_ENTITY_TYPES = {"client", "project", "order"}
+FOCUS_ENTITY_TYPES = {"client", "project", "order", "task"}
 
 # Required fields per entity type
 FOCUS_REQUIRED_FIELDS = {
     "client": ["id", "name"],
     "project": ["id", "name", "code"],
     "order": ["id"],
+    "task": ["id", "name"],
 }
 
 # Optional fields per entity type
 FOCUS_OPTIONAL_FIELDS = {
     "client": ["code", "email"],
-    "project": ["status", "client_id"],
+    "project": ["status", "client_id", "client_name"],
     "order": ["code", "status", "client_id", "project_id"],
+    "task": ["status", "project_id", "project_code", "assignee_id"],
 }
+
+
+def seed_focus_from_last_active(focus: dict, last_active: dict) -> dict:
+    """
+    Fill empty focus slots with last-session data from UserContext.last_active.
+
+    Only fills slots that are not yet confirmed in the current session.
+    Seeded entries are marked with seeded=True so prompts can distinguish
+    "confirmed this session" from "carried from last session".
+
+    Args:
+        focus: Current session focus (may be empty for new sessions).
+        last_active: Dict from UserContextService.get_last_active().
+
+    Returns:
+        Merged focus with gaps filled from last_active.
+    """
+    if not last_active:
+        return focus
+
+    merged = dict(focus)
+    for entity_type, entity_data in last_active.items():
+        if entity_type not in FOCUS_ENTITY_TYPES:
+            continue
+        if not isinstance(entity_data, dict):
+            continue
+        # Only seed if not already confirmed in this session
+        if entity_type not in merged:
+            entry = dict(entity_data)
+            entry["seeded"] = True  # flag: from last session, not confirmed this session
+            merged[entity_type] = entry
+
+    return merged
 
 
 def merge_context_update(
@@ -59,11 +99,12 @@ def merge_context_update(
         if not all(entity_data.get(f) for f in required):
             continue
 
-        # Build the focus entry with only allowed fields
+        # Build the focus entry with only allowed fields (never include seeded flag)
         allowed = required + FOCUS_OPTIONAL_FIELDS.get(entity_type, [])
         entry = {k: v for k, v in entity_data.items() if k in allowed and v is not None}
         entry["updated_at"] = now
         entry["updated_by"] = updated_by
+        # Confirmed by a tool — no seeded flag
 
         focus[entity_type] = entry
 
@@ -101,45 +142,76 @@ def format_user_context_for_prompt(user_context: list) -> str:
     return "**User Context (persisted):**\n" + "\n".join(lines)
 
 
+def _render_entity(entity_type: str, data: dict) -> str:
+    """Render a single focus entity as a compact string."""
+    if entity_type == "client":
+        parts = [f"ID: {data['id']}", f"Name: {data['name']}"]
+        if data.get("code"):
+            parts.append(f"Code: {data['code']}")
+        return f"  Client: {', '.join(parts)}"
+    elif entity_type == "project":
+        parts = [f"ID: {data['id']}", f"Name: {data['name']}"]
+        if data.get("code"):
+            parts.append(f"Code: {data['code']}")
+        if data.get("status"):
+            parts.append(f"Status: {data['status']}")
+        if data.get("client_name"):
+            parts.append(f"Client: {data['client_name']}")
+        return f"  Project: {', '.join(parts)}"
+    elif entity_type == "order":
+        parts = [f"ID: {data['id']}"]
+        if data.get("code"):
+            parts.append(f"Code: {data['code']}")
+        if data.get("status"):
+            parts.append(f"Status: {data['status']}")
+        return f"  Order: {', '.join(parts)}"
+    elif entity_type == "task":
+        parts = [f"ID: {data['id']}", f"Name: {data['name']}"]
+        if data.get("status"):
+            parts.append(f"Status: {data['status']}")
+        if data.get("project_code"):
+            parts.append(f"Project: {data['project_code']}")
+        return f"  Task: {', '.join(parts)}"
+    return ""
+
+
 def format_focus_for_prompt(focus: dict, user_context: list | None = None) -> str:
     """
     Render focus context as a readable string for agent system prompts.
+
+    Entries confirmed in this session appear under "Current Focus".
+    Entries seeded from a previous session appear under "Last session context"
+    — the AI can reference these as hints without assuming they're still active.
+
     Optionally include user_context (persisted user preferences, etc.).
 
     Returns empty string if no focus and no user_context is set.
     """
-    focus_lines = []
-    if focus:
-        if "client" in focus:
-            c = focus["client"]
-            parts = [f"ID: {c['id']}", f"Name: {c['name']}"]
-            if c.get("code"):
-                parts.append(f"Code: {c['code']}")
-            focus_lines.append(f"  Client: {', '.join(parts)}")
+    confirmed_lines = []
+    seeded_lines = []
 
-        if "project" in focus:
-            p = focus["project"]
-            parts = [f"ID: {p['id']}", f"Name: {p['name']}"]
-            if p.get("code"):
-                parts.append(f"Code: {p['code']}")
-            if p.get("status"):
-                parts.append(f"Status: {p['status']}")
-            focus_lines.append(f"  Project: {', '.join(parts)}")
-
-        if "order" in focus:
-            o = focus["order"]
-            parts = [f"ID: {o['id']}"]
-            if o.get("code"):
-                parts.append(f"Code: {o['code']}")
-            if o.get("status"):
-                parts.append(f"Status: {o['status']}")
-            focus_lines.append(f"  Order: {', '.join(parts)}")
+    for entity_type in ("client", "project", "order", "task"):
+        if entity_type not in focus:
+            continue
+        data = focus[entity_type]
+        line = _render_entity(entity_type, data)
+        if not line:
+            continue
+        if data.get("seeded"):
+            seeded_lines.append(line)
+        else:
+            confirmed_lines.append(line)
 
     uc_section = format_user_context_for_prompt(user_context or [])
 
     parts = []
-    if focus_lines:
-        parts.append("**Current Focus (shared context):**\n" + "\n".join(focus_lines))
+    if confirmed_lines:
+        parts.append("**Current Focus (this session):**\n" + "\n".join(confirmed_lines))
+    if seeded_lines:
+        parts.append(
+            "**Last session context (auto-loaded — confirm before acting):**\n"
+            + "\n".join(seeded_lines)
+        )
     if uc_section:
         parts.append(uc_section)
     return "\n\n".join(parts) if parts else ""

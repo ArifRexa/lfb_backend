@@ -213,6 +213,10 @@ class BillingEmailProcessorService:
                 except Asset.DoesNotExist:
                     logger.warning(f"Asset {asset_id} not found when linking to bill")
 
+            # Vendor invoice tolerance check — creates Badge on each linked PO
+            if po_ids:
+                self._check_invoice_tolerance_for_pos(po_ids, calculated_totals["total_amount"])
+
             created_bills.append(bill)
             logger.info(
                 f"Created draft bill {bill.code} for client {client_id} "
@@ -427,3 +431,25 @@ class BillingEmailProcessorService:
                         po_ids.add(po["id"])
 
         return list(po_ids)
+
+    def _check_invoice_tolerance_for_pos(self, po_ids: List[int], invoice_total) -> None:
+        """
+        Run vendor invoice amount tolerance check against each linked PO.
+        Creates a Warning or Blocking Badge on the PO if totals don't match.
+
+        Tolerance: PO total < $500 → ±$1.00, PO total >= $500 → ±$5.00
+        """
+        from purchase_order.models import Order as PurchaseOrder
+        from purchase_order.services.invoice_matching import InvoiceMatchingService
+
+        checker = InvoiceMatchingService()
+        for po in PurchaseOrder.objects.filter(id__in=po_ids):
+            try:
+                result = checker.check_invoice_amount_tolerance(po, invoice_total)
+                if result["badge_created"]:
+                    logger.info(
+                        "Invoice tolerance badge created for PO %s — difference: %s, match: %s",
+                        po.code, result["difference"], result["match"],
+                    )
+            except Exception:
+                logger.exception("Failed invoice tolerance check for PO %s", po.pk)
