@@ -23,8 +23,8 @@ from app.utils.filters import (
     ExtendedSearchFilter,
     ProximityOrderingFilter,
 )
-from app.utils.pagination import DummyPagination
-from app.utils.views import BaseModelViewSet
+from app.utils.pagination import DummyPagination, StandardCursorPagination
+from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
     TaskAssetFilterSet,
@@ -90,7 +90,7 @@ role_audience_lookups = {
 }
 
 
-class TaskViewSet(BaseModelViewSet):
+class TaskViewSet(ExportMixin, BaseModelViewSet):
     queryset = (
         Task.objects.select_related(
             "parent",
@@ -204,6 +204,51 @@ class TaskViewSet(BaseModelViewSet):
             )
         )
         return qs
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request, *args, **kwargs):
+        return super().export_xlsx(
+            request,
+            queryset=self.filter_queryset(self.get_queryset()).order_by("due_at"),
+            columns=[
+                "id",
+                "name",
+                "status",
+                "priority",
+                "start_at",
+                "due_at",
+                "project__name",
+                "assignee__name",
+                "assigned_by__name",
+                "created_at",
+            ],
+            rename_columns={
+                "id": "ID",
+                "name": "Task",
+                "status": "Status",
+                "priority": "Priority",
+                "start_at": "Start Date",
+                "due_at": "Due Date",
+                "project__name": "Project",
+                "assignee__name": "Assignee",
+                "assigned_by__name": "Assigned By",
+                "created_at": "Created At",
+            },
+            ordered_column=[
+                "id",
+                "name",
+                "project__name",
+                "status",
+                "priority",
+                "start_at",
+                "due_at",
+                "assignee__name",
+                "assigned_by__name",
+                "created_at",
+            ],
+            *args,
+            **kwargs,
+        )
 
     @extend_schema(
         parameters=[
@@ -781,6 +826,7 @@ class ArchivedTaskViewSet(TaskViewSet):
 
 class ProductionTaskPipeline(BaseModelViewSet):
     queryset = Project.objects.none()
+    pagination_class = StandardCursorPagination
     # serializer_class = ProjectWiseTaskSerializer
     action_serializers = {
         "clientwise_tasks": ClientWiseTaskSerializer,
