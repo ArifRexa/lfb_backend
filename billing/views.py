@@ -1,18 +1,15 @@
-import purchase_order
-from datetime import timedelta
-
-from django_filters import filterset
-
-from app.utils.parsers import CloudEventsJSONParser
 import os
+from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import urljoin
-from rest_framework.parsers import JSONParser
+
 import requests
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import (
     Case,
+    DecimalField,
+    ExpressionWrapper,
     F,
     FloatField,
     OuterRef,
@@ -22,37 +19,41 @@ from django.db.models import (
     Sum,
     Value,
     When,
-    ExpressionWrapper,
-    DecimalField,
 )
-from django.db.models.functions import Coalesce, JSONObject, Round, Extract
+from django.db.models.functions import Coalesce, Extract, JSONObject, Round
 from django.shortcuts import redirect
+from django.utils import timezone
+from django_filters import filterset
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from quickbooks.exceptions import QuickbooksException
+from quickbooks.objects.account import Account
 from rest_framework import decorators, parsers, response, status, viewsets
 from rest_framework.exceptions import ValidationError
-from django.utils import timezone
+from rest_framework.parsers import JSONParser
+
+import purchase_order
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
+from app.utils.parsers import CloudEventsJSONParser
 from app.utils.views import BaseListView, BaseModelViewSet
 from billing.constants import BillStatusChoices
 from billing.filters import (
+    BillableProjectFilterSet,
+    BillableTaskFilterSet,
     InvoiceAssetFilterSet,
     InvoiceFilterSet,
     PayableBillFilterSet,
-    BillableProjectFilterSet,
-    BillableTaskFilterSet,
 )
 from billing.integrations.quickbooks import (
     attach_invoice_assets_to_qbo,
     authorize_user,
+    create_qbo_bill,
     create_qbo_invoice,
     execute_qbo_webhook_signal,
     get_authorization_url,
     get_qbo_client,
     get_qbo_invoice,
-    create_qbo_bill,
 )
 from billing.models import (
     Bill,
@@ -67,10 +68,11 @@ from billing.serializers import (
     BillableOrderItemSerializer,
     BillableProjectSerializer,
     InvoiceAssetSerializer,
+    InvoiceListSerializer,
     InvoicePaymentSerializer,
     InvoiceSerializer,
-    PayableBillSerializer,
     InvoiceStatusUpdateSerializer,
+    PayableBillSerializer,
 )
 from billing.tasks import send_bill_email_task
 from client.models import OrderItem
@@ -80,12 +82,15 @@ from project.models import Project
 from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
 from purchase_order.models import (
-    OrderItem as PurchaseOrderItem,
     Order as PurchaseOrder,
+)
+from purchase_order.models import (
+    OrderItem as PurchaseOrderItem,
+)
+from purchase_order.models import (
     OrderVendorService,
 )
 from user.constants import UserRoleChoices
-from quickbooks.objects.account import Account
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -266,28 +271,34 @@ class PayableBillViewSet(BaseModelViewSet):
 
 
 class InvoiceViewSet(BaseModelViewSet):
-    queryset = (
-        Invoice.objects.all()
-        .prefetch_related(
-            "task_lines",
-            "project_tracker_lines",
-            "vendor_service_lines",
-            "additional_fee_lines",
-            Prefetch(
-                "product_lines",
-                queryset=InvoiceProductLineItem.objects.filter(
-                    parent__isnull=True
-                ).prefetch_related("sub_lines"),
-            ),
-        )
-        .annotate(amount_paid=Sum("payments__amount"))
-    )
+    queryset = Invoice.objects.all().annotate(amount_paid=Sum("payments__amount"))
     action_serializers = {
+        "list": InvoiceListSerializer,
         "get_project_co_items": BillableOrderItemSerializer,
         "cl_payments": InvoicePaymentSerializer,  # create/list payments
         "update_status": InvoiceStatusUpdateSerializer,
     }
     serializer_class = InvoiceSerializer
+
+    def get_queryset(self):
+        if not self.action == "list":
+            return (
+                super()
+                .get_queryset()
+                .prefetch_related(
+                    "task_lines",
+                    "project_tracker_lines",
+                    "vendor_service_lines",
+                    "additional_fee_lines",
+                    Prefetch(
+                        "product_lines",
+                        queryset=InvoiceProductLineItem.objects.filter(
+                            parent__isnull=True
+                        ).prefetch_related("sub_lines"),
+                    ),
+                )
+            )
+        return super().get_queryset()
 
     @extend_schema(
         parameters=[

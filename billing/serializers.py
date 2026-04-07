@@ -562,19 +562,11 @@ class InvoicePOLineSerializer(BaseModelSerializer):
         allow_empty=True,
         write_only=True,
     )
-    purchase_order_items = serializers.SerializerMethodField()
-
     representor_serializers = {"purchase_order": POMiniSerializer}
 
     def get_entries(self, obj):
-        return get_po_entries_for_invoice_po_line(obj)
-
-    def get_purchase_order_items(self, obj):
-        if hasattr(
-            obj, "_prefetched_objects_cache"
-        ) and "purchase_order_items" in getattr(obj, "_prefetched_objects_cache", {}):
-            return [item.id for item in obj.purchase_order_items.all()]
-        return list(obj.purchase_order_items.values_list("id", flat=True))
+        # return get_po_entries_for_invoice_po_line(obj)
+        return []
 
     class Meta:
         model = InvoicePOLine
@@ -1195,3 +1187,24 @@ class InvoiceStatusUpdateSerializer(BaseModelSerializer):
     class Meta:
         model = Invoice
         fields = ["status"]
+
+
+class InvoiceListSerializer(BaseModelSerializer):
+    code = serializers.CharField(read_only=True)
+    amount_paid = serializers.ReadOnlyField()
+    representor_serializers = {
+        "project": ProjectMiniSerializer,
+        "client": UserBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = Invoice
+        fields = [
+            "id",
+            "code",
+            "amount_paid",
+            "status",
+            "total_amount",
+            "due_date",
+            "client",
+        ]
