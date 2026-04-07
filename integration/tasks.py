@@ -1100,6 +1100,72 @@ def renew_gmail_watches_task():
 
 
 # ============================================================================
+# ORDER INTAKE TASKS
+# ============================================================================
+
+
+@shared_task(name="integration.process_order_intake")
+def process_order_intake_task(fireflies_meeting_id: int):
+    """
+    Process Fireflies meeting transcript for order intake.
+    This task analyzes the transcript and creates clients, projects, and orders.
+
+    Args:
+        fireflies_meeting_id: Database ID of the FirefliesMeeting to process
+    """
+    from integration.models import FirefliesMeeting
+    from ai_agents.agents.order_intake_agent import OrderIntakeAgent
+
+    logger.info(
+        f"Starting Celery task: process_order_intake for meeting_id={fireflies_meeting_id}"
+    )
+
+    try:
+        meeting = FirefliesMeeting.objects.get(id=fireflies_meeting_id)
+
+        if not meeting.transcript_text:
+            logger.warning(f"Meeting {fireflies_meeting_id} has no transcript text")
+            return {
+                "status": "skipped",
+                "message": "No transcript text available",
+            }
+
+        # Initialize AI agent
+        agent = OrderIntakeAgent()
+
+        # Process the transcript
+        result = agent.process_meeting_transcript(
+            meeting_title=meeting.title or "Untitled Meeting",
+            organizer_email=meeting.organizer_email,
+            transcript_text=meeting.transcript_text,
+            participants=meeting.participants or [],
+            meeting_date=meeting.meeting_date.isoformat()
+            if meeting.meeting_date
+            else None,
+        )
+
+        logger.info(
+            f"Order intake processing completed for meeting {fireflies_meeting_id}: "
+            f"status={result.get('status')}"
+        )
+
+        return result
+
+    except FirefliesMeeting.DoesNotExist:
+        logger.error(f"FirefliesMeeting {fireflies_meeting_id} not found")
+        return {
+            "status": "error",
+            "error": "Meeting not found",
+        }
+    except Exception as e:
+        logger.error(f"Failed to process order intake: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+# ============================================================================
 # Fireflies Tasks
 # ============================================================================
 
@@ -1216,62 +1282,30 @@ def process_fireflies_webhook_task(
 @shared_task(name="integration.process_fireflies_transcript")
 def process_fireflies_transcript_task(meeting_id: int):
     """
-    Process Fireflies transcript with AI to extract orders, tasks, and emails.
-    This task uses the AI agent system to analyze the transcript.
+    Process Fireflies transcript with AI for order intake.
+    This task triggers the Order Intake Agent to analyze the transcript and create orders.
 
     Args:
         meeting_id: Database ID of the FirefliesMeeting to process
     """
-    from integration.models import FirefliesMeeting
-
     logger.info(
         f"Starting Celery task: process_fireflies_transcript for meeting_id={meeting_id}"
     )
 
     try:
-        meeting = FirefliesMeeting.objects.get(id=meeting_id)
-
-        if not meeting.transcript_text:
-            meeting.processing_status = "failed"
-            meeting.save(update_fields=["processing_status"])
-            return {
-                "status": "error",
-                "error": "No transcript text available",
-            }
-
-        result = {
-            "orders_created": [],
-            "tasks_created": [],
-            "questions_identified": [],
-            "opportunities_identified": [],
-        }
-
-        if meeting.action_items:
-            result["tasks_created"] = meeting.action_items
-
-        if meeting.questions:
-            result["questions_identified"] = meeting.questions
-
-        if meeting.summary:
-            result["opportunities_identified"] = [
-                {"type": "summary", "content": meeting.summary[:500]}
-            ]
-
-        meeting.is_processed = True
-        meeting.processing_status = "completed"
-        meeting.processing_result = result
-        meeting.save()
+        # Trigger the order intake processing
+        order_intake_result = process_order_intake_task.delay(meeting_id)
 
         logger.info(
-            f"Transcript processed for meeting {meeting_id}: "
-            f"{len(result['tasks_created'])} tasks, "
-            f"{len(result['questions_identified'])} questions"
+            f"Order intake processing triggered for meeting {meeting_id}, "
+            f"task_id={order_intake_result.id}"
         )
 
         return {
             "status": "success",
             "meeting_id": meeting_id,
-            "result": result,
+            "order_intake_task_id": order_intake_result.id,
+            "message": "Order intake processing queued",
         }
 
     except FirefliesMeeting.DoesNotExist:

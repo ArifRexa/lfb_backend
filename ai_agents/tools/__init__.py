@@ -14,6 +14,7 @@ from .project_tools import (
     GetProjectDetailsTool,
     GetProjectTasksTool,
     UpdateProjectStatusTool,
+    CreateProjectTool,
 )
 from .task_tools import (
     CreateTaskTool,
@@ -47,6 +48,13 @@ from .catalog_tools import (
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
+from .fireflies_tools import (
+    SearchFirefliesMeetingsTool,
+    GetFirefliesMeetingDetailsTool,
+    GetFirefliesStatisticsTool,
+    FindMeetingsByParticipantTool,
+    GetTodaysFirefliesMeetingsTool,
+)
 from .inventory_tools import (
     SearchProductsTool,
 )
@@ -64,6 +72,7 @@ from .client_tools import (
     UpdateClientTool,
     GetClientOrdersTool,
     GetClientStatsTool,
+    CreateClientTool,
 )
 from .product_order_tools import (
     SearchProductTool,
@@ -124,6 +133,7 @@ __all__ = [
     "GetProjectDetailsTool",
     "GetProjectTasksTool",
     "UpdateProjectStatusTool",
+    "CreateProjectTool",
     # Task tools
     "CreateTaskTool",
     "UpdateTaskTool",
@@ -167,6 +177,7 @@ __all__ = [
     "UpdateClientTool",
     "GetClientOrdersTool",
     "GetClientStatsTool",
+    "CreateClientTool",
     # Product Order tools (for project-to-order generation)
     "SearchProductTool",
     "CreateProductTool",
@@ -213,4 +224,10 @@ __all__ = [
     "ApproveProposalTool",
     "RejectProposalTool",
     "GetPricingReferencesTool",
+    # Fireflies tools
+    "SearchFirefliesMeetingsTool",
+    "GetFirefliesMeetingDetailsTool",
+    "GetFirefliesStatisticsTool",
+    "FindMeetingsByParticipantTool",
+    "GetTodaysFirefliesMeetingsTool",
 ]

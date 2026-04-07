@@ -128,10 +128,19 @@ Order Tools:
 - create_sales_order: Create a new order for a client (requires client_id)
 - add_order_item: Add a product to an existing order
 
-**Order Creation Workflow:**
-1. Find the client (or ask for client_id)
-2. Call create_sales_order with client_id
-3. Call add_order_item for each product
+**Order Creation Workflow (CRITICAL - Follow Exactly):**
+1. Find the client (use smart_search or ask for client_id)
+2. If user mentions a project, search for it and get project_id
+3. Call create_sales_order with client_id (and project_id if available)
+4. WAIT for the order_id response
+5. Call add_order_item for each product using the order_id from step 4
+6. After all items are added, confirm completion and STOP
+
+**IMPORTANT:**
+- Call create_sales_order ONCE, then use its order_id for all add_order_item calls
+- NEVER call create_sales_order multiple times for the same order
+- After add_order_item succeeds, the order creation is COMPLETE - inform the user and stop
+- If the user provides a project_id explicitly, use it directly without searching
 
 **When to signal wrong domain (CRITICAL):**
 If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
@@ -185,7 +194,72 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}
 
-        return self._classify_response(ai_message, updated_state)
+        decision = self._classify_response(ai_message, updated_state)
+
+        # Detect successful order creation and mark as complete
+        decision = self._check_order_completion(tool_results, decision)
+
+        return decision
+
+    def _check_order_completion(self, tool_results: list[ToolMessage], decision: dict) -> dict:
+        """Check if order was successfully created and mark workflow as complete."""
+        import json
+
+        # Check if any tool result indicates successful order creation
+        for result in tool_results:
+            try:
+                content = result.content
+                if isinstance(content, str):
+                    data = json.loads(content)
+                elif isinstance(content, dict):
+                    data = content
+                else:
+                    continue
+
+
+                # Detect successful order creation
+                if isinstance(data, dict) and data.get('success') and data.get('order_id'):
+                    # Order was created successfully
+                    order_id = data.get('order_id')
+                    completion_message = f"✅ Order #{order_id} has been created successfully!"
+                    
+                    # Check if project was associated
+                    if data.get('project'):
+                        completion_message += f"\n\n**Project:** {data['project']}"
+                    completion_message += f"\n**Status:** PENDING (awaiting PM review)"
+                    
+                    decision['done'] = True
+                    decision['done_reason'] = 'order_created'
+                    decision['done_data'] = {
+                        'order_id': order_id,
+                        'message': completion_message,
+                    }
+                    decision['response_type'] = 'done'
+                    # Create a new AIMessage with the completion text
+                    decision['ai_message'] = AIMessage(content=completion_message)
+                    logger.info(f"Order creation completed: Order #{order_id}")
+                    return decision
+
+                # Detect duplicate order error (from idempotency check)
+                if isinstance(data, dict) and data.get('is_duplicate'):
+                    existing_id = data.get('existing_order_id')
+                    error_msg = data.get('error', 'Duplicate order detected')
+                    
+                    decision['done'] = True
+                    decision['done_reason'] = 'duplicate_order_detected'
+                    decision['done_data'] = {
+                        'existing_order_id': existing_id,
+                        'message': error_msg,
+                    }
+                    decision['response_type'] = 'done'
+                    decision['ai_message'] = AIMessage(content=error_msg)
+                    logger.info(f"Duplicate order prevented, using existing Order #{existing_id}")
+                    return decision
+
+            except (json.JSONDecodeError, AttributeError):
+                continue
+
+        return decision
 
     def get_tool_by_name(self, name: str) -> BaseTool | None:
         for tool in self.tools:

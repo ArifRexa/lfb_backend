@@ -14,6 +14,7 @@ from .gmail_service_account import (
     get_access_token_for_auth_mode_async,
 )
 from .fireflies_service import FirefliesService
+from .fireflies_meeting_service import FirefliesMeetingService
 
 __all__ = [
     # Slack
@@ -29,4 +30,5 @@ __all__ = [
     "get_access_token_for_auth_mode_async",
     # Fireflies
     "FirefliesService",
+    "FirefliesMeetingService",
 ]
