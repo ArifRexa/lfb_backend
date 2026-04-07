@@ -25,19 +25,33 @@ from django.db.models.signals import post_save
 from django.dispatch import receiver
 
 
+_expr_invoice_tax_total = Case(
+    When(
+        tax_type=TaxTypeChoices.PERCENTAGE,
+        then=F("taxable_amount") * F("tax_value") / Value(100),
+    ),
+    When(
+        tax_type=TaxTypeChoices.AMOUNT,
+        then=F("tax_value"),
+    ),
+    default=Value(Decimal("0.00")),
+    output_field=DecimalField(max_digits=16, decimal_places=2),
+)  # expression for Invoice.tax_amount GeneratedField, defined here to reduce redundancy.  Default is 0.00 instead of null to simplify calculations
+
+_expr_invoice_discount_total = Case(
+    When(
+        discount_type=DiscountTypeChoices.PERCENTAGE,
+        then=F("subtotal") * F("discount_value") / Value(100),
+    ),
+    When(discount_type=DiscountTypeChoices.AMOUNT, then=F("discount_value")),
+    default=Value(Decimal("0.00")),
+    output_field=DecimalField(max_digits=16, decimal_places=2),
+)  # expression for Invoice.discount_amount GeneratedField, defined here to reduce redundancy. Default is 0.00 instead of null to simplify calculations
+
+
 class Bill(ModelMixin):
     """
-    Bill/Invoice model for client billing.
-
-    Can be linked to:
-    - A client (required)
-    - A sales order (optional)
-    - Multiple purchase orders (optional, many-to-many)
-    - A project (optional)
-
-    Stores product/service information as JSON snapshot at time of bill creation.
-    All financial calculations (subtotal, tax, total) are done on the frontend
-    and stored directly in the database.
+    Bill/Invoice model for client billing..
     """
 
     _old_status = ""
@@ -100,36 +114,20 @@ class Bill(ModelMixin):
     )
 
     # Bill identification
-    code = models.CharField(
-        max_length=24,
-        unique=True,
-        null=True,
-        blank=True,
-        help_text="Unique bill number (e.g., INV-001)",
-    )
-
-    # Line items as JSON (snapshot at time of creation)
-    line_items = models.JSONField(
-        default=list,
-        blank=True,
-        help_text="""List of line items with product/service details.
-        Structure: [
-            {
-                "product_name": "T-Shirt",
-                "description": "Custom printed t-shirt",
-                "quantity": 100,
-                "rate": 15.00,
-                "amount": 1500.00
-            }
-        ]""",
-    )
+    # code = models.CharField(
+    #     max_length=24,
+    #     unique=True,
+    #     null=True,
+    #     blank=True,
+    #     help_text="Unique bill number (e.g., INV-001)",
+    # )
 
     # Financial calculations
     subtotal = models.DecimalField(
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Subtotal before tax and markup",
+        help_text="Subtotal before tax and discount (calculated on frontend and stored here for reference)",
     )
 
     # Tax details
@@ -147,11 +145,18 @@ class Bill(ModelMixin):
         help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)",
     )
 
-    tax_total = models.DecimalField(
+    taxable_amount = models.DecimalField(
         max_digits=16,
         decimal_places=2,
         default=Decimal("0.00"),
-        help_text="Calculated tax amount",
+        help_text="Total amount of taxable items (used for tax calculation)",
+    )
+
+    tax_total = models.GeneratedField(
+        expression=_expr_invoice_tax_total,
+        db_persist=True,
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        help_text="Total tax amount",
     )
 
     # Discount details
@@ -169,19 +174,20 @@ class Bill(ModelMixin):
         help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)",
     )
 
-    discount_total = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
-        default=Decimal("0.00"),
-        help_text="Calculated discount amount",
+    discount_total = models.GeneratedField(
+        expression=_expr_invoice_discount_total,
+        db_persist=True,
+        output_field=DecimalField(max_digits=16, decimal_places=2),
     )
 
     # Total amount
-    total_amount = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
-        default=Decimal("0.00"),
-        help_text="Total amount (subtotal - discount + tax)",
+    total_amount = models.GeneratedField(
+        expression=F("subtotal")
+        + _expr_invoice_tax_total
+        - _expr_invoice_discount_total,
+        db_persist=True,
+        output_field=DecimalField(max_digits=16, decimal_places=2),
+        help_text="Total amount after tax and discount",
     )
 
     # Bill dates
@@ -260,41 +266,9 @@ class Bill(ModelMixin):
         default="", blank=True, help_text="QBO invoice id", max_length=255
     )
 
-    def generate_code(self) -> str:
-        """
-        Generate unique bill code in format: INV-001, INV-002, etc.
-        """
-        with transaction.atomic():
-            # Lock to prevent race conditions
-            last_bill = (
-                Bill.objects.select_for_update()
-                .filter(code__startswith="INV-")
-                .order_by("-code")
-                .first()
-            )
-
-            if last_bill and last_bill.code:
-                # Extract number from last code
-                num_str = re.search(r"\d+", last_bill.code)
-                num_int = int(num_str.group()) + 1 if num_str else 1
-            else:
-                num_int = 1
-
-            # Format with zero-padding
-            new_code = f"INV-{num_int:05d}"
-
-            # Double-check uniqueness
-            while Bill.objects.filter(code=new_code).exists():
-                num_int += 1
-                new_code = f"INV-{num_int:05d}"
-
-            return new_code
-
-    def clean_code(self, value):
-        """Auto-generate code if not provided."""
-        if not value:
-            return self.generate_code()
-        return value
+    @property
+    def code(self):
+        return f"INV-{self.pk:05d}"
 
     def clean_status(self, value):
         """Set timestamp when status changes."""
@@ -395,45 +369,6 @@ class Bill(ModelMixin):
             models.Index(fields=["bill_date"]),
             models.Index(fields=["due_date"]),
         ]
-
-
-class BillVendorInvoice(ModelMixin):
-    """
-    Junction table linking Bills to Vendor Invoice Assets (many-to-many).
-
-    Allows a single vendor invoice to be associated with multiple bills.
-
-    Example:
-        - Vendor Invoice #1 has products for Client A and Client B
-        - Bill 1 (Client A) links to Invoice #1
-        - Bill 2 (Client B) also links to Invoice #1
-    """
-
-    bill = models.ForeignKey(
-        Bill,
-        on_delete=models.CASCADE,
-        related_name="vendor_invoice_links",
-        help_text="Bill that uses data from this vendor invoice",
-    )
-
-    asset = models.ForeignKey(
-        "library.Asset",
-        on_delete=models.CASCADE,
-        related_name="billvendorinvoice",
-        help_text="Vendor invoice asset (PDF)",
-    )
-
-    class Meta:
-        unique_together = [("bill", "asset")]
-        ordering = ["-created_at"]
-        indexes = [
-            models.Index(fields=["bill", "asset"]),
-        ]
-        verbose_name = "Bill Vendor Invoice"
-        verbose_name_plural = "Bill Vendor Invoices"
-
-    def __str__(self):
-        return f"{self.bill.code} <- Vendor Invoice (Asset #{self.asset.id})"
 
 
 class PayableBill(NameModelMixin):

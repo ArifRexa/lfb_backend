@@ -2,6 +2,7 @@ import logging
 from typing import Type
 from django.contrib.contenttypes.models import ContentType
 from django.db import ProgrammingError
+from django.db import models
 from rest_framework import serializers
 from rest_framework.serializers import ModelSerializer, Field, Serializer
 from rest_framework.fields import empty
@@ -25,6 +26,24 @@ class BaseModelSerializer(ModelSerializer):
 
     class Meta:
         ignore_always_exclude_fields = []  # fields that should not be always excluded
+
+    def build_standard_field(self, field_name, model_field):
+        if isinstance(model_field, models.GeneratedField):
+            output_field = model_field.output_field.clone()
+            output_field.name = model_field.name
+            output_field.attname = model_field.attname
+            output_field.model = getattr(model_field, "model", None)
+            output_field.verbose_name = model_field.verbose_name
+            output_field.help_text = model_field.help_text
+
+            field_class, field_kwargs = super().build_standard_field(
+                field_name, output_field
+            )
+            field_kwargs["read_only"] = True
+            field_kwargs.pop("required", None)
+            return field_class, field_kwargs
+
+        return super().build_standard_field(field_name, model_field)
 
     def get_field_names(self, declared_fields, info):
         fields = super().get_field_names(declared_fields, info)

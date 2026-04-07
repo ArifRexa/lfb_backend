@@ -1,3 +1,4 @@
+from billing.utils import get_po_entries_for_invoice_po_line
 from purchase_order.constants import VendorTypeChoices
 from project.serializers.task import TaskMiniSerializer
 from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
@@ -553,70 +554,7 @@ class InvoicePOLineSerializer(BaseModelSerializer):
     representor_serializers = {"purchase_order": POMiniSerializer}
 
     def get_entries(self, obj):
-        line_data = []
-        po_shipping_cost = obj.purchase_order.shipping_cost or Decimal("0")
-        po_tax = obj.purchase_order.tax_amount or Decimal("0")
-
-        item_qty_in_po = (
-            obj.purchase_order.items.aggregate(total_qty=Sum("quantity", default=0))[
-                "total_qty"
-            ]
-            if obj.purchase_order.vendor.vendor_type == VendorTypeChoices.PRODUCT
-            else 0
-        )
-        service_qty_in_po = (
-            obj.purchase_order.vendor_services.aggregate(total_qty=Sum("quantity"))[
-                "total_qty"
-            ]
-            or 0
-        )
-
-        total_qty_in_po = item_qty_in_po + service_qty_in_po
-
-        if obj.purchase_order.vendor.vendor_type == VendorTypeChoices.PRODUCT:
-            # considering products only when vendor type is product
-            for j in obj.purchase_order.items.all():
-                quantity = j.quantity or 0
-                if quantity == 0:
-                    continue
-
-                per_unit_extra = (
-                    obj.markup_amount + po_shipping_cost + po_tax
-                ) / total_qty_in_po
-                unit_price = j.unit_cost + per_unit_extra
-                total = quantity * unit_price
-
-                line_data.append(
-                    {
-                        "name": j.product.category or j.product.parent.category,
-                        "description": obj.description,
-                        "quantity": quantity,
-                        "unit_price": unit_price,
-                        "amount": total,
-                    }
-                )
-
-        for j in obj.purchase_order.vendor_services.all():
-            quantity = j.quantity or 0
-            if quantity == 0:
-                continue
-
-            per_unit_extra = (
-                obj.markup_amount + po_shipping_cost + po_tax
-            ) / total_qty_in_po
-            unit_price = j.rate + per_unit_extra
-            total = quantity * unit_price
-
-            line_data.append(
-                {
-                    "name": j.vendor_service.name if j.vendor_service else "",
-                    "description": obj.description,
-                    "quantity": quantity,
-                    "unit_price": round(unit_price, 2),
-                    "amount": total,
-                }
-            )
-        return line_data
+        return get_po_entries_for_invoice_po_line(obj)
 
     class Meta:
         model = InvoicePOLine
@@ -634,6 +572,7 @@ class InvoiceShipmentLineSerializer(BaseModelSerializer):
 
 
 class InvoiceSerializer(BaseModelSerializer):
+    code = serializers.CharField(read_only=True)
     amount_paid = serializers.ReadOnlyField()
 
     product_lines = InvoiceProductLineItemSerializer(
@@ -658,16 +597,27 @@ class InvoiceSerializer(BaseModelSerializer):
         many=True, required=False, allow_null=True, allow_empty=True
     )
 
+    tax_total = serializers.DecimalField(
+        max_digits=16, decimal_places=2, read_only=True
+    )
+    discount_total = serializers.DecimalField(
+        max_digits=16, decimal_places=2, read_only=True
+    )
+    total_amount = serializers.DecimalField(
+        max_digits=16, decimal_places=2, read_only=True
+    )
+
     representor_serializers = {
         "project": ProjectMiniSerializer,
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
-    read_only_fields = ["qbo_id"]
+    # read_only_fields = ["qbo_id", "code"]
 
     class Meta:
         model = Invoice
         fields = "__all__"
+        read_only_fields = ["qbo_id", "code"]
 
     def _add_product_lines(self, invoice, data: list):
         if not data:
@@ -1040,6 +990,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "description",
                 "quantity",
                 "unit_price",
+                "unit_cost",
                 "is_taxable",
                 "markup_type",
                 "markup",

@@ -1,3 +1,4 @@
+from billing.utils import get_po_entries_for_invoice_po_line
 from purchase_order.constants import VendorTypeChoices
 import os
 import time
@@ -172,7 +173,7 @@ def get_item_ref(
     qb_client,
     name,
 ):
-    items = Item.filter(Name=name, qb=qb_client)
+    items = Item.filter(Name=name or "", qb=qb_client)
     if items:
         item = items[0]
         return {"value": item.Id, "name": item.Name}
@@ -305,24 +306,21 @@ def build_qbo_task_lines(qb_client, items: Iterator[InvoiceTaskLine]):
 def build_qbo_po_lines(qb_client, items: Iterator[InvoicePOLine]):
     lines = []
 
-    def __get_ref_name(po_line: InvoicePOLine):
-        po = item.purchase_order
-        return (
-            "Material"
-            if po and po.vendor and po.vendor.vendor_type == VendorTypeChoices.PRODUCT
-            else "Service"
-        )
-
     for item in items:
-        line = SalesItemLine()
-        line.Amount = item.amount
-        line.Description = item.description
-        detail = SalesItemLineDetail()
-        detail.ItemRef = get_item_ref(qb_client, __get_ref_name(item))
-        detail.Qty = item.quantity
-        detail.UnitPrice = item.unit_price
-        line.SalesItemLineDetail = detail
-        lines.append(line)
+        _entries = get_po_entries_for_invoice_po_line(item)
+
+        for entry in _entries:
+            line = SalesItemLine()
+            line.Amount = entry.get("amount", 0.00)
+            line.Description = entry.get("description", "")
+            detail = SalesItemLineDetail()
+            detail.ItemRef = get_item_ref(
+                qb_client, get_item_ref(qb_client=qb_client, name=entry.get("name", ""))
+            )
+            detail.Qty = entry.get("quantity", 0)
+            detail.UnitPrice = entry.get("unit_price", 0.00)
+            line.SalesItemLineDetail = detail
+            lines.append(line)
     return lines
 
 

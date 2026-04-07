@@ -535,6 +535,7 @@ class InvoiceViewSet(BaseModelViewSet):
             Task.objects.filter(
                 # purchase_order__isnull=False,
                 is_billable=True,
+                invoice_task_line__isnull=True,
             )
             .alias(
                 total_elapsed_time=(
