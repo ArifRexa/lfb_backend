@@ -273,6 +273,44 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         )
         return qs
 
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        return super().export_xlsx(
+            request,
+            queryset=self.filter_queryset(
+                self.get_queryset()
+            ),
+            columns=[
+                "id",
+                "name",
+                "status",
+                "priority",
+                "due_at",
+                "project__name",
+                "assignee__name",
+                "assigned_by__name",
+            ],
+            rename_columns={
+                "id": "ID",
+                "name": "Task Name",
+                "status": "Status",
+                "priority": "Priority",
+                "due_at": "Due Date",
+                "project__name": "Project",
+                "assignee__name": "Assignee",
+                "assigned_by__name": "Assigned By",
+            },
+            ordered_column=[
+                "id",
+                "name",
+                "project__name",
+                "status",
+                "priority",
+                "due_at",
+            ],
+            filename=f"Tasks {timezone.now()}",
+        )
+
     @extend_schema(
         parameters=[
             OpenApiParameter(
