@@ -3,8 +3,6 @@ from django.contrib.contenttypes.admin import GenericTabularInline
 from django.utils.html import format_html
 
 from billing.models import (
-    Bill,
-    BillVendorInvoice,
     Invoice,
     InvoiceAdditionalFeeLine,
     InvoiceAsset,
@@ -13,9 +11,15 @@ from billing.models import (
     InvoiceVendorServiceLine,
     PayableBill,
     ProjectTimeTrackerLine,
+    InvoicePOLine,
 )
 from library.models import Asset
 from library.constants import AssetTypeChoices
+
+
+class InvoicePOLineItemInline(admin.TabularInline):
+    model = InvoicePOLine
+    extra = 0
 
 
 class InvoiceProductLineItemInline(admin.TabularInline):
@@ -92,10 +96,11 @@ class InvoiceTaskLineAdmin(admin.ModelAdmin):
 class InvoiceAdmin(admin.ModelAdmin):
     search_fields = ("=id", "code")
     inlines = [
-        InvoiceProductLineItemInline,
-        InvoiceVendorServiceLineItemInline,
+        # InvoiceProductLineItemInline,
+        # InvoiceVendorServiceLineItemInline,
         InvoiceAdditionalFeeLineItemInline,
-        ProjectTimeTrackerLineItemInline,
+        # ProjectTimeTrackerLineItemInline,
         InvoiceTaskLineItemInline,
-        InvoiceAssetInline,
+        # InvoiceAssetInline,
+        InvoicePOLineItemInline,
     ]

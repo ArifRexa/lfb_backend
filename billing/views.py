@@ -1,3 +1,8 @@
+import purchase_order
+from datetime import timedelta
+
+from django_filters import filterset
+
 from app.utils.parsers import CloudEventsJSONParser
 import os
 from decimal import Decimal
@@ -6,8 +11,21 @@ from rest_framework.parsers import JSONParser
 import requests
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Case, F, Prefetch, Q, Sum, When
-from django.db.models.functions import Coalesce
+from django.db.models import (
+    Case,
+    F,
+    FloatField,
+    OuterRef,
+    Prefetch,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+    When,
+    ExpressionWrapper,
+    DecimalField,
+)
+from django.db.models.functions import Coalesce, JSONObject, Round, Extract
 from django.shortcuts import redirect
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -15,7 +33,6 @@ from quickbooks.exceptions import QuickbooksException
 from rest_framework import decorators, parsers, response, status, viewsets
 from rest_framework.exceptions import ValidationError
 from django.utils import timezone
-
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
@@ -25,6 +42,7 @@ from billing.filters import (
     InvoiceFilterSet,
     PayableBillFilterSet,
     BillableProjectFilterSet,
+    BillableTaskFilterSet,
 )
 from billing.integrations.quickbooks import (
     attach_invoice_assets_to_qbo,
@@ -59,8 +77,13 @@ from client.models import OrderItem
 from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
 from project.filters import ProjectFilterSet
 from project.models import Project
+from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
-from purchase_order.models import OrderItem as PurchaseOrderItem
+from purchase_order.models import (
+    OrderItem as PurchaseOrderItem,
+    Order as PurchaseOrder,
+    OrderVendorService,
+)
 from user.constants import UserRoleChoices
 from quickbooks.objects.account import Account
 
@@ -482,6 +505,183 @@ class InvoiceViewSet(BaseModelViewSet):
     def update_status(self, request, pk):
         return super().update(request)
 
+    @extend_schema(
+        methods=["get"],
+        parameters=[
+            OpenApiParameter(
+                name="id",
+                description="Task ID",
+                required=False,
+                type=OpenApiTypes.INT,
+            ),
+            OpenApiParameter(
+                name="project",
+                description="Project ID",
+                required=True,
+                type=OpenApiTypes.INT,
+            ),
+        ],
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="billable-tasks",
+        filterset_class=BillableTaskFilterSet,
+    )
+    def get_billable_tasks(self, request):
+        """Fetch billable tasks for a given project (is_billable=True and no existing invoice item)"""  # TODO: check for existing invoice items to avoid double billing
+
+        queryset = (
+            Task.objects.filter(
+                # purchase_order__isnull=False,
+                is_billable=True,
+                invoice_task_line__isnull=True,
+            )
+            .alias(
+                total_elapsed_time=(
+                    Sum(
+                        "timer_elapsed",
+                        filter=Q(is_timer_running=False) & Q(is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_subtask_elapsed_time=(
+                    Sum(
+                        "subtasks__timer_elapsed",
+                        filter=Q(subtasks__is_timer_running=False)
+                        & Q(is_timer_billable=True),
+                        # & Q(subtasks__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_revision_elapsed_time=(
+                    Sum(
+                        "revisions__timer_elapsed",
+                        filter=Q(revisions__is_timer_running=False)
+                        & Q(is_timer_billable=True),
+                        # & Q(revisions__is_timer_billable=True),
+                        default=timedelta(0),
+                    )
+                ),
+                total_duration=F("total_elapsed_time")
+                + F("total_subtask_elapsed_time")
+                + F("total_revision_elapsed_time"),
+                total_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_duration", "epoch") / (3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                po_items_total=Subquery(
+                    PurchaseOrderItem.objects.filter(
+                        order=OuterRef("purchase_order"),
+                        order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
+                    )
+                    .values("order")
+                    .annotate(total=(Sum("amount", default=Decimal(0))))
+                    .values("total"),
+                ),
+                po_services_total=Subquery(
+                    OrderVendorService.objects.filter(
+                        order=OuterRef("purchase_order"),
+                    )
+                    .values("order")
+                    .annotate(total=Sum("amount", default=Decimal(0)))
+                    .values("total")
+                ),
+            )
+            .annotate(
+                amt_total_product=Coalesce(F("po_items_total"), Decimal(0)),
+                amt_total_service=Coalesce(F("po_services_total"), Decimal(0)),
+                amt_total_time=ExpressionWrapper(
+                    F("total_elapsed_hour") * F("project__hourly_rate"),
+                    output_field=DecimalField(),
+                ),
+                amt_total_shipping=Coalesce(F("shipment__amount"), Decimal(0))
+                + Coalesce(
+                    F("purchase_order__shipping_cost"), Decimal(0)
+                ),  # total shipping from both purchase order and shipping as both can be billed to client
+                amt_total_tax=Coalesce(F("purchase_order__tax_amount"), Decimal(0))
+                + Coalesce(
+                    F("shipment__tax_amount"), Decimal(0)
+                ),  # total tax from both purchase order and shipping as both can be billed to client
+                subtotal=Round(
+                    F("amt_total_product")
+                    + F("amt_total_service")
+                    + F("amt_total_time")
+                    + F("amt_total_shipping")
+                    + F("amt_total_tax"),
+                    2,
+                ),
+                time_tracking=JSONObject(
+                    elapsed_hours=F("total_elapsed_hour"),
+                    hourly_rate=F("project__hourly_rate"),
+                ),
+                _purchase_order=Case(
+                    When(
+                        purchase_order__isnull=False,
+                        then=JSONObject(
+                            id=F("purchase_order__id"),
+                            code=F("purchase_order__code"),
+                            vendor_name=F("purchase_order__vendor__name"),
+                            vendor_type=F("purchase_order__vendor__vendor_type"),
+                            subtotal=Round(
+                                F("amt_total_product")
+                                + F("amt_total_service")
+                                + F("purchase_order__shipping_cost"),
+                                # + F("amt_total_tax"),
+                                2,
+                            ),
+                            shipping_cost=F("purchase_order__shipping_cost"),
+                            tax_amount=F("purchase_order__tax_amount"),
+                            amount=Round(
+                                F("amt_total_product")
+                                + F("amt_total_service")
+                                + F("purchase_order__shipping_cost")
+                                + F("amt_total_tax"),
+                                2,
+                            ),
+                        ),
+                    ),
+                ),
+                shipping=Case(
+                    When(
+                        shipment__isnull=False,
+                        then=JSONObject(
+                            id=F("shipment_id"),
+                            ship_via=F("shipment__ship_via"),
+                            tracking_number=F("shipment__tracking_number"),
+                            subtotal=F("shipment__subtotal"),
+                            tax_amount=F("shipment__tax_amount"),
+                            amount=F("shipment__amount"),
+                        ),
+                    ),
+                    default=Value(None),
+                ),
+            )
+            .values(
+                "id",
+                "name",
+                "amt_total_product",
+                "amt_total_service",
+                "amt_total_time",
+                "amt_total_shipping",
+                "amt_total_tax",
+                "subtotal",
+                "time_tracking",
+                "project",
+                "shipping",
+                "_purchase_order",
+            )
+        )
+        page = self.paginate_queryset(self.filter_queryset(queryset))
+
+        for item in page:
+            item["purchase_order"] = item.pop("_purchase_order", None)
+
+        return self.get_paginated_response(page)
+
 
 class InvoiceAssetViewSet(BaseModelViewSet):
     queryset = InvoiceAsset.objects.all()
@@ -532,12 +732,12 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
         try:
             execute_qbo_webhook_signal(qb_client=qb_client, data=request.data)
             qbLogInstance.passed_at = timezone.now()
-        
+
         except Exception as e:
             print(e)
             qbLogInstance.failed_at = timezone.now()
             qbLogInstance.error_msg = str(e)
-        
+
         finally:
             qbLogInstance.save()
         return response.Response()

@@ -19,7 +19,10 @@ from user.serializers import UserBasicInfoSerializer
 from user.models import User
 from user.constants import UserRoleChoices
 from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
-from client.serializers import OrderMiniSerializer as COMiniSerializer
+from client.serializers import (
+    OrderMiniSerializer as COMiniSerializer,
+    ShipmentMiniSerializer,
+)
 
 
 class TaskTaggedObjectSerializer(BaseModelSerializer):
@@ -142,7 +145,9 @@ class TaskSerializer(BaseModelSerializer):
             "purchase_order": POMiniSerializer,
             "customer_order": COMiniSerializer,
             "billing": BillMiniSerializer,
+            "shipment": ShipmentMiniSerializer,
         }
+
     count_subtasks = serializers.IntegerField(read_only=True)
     count_completed_subtasks = serializers.IntegerField(read_only=True)
     count_action_required = serializers.IntegerField(read_only=True)

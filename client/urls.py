@@ -3,7 +3,7 @@ from rest_framework.routers import DefaultRouter
 from client.views import (
     ActionRequiredTaskViewSet,
     BrandKitViewSet,
-    ClientDetailsViewSet,
+    ClientViewSet,
     OrderItemViewSet,
     OrderViewSet,
     ShipmentViewSet,
@@ -17,5 +17,5 @@ router.register(r"orders", OrderViewSet)
 router.register(r"order-items", OrderItemViewSet)
 router.register(r"action-required-tasks", ActionRequiredTaskViewSet)
 router.register(r"shipments", ShipmentViewSet)
-router.register(r"clients", ClientDetailsViewSet, basename="client-details")
+router.register(r"clients", ClientViewSet, basename="clients")
 urlpatterns = router.urls

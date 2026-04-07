@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.contrib.contenttypes.fields import GenericRelation
 from django.db.models import constraints, F
 from django.db.models.signals import post_save
@@ -401,6 +402,13 @@ class Shipment(ModelMixin):
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
+    ship_via = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Shipping carrier or method (e.g. FedEx, UPS, USPS, DHL)",
+    )
+
     # ShipStation integration fields
     is_shipstation_order = models.BooleanField(
         default=False,
@@ -411,6 +419,22 @@ class Shipment(ModelMixin):
         blank=True,
         default="",
         help_text="ShipStation's unique identifier for this shipment",
+    )
+
+    subtotal = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal(0),
+    )
+    tax_amount = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal(0),
+    )
+    amount = models.GeneratedField(
+        expression=F("subtotal") + F("tax_amount"),
+        output_field=models.DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
     )
 
     def clean_client(self, value):
