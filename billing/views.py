@@ -9,9 +9,6 @@ from decimal import Decimal
 from urllib.parse import urljoin
 from rest_framework.parsers import JSONParser
 import requests
-import uuid
-import json
-import hashlib
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import (
@@ -39,6 +36,8 @@ from django.utils import timezone
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.views import BaseListView, BaseModelViewSet
+from app.utils.mixins.ideompotency import IdempotencyMixin
+from rest_framework.response import Response
 from billing.constants import BillStatusChoices
 from billing.filters import (
     InvoiceAssetFilterSet,
@@ -686,128 +685,36 @@ class InvoiceViewSet(BaseModelViewSet):
         return self.get_paginated_response(page)
     
 
-# Ideompotent endpoint for invoice.
-class IdempotentInvoiceView(generics.GenericAPIView):
+class InvoiceCreateView(IdempotencyMixin, generics.GenericAPIView):
     serializer_class = InvoiceSerializer
-
-    idempotency_header = "HTTP_X_IDEMPOTENCY_KEY"
-    CACHE_TTL = 60 * 60 * 24  # 24 hours
-    LOCK_TTL = 60  # lock timeout (seconds)
-
-
-    def get_idempotency_key(self, request):
-        return (
-            request.META.get(self.idempotency_header)
-            or request.headers.get("Idempotency-Key")
-        )
-
-    def get_cache_key(self, key):
-        return f"idempotency:invoice:{key}"
-
-    def get_lock_key(self, key):
-        return f"{self.get_cache_key(key)}:lock"
-
-    def get_request_hash(self, data):
-        return hashlib.sha256(
-            json.dumps(data, sort_keys=True, default=str).encode()
-        ).hexdigest()
+    IDEMPOTENCY_NAMESPACE = "invoice"
 
     @extend_schema(
         request=InvoiceSerializer,
         responses={201: InvoiceSerializer},
-        description="Create invoice with idempotency support. Requires Idempotency-Key header.",
+        parameters=[
+            OpenApiParameter(
+                name="Idempotency-Key",
+                type=str,
+                location=OpenApiParameter.HEADER,
+                required=True,
+                description="Unique key for retry-safe invoice creation",
+            ),
+        ],
+        description="Create invoice with idempotency support.",
     )
 
     @transaction.atomic
     def post(self, request, *args, **kwargs):
-        idem_key = self.get_idempotency_key(request)
-
-        if not idem_key:
-            return response.Response(
-                {"detail": "Idempotency-Key header is required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        cache_key = self.get_cache_key(idem_key)
-        lock_key = self.get_lock_key(idem_key)
-
-        request_hash = self.get_request_hash(request.data)
-
-        cached_response = cache.get(cache_key)
-        if cached_response:
-            if cached_response["request_hash"] != request_hash:
-                return response.Response(
-                    {
-                        "detail": "Request body does not match previous request for this idempotency key"
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            return response.Response(
-                cached_response["data"],
-                status=cached_response["status"],
-            )
-
-        lock_acquired = cache.add(lock_key, "locked", timeout=self.LOCK_TTL)
-
-        if not lock_acquired:
-            return response.Response(
-                {"detail": "Request already in progress"},
-                status=status.HTTP_409_CONFLICT,
-            )
-
-        try:
-
+        def process():
             serializer = self.get_serializer(data=request.data)
             serializer.is_valid(raise_exception=True)
-            invoice = serializer.save()
+            serializer.save()
 
-            response_data = serializer.data
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
 
-            cache.set(
-                cache_key,
-                {
-                    "request_hash": request_hash,
-                    "data": response_data,
-                    "status": status.HTTP_201_CREATED,
-                },
-                timeout=self.CACHE_TTL,
-            )
-
-            return response.Response(
-                response_data,
-                status=status.HTTP_201_CREATED,
-            )
-
-        except APIException as e:
-            cache.set(
-                cache_key,
-                {
-                    "request_hash": request_hash,
-                    "data": e.detail,
-                    "status": e.status_code,
-                },
-                timeout=self.CACHE_TTL,
-            )
-            raise
-
-        except Exception as e:
-            error_data = {"detail": str(e)}
-
-            cache.set(
-                cache_key,
-                {
-                    "request_hash": request_hash,
-                    "data": error_data,
-                    "status": status.HTTP_500_INTERNAL_SERVER_ERROR,
-                },
-                timeout=self.CACHE_TTL,
-            )
-            raise
-
-        finally:
-            cache.delete(lock_key)
-
+        return self.handle_idempotent_request(request, process)
+    
 
 class InvoiceAssetViewSet(BaseModelViewSet):
     queryset = InvoiceAsset.objects.all()
