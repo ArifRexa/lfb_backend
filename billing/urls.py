@@ -1,10 +1,12 @@
 from rest_framework.routers import DefaultRouter
+from django.urls import path
 from billing.views import (
     BillableProjectViewSet,
     InvoiceAssetViewSet,
     InvoiceViewSet,
     PayableBillViewSet,
     QuickBooksIntegrationView,
+    IdempotentInvoiceView,
 )
 
 app_name = "billing"
@@ -22,4 +24,11 @@ router.register(
     basename="quickbooks-integration",
 )
 
-urlpatterns = router.urls
+urlpatterns = router.urls + [
+    # Idempotent endpoint for invoice creation
+    path(
+        "idempotent-invoice/",
+        IdempotentInvoiceView.as_view(),
+        name="idempotent-invoice",
+    ),
+]
