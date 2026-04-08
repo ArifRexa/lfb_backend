@@ -4,6 +4,7 @@ from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializ
 from library.serializers import AssetSerializer
 from project.constants import TaskStatusChoices
 from project.models import (
+    Project,
     Task,
     TaskAsset,
     TaskComment,
@@ -15,6 +16,7 @@ from project.serializers.project import ProjectMiniSerializer
 
 from project.serializers.section import SectionSerializer
 from user.serializers import UserBasicInfoSerializer
+from user.models import User
 from user.constants import UserRoleChoices
 from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
 from client.serializers import (
@@ -71,6 +73,60 @@ class TaskMiniSerializer(BaseModelSerializer):
             "status",
             "assignee",
         ]
+
+
+class TaskItemSerializer(BaseModelSerializer):
+    task_id = serializers.IntegerField(source="id", read_only=True)
+    task_name = serializers.CharField(source="name", read_only=True)
+    project_id = serializers.IntegerField(read_only=True)
+    project_name = serializers.CharField(source="project.name", read_only=True)
+    # customer_order_id = serializers.IntegerField(read_only=True)
+    # purchase_order_id = serializers.IntegerField(read_only=True)
+    assignee_name = serializers.CharField(source="assignee.name", read_only=True)
+
+
+    class Meta:
+        model = Task
+        fields = [
+            "task_id",
+            "task_name",
+            "project_id",
+            "project_name",
+            "customer_order_id",
+            "purchase_order_id",
+            "status",
+            "assignee_name",
+        ]
+
+
+class ClientWiseTaskSerializer(BaseModelSerializer):
+    client_id = serializers.IntegerField(source="id", read_only=True)
+    client_name = serializers.CharField(source="name", read_only=True)
+    total_tasks = serializers.IntegerField(read_only=True)
+    completed_tasks = serializers.IntegerField(read_only=True)
+    completion_percentage = serializers.FloatField(read_only=True)
+    tasks = serializers.SerializerMethodField()
+
+    class Meta:
+        model = User
+        fields = [
+            "client_id",
+            "client_name",
+            "total_tasks",
+            "completed_tasks",
+            "completion_percentage",
+            "tasks",
+        ]
+
+    def get_tasks(self, obj):
+        tasks = []
+        for project in getattr(obj, "clientwise_projects", []):
+            tasks.extend(getattr(project, "clientwise_tasks", []))
+        tasks.sort(key=lambda task: task.id)
+        return TaskItemSerializer(
+            tasks, many=True, context=self.context
+        ).data
+
 
 
 class TaskSerializer(BaseModelSerializer):
@@ -235,6 +291,34 @@ class TaskSerializer(BaseModelSerializer):
             ]
             TaskTaggedObject.objects.bulk_create(to_create_tagged_objects)
         return instance
+
+
+class ProjectWiseTaskSerializer(BaseModelSerializer):
+    project_id = serializers.IntegerField(source="id", read_only=True)
+    project_name = serializers.CharField(source="name", read_only=True)
+    total_tasks = serializers.IntegerField(read_only=True)
+    completed_tasks = serializers.IntegerField(read_only=True)
+    completion_percentage = serializers.FloatField(read_only=True)
+    tasks = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Project
+        fields = [
+            "project_id",
+            "project_name",
+            "total_tasks",
+            "completed_tasks",
+            "completion_percentage",
+            "tasks",
+        ]
+
+    def get_tasks(self, obj):
+        tasks = list(getattr(obj, "projectwise_tasks", []))
+        tasks.sort(key=lambda task: task.id)
+        return TaskItemSerializer(
+            tasks, many=True, context=self.context
+        ).data
+
 
 
 class TaskAssignmentSerializer(BaseModelSerializer):

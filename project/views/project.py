@@ -13,6 +13,7 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_sche
 from rest_framework import decorators, response, status
 from rest_framework import parsers
 from rest_framework.parsers import MultiPartParser
+from django.utils import timezone
 
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
@@ -21,7 +22,7 @@ from app.utils.filters import (
     ExtendedSearchFilter,
     ProximityOrderingFilter,
 )
-from app.utils.views import AudienceFilterFn, BaseModelViewSet
+from app.utils.views import AudienceFilterFn, BaseModelViewSet, ExportMixin
 from library.serializers import AssetSerializer
 from ai_agents.agents import generate_tasks_for_project
 from project.constants import TaskStatusChoices
@@ -84,7 +85,7 @@ def tasks_filtered_for_user(user):
 
 
 # Create your views here.
-class ProjectViewSet(BaseModelViewSet):
+class ProjectViewSet(BaseModelViewSet, ExportMixin):
     queryset = (
         Project.objects.select_related(
             "client",
@@ -181,6 +182,39 @@ class ProjectViewSet(BaseModelViewSet):
             count_action_required=count_action_required_annotations_for_role.get(
                 request.user.role, Value(0)
             )
+        )
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        return super().export_xlsx(
+            request,
+            queryset=self.filter_queryset(self.get_queryset()),
+            columns=[
+                "id",
+                "name",
+                "status",
+                "work_type__name",
+                "desired_due_date",
+                "priority",
+                "client__name",
+                "created_at",
+            ],
+            rename_columns={
+                "id": "ID",
+                "name": "Project Name",
+                "status": "Status",
+                "client__name": "Client",
+                "created_at": "Created At",
+                "priority": "Priority",
+                "work_type__name": "Work Type",
+                "desired_due_date": "Due Date",
+                
+            },
+            ordered_column=[
+                "id"
+            ],
+            filename=f"Purchase Orders {timezone.now()}",
+           
         )
 
     @decorators.action(detail=True, url_path="generate-tasks")

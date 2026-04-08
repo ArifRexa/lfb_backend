@@ -11,6 +11,8 @@ from .project import (
 )
 from .task import (
     AcceptAISuggestionSerializer,
+    ClientWiseTaskSerializer,
+    ProjectWiseTaskSerializer,
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskCommentSerializer,
@@ -44,6 +46,8 @@ __all__ = [
     "ProjectTaskImportSerializer",
     # Task serializers
     "AcceptAISuggestionSerializer",
+    "ClientWiseTaskSerializer",
+    "ProjectWiseTaskSerializer",
     "TaskAssetSerializer",
     "TaskAssignmentSerializer",
     "TaskCommentSerializer",
