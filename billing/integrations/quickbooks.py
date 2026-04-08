@@ -307,20 +307,18 @@ def build_qbo_po_lines(qb_client, items: Iterator[InvoicePOLine]):
     lines = []
 
     for item in items:
-        _entries = get_po_entries_for_invoice_po_line(item)
-
-        for entry in _entries:
-            line = SalesItemLine()
-            line.Amount = entry.get("amount", 0.00)
-            line.Description = entry.get("description", "")
-            detail = SalesItemLineDetail()
-            detail.ItemRef = get_item_ref(
-                qb_client, get_item_ref(qb_client=qb_client, name=entry.get("name", ""))
-            )
-            detail.Qty = entry.get("quantity", 0)
-            detail.UnitPrice = entry.get("unit_price", 0.00)
-            line.SalesItemLineDetail = detail
-            lines.append(line)
+        #_entries = get_po_entries_for_invoice_po_line(item)
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description or ''
+        detail = SalesItemLineDetail()
+        detail.ItemRef = get_item_ref(
+            qb_client, get_item_ref(qb_client=qb_client, name=item.name or '')
+        )
+        detail.Qty = item.quantity
+        detail.UnitPrice = item.unit_price
+        line.SalesItemLineDetail = detail
+        lines.append(line)
     return lines
 
 
