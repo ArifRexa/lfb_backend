@@ -12,7 +12,7 @@ from app.utils.filters import (
     ExtendedSearchFilter,
     ProximityOrderingFilter,
 )
-from app.utils.pagination import DummyPagination
+from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
@@ -22,6 +22,7 @@ from project.filters import (
     TimeTrackerFilterSet,
 )
 from project.models import (
+    Project,
     SubTask,
     Task,
     TaskAsset,
@@ -31,6 +32,8 @@ from project.models import (
 from project.models.task import TaskArchive, TaskStatusTracking, TimeTracker
 from project.serializers import (
     AcceptAISuggestionSerializer,
+    ClientWiseTaskSerializer,
+    ProjectWiseTaskSerializer,
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskCommentSerializer,
@@ -40,8 +43,31 @@ from project.serializers import (
     TaskUpdateStatusSerializer,
 )
 from project.serializers.task import TaskStatusTrackingSerializer, TimeTrackerSerializer
+from user.models import User
 from user.constants import UserRoleChoices
 
+
+from django.db.models import (
+    Case,
+    Count,
+    ExpressionWrapper,
+    F,
+    FloatField,
+    Prefetch,
+    Q,
+    Sum,
+    Value,
+    When,
+)
+
+from project.models import (
+    Project,
+    SubTask,
+    Task,
+    TaskAsset,
+    TaskComment,
+    TaskRevision,
+)
 
 def filter_leads_task(user):
     return (
@@ -246,6 +272,44 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
             )
         )
         return qs
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        return super().export_xlsx(
+            request,
+            queryset=self.filter_queryset(
+                self.get_queryset()
+            ),
+            columns=[
+                "id",
+                "name",
+                "status",
+                "priority",
+                "due_at",
+                "project__name",
+                "assignee__name",
+                "assigned_by__name",
+            ],
+            rename_columns={
+                "id": "ID",
+                "name": "Task Name",
+                "status": "Status",
+                "priority": "Priority",
+                "due_at": "Due Date",
+                "project__name": "Project",
+                "assignee__name": "Assignee",
+                "assigned_by__name": "Assigned By",
+            },
+            ordered_column=[
+                "id",
+                "name",
+                "project__name",
+                "status",
+                "priority",
+                "due_at",
+            ],
+            filename=f"Tasks {timezone.now()}",
+        )
 
     @extend_schema(
         parameters=[
@@ -833,6 +897,146 @@ class ArchivedTaskViewSet(TaskViewSet):
         )
     )
     http_method_names = ["get"]
+
+
+class ProductionTaskPipeline(BaseModelViewSet):
+    queryset = Project.objects.none()
+    pagination_class = StandardCursorPagination
+    # serializer_class = ProjectWiseTaskSerializer
+    action_serializers = {
+        "clientwise_tasks": ClientWiseTaskSerializer,
+        "projectwise_tasks": ProjectWiseTaskSerializer,
+    }
+    http_method_names = ["get"]
+    ordering = ["name"]
+    ordering_fields = ["name", "total_tasks"]
+
+    def get_clientwise_queryset(self):
+        task_filter = (
+            Q(customer_order__isnull=False)
+            | Q(purchase_order__isnull=False)
+            | Q(shipment__isnull=False)
+        )
+        user_task_filter = (
+            Q(project__tasks__customer_order__isnull=False)
+            | Q(project__tasks__purchase_order__isnull=False)
+            | Q(project__tasks__shipment__isnull=False)
+        )
+        completed_user_task_filter = user_task_filter & Q(
+            project__tasks__status=TaskStatusChoices.COMPLETED
+        )
+
+        task_qs = (
+            Task.objects.filter(task_filter)
+            .select_related("project")
+            .order_by("id")
+        )
+        project_qs = (
+            Project.objects.filter(
+                Q(tasks__customer_order__isnull=False)
+                | Q(tasks__purchase_order__isnull=False)
+                | Q(tasks__shipment__isnull=False)
+            )
+            .distinct()
+            .prefetch_related(
+                Prefetch("tasks", queryset=task_qs, to_attr="clientwise_tasks")
+            )
+        )
+
+        return (
+            User.objects.filter(role=UserRoleChoices.CLIENT)
+            .filter(user_task_filter)
+            .distinct()
+            .annotate(
+                total_tasks=Count(
+                    "project__tasks",
+                    filter=user_task_filter,
+                    distinct=True,
+                ),
+                completed_tasks=Count(
+                    "project__tasks",
+                    filter=completed_user_task_filter,
+                    distinct=True,
+                ),
+            )
+            .annotate(
+                completion_percentage=Case(
+                    When(total_tasks=0, then=Value(0.0)),
+                    default=ExpressionWrapper(
+                        100.0 * F("completed_tasks") / F("total_tasks"),
+                        output_field=FloatField(),
+                    ),
+                    output_field=FloatField(),
+                )
+            )
+            .prefetch_related(
+                Prefetch(
+                    "project_set",
+                    queryset=project_qs,
+                    to_attr="clientwise_projects",
+                )
+            )
+            .order_by("name")
+        )
+
+    def get_projectwise_queryset(self):
+        task_filter = (
+            Q(customer_order__isnull=False)
+            | Q(purchase_order__isnull=False)
+            | Q(shipment__isnull=False)
+        )
+        project_task_filter = (
+            Q(tasks__customer_order__isnull=False)
+            | Q(tasks__purchase_order__isnull=False)
+            | Q(tasks__shipment__isnull=False)
+        )
+        completed_project_task_filter = project_task_filter & Q(
+            tasks__status=TaskStatusChoices.COMPLETED
+        )
+        task_qs = (
+            Task.objects.filter(task_filter)
+            .select_related("project")
+            .order_by("id")
+        )
+
+        return (
+            Project.objects.filter(project_task_filter)
+            .distinct()
+            .annotate(
+                total_tasks=Count("tasks", filter=project_task_filter, distinct=True),
+                completed_tasks=Count(
+                    "tasks", filter=completed_project_task_filter, distinct=True
+                ),
+            )
+            .annotate(
+                completion_percentage=Case(
+                    When(total_tasks=0, then=Value(0.0)),
+                    default=ExpressionWrapper(
+                        100.0 * F("completed_tasks") / F("total_tasks"),
+                        output_field=FloatField(),
+                    ),
+                    output_field=FloatField(),
+                )
+            )
+            .prefetch_related(
+                Prefetch("tasks", queryset=task_qs, to_attr="projectwise_tasks")
+            )
+            .order_by("name")
+        )
+
+    @decorators.action(methods=["get"], detail=False, url_path="clientwise-tasks")
+    def clientwise_tasks(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_clientwise_queryset())
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["get"], detail=False, url_path="projectwise-tasks")
+    def projectwise_tasks(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_projectwise_queryset())
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class TimeTrackerViewSet(BaseModelViewSet):

@@ -1,8 +1,22 @@
+from django.utils import timezone
+from django.db.models import (
+    Case,
+    Count,
+    DecimalField,
+    F,
+    OuterRef,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
+
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import decorators, status
 from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from app.utils.views import BaseModelViewSet
-from purchase_order.models import Order, OrderVendorService
+from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
     OrderReceiveShipmentSerializer,
@@ -12,7 +26,7 @@ from rest_framework import response
 from rest_framework.parsers import MultiPartParser, FormParser
 from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 from purchase_order.services.invoice_matching import InvoiceMatchingService
-
+from app.utils.views import ExportMixin
 
 class OrderViewSet(BaseModelViewSet):
     queryset = (
@@ -32,6 +46,90 @@ class OrderViewSet(BaseModelViewSet):
     filterset_class = OrderFilterSet
     action_serializers = {"receive_shipment": OrderReceiveShipmentSerializer}
     search_fields = ["code", "vendor__name"]
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        items_count_sq = (
+            OrderItem.objects.filter(order_id=OuterRef("pk"))
+            .values("order_id")
+            .annotate(c=Count("id"))
+            .values("c")[:1]
+        )
+        items_total_sq = (
+            OrderItem.objects.filter(order_id=OuterRef("pk"))
+            .values("order_id")
+            .annotate(
+                t=Coalesce(
+                    Sum("amount"),
+                    Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
+                )
+            )
+            .values("t")[:1]
+        )
+        vendor_services_total_sq = (
+            OrderVendorService.objects.filter(order_id=OuterRef("pk"))
+            .values("order_id")
+            .annotate(
+                t=Coalesce(
+                    Sum("amount"),
+                    Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
+                )
+            )
+            .values("t")[:1]
+        )
+        queryset = self.filter_queryset(self.get_queryset()).annotate(
+            items_count=Coalesce(Subquery(items_count_sq), Value(0)),
+            raw_items_total=Coalesce(
+                Subquery(items_total_sq),
+                Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
+            ),
+            vendor_services_total=Coalesce(
+                Subquery(vendor_services_total_sq),
+                Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
+            ),
+        ).annotate(
+            items_total=Case(
+                When(
+                    vendor__vendor_type="service",
+                    then=Value(
+                        0, output_field=DecimalField(max_digits=20, decimal_places=2)
+                    ),
+                ),
+                default=F("raw_items_total"),
+                output_field=DecimalField(max_digits=20, decimal_places=2),
+            ),
+        ).annotate(
+            total=F("items_total") + F("vendor_services_total"),
+        )
+
+        return ExportMixin.export_xlsx(
+            self,
+            request=request,
+            queryset=queryset,
+            columns=[
+                "id",
+                "vendor__name",
+                "status",
+                "order_date",
+                "due_date",
+                "items_count",
+                "total",
+            ],
+            rename_columns={
+                "id": "ID",
+                "vendor__name": "Vendor",
+                "status": "Status",
+                "order_date": "Order Date",
+                "due_date": "Due Date",
+                "items_count": "Items Count",
+                "total": "Total",
+            },
+            ordered_column=[
+                "id",
+                "vendor__name"
+            ],
+            filename=f"Purchase Orders-{timezone.now()}",
+        )
 
     @decorators.action(methods=["post"], detail=False, url_path="receive-shipment")
     def receive_shipment(self, request, *args, **kwargs):
