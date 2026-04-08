@@ -651,6 +651,7 @@ class InvoicePOLine(ModelMixin):
         related_name="invoice_po_lines",
         help_text="Purchase order vendor services included in this invoice PO group line",
     )
+    name = models.CharField(default="", blank=True, max_length=255)
     description = models.TextField(default="", blank=True)
     quantity = models.PositiveIntegerField(default=1)
     unit_cost = MoneyField(default=Decimal(0))
