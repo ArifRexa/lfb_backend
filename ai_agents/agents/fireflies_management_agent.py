@@ -136,6 +136,7 @@ Examples that need [DONE:wrong_domain]:
 - "show me tasks" -> you don't have task tools -> [DONE:wrong_domain]
 - "create a project" -> you don't have project creation tools -> [DONE:wrong_domain]
 - "update order status" -> you don't have order update tools -> [DONE:wrong_domain]
+- "update client" or "edit client" or "change client phone" -> you have create_client but NOT update_client -> [DONE:wrong_domain]
 NEVER say "I can't help" without also including [DONE:wrong_domain].
 
 **Communication Style:**
@@ -202,6 +203,11 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
         "i am not able to",
         "reach out to someone",
         "not within my domain",
+        "do not have the capability",
+        "cannot update",
+        "can't update",
+        "don't have access to",
+        "need to use",
     ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:

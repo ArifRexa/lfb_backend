@@ -288,6 +288,12 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
         "check your email",
         "don't have access to email",
         "no access to email",
+        "can't create new projects",
+        "cannot create new projects",
+        "i can't create projects",
+        "i cannot create projects",
+        "i'm not able to create",
+        "i am not able to create",
     ]
 
     @staticmethod
@@ -318,6 +324,20 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
         "task timer",
     ]
 
+    # Patterns that indicate the user wants to CREATE a project.
+    # Since this agent only handles queries/updates, any creation intent is the wrong domain.
+    _PROJECT_CREATION_INTENT = [
+        "create a project",
+        "create new project",
+        "start a project",
+        "make a project",
+        "set up a project",
+        "create project",
+        "start new project",
+        "new project request",
+        "open a new project",
+    ]
+
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
         content = ai_message.content if hasattr(ai_message, "content") else ""
@@ -339,6 +359,28 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
                     "ai_message": AIMessage(
                         content="Let me route you to the task management specialist "
                         "who can handle task creation and updates."
+                    ),
+                    "tool_calls": [],
+                    "route_to": None,
+                    "state": state,
+                    "done": True,
+                    "done_reason": "wrong_domain",
+                    "done_data": {},
+                }
+
+            # Programmatic guard: if user asked for project creation, force wrong_domain
+            # regardless of what the LLM decided to do (prevents misuse of project tools)
+            if any(phrase in msg_lower for phrase in self._PROJECT_CREATION_INTENT):
+                logger.info(
+                    "[%s] Project CREATION intent detected in '%s' — forcing wrong_domain",
+                    self.agent_name,
+                    last_user_msg[:60],
+                )
+                return {
+                    "response_type": "done",
+                    "ai_message": AIMessage(
+                        content="I can help you manage existing projects, but let me route you to our "
+                        "Project Creation specialist to get this new project set up."
                     ),
                     "tool_calls": [],
                     "route_to": None,

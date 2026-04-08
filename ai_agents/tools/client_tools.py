@@ -348,6 +348,7 @@ class UpdateClientTool(BaseTool):
             return {"error": f"Client with ID {client_id} not found"}
 
         updated_fields = []
+        user_save_error = None
 
         # Update user fields
         if name:
@@ -363,7 +364,19 @@ class UpdateClientTool(BaseTool):
             updated_fields.append("address")
 
         if updated_fields:
-            client.save(update_fields=updated_fields + ["updated_at"])
+            try:
+                client.save(update_fields=updated_fields + ["updated_at"])
+            except Exception as e:
+                user_save_error = str(e)
+                # Check if it's a duplicate phone error
+                if "phone" in str(e).lower() or "unique" in str(e).lower():
+                    user_save_error = f"Phone number '{phone}' is already in use by another client"
+                else:
+                    user_save_error = f"Failed to update: {user_save_error}"
+                # Revert phone change if it caused the error
+                if "phone" in updated_fields:
+                    client.phone = None
+                    updated_fields.remove("phone")
 
         # Update profile fields
         profile_updated = []
@@ -384,18 +397,18 @@ class UpdateClientTool(BaseTool):
 
         all_updated = updated_fields + profile_updated
 
-        if not all_updated:
+        if not all_updated and not user_save_error:
             return {
                 "success": False,
                 "message": "No fields were provided to update",
                 "client_id": client_id,
             }
 
-        return {
+        result = {
             "success": True,
             "client_id": client_id,
             "updated_fields": all_updated,
-            "message": f"Successfully updated: {', '.join(all_updated)}",
+            "message": f"Successfully updated: {', '.join(all_updated)}" if all_updated else "No fields updated",
             "client": {
                 "id": client.id,
                 "name": client.name,
@@ -403,6 +416,13 @@ class UpdateClientTool(BaseTool):
                 "phone": client.phone,
             },
         }
+
+        if user_save_error:
+            result["warning"] = user_save_error
+            result["success"] = False
+            result["message"] = user_save_error
+
+        return result
 
 
 class GetClientOrdersInput(BaseModel):
@@ -623,6 +643,7 @@ class CreateClientInput(BaseModel):
     address: Optional[str] = Field(
         default=None, description="Shipping/billing address if available"
     )
+    website: Optional[str] = Field(default=None, description="Website URL if available")
 
 
 class CreateClientTool(BaseTool):
@@ -648,8 +669,9 @@ class CreateClientTool(BaseTool):
         company_name: Optional[str] = None,
         phone: Optional[str] = None,
         address: Optional[str] = None,
+        website: Optional[str] = None,
     ) -> Dict[str, Any]:
-        return self._create_client_sync(name, email, company_name, phone, address)
+        return self._create_client_sync(name, email, company_name, phone, address, website)
 
     async def _arun(
         self,
@@ -658,9 +680,10 @@ class CreateClientTool(BaseTool):
         company_name: Optional[str] = None,
         phone: Optional[str] = None,
         address: Optional[str] = None,
+        website: Optional[str] = None,
     ) -> Dict[str, Any]:
         return await sync_to_async(self._create_client_sync)(
-            name, email, company_name, phone, address
+            name, email, company_name, phone, address, website
         )
 
     def _create_client_sync(
@@ -670,6 +693,7 @@ class CreateClientTool(BaseTool):
         company_name: Optional[str] = None,
         phone: Optional[str] = None,
         address: Optional[str] = None,
+        website: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Create a new client."""
         from django.db import transaction
@@ -694,14 +718,15 @@ class CreateClientTool(BaseTool):
                     role=UserRoleChoices.CLIENT,
                 )
 
-                # Create client profile if we have company/address info
-                if company_name or address:
+                # Create client profile if we have any profile info (company, address, or website)
+                if company_name or address or website:
                     from client.models import ClientProfile
 
                     ClientProfile.objects.create(
                         user=user,
                         company_name=company_name,
                         address=address,
+                        website=website,
                     )
 
                 return {
@@ -711,6 +736,7 @@ class CreateClientTool(BaseTool):
                     "client_email": user.email,
                     "client_username": user.username,
                     "company_name": company_name,
+                    "website": website,
                     "message": f"Client {user.name} ({user.email}) created successfully",
                 }
 

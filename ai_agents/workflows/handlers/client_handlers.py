@@ -105,12 +105,16 @@ def execute_create_client(workflow_state: dict) -> dict:
         user.full_clean()
         user.save()
 
-        # Create ClientProfile if company_name provided
+        # Create ClientProfile if any profile info provided (company_name, address, or website)
         company_name = payload.get("company_name", "")
-        if company_name:
+        address = payload.get("address", "")
+        website = payload.get("website", "")
+        if company_name or address or website:
             ClientProfile.objects.create(
                 user=user,
                 company_name=company_name,
+                address=address,
+                website=website,
             )
 
         result = {

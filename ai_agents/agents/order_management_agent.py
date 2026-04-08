@@ -130,13 +130,16 @@ Order Tools:
 
 **Order Creation Workflow (CRITICAL - Follow Exactly):**
 1. Find the client (use smart_search or ask for client_id)
-2. If user mentions a project, search for it and get project_id
-3. Call create_sales_order with client_id (and project_id if available)
-4. WAIT for the order_id response
-5. Call add_order_item for each product using the order_id from step 4
-6. After all items are added, confirm completion and STOP
+2. BEFORE creating order, check for existing projects for this client (use smart_search with client context)
+3. Ask the user: "This client has X existing project(s). Should I use one of them, or create a new project for this order?"
+4. Wait for user's response before proceeding
+5. Once confirmed, call create_sales_order with client_id (and project_id if available)
+6. WAIT for the order_id response
+7. Call add_order_item for each product using the order_id from step 6
+8. After all items are added, confirm completion and STOP
 
 **IMPORTANT:**
+- ALWAYS ask about existing projects BEFORE creating an order - never auto-create a project
 - Call create_sales_order ONCE, then use its order_id for all add_order_item calls
 - NEVER call create_sales_order multiple times for the same order
 - After add_order_item succeeds, the order creation is COMPLETE - inform the user and stop
