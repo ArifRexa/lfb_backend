@@ -23,6 +23,7 @@ from billing.models import (
     InvoiceVendorServiceLine,
     PayableBill,
     ProjectTimeTrackerLine,
+    InvoicePOLineItem,
 )
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
@@ -44,250 +45,11 @@ from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
 )
+from purchase_order.serializers.order import OrderItemSerializer as POItemSerializer, OrderVendorServiceSerializer as POServiceSerializer
 from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
 from rest_framework.exceptions import ValidationError
-
-
-class BillSerializer(BaseModelSerializer):
-    """Full Bill serializer with all fields."""
-
-    representor_serializers = {"project": ProjectMiniSerializer}
-
-    client_details = UserBasicInfoSerializer(source="client", read_only=True)
-    ship_to_address_details = AddressSerializer(
-        source="ship_to_address", read_only=True
-    )
-    billing_address_details = AddressSerializer(
-        source="billing_address", read_only=True
-    )
-    purchase_orders_details = serializers.SerializerMethodField(read_only=True)
-
-    def get_purchase_orders_details(self, obj):
-        """Get detailed information about purchase orders."""
-        pos = obj.purchase_orders.select_related("vendor", "project", "client").all()
-        return [
-            {
-                "id": po.id,
-                "code": po.code,
-                "order_date": str(po.order_date) if po.order_date else None,
-                "due_date": str(po.due_date) if po.due_date else None,
-                "vendor": {
-                    "id": po.vendor.id if po.vendor else None,
-                    "name": po.vendor.name if po.vendor else None,
-                    "vendor_type": po.vendor.vendor_type
-                    if po.vendor and hasattr(po.vendor, "vendor_type")
-                    else None,
-                }
-                if po.vendor
-                else None,
-                "project": {
-                    "id": po.project.id if po.project else None,
-                    "name": po.project.name if po.project else None,
-                }
-                if po.project
-                else None,
-                "client": {
-                    "id": po.client.id if po.client else None,
-                    "name": po.client.name if po.client else None,
-                }
-                if po.client
-                else None,
-            }
-            for po in pos
-        ]
-
-    class Meta:
-        model = Bill
-        fields = "__all__"
-        read_only_fields = [
-            "code",
-            "bill_date",
-            "draft_at",
-            "approved_at",
-            "sent_at",
-            "paid_at",
-            "cancelled_at",
-            "deposited_at",
-            "mailed_at",
-        ]
-
-
-class BillListSerializer(BaseModelSerializer):
-    """Lightweight serializer for list views."""
-
-    client_name = serializers.CharField(source="client.name", read_only=True)
-    project_name = serializers.CharField(source="project.name", read_only=True)
-    order_code = serializers.IntegerField(source="order.code", read_only=True)
-    purchase_order_codes = serializers.SerializerMethodField(read_only=True)
-    purchase_orders_details = serializers.SerializerMethodField(read_only=True)
-    ship_to_address_details = AddressSerializer(
-        source="ship_to_address", read_only=True
-    )
-    billing_address_details = AddressSerializer(
-        source="billing_address", read_only=True
-    )
-
-    def get_purchase_order_codes(self, obj):
-        """Get list of purchase order codes."""
-        return list(obj.purchase_orders.values_list("code", flat=True))
-
-    def get_purchase_orders_details(self, obj):
-        """Get detailed information about purchase orders."""
-        pos = obj.purchase_orders.select_related("vendor").all()
-        return [
-            {
-                "id": po.id,
-                "code": po.code,
-                "vendor_name": po.vendor.name if po.vendor else None,
-            }
-            for po in pos
-        ]
-
-    class Meta:
-        model = Bill
-        fields = [
-            "id",
-            "code",
-            "client",
-            "client_name",
-            "project",
-            "project_name",
-            "order",
-            "order_code",
-            "purchase_orders",
-            "purchase_order_codes",
-            "purchase_orders_details",
-            "ship_to_address",
-            "ship_to_address_details",
-            "billing_address",
-            "billing_address_details",
-            "total_amount",
-            "status",
-            "bill_date",
-            "due_date",
-            "is_mailed",
-        ]
-
-
-class BillCreateSerializer(BaseModelSerializer):
-    """Serializer for creating bills."""
-
-    class Meta:
-        model = Bill
-        fields = [
-            "client",
-            "project",
-            "order",
-            "purchase_orders",
-            "ship_to_address",
-            "billing_address",
-            "line_items",
-            "subtotal",
-            "tax_type",
-            "tax_value",
-            "tax_total",
-            "discount_type",
-            "discount_value",
-            "discount_total",
-            "total_amount",
-            "due_date",
-            "notes",
-        ]
-
-    def validate(self, attrs):
-        """Validate that at least client is provided."""
-        if not attrs.get("client"):
-            raise serializers.ValidationError("Client is required")
-        return attrs
-
-
-class BillUpdateSerializer(BaseModelSerializer):
-    """Serializer for updating bills."""
-
-    class Meta:
-        model = Bill
-        fields = [
-            "purchase_orders",
-            "ship_to_address",
-            "billing_address",
-            "line_items",
-            "subtotal",
-            "tax_type",
-            "tax_value",
-            "tax_total",
-            "discount_type",
-            "discount_value",
-            "discount_total",
-            "total_amount",
-            "due_date",
-            "notes",
-            "status",
-            "is_mailed",
-        ]
-
-
-class BulkCreateBillsRequestSerializer(serializers.Serializer):
-    """Request serializer for bulk creating bills."""
-
-    bills = BillCreateSerializer(many=True, help_text="Array of bills to create")
-    vendor_invoice_asset_ids = serializers.ListField(
-        child=serializers.IntegerField(),
-        required=False,
-        help_text="Optional: Array of Asset IDs (vendor invoice PDFs) to link to ALL bills",
-    )
-
-    def validate_bills(self, value):
-        """Validate that bills array is not empty."""
-        if not value:
-            raise serializers.ValidationError("At least one bill is required")
-        return value
-
-
-class BillValidationErrorSerializer(serializers.Serializer):
-    """Serializer for individual bill validation errors."""
-
-    index = serializers.IntegerField(help_text="Index of the bill in the array")
-    data = serializers.JSONField(help_text="The bill data that failed validation")
-    errors = serializers.JSONField(help_text="Validation error details")
-
-
-class BulkCreateBillsResponseSerializer(serializers.Serializer):
-    """Response serializer for successful bulk bill creation."""
-
-    success = serializers.BooleanField(help_text="Whether the operation was successful")
-    created_count = serializers.IntegerField(help_text="Number of bills created")
-    bills = BillSerializer(
-        many=True, help_text="Array of created bills with full details"
-    )
-
-
-class BulkCreateBillsErrorResponseSerializer(serializers.Serializer):
-    """Response serializer for bulk bill creation errors."""
-
-    success = serializers.BooleanField(default=False, help_text="Operation failed")
-    error = serializers.CharField(help_text="Error message")
-    invalid_bills = BillValidationErrorSerializer(
-        many=True, required=False, help_text="Details of bills that failed validation"
-    )
-    valid_count = serializers.IntegerField(
-        required=False, help_text="Number of bills that passed validation"
-    )
-    invalid_count = serializers.IntegerField(
-        required=False, help_text="Number of bills that failed validation"
-    )
-
-
-class VendorInvoiceAssetSerializer(serializers.Serializer):
-    """Serializer for vendor invoice asset details."""
-
-    id = serializers.IntegerField(read_only=True)
-    file_url = serializers.URLField(read_only=True)
-    file_type = serializers.CharField(read_only=True)
-    asset_type = serializers.CharField(read_only=True)
-    details = serializers.CharField(read_only=True)
-    tags = serializers.ListField(child=serializers.CharField(), read_only=True)
-    created_at = serializers.DateTimeField(read_only=True)
+from django.db import transaction
 
 
 class BillMiniSerializer(BaseModelSerializer):
@@ -549,16 +311,29 @@ class InvoiceProductLineItemSerializer(BaseModelSerializer):
 class InvoicePOLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
-    entries = serializers.SerializerMethodField()
-
+    items = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        write_only=True,
+    )
+    services = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        write_only=True,
+    )
     representor_serializers = {"purchase_order": POMiniSerializer}
-
-    def get_entries(self, obj):
-        return get_po_entries_for_invoice_po_line(obj)
 
     class Meta:
         model = InvoicePOLine
         exclude = ["invoice"]
+
+    def to_representation(self,instance):
+        data = super().to_representation(instance)
+        data['items'] = POItemSerializer(instance.items.all(),many=True).data
+        data['services'] = POServiceSerializer(instance.services.all(),many=True).data
+        return data
 
 
 class InvoiceShipmentLineSerializer(BaseModelSerializer):
@@ -618,6 +393,36 @@ class InvoiceSerializer(BaseModelSerializer):
         model = Invoice
         fields = "__all__"
         read_only_fields = ["qbo_id", "code"]
+
+    def to_representation(self, instance):
+        """
+        Keep write format unchanged, but return purchase order lines grouped by PO so
+        frontend sees one PO with multiple groups.
+        """
+        data = super().to_representation(instance)
+        po_lines = data.get("purchase_order_lines") or []
+        if not po_lines:
+            return data
+
+        grouped_by_po = {}
+        for line in po_lines:
+            po = line.get("purchase_order")
+            po_id = po.get("id") if isinstance(po, dict) else po
+            if po_id is None:
+                continue
+
+            if po_id not in grouped_by_po:
+                grouped_by_po[po_id] = {
+                    "purchase_order": po,
+                    "groups": [],
+                }
+
+            line_data = line
+            line_data.pop("purchase_order", None)
+            grouped_by_po[po_id]["groups"].append(line_data)
+
+        data["purchase_order_lines"] = list(grouped_by_po.values())
+        return data
 
     def _add_product_lines(self, invoice, data: list):
         if not data:
@@ -968,11 +773,15 @@ class InvoiceSerializer(BaseModelSerializer):
 
         to_create = []
         to_update = []
+        line_item_links: list[tuple[InvoicePOLine, list[int] | None]] = []
+        line_service_links: list[tuple[InvoicePOLine, list[int] | None]] = []
 
         existing_po_lines = instance.purchase_order_lines.in_bulk()
 
         for i in purchase_order_lines:
             item_data = i.copy()
+            po_item_ids = item_data.pop("items", None)
+            po_service_ids = item_data.pop("services", None)
 
             if line := existing_po_lines.pop(item_data.get("id"), None):
                 to_update.append(line)
@@ -981,11 +790,14 @@ class InvoiceSerializer(BaseModelSerializer):
                 to_create.append(line)
             for attr, value in item_data.items():
                 setattr(line, attr, value)
+            line_item_links.append((line, po_item_ids))
+            line_service_links.append((line, po_service_ids))
 
         InvoicePOLine.objects.bulk_create(to_create, batch_size=1500)
         InvoicePOLine.objects.bulk_update(
             to_update,
             fields=[
+                "name",
                 "purchase_order",
                 "description",
                 "quantity",
@@ -997,6 +809,13 @@ class InvoiceSerializer(BaseModelSerializer):
                 "cost_tax",
             ],
         )
+        for item in line_item_links:
+            item[0].items.clear()
+            item[0].items.add(*item[1])
+        for service in line_service_links:
+            service[0].services.clear()
+            service[0].services.add(*service[1])
+
         InvoicePOLine.objects.filter(id__in=list(existing_po_lines.keys())).delete()
 
     def _upsert_shipment_lines(self, instance, shipment_lines: list):
@@ -1033,6 +852,7 @@ class InvoiceSerializer(BaseModelSerializer):
             id__in=list(existing_shipment_lines.keys())
         ).delete()
 
+    @transaction.atomic()
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
 
@@ -1054,6 +874,7 @@ class InvoiceSerializer(BaseModelSerializer):
         self._upsert_shipment_lines(invoice, shipment_lines)
         return invoice
 
+    @transaction.atomic()
     def update(self, instance, validated_data):
         product_lines = validated_data.pop("product_lines", None)
 
@@ -1098,3 +919,24 @@ class InvoiceStatusUpdateSerializer(BaseModelSerializer):
     class Meta:
         model = Invoice
         fields = ["status"]
+
+
+class InvoiceListSerializer(BaseModelSerializer):
+    code = serializers.CharField(read_only=True)
+    amount_paid = serializers.ReadOnlyField()
+    representor_serializers = {
+        "project": ProjectMiniSerializer,
+        "client": UserBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = Invoice
+        fields = [
+            "id",
+            "code",
+            "amount_paid",
+            "status",
+            "total_amount",
+            "due_date",
+            "client",
+        ]

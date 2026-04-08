@@ -11,6 +11,7 @@ from django.utils import timezone
 import re
 
 from app.utils.mixins.models import ModelMixin, NameModelMixin
+from app.utils.fields import MoneyField
 from billing.constants import (
     BillStatusChoices,
     PayableBillStatusChoices,
@@ -35,7 +36,7 @@ _expr_invoice_tax_total = Case(
         then=F("tax_value"),
     ),
     default=Value(Decimal("0.00")),
-    output_field=DecimalField(max_digits=16, decimal_places=2),
+    output_field=MoneyField(),
 )  # expression for Invoice.tax_amount GeneratedField, defined here to reduce redundancy.  Default is 0.00 instead of null to simplify calculations
 
 _expr_invoice_discount_total = Case(
@@ -45,7 +46,7 @@ _expr_invoice_discount_total = Case(
     ),
     When(discount_type=DiscountTypeChoices.AMOUNT, then=F("discount_value")),
     default=Value(Decimal("0.00")),
-    output_field=DecimalField(max_digits=16, decimal_places=2),
+    output_field=MoneyField(),
 )  # expression for Invoice.discount_amount GeneratedField, defined here to reduce redundancy. Default is 0.00 instead of null to simplify calculations
 
 
@@ -123,9 +124,7 @@ class Bill(ModelMixin):
     # )
 
     # Financial calculations
-    subtotal = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
+    subtotal = MoneyField(
         default=Decimal("0.00"),
         help_text="Subtotal before tax and discount (calculated on frontend and stored here for reference)",
     )
@@ -145,9 +144,7 @@ class Bill(ModelMixin):
         help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)",
     )
 
-    taxable_amount = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
+    taxable_amount = MoneyField(
         default=Decimal("0.00"),
         help_text="Total amount of taxable items (used for tax calculation)",
     )
@@ -155,7 +152,7 @@ class Bill(ModelMixin):
     tax_total = models.GeneratedField(
         expression=_expr_invoice_tax_total,
         db_persist=True,
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         help_text="Total tax amount",
     )
 
@@ -177,7 +174,7 @@ class Bill(ModelMixin):
     discount_total = models.GeneratedField(
         expression=_expr_invoice_discount_total,
         db_persist=True,
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
     )
 
     # Total amount
@@ -186,7 +183,7 @@ class Bill(ModelMixin):
         + _expr_invoice_tax_total
         - _expr_invoice_discount_total,
         db_persist=True,
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         help_text="Total amount after tax and discount",
     )
 
@@ -323,21 +320,6 @@ class Bill(ModelMixin):
     def __str__(self):
         return f"{self.code} - {self.client.name} - {self.total_amount}"
 
-    def attach_vendor_invoice(self, asset):
-        """
-        Link a vendor invoice asset to this bill.
-
-        Args:
-            asset: Asset instance (vendor invoice PDF)
-
-        Returns:
-            BillVendorInvoice: Junction record
-        """
-        junction, created = BillVendorInvoice.objects.get_or_create(
-            bill=self, asset=asset
-        )
-        return junction
-
     def get_vendor_invoices(self):
         """
         Get all vendor invoice assets linked to this bill.
@@ -398,9 +380,7 @@ class PayableBill(NameModelMixin):
         fk_field="object_id",
     )
     line_items = models.JSONField(default=dict, blank=True)
-    subtotal = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
+    subtotal = MoneyField(
         default=Decimal(0),
         help_text="Subtotal before tax and markup",
     )
@@ -416,9 +396,7 @@ class PayableBill(NameModelMixin):
         default=Decimal(0),
         help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)",
     )
-    tax_total = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
+    tax_total = MoneyField(
         default=Decimal(0),
         help_text="Calculated tax amount",
     )
@@ -434,15 +412,13 @@ class PayableBill(NameModelMixin):
         default=Decimal(0),
         help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)",
     )
-    discount_total = models.DecimalField(
-        max_digits=16,
-        decimal_places=2,
+    discount_total = MoneyField(
         default=Decimal(0),
         help_text="Calculated discount amount",
     )
     total_amount = models.GeneratedField(
         expression=F("subtotal") + F("tax_total") - F("discount_total"),
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         db_persist=True,
     )
 
@@ -535,10 +511,8 @@ class InvoiceProductLineItem(ModelMixin):
     is_taxable = models.BooleanField(default=False)
 
     quantity = models.PositiveIntegerField(default=1)
-    unit_price = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
-    )
-    unit_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    unit_price = MoneyField(default=Decimal(0))
+    unit_cost = MoneyField(default=Decimal(0))
 
     markup_type = models.CharField(
         max_length=16, choices=DiscountTypeChoices.choices, blank=True, default=""
@@ -548,9 +522,9 @@ class InvoiceProductLineItem(ModelMixin):
     amount = models.GeneratedField(
         expression=models.ExpressionWrapper(
             F("unit_price") * F("quantity"),
-            output_field=DecimalField(max_digits=16, decimal_places=2),
+            output_field=MoneyField(),
         ),
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         db_persist=True,
     )
 
@@ -574,9 +548,9 @@ class InvoiceVendorServiceLine(ModelMixin):
         "purchase_order.VendorService", on_delete=models.DO_NOTHING
     )
     description = models.TextField(default="", blank=True)
-    rate = models.DecimalField(max_digits=16, decimal_places=2)
+    rate = MoneyField()
     quantity = models.IntegerField(default=1)
-    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    amount = MoneyField(default=Decimal(0))
 
     is_taxable = models.BooleanField(default=False)
 
@@ -594,13 +568,13 @@ class InvoiceAdditionalFeeLine(NameModelMixin):
     )
     description = models.TextField(default="", blank=True)
     quantity = models.PositiveIntegerField(default=1)
-    unit_price = models.DecimalField(max_digits=16, decimal_places=2)
+    unit_price = MoneyField()
     amount = models.GeneratedField(
         expression=models.ExpressionWrapper(
             F("unit_price") * F("quantity"),
-            output_field=DecimalField(max_digits=16, decimal_places=2),
+            output_field=MoneyField(),
         ),
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
@@ -625,15 +599,13 @@ class InvoiceTaskLine(ModelMixin):
     )
     description = models.TextField(default="", blank=True)
     elapsed_hour = models.FloatField(default=0)
-    hourly_rate = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
-    )
+    hourly_rate = MoneyField(default=Decimal(0))
     amount = models.GeneratedField(
         expression=models.ExpressionWrapper(
             F("elapsed_hour") * F("hourly_rate"),
-            output_field=DecimalField(max_digits=16, decimal_places=2),
+            output_field=MoneyField(),
         ),
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
@@ -645,16 +617,14 @@ class ProjectTimeTrackerLine(ModelMixin):
     )
     project = models.ForeignKey("project.Project", on_delete=models.DO_NOTHING)
     elapsed_hour = models.FloatField(default=0)
-    hourly_rate = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
-    )
+    hourly_rate = MoneyField(default=Decimal(0))
 
     amount = models.GeneratedField(
         expression=models.ExpressionWrapper(
             F("elapsed_hour") * F("hourly_rate"),
-            output_field=DecimalField(max_digits=16, decimal_places=2),
+            output_field=MoneyField(),
         ),
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
@@ -667,13 +637,26 @@ class InvoicePOLine(ModelMixin):
     purchase_order = models.ForeignKey(
         "purchase_order.Order", on_delete=models.DO_NOTHING
     )
+    items = models.ManyToManyField(
+        "purchase_order.OrderItem",
+        through="InvoicePOLineItem",
+        blank=True,
+        related_name="invoice_po_lines",
+        help_text="Purchase order items included in this invoice PO group line",
+    )
+    services = models.ManyToManyField(
+        "purchase_order.OrderVendorService",
+        blank=True,
+        through="InvoiceVendorServiceLineItem",
+        related_name="invoice_po_lines",
+        help_text="Purchase order vendor services included in this invoice PO group line",
+    )
+    name = models.CharField(default="", blank=True, max_length=255)
     description = models.TextField(default="", blank=True)
     quantity = models.PositiveIntegerField(default=1)
-    unit_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
-    unit_price = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
-    )
-    cost_tax = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    unit_cost = MoneyField(default=Decimal(0))
+    unit_price = MoneyField(default=Decimal(0))
+    cost_tax = MoneyField(default=Decimal(0))
     markup = models.FloatField(null=True, blank=True)
     markup_type = models.CharField(
         max_length=16, choices=DiscountTypeChoices.choices, blank=True, default=""
@@ -695,9 +678,9 @@ class InvoicePOLine(ModelMixin):
                 * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2)),
             ),
             default=Value(Decimal("0.00")),
-            output_field=DecimalField(max_digits=16, decimal_places=2),
+            output_field=MoneyField(),
         ),
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         db_persist=True,
     )
     amount = models.GeneratedField(
@@ -719,13 +702,60 @@ class InvoicePOLine(ModelMixin):
                     then=Coalesce(F("markup"), Value(0)) * F("quantity"),
                 ),
                 default=Value(Decimal("0.00")),
-                output_field=DecimalField(max_digits=16, decimal_places=2),
+                output_field=MoneyField(),
             )
         ),
-        output_field=DecimalField(max_digits=16, decimal_places=2),
+        output_field=MoneyField(),
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
+
+
+class InvoicePOLineItem(ModelMixin):
+    """
+    Junction model linking grouped invoice PO lines to source PO items.
+    A single invoice PO line can contain multiple PO items with the same description.
+    """
+
+    invoice_po_line = models.ForeignKey(
+        "InvoicePOLine",
+        on_delete=models.CASCADE,
+        related_name="po_item_links",
+    )
+    po_item = models.ForeignKey(
+        "purchase_order.OrderItem",
+        on_delete=models.DO_NOTHING,
+        related_name="invoice_po_item_links",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["invoice_po_line", "po_item"],
+                name="uniq_invoice_po_line_po_item",
+            )
+        ]
+
+
+class InvoiceVendorServiceLineItem(ModelMixin):
+    invoice_po_line = models.ForeignKey(
+        "InvoicePOLine",
+        on_delete=models.CASCADE,
+        related_name="po_service_links",
+    )
+    po_vendor_service = models.ForeignKey(
+        "purchase_order.OrderVendorService",
+        on_delete=models.DO_NOTHING,
+        related_name="invoice_po_service_links",
+    )
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["invoice_po_line", "po_vendor_service"],
+                name="uniq_invoice_po_line_po_vendor_service",
+            )
+        ]
 
 
 class InvoiceShipmentLine(ModelMixin):
@@ -734,7 +764,7 @@ class InvoiceShipmentLine(ModelMixin):
     )
     shipment = models.ForeignKey("client.Shipment", on_delete=models.PROTECT)
     description = models.TextField(default="", blank=True)
-    amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal(0))
+    amount = MoneyField(default=Decimal(0))
     is_taxable = models.BooleanField(default=False)
 
 
@@ -742,9 +772,7 @@ class InvoicePayment(ModelMixin):
     invoice = models.ForeignKey(
         Invoice, on_delete=models.CASCADE, related_name="payments"
     )
-    amount = models.DecimalField(
-        max_digits=16, decimal_places=2, help_text="Amount of the payment"
-    )
+    amount = MoneyField(help_text="Amount of the payment")
     qbo_id = models.CharField(
         max_length=512, default="", blank=True, help_text="QuickBooks ID"
     )

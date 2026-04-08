@@ -302,7 +302,6 @@ class TaskSearchFilter(SearchFilter):
 
     def filter_queryset(self, request, queryset, view):
         q = request.query_params.get(self.search_param, "").strip()
-        print("here")
         if not q:
             return queryset
         query = SearchQuery(q, search_type="websearch", config="simple")

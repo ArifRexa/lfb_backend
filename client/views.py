@@ -1,4 +1,6 @@
 from datetime import timedelta
+from django.utils import timezone
+
 
 from django.contrib.auth import get_user_model
 from django.db.models import (
@@ -61,6 +63,37 @@ class OrderViewSet(BaseModelViewSet):
         .all()
     )
     filterset_class = OrderFilterSet
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        queryset = self.filter_queryset(self.get_queryset()).annotate(
+            items_count=Count("items", distinct=True)
+        )
+        return ExportMixin.export_xlsx(
+            self,
+            request=request,
+            queryset=queryset,
+            columns=[
+                "id",
+                "client__name",
+                "project__name",
+                "status",
+                "pending_at",
+                "items_count",
+            ],
+            rename_columns={
+                "id": "ID",
+                "client__name": "Client",
+                "project__name": "Project",
+                "status": "Status",
+                "pending_at": "Time",
+                "items_count": "Items Count",
+            },
+            ordered_column=[
+                "id"
+            ],
+            filename=f"Orders-{timezone.now()}",
+        )
 
 
 class OrderItemViewSet(BaseModelViewSet):
