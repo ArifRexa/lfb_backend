@@ -30,6 +30,16 @@ OWNER_ROLE_MAP = {
     "warehouse": UserRoleChoices.WAREHOUSE,
 }
 
+def _is_po(obj):
+    """Check if obj is a purchase_order.Order (not client.Order)."""
+    return obj._meta.app_label == "purchase_order"
+
+
+def _is_co(obj):
+    """Check if obj is a client.Order (not purchase_order.Order)."""
+    return obj._meta.app_label == "client"
+
+
 # ---------------------------------------------------------------------------
 # Badge rules — configurable per model type
 # Each rule:
@@ -74,12 +84,28 @@ BADGE_RULES = {
         },
     ],
     "order": [
+        # --- Purchase Order rules (purchase_order app) ---
         {
             "rule_key": "po_no_line_items",
             "badge_type": "blocking",
             "description": "Purchase order has no line items",
-            "check": lambda obj: not obj.order_items.exists(),
+            "check": lambda obj: _is_po(obj) and not obj.order_items.exists(),
             "owner_role": "production_manager",
+        },
+        # --- Client Order (CO) rules (client app) ---
+        {
+            "rule_key": "co_no_items",
+            "badge_type": "blocking",
+            "description": "Client order has no line items — add products before activating",
+            "check": lambda obj: _is_co(obj) and not obj.items.exists(),
+            "owner_role": "owner",
+        },
+        {
+            "rule_key": "co_low_confidence",
+            "badge_type": "warning",
+            "description": "AI extraction confidence is low — review required",
+            "check": lambda obj: _is_co(obj) and (obj.ai_processing_notes or {}).get("confidence") == "low",
+            "owner_role": "owner",
         },
     ],
     "bill": [

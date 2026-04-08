@@ -435,6 +435,92 @@ WORKFLOW_REGISTRY = {
         "allowed_roles": _ALL_INTERNAL_ROLES,
     },
     # -------------------------------------------------------------------------
+    # CO Intake Workflows
+    # -------------------------------------------------------------------------
+    "create_sales_order": {
+        "id": "create_sales_order",
+        "name": "Create Sales Order (CO)",
+        "type": "guided_write",
+        "agent": "sales_order_management",
+        "triggers": [
+            "new order",
+            "new co",
+            "create co",
+            "client order",
+            "create a sales order",
+            "new sales order",
+            "create order from email",
+            "create order from transcript",
+        ],
+        "required_entities": [],
+        "optional_entities": [
+            "client_id",
+            "client_name",
+            "client_email",
+            "project_id",
+            "project_name",
+            "source_email_id",
+            "source_fireflies_id",
+        ],
+        "steps": [
+            {
+                "name": "resolve_source",
+                "type": "conditional",
+                "description": "Determine source: email, transcript, slack, or manual",
+            },
+            {
+                "name": "extract_order_data",
+                "type": "llm",
+                "description": "Extract products, quantities, client info from source content",
+            },
+            {
+                "name": "confirm_order",
+                "type": "hitl",
+                "description": "User confirms extracted order data before creating CO",
+            },
+            {
+                "name": "execute_create_order",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.co_handlers.execute_create_co",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "activate_sales_order": {
+        "id": "activate_sales_order",
+        "name": "Activate Sales Order",
+        "type": "guided_write",
+        "agent": "sales_order_management",
+        "triggers": [
+            "activate order",
+            "activate co",
+            "confirm order",
+            "approve order",
+        ],
+        "required_entities": ["order_id"],
+        "optional_entities": [],
+        "steps": [
+            {
+                "name": "check_badges",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.co_handlers.check_co_activation",
+            },
+            {
+                "name": "confirm_activation",
+                "type": "hitl",
+                "description": "User confirms CO activation (Draft → Active)",
+            },
+            {
+                "name": "execute_activate",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.co_handlers.execute_activate_co",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    # -------------------------------------------------------------------------
     # Billing Workflows
     # -------------------------------------------------------------------------
     "create_invoice": {

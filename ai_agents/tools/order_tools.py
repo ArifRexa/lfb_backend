@@ -25,21 +25,44 @@ from inventory.models import Product
 
 class CreateSalesOrderInput(BaseModel):
     """Input schema for CreateSalesOrderTool."""
-    client_id: int = Field(description="ID of the client placing the order")
+    client_id: Optional[int] = Field(
+        default=None,
+        description="ID of the client (REQUIRED if client_name/client_email not provided)"
+    )
+    client_name: Optional[str] = Field(
+        default=None,
+        description="Client name — REQUIRED with client_email when client_id is unknown. Used to find or create."
+    )
+    client_email: Optional[str] = Field(
+        default=None,
+        description="Client email — REQUIRED with client_name when client_id is unknown. Used to find or create."
+    )
     project_id: Optional[int] = Field(
         default=None,
-        description="ID of the project this order is for (if mentioned in email)"
+        description="ID of the project (if known). If not provided, one will be found or created."
+    )
+    project_name: Optional[str] = Field(
+        default=None,
+        description="Project name — helps find existing project or name the new one"
     )
     source_email_id: Optional[int] = Field(
         default=None,
         description="ID of the email this order was extracted from"
+    )
+    source_fireflies_id: Optional[int] = Field(
+        default=None,
+        description="ID of the Fireflies transcript this order was extracted from"
+    )
+    source_slack_message_id: Optional[int] = Field(
+        default=None,
+        description="ID of the Slack message this order was extracted from"
     )
     ai_confidence: str = Field(
         default="medium",
         description="Confidence level of extraction: high, medium, low"
     )
     extraction_summary: str = Field(
-        description="Brief summary of what was extracted from email"
+        description="Brief summary of what was extracted"
     )
     ambiguities: Optional[List[str]] = Field(
         default=None,
@@ -55,9 +78,20 @@ class CreateSalesOrderTool(BaseTool):
     """
     name: str = "create_sales_order"
     description: str = """
-    Create a new sales order from email analysis.
-    The order will be created with PENDING status and requires PM confirmation.
-    Stock will NOT be deducted until the PM confirms the order.
+    Create a new Client Order (CO) in PENDING (Draft) status for PM review.
+    A CO ALWAYS requires a client and a project — the tool will find or create them.
+
+    Client resolution (in order):
+    1. client_id → direct lookup
+    2. client_email → exact match
+    3. client_name → fuzzy search (single match)
+    4. client_name + client_email → creates new client
+    You MUST provide at least one of: client_id, or client_name + client_email.
+
+    Project resolution (in order):
+    1. project_id → direct lookup
+    2. project_name + client → search existing, or create new
+    If nothing provided, a project is auto-created named "Order from {client}".
 
     After creating the order, use add_order_item tool to add products.
 
@@ -65,66 +99,138 @@ class CreateSalesOrderTool(BaseTool):
     """
     args_schema: Type[BaseModel] = CreateSalesOrderInput
 
-    def _run(
-        self,
-        client_id: int,
-        project_id: Optional[int] = None,
-        source_email_id: Optional[int] = None,
-        ai_confidence: str = "medium",
-        extraction_summary: str = "",
-        ambiguities: Optional[List[str]] = None
-    ) -> Dict[str, Any]:
+    def _run(self, **kwargs) -> Dict[str, Any]:
         """Synchronous execution"""
-        return self._create_order_sync(
-            client_id, project_id, source_email_id,
-            ai_confidence, extraction_summary, ambiguities
-        )
+        return self._create_order_sync(**kwargs)
 
-    async def _arun(
-        self,
-        client_id: int,
-        project_id: Optional[int] = None,
-        source_email_id: Optional[int] = None,
-        ai_confidence: str = "medium",
-        extraction_summary: str = "",
-        ambiguities: Optional[List[str]] = None
-    ) -> Dict[str, Any]:
+    async def _arun(self, **kwargs) -> Dict[str, Any]:
         """Async execution"""
-        return await sync_to_async(self._create_order_sync)(
-            client_id, project_id, source_email_id,
-            ai_confidence, extraction_summary, ambiguities
+        return await sync_to_async(self._create_order_sync)(**kwargs)
+
+    def _resolve_client(
+        self,
+        client_id: Optional[int],
+        client_name: Optional[str],
+        client_email: Optional[str],
+    ) -> tuple:
+        """
+        Find or create client. Returns (client, was_created, error_dict).
+        Priority: client_id → email lookup → name search → create new.
+        """
+        from django.contrib.auth.hashers import make_password
+        import uuid
+
+        # 1. Direct ID lookup
+        if client_id:
+            try:
+                return ClientUser.objects.get(id=client_id), False, None
+            except ClientUser.DoesNotExist:
+                pass  # Fall through to name/email lookup
+
+        # 2. Email lookup (exact)
+        if client_email:
+            client = User.objects.filter(
+                email__iexact=client_email,
+                role=UserRoleChoices.CLIENT,
+            ).first()
+            if client:
+                return client, False, None
+
+        # 3. Name search (fuzzy)
+        if client_name:
+            matches = User.objects.filter(
+                name__icontains=client_name,
+                role=UserRoleChoices.CLIENT,
+            )
+            if matches.count() == 1:
+                return matches.first(), False, None
+
+        # 4. Create new client if we have enough info
+        if client_name and client_email:
+            username = client_email.split("@")[0] + "_" + str(uuid.uuid4())[:8]
+            client = User.objects.create(
+                username=username,
+                name=client_name,
+                email=client_email,
+                password=make_password(uuid.uuid4().hex),
+                role=UserRoleChoices.CLIENT,
+            )
+            return client, True, None
+
+        # Not enough info
+        return None, False, {
+            'error': 'Client not found. Provide client_id, or both client_name and client_email to create one.'
+        }
+
+    def _resolve_project(
+        self,
+        project_id: Optional[int],
+        project_name: Optional[str],
+        client,
+    ) -> tuple:
+        """
+        Find or create project. Returns (project, was_created, error_dict).
+        """
+        # 1. Direct ID lookup
+        if project_id:
+            try:
+                return Project.objects.get(id=project_id), False, None
+            except Project.DoesNotExist:
+                pass  # Fall through
+
+        # 2. Search by name for this client
+        if project_name and client:
+            project = Project.objects.filter(
+                name__icontains=project_name,
+                client=client,
+            ).first()
+            if project:
+                return project, False, None
+
+        # 3. Create new project
+        name = project_name or f"Order from {client.name}"
+        project = Project.objects.create(
+            name=name,
+            client=client,
         )
+        return project, True, None
 
     def _create_order_sync(
         self,
-        client_id: int,
+        client_id: Optional[int] = None,
+        client_name: Optional[str] = None,
+        client_email: Optional[str] = None,
         project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
         source_email_id: Optional[int] = None,
+        source_fireflies_id: Optional[int] = None,
+        source_slack_message_id: Optional[int] = None,
         ai_confidence: str = "medium",
         extraction_summary: str = "",
         ambiguities: Optional[List[str]] = None
     ) -> Dict[str, Any]:
-        """Execute order creation."""
+        """Execute order creation with auto find-or-create for client and project."""
         try:
             from notification.models import Notification
             from notification.constants import NotificationTypeChoices
-            from user.models import User
-            from user.constants import UserRoleChoices
             from django.utils import timezone
             from datetime import timedelta
 
-            client = ClientUser.objects.get(id=client_id)
+            # --- Resolve client ---
+            client, client_created, err = self._resolve_client(
+                client_id, client_name, client_email
+            )
+            if err:
+                return err
 
-            # Validate project if provided
-            project = None
-            if project_id:
-                try:
-                    project = Project.objects.get(id=project_id)
-                except Project.DoesNotExist:
-                    return {'error': f'Project with ID {project_id} not found'}
+            # --- Resolve project ---
+            project, project_created, err = self._resolve_project(
+                project_id, project_name, client
+            )
+            if err:
+                return err
 
             # Idempotency check: prevent duplicate orders within 5 minutes
-            # Same client + project + similar extraction summary
             recent_cutoff = timezone.now() - timedelta(minutes=5)
             recent_orders = Order.objects.filter(
                 client=client,
@@ -134,14 +240,12 @@ class CreateSalesOrderTool(BaseTool):
             )
 
             if recent_orders.exists():
-                # Check if extraction summary is similar (prevent exact duplicates)
                 for order in recent_orders:
                     existing_notes = order.ai_processing_notes or {}
                     existing_summary = existing_notes.get('extraction_summary', '')
-                    # Simple similarity check - if summaries share key terms
-                    if (extraction_summary and 
-                        existing_summary and 
-                        len(set(extraction_summary.lower().split()) & 
+                    if (extraction_summary and
+                        existing_summary and
+                        len(set(extraction_summary.lower().split()) &
                             set(existing_summary.lower().split())) > 3):
                         return {
                             'error': f'Duplicate order detected: Order #{order.id} was already created '
@@ -151,21 +255,42 @@ class CreateSalesOrderTool(BaseTool):
                             'is_duplicate': True,
                         }
 
-            # Validate source email if provided
+            # Resolve source objects
             source_email = None
             if source_email_id:
-                try:
-                    source_email = GmailEmail.objects.get(id=source_email_id)
-                except GmailEmail.DoesNotExist:
-                    return {'error': f'Email with ID {source_email_id} not found'}
+                source_email = GmailEmail.objects.filter(id=source_email_id).first()
+
+            source_fireflies = None
+            if source_fireflies_id:
+                from integration.models import FirefliesMeeting
+                source_fireflies = FirefliesMeeting.objects.filter(id=source_fireflies_id).first()
+
+            source_slack_message = None
+            if source_slack_message_id:
+                from integration.models import SlackMessage
+                source_slack_message = SlackMessage.objects.filter(id=source_slack_message_id).first()
+
+            # Determine source type for notes
+            source_type = "manual"
+            if source_email:
+                source_type = "email"
+            elif source_fireflies:
+                source_type = "transcript"
+            elif source_slack_message:
+                source_type = "slack"
 
             # Prepare AI processing notes
             ai_notes = {
+                'source_type': source_type,
                 'source_email_id': source_email_id,
+                'source_fireflies_id': source_fireflies_id,
+                'source_slack_message_id': source_slack_message_id,
                 'confidence': ai_confidence,
                 'extraction_summary': extraction_summary,
                 'ambiguities': ambiguities or [],
-                'matched_products': [],  # Will be populated by add_order_item
+                'matched_products': [],
+                'client_created': client_created,
+                'project_created': project_created,
             }
 
             # Create order
@@ -173,10 +298,19 @@ class CreateSalesOrderTool(BaseTool):
                 client=client,
                 project=project,
                 source_email=source_email,
+                source_fireflies=source_fireflies,
+                source_slack_message=source_slack_message,
                 status=OrderStatusChoices.PENDING,
                 is_ai_generated=True,
                 ai_processing_notes=ai_notes,
             )
+
+            # Evaluate badge rules on the new order
+            try:
+                from ai_agents.services.badge_rules import BadgeRulesEngine
+                BadgeRulesEngine().evaluate_object(order)
+            except Exception:
+                pass  # Don't block order creation if badge eval fails
 
             # Send notification to Project Managers
             project_managers = User.objects.filter(
@@ -185,20 +319,27 @@ class CreateSalesOrderTool(BaseTool):
             ).order_by("id")
 
             if project_managers.exists():
-                project_name = project.name if project else "N/A"
                 confidence_emoji = {
-                    'high': '✅',
-                    'medium': '⚠️',
-                    'low': '❓'
-                }.get(ai_confidence, '❓')
+                    'high': '\u2705',
+                    'medium': '\u26a0\ufe0f',
+                    'low': '\u2753'
+                }.get(ai_confidence, '\u2753')
+
+                created_notes = []
+                if client_created:
+                    created_notes.append(f"New client created: {client.name}")
+                if project_created:
+                    created_notes.append(f"New project created: {project.name}")
 
                 notification_title = f"AI created sales order #{order.id} - Review needed"
                 notification_message = (
                     f"{confidence_emoji} Confidence: {ai_confidence.upper()}\n"
+                    f"Source: {source_type}\n"
                     f"Client: {client.name}\n"
-                    f"Project: {project_name}\n"
+                    f"Project: {project.name}\n"
                     f"Summary: {extraction_summary}\n"
                     f"{'Ambiguities: ' + ', '.join(ambiguities) if ambiguities else ''}"
+                    f"{chr(10) + chr(10).join(created_notes) if created_notes else ''}"
                 )
 
                 Notification.add_notification(
@@ -212,9 +353,15 @@ class CreateSalesOrderTool(BaseTool):
             return {
                 'success': True,
                 'order_id': order.id,
+                'order_code': order.code,
                 'status': order.status,
+                'source_type': source_type,
                 'client': client.name,
-                'project': project.name if project else None,
+                'client_id': client.id,
+                'client_created': client_created,
+                'project': project.name,
+                'project_id': project.id,
+                'project_created': project_created,
                 'created_at': str(order.created_at),
                 'message': f'Sales order #{order.id} created with PENDING status for PM review',
                 'notification_sent': project_managers.exists(),
@@ -222,23 +369,21 @@ class CreateSalesOrderTool(BaseTool):
                     'order': {
                         'id': order.id,
                         'client_id': client.id,
-                        'project_id': project.id if project else None,
+                        'project_id': project.id,
                     },
                     'client': {
                         'id': client.id,
                         'name': client.name,
                     },
-                    **({'project': {
+                    'project': {
                         'id': project.id,
                         'name': project.name,
                         'code': project.code,
                         'client_id': project.client_id,
-                    }} if project else {}),
+                    },
                 },
             }
 
-        except ClientUser.DoesNotExist:
-            return {'error': f'Client with ID {client_id} not found'}
         except Exception as e:
             return {'error': f'Failed to create order: {str(e)}'}
 
