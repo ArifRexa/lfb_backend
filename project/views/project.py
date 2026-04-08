@@ -194,7 +194,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
                 "name",
                 "status",
                 "work_type__name",
-                # "desired_due_date",
+                "desired_due_date",
                 "priority",
                 "client__name",
                 "created_at",
@@ -205,15 +205,15 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
                 "status": "Status",
                 "client__name": "Client",
                 "created_at": "Created At",
+                "priority": "Priority",
+                "work_type__name": "Work Type",
+                "desired_due_date": "Due Date",
+                
             },
             ordered_column=[
-                "id",
-                "name",
-                "client__name",
-                "status",
-                "created_at",
+                "id"
             ],
-            filename=f"Projects {timezone.now()}",
+            filename=f"Purchase Orders {timezone.now()}",
            
         )
 
