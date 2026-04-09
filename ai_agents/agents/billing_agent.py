@@ -33,6 +33,8 @@ from ai_agents.tools.billing_tools import (
 )
 from ai_agents.tools.client_tools import SearchClientsTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
+from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 
 logger = logging.getLogger(__name__)
 
@@ -72,7 +74,7 @@ class BillingAgent:
             GetBillingSummaryTool(),
             SearchClientsTool(),
             RememberPreferenceTool(),
-        ]
+        ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
@@ -117,12 +119,17 @@ Client helpers:
 - "Which projects can be billed?" → get_billable_projects
 - "Payments for invoice INV-001" → get_invoice_payments
 
-**When to signal wrong domain:**
-- "create a task" → use [DONE:wrong_domain]
-- "create a project" → use [DONE:wrong_domain]
-- "create a purchase order" → use [DONE:wrong_domain] (that's PurchaseOrderAgent)
-- "create an opportunity" → use [DONE:wrong_domain] (that's OpportunityAgent)
-NEVER say "I can't help" without including [DONE:wrong_domain].
+**Smart Delegation (CRITICAL — use instead of telling user you can't help):**
+When the user needs something from another domain, delegate seamlessly:
+- "create a task" or task operations → [DELEGATE:task_management] <user's request>
+- "order details" or order operations → [DELEGATE:order_management] <user's request>
+- "client info" or client operations → [DELEGATE:client_management] <user's request>
+- "purchase orders" → [DELEGATE:purchase_order_management] <user's request>
+- "project details" → [DELEGATE:project_management] <user's request>
+
+After delegation completes, you will automatically resume with the updated context.
+NEVER tell the user "I can't help" — ALWAYS delegate to the right specialist.
+If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 
 **Communication Style:**
 - Be structured — use bullet points or tables for invoice lists
@@ -170,53 +177,7 @@ NEVER say "I can't help" without including [DONE:wrong_domain].
                 return tool
         return None
 
-    _WRONG_DOMAIN_PHRASES = [
-        "unable to assist",
-        "can't help with",
-        "cannot help with",
-        "not my area",
-        "outside my scope",
-        "beyond my capabilities",
-        "i'm not able to",
-        "i am not able to",
-        "not within my domain",
-    ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
-        content = ai_message.content if hasattr(ai_message, "content") else ""
-        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
-
-        done = False
-        done_reason = None
-        if "[DONE:" in content:
-            done = True
-            start = content.find("[DONE:") + 6
-            end = content.find("]", start)
-            if end > start:
-                done_reason = content[start:end].strip()
-            content = content.replace(f"[DONE:{done_reason}]", "").strip()
-            ai_message = AIMessage(content=content)
-
-        if not done and not tool_calls and content:
-            content_lower = content.lower()
-            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
-                done = True
-                done_reason = "wrong_domain"
-
-        if done:
-            response_type = "done"
-        elif tool_calls:
-            response_type = "tool_calls"
-        else:
-            response_type = "text"
-
-        return {
-            "response_type": response_type,
-            "ai_message": ai_message,
-            "tool_calls": tool_calls or [],
-            "route_to": None,
-            "state": state,
-            "done": done,
-            "done_reason": done_reason,
-            "done_data": {},
-        }
+        """Classify the LLM response into the standard decision format."""
+        return classify_response(ai_message, state, self.agent_name)

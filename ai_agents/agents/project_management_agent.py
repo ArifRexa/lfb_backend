@@ -23,6 +23,8 @@ from langchain.tools import BaseTool
 
 from ai_agents.utils.messages import sanitize_messages, limit_message_history
 from ai_agents.context.focus import format_focus_for_prompt
+from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
@@ -88,7 +90,7 @@ class ProjectManagementAgent:
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
             RememberPreferenceTool(),
-        ]
+        ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
@@ -179,27 +181,17 @@ If the user asks to create tasks, add tasks, update tasks, list tasks with detai
 Do NOT attempt to use update_project_status or any other tool as a substitute for task operations.
 Do NOT try to be helpful by changing the project status when the user asks to create tasks — that is wrong.
 
-**When to signal wrong domain (CRITICAL):**
-If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
-Examples that need [DONE:wrong_domain]:
-- "create tasks" / "create those tasks" / "add tasks" → [DONE:wrong_domain]
-- "please create those task on this project" → [DONE:wrong_domain]
-- "search tasks" → [DONE:wrong_domain]
-- "show pending tasks" → [DONE:wrong_domain]
-- "create a new task" → [DONE:wrong_domain]
-- "update task status" → [DONE:wrong_domain]
-- "task workload" → [DONE:wrong_domain]
-- "update client phone" → [DONE:wrong_domain]
-- "find client John" → [DONE:wrong_domain]
-- "create an order" → [DONE:wrong_domain]
-- "create a new project" → you handle queries only, not creation → [DONE:wrong_domain]
-- "find emails for this project" → [DONE:wrong_domain]
-- "show me emails" → [DONE:wrong_domain]
-- "latest emails" → [DONE:wrong_domain]
-- "email thread" → [DONE:wrong_domain]
-- "attachments from email" → [DONE:wrong_domain]
-NEVER say "I can't help" or "I'm unable to" without also including [DONE:wrong_domain].
-Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another agent can handle it.
+**Smart Delegation (CRITICAL — use instead of telling user you can't help):**
+When the user needs something from another domain, delegate seamlessly:
+- "create a task" or task operations → [DELEGATE:task_management] <user's request>
+- "create an order" or order operations → [DELEGATE:order_management] <user's request>
+- "client info" or client operations → [DELEGATE:client_management] <user's request>
+- "create a new project" (new project request) → [DELEGATE:project_creation] <user's request>
+- "check billing" → [DELEGATE:billing_management] <user's request>
+
+After delegation completes, you will automatically resume with the updated context.
+NEVER tell the user "I can't help" — ALWAYS delegate to the right specialist.
+If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 
 **Things you CAN handle (do NOT signal wrong_domain):**
 - "update project status" → use update_project_status tool
@@ -263,38 +255,6 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
                 return tool
         return None
 
-    # Phrases that indicate the LLM is declining a request outside its domain
-    # but forgot to include the [DONE:wrong_domain] marker.
-    _WRONG_DOMAIN_PHRASES = [
-        "unable to assist",
-        "unable to search",
-        "unable to access",
-        "unable to retrieve",
-        "unable to find email",
-        "can't help with",
-        "cannot help with",
-        "can't search",
-        "cannot search",
-        "not my area",
-        "outside my scope",
-        "beyond my capabilities",
-        "i'm not able to",
-        "i am not able to",
-        "i'm unable to",
-        "i am unable to",
-        "reach out to someone",
-        "not within my domain",
-        "check your email client",
-        "check your email",
-        "don't have access to email",
-        "no access to email",
-        "can't create new projects",
-        "cannot create new projects",
-        "i can't create projects",
-        "i cannot create projects",
-        "i'm not able to create",
-        "i am not able to create",
-    ]
 
     @staticmethod
     def _get_last_user_message(state: dict) -> str:
@@ -340,93 +300,4 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
-        content = ai_message.content if hasattr(ai_message, "content") else ""
-        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
-
-        # Programmatic guard: if user asked for task operations, force wrong_domain
-        # regardless of what the LLM decided to do (prevents misuse of project tools)
-        last_user_msg = self._get_last_user_message(state)
-        if last_user_msg:
-            msg_lower = last_user_msg.lower()
-            if any(phrase in msg_lower for phrase in self._TASK_INTENT_PHRASES):
-                logger.info(
-                    "[%s] Task intent detected in '%s' — forcing wrong_domain",
-                    self.agent_name,
-                    last_user_msg[:60],
-                )
-                return {
-                    "response_type": "done",
-                    "ai_message": AIMessage(
-                        content="Let me route you to the task management specialist "
-                        "who can handle task creation and updates."
-                    ),
-                    "tool_calls": [],
-                    "route_to": None,
-                    "state": state,
-                    "done": True,
-                    "done_reason": "wrong_domain",
-                    "done_data": {},
-                }
-
-            # Programmatic guard: if user asked for project creation, force wrong_domain
-            # regardless of what the LLM decided to do (prevents misuse of project tools)
-            if any(phrase in msg_lower for phrase in self._PROJECT_CREATION_INTENT):
-                logger.info(
-                    "[%s] Project CREATION intent detected in '%s' — forcing wrong_domain",
-                    self.agent_name,
-                    last_user_msg[:60],
-                )
-                return {
-                    "response_type": "done",
-                    "ai_message": AIMessage(
-                        content="I can help you manage existing projects, but let me route you to our "
-                        "Project Creation specialist to get this new project set up."
-                    ),
-                    "tool_calls": [],
-                    "route_to": None,
-                    "state": state,
-                    "done": True,
-                    "done_reason": "wrong_domain",
-                    "done_data": {},
-                }
-
-        # Check for done signal
-        done = False
-        done_reason = None
-        if "[DONE:" in content:
-            done = True
-            start = content.find("[DONE:") + 6
-            end = content.find("]", start)
-            if end > start:
-                done_reason = content[start:end].strip()
-            # Clean the marker from the displayed content
-            content = content.replace(f"[DONE:{done_reason}]", "").strip()
-            ai_message = AIMessage(content=content)
-
-        # Fallback: detect implicit wrong_domain when LLM forgot the marker
-        if not done and not tool_calls and content:
-            content_lower = content.lower()
-            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
-                done = True
-                done_reason = "wrong_domain"
-                logger.debug(
-                    "[%s] Implicit wrong_domain detected in response", self.agent_name
-                )
-
-        if done:
-            response_type = "done"
-        elif tool_calls:
-            response_type = "tool_calls"
-        else:
-            response_type = "text"
-
-        return {
-            "response_type": response_type,
-            "ai_message": ai_message,
-            "tool_calls": tool_calls or [],
-            "route_to": None,
-            "state": state,
-            "done": done,
-            "done_reason": done_reason,
-            "done_data": {},
-        }
+        return classify_response(ai_message, state, self.agent_name)
