@@ -25,6 +25,8 @@ from langchain.tools import BaseTool
 
 from ai_agents.utils.messages import sanitize_messages, limit_message_history
 from ai_agents.context.focus import format_focus_for_prompt
+from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.tools import (
     SmartSearchTool,
     SearchOrdersTool,
@@ -34,6 +36,9 @@ from ai_agents.tools import (
     CreateSalesOrderTool,
     AddOrderItemTool,
     RememberPreferenceTool,
+    SearchClientsTool,
+    GetClientDetailsTool,
+    GetClientProjectsTool,
 )
 
 
@@ -81,7 +86,11 @@ class OrderManagementAgent:
             CreateSalesOrderTool(),
             AddOrderItemTool(),
             RememberPreferenceTool(),
-        ]
+            # Shared cross-domain read tools (avoid delegation for simple lookups)
+            SearchClientsTool(),
+            GetClientDetailsTool(),
+            GetClientProjectsTool(),
+        ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
@@ -128,30 +137,44 @@ Order Tools:
 - create_sales_order: Create a new order for a client (requires client_id)
 - add_order_item: Add a product to an existing order
 
+Client Tools (shared — use these to look up clients without switching agents):
+- search_clients: Find clients by name, email, phone, or company
+- get_client_details: Get full client info by ID, email, code, or name
+- get_client_projects: Get all projects for a client (by name or email)
+
 **Order Creation Workflow (CRITICAL - Follow Exactly):**
-1. Find the client (use smart_search or ask for client_id)
-2. BEFORE creating order, check for existing projects for this client (use smart_search with client context)
-3. Ask the user: "This client has X existing project(s). Should I use one of them, or create a new project for this order?"
-4. Wait for user's response before proceeding
-5. Once confirmed, call create_sales_order with client_id (and project_id if available)
-6. WAIT for the order_id response
-7. Call add_order_item for each product using the order_id from step 6
-8. After all items are added, confirm completion and STOP
+1. Find the client using search_clients or smart_search
+2. If client NOT found: immediately delegate with [DELEGATE:client_management] Create client: <name and any details from conversation>
+   Do NOT ask the user for more info — delegate to the client specialist who will handle it.
+3. Once you have a client_id, check for existing projects (use smart_search or get_client_projects)
+4. Ask the user: "This client has X existing project(s). Should I use one of them, or create a new project for this order?"
+5. Wait for user's response before proceeding
+6. Once confirmed, call create_sales_order with client_id (and project_id if available)
+7. WAIT for the order_id response
+8. Call add_order_item for each product using the order_id from step 6
+9. After all items are added, confirm completion and STOP
 
 **IMPORTANT:**
+- If search_clients returns EMPTY results for a client name, ALWAYS delegate to client_management to create the client. Do NOT ask the user for details — delegate immediately.
 - ALWAYS ask about existing projects BEFORE creating an order - never auto-create a project
 - Call create_sales_order ONCE, then use its order_id for all add_order_item calls
 - NEVER call create_sales_order multiple times for the same order
 - After add_order_item succeeds, the order creation is COMPLETE - inform the user and stop
 - If the user provides a project_id explicitly, use it directly without searching
 
-**When to signal wrong domain (CRITICAL):**
-If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
-Examples that need [DONE:wrong_domain]:
-- "show me tasks" → you don't have task tools → [DONE:wrong_domain]
-- "update client info" → you don't have client update tools → [DONE:wrong_domain]
-- "create a project" → you don't have project creation tools → [DONE:wrong_domain]
-NEVER say "I can't help" without also including [DONE:wrong_domain].
+**Cross-Domain Handoff (MANDATORY — call these tools when the request is outside your domain):**
+You have handoff tools for seamless delegation. Call them like any other tool:
+
+- handoff_to_client_management: When user needs client creation, updates, or client not found
+- handoff_to_task_management: When user needs task creation, updates, or task queries
+- handoff_to_project_creation: When user needs a new project created
+- handoff_to_billing_management: When user asks about invoices or billing
+- handoff_to_purchase_order_management: When user asks about POs or vendors
+
+IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside your domain.
+Include the user's full request in the "reason" field, and any entity IDs in "context".
+After handoff, you automatically resume with updated context (e.g., new client_id).
+Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
 
 **Communication Style:**
 - Be warm and helpful (you're part of Bravo's team)
@@ -270,61 +293,7 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
                 return tool
         return None
 
-    # Phrases that indicate the LLM is declining a request outside its domain
-    # but forgot to include the [DONE:wrong_domain] marker.
-    _WRONG_DOMAIN_PHRASES = [
-        "unable to assist",
-        "can't help with",
-        "cannot help with",
-        "not my area",
-        "outside my scope",
-        "beyond my capabilities",
-        "i'm not able to",
-        "i am not able to",
-        "reach out to someone",
-        "not within my domain",
-    ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
-        content = ai_message.content if hasattr(ai_message, "content") else ""
-        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
-
-        done = False
-        done_reason = None
-        if "[DONE:" in content:
-            done = True
-            start = content.find("[DONE:") + 6
-            end = content.find("]", start)
-            if end > start:
-                done_reason = content[start:end].strip()
-            content = content.replace(f"[DONE:{done_reason}]", "").strip()
-            ai_message = AIMessage(content=content)
-
-        # Fallback: detect implicit wrong_domain when LLM forgot the marker
-        if not done and not tool_calls and content:
-            content_lower = content.lower()
-            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
-                done = True
-                done_reason = "wrong_domain"
-                logger.debug(
-                    "[%s] Implicit wrong_domain detected in response", self.agent_name
-                )
-
-        if done:
-            response_type = "done"
-        elif tool_calls:
-            response_type = "tool_calls"
-        else:
-            response_type = "text"
-
-        return {
-            "response_type": response_type,
-            "ai_message": ai_message,
-            "tool_calls": tool_calls or [],
-            "route_to": None,
-            "state": state,
-            "done": done,
-            "done_reason": done_reason,
-            "done_data": {},
-        }
+        return classify_response(ai_message, state, self.agent_name)

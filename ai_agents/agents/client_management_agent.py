@@ -38,6 +38,8 @@ from ai_agents.tools import (
     RememberPreferenceTool,
 )
 
+from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 logger = logging.getLogger(__name__)
 
 
@@ -82,7 +84,7 @@ class ClientManagementAgent:
             GetClientProjectsTool(),
             SearchProductsTool(),
             RememberPreferenceTool(),
-        ]
+        ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
@@ -135,15 +137,20 @@ Client-Related Data:
 - After the user picks, use the client ID for the next tool call.
 - For partial name searches (e.g. "john", "acme"), always expect possible multiple matches.
 
-**When to signal wrong domain (CRITICAL):**
-If the user asks about something you CANNOT handle with your tools, you MUST include the marker [DONE:wrong_domain] in your response.
-Examples that need [DONE:wrong_domain]:
-- "give me task details" → you don't have task detail tools → [DONE:wrong_domain]
-- "update the task status" → you don't have task tools → [DONE:wrong_domain]
-- "create an order" → you don't have order creation tools → [DONE:wrong_domain]
-- "show project tasks" → you don't have project task tools → [DONE:wrong_domain]
-NEVER say "I can't help" or "unable to assist" WITHOUT also including [DONE:wrong_domain].
-The marker tells the system to route to the right specialist automatically.
+**Cross-Domain Handoff (MANDATORY — call these tools when the request is outside your domain):**
+You have handoff tools for seamless delegation. Call them like any other tool:
+
+- handoff_to_task_management: When user needs task creation, updates, or task queries
+- handoff_to_order_management: When user needs order creation or order queries
+- handoff_to_project_creation: When user needs a new project created
+- handoff_to_billing_management: When user asks about invoices or billing
+- handoff_to_project_management: When user asks about project details or status
+- handoff_to_purchase_order_management: When user asks about POs
+
+IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside your domain.
+Include the user's full request in the "reason" field, and any entity IDs in "context".
+After handoff, you automatically resume with updated context.
+Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
 
 **Communication Style:**
 - Be warm and helpful (you're part of Bravo's team)
@@ -198,61 +205,7 @@ The marker tells the system to route to the right specialist automatically.
                 return tool
         return None
 
-    # Phrases that indicate the LLM is declining a request outside its domain
-    # but forgot to include the [DONE:wrong_domain] marker.
-    _WRONG_DOMAIN_PHRASES = [
-        "unable to assist",
-        "can't help with",
-        "cannot help with",
-        "not my area",
-        "outside my scope",
-        "beyond my capabilities",
-        "i'm not able to",
-        "i am not able to",
-        "reach out to someone",
-        "not within my domain",
-    ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
-        content = ai_message.content if hasattr(ai_message, "content") else ""
-        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
-
-        done = False
-        done_reason = None
-        if "[DONE:" in content:
-            done = True
-            start = content.find("[DONE:") + 6
-            end = content.find("]", start)
-            if end > start:
-                done_reason = content[start:end].strip()
-            content = content.replace(f"[DONE:{done_reason}]", "").strip()
-            ai_message = AIMessage(content=content)
-
-        # Fallback: detect implicit wrong_domain when LLM forgot the marker
-        if not done and not tool_calls and content:
-            content_lower = content.lower()
-            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
-                done = True
-                done_reason = "wrong_domain"
-                logger.debug(
-                    "[%s] Implicit wrong_domain detected in response", self.agent_name
-                )
-
-        if done:
-            response_type = "done"
-        elif tool_calls:
-            response_type = "tool_calls"
-        else:
-            response_type = "text"
-
-        return {
-            "response_type": response_type,
-            "ai_message": ai_message,
-            "tool_calls": tool_calls or [],
-            "route_to": None,
-            "state": state,
-            "done": done,
-            "done_reason": done_reason,
-            "done_data": {},
-        }
+        return classify_response(ai_message, state, self.agent_name)

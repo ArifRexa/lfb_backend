@@ -23,7 +23,18 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from ai_agents.agents.supervisor_agent import AGENT_REGISTRY, SupervisorAgent
 from ai_agents.hitl import HITLManager
 from ai_agents.models import BusinessMessage, BusinessOperation
+from ai_agents.orchestrator.delegation import (
+    is_delegation,
+    get_delegation_target,
+    push_delegation,
+    pop_delegation,
+    has_parent,
+    clear_delegation_stack,
+    delegation_depth,
+    MAX_DELEGATION_DEPTH,
+)
 from ai_agents.session.business_manager import BusinessSessionManager
+from ai_agents.tools.agent_handoff import is_handoff_tool
 
 logger = logging.getLogger(__name__)
 
@@ -325,9 +336,13 @@ class AgentOrchestrator:
                 reason="Cancelled by user",
             )
 
-        # Clear pending context
+        # Clear pending context and delegation stack
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        agent_context = (metadata or {}).get("agent_context", {})
+        agent_context = clear_delegation_stack(agent_context)
         await sync_to_async(self.session_manager.update_metadata)(
             _pending_context={},
+            agent_context=agent_context,
         )
 
         # Reset to supervisor
@@ -444,6 +459,77 @@ class AgentOrchestrator:
                     else:
                         read_calls.append(tc)
 
+                # --- Handoff tool interception ---
+                # If the LLM called a handoff_to_* tool, execute it and
+                # trigger delegation BEFORE processing other tools.
+                handoff_call = next(
+                    (tc for tc in read_calls if is_handoff_tool(tc["name"])),
+                    None,
+                )
+                if handoff_call:
+                    result = await self._execute_tool(
+                        handoff_call["name"], handoff_call["args"]
+                    )
+                    if isinstance(result, dict) and result.get("_handoff"):
+                        target_agent = result["target_agent"]
+                        handoff_reason = result.get("reason", "")
+                        handoff_context = result.get("context", "")
+                        user_message_for_child = (
+                            handoff_reason
+                            + (f"\n{handoff_context}" if handoff_context else "")
+                        ).strip()
+
+                        current_state = await self.load_state()
+                        metadata = await sync_to_async(
+                            lambda: self.session_manager.session.metadata
+                        )()
+                        agent_context = (metadata or {}).get("agent_context", {})
+
+                        current_depth = delegation_depth(agent_context)
+                        if (
+                            current_depth < MAX_DELEGATION_DEPTH
+                            and self._reroute_depth < 5
+                        ):
+                            self._reroute_depth += 1
+                            original_message = self._get_last_user_message(
+                                current_state
+                            )
+                            agent_context = push_delegation(
+                                agent_context,
+                                parent_agent=agent_name,
+                                original_user_message=original_message,
+                                task_description=handoff_reason,
+                            )
+                            await sync_to_async(
+                                self.session_manager.update_metadata
+                            )(agent_context=agent_context)
+
+                            # Send transitional message if the LLM included text
+                            ai_message = decision.get("ai_message")
+                            if ai_message and ai_message.content:
+                                await self.callbacks.on_response(
+                                    ai_message.content, agent_name
+                                )
+
+                            logger.info(
+                                "Handoff tool: %s -> %s (reason: %s)",
+                                agent_name,
+                                target_agent,
+                                handoff_reason[:80],
+                            )
+                            await self._route_to_agent(
+                                target_agent,
+                                user_message_for_child or original_message,
+                                current_state,
+                            )
+                            return
+
+                    # Handoff tool didn't produce valid result — remove from
+                    # read_calls so it isn't double-executed, fall through
+                    read_calls = [
+                        tc for tc in read_calls if tc["id"] != handoff_call["id"]
+                    ]
+
                 # Auto-execute read-only tools
                 read_results = []
                 for tc in read_calls:
@@ -510,7 +596,14 @@ class AgentOrchestrator:
             await self.callbacks.on_status("complete")
 
     async def _handle_agent_done(self, decision: dict, agent_name: str):
-        """Handle an agent signaling it's done (returning to supervisor)."""
+        """
+        Handle an agent signaling it's done.
+
+        Three possible outcomes:
+        1. Delegation: push parent onto stack, route to child agent
+        2. Return-to-parent: pop stack, resume parent agent with updated context
+        3. Normal done: reset to supervisor
+        """
         done_data = decision.get("done_data", {})
         done_reason = decision.get("done_reason", "completed")
 
@@ -525,7 +618,7 @@ class AgentOrchestrator:
                 done_data["project_created"] = True
                 done_reason = "project_created"
 
-        # Save done_data to agent_context, preserving focus
+        # Save done_data to agent_context, preserving focus AND delegation stack
         metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
         existing_context = metadata.get("agent_context", {}) if metadata else {}
         agent_context = done_data.copy()
@@ -533,17 +626,56 @@ class AgentOrchestrator:
         agent_context["done_reason"] = done_reason
         if "focus" in existing_context and "focus" not in agent_context:
             agent_context["focus"] = existing_context["focus"]
+        # Preserve delegation stack across agent completions
+        if "delegation_stack" in existing_context and "delegation_stack" not in agent_context:
+            agent_context["delegation_stack"] = existing_context["delegation_stack"]
         await sync_to_async(self.session_manager.update_metadata)(
             agent_context=agent_context,
         )
 
-        # Reset to supervisor
-        await sync_to_async(self.session_manager.update_current_agent)("supervisor")
-        self.active_agent = None
+        # --- Delegation: agent explicitly requests another agent handle a sub-task ---
+        if done_reason == "delegate" and is_delegation(decision):
+            current_depth = delegation_depth(agent_context)
+            if current_depth < MAX_DELEGATION_DEPTH and self._reroute_depth < 5:
+                delegate_to, context = get_delegation_target(decision)
+                self._reroute_depth += 1
+                state = await self.load_state()
+                user_message = context or self._get_last_user_message(state)
 
-        # Auto-reroute: bulk task generation → task_generator agent
+                if delegate_to and user_message and not self._cancelled:
+                    # Push current agent onto stack so we can return after child completes
+                    original_message = self._get_last_user_message(state)
+                    agent_context = push_delegation(
+                        agent_context,
+                        parent_agent=agent_name,
+                        original_user_message=original_message,
+                        task_description=context or "",
+                    )
+                    await sync_to_async(self.session_manager.update_metadata)(
+                        agent_context=agent_context,
+                    )
+
+                    logger.info(
+                        "Delegation from '%s' to '%s' (stack depth=%d): %s...",
+                        agent_name,
+                        delegate_to,
+                        delegation_depth(agent_context),
+                        user_message[:80],
+                    )
+
+                    # Send the agent's transitional message (if any), then delegate
+                    ai_message = decision.get("ai_message")
+                    if ai_message and ai_message.content:
+                        await self.callbacks.on_response(ai_message.content, agent_name)
+
+                    await self._route_to_agent(delegate_to, user_message, state)
+                    return
+
+        # --- Auto-reroute: bulk task generation → task_generator agent ---
         if done_reason == "needs_bulk_generation" and self._reroute_depth < 2:
             self._reroute_depth += 1
+            await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+            self.active_agent = None
             state = await self.load_state()
             user_message = self._get_last_user_message(state)
             if user_message and not self._cancelled:
@@ -551,31 +683,48 @@ class AgentOrchestrator:
                 await self._route_to_agent("task_generator", user_message, state)
                 return
 
-        # Delegation: agent explicitly requests another agent handle the task
-        if done_reason == "delegate" and self._reroute_depth < 3:
-            from ai_agents.orchestrator.delegation import is_delegation, get_delegation_target
+        # --- Return-to-parent: check delegation stack before resetting to supervisor ---
+        if done_reason not in ("delegate",) and has_parent(agent_context):
+            # A parent agent is waiting — pop and resume it
+            parent_frame, agent_context = pop_delegation(agent_context)
+            if parent_frame:
+                await sync_to_async(self.session_manager.update_metadata)(
+                    agent_context=agent_context,
+                )
 
-            if is_delegation(decision):
-                delegate_to, context = get_delegation_target(decision)
-                self._reroute_depth += 1
+                parent_agent_name = parent_frame["agent_name"]
+                original_message = parent_frame.get("original_user_message", "")
+
+                logger.info(
+                    "Returning to parent agent '%s' after '%s' completed (stack depth=%d)",
+                    parent_agent_name,
+                    agent_name,
+                    delegation_depth(agent_context),
+                )
+
+                # Send the child agent's final message first
+                ai_message = decision.get("ai_message")
+                if ai_message and ai_message.content:
+                    await self.callbacks.on_response(ai_message.content, agent_name)
+
+                # Build a resume message for the parent that includes what happened
+                resume_message = self._build_resume_message(
+                    original_message=original_message,
+                    child_agent=agent_name,
+                    child_result=done_data,
+                    focus=agent_context.get("focus", {}),
+                )
+
                 state = await self.load_state()
-                # Use delegation context as the message, or fall back to last user message
-                user_message = context or self._get_last_user_message(state)
-                if delegate_to and user_message and not self._cancelled:
-                    logger.info(
-                        "Delegation from '%s' to '%s': %s...",
-                        agent_name, delegate_to, user_message[:80],
-                    )
-                    # Send the agent's response first (if any), then delegate
-                    ai_message = decision.get("ai_message")
-                    if ai_message and ai_message.content:
-                        await self.callbacks.on_response(ai_message.content, agent_name)
-                    await self._route_to_agent(delegate_to, user_message, state)
-                    return
+                await self._route_to_agent(parent_agent_name, resume_message, state)
+                return
 
-        # Auto-reroute on wrong_domain
+        # --- Auto-reroute on wrong_domain ---
         if done_reason == "wrong_domain" and self._reroute_depth < 2:
             self._reroute_depth += 1
+            # Reset to supervisor for re-routing
+            await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+            self.active_agent = None
             state = await self.load_state()
             user_message = self._get_last_user_message(state)
 
@@ -601,7 +750,11 @@ class AgentOrchestrator:
                     )
                     return
 
-        # Normal done: send the final message from the agent
+        # --- Normal done: no parent, no delegation, no reroute ---
+        # Reset to supervisor
+        await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+        self.active_agent = None
+
         await self._finalize_response(decision, agent_name=agent_name)
 
         # After project creation, send project_created event and upload prompt
@@ -619,6 +772,46 @@ class AgentOrchestrator:
                     "message": "Would you like to upload any reference files or images for this project?",
                 }
             )
+
+    def _build_resume_message(
+        self,
+        original_message: str,
+        child_agent: str,
+        child_result: dict,
+        focus: dict,
+    ) -> str:
+        """
+        Build a context-rich message for the parent agent when resuming
+        after a child delegation completes.
+        """
+        parts = []
+
+        # Summarize what the child did
+        parts.append(f"[SYSTEM: The {child_agent} agent just completed a sub-task.]")
+
+        # Include focus context so parent knows what was created/found
+        if focus.get("client"):
+            c = focus["client"]
+            parts.append(
+                f"Client available: {c.get('name', '')} (ID: {c.get('id', '')})"
+            )
+        if focus.get("project"):
+            p = focus["project"]
+            parts.append(
+                f"Project available: {p.get('name', p.get('code', ''))} (ID: {p.get('id', '')})"
+            )
+        if focus.get("order"):
+            o = focus["order"]
+            parts.append(
+                f"Order available: {o.get('code', '')} (ID: {o.get('id', '')})"
+            )
+
+        # Include the original user intent
+        if original_message:
+            parts.append(f"Original request: {original_message}")
+            parts.append("Please continue with the original request using the context above.")
+
+        return "\n".join(parts)
 
     async def _create_project_from_conversation(self, decision: dict) -> dict | None:
         """Create a project in the database from the completed conversation."""
@@ -682,10 +875,18 @@ class AgentOrchestrator:
     # -------------------------------------------------------------------------
 
     async def _execute_tool(self, name: str, args: dict):
-        """Execute a tool by name via the active agent's tool registry."""
+        """Execute a tool by name via the active agent's tool registry, with shared fallback."""
         tool = None
         if self.active_agent:
             tool = self.active_agent.get_tool_by_name(name)
+
+        # Fallback: check shared tool registry for cross-domain read tools
+        if not tool:
+            from ai_agents.tools.shared_registry import get_shared_tool
+
+            tool = get_shared_tool(name)
+            if tool:
+                logger.debug("Using shared tool '%s' (not on active agent)", name)
 
         if not tool:
             return {"error": f"Tool '{name}' not found"}

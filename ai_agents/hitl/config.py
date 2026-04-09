@@ -615,6 +615,10 @@ def requires_approval(tool_name: str, tool_args: dict = None) -> bool:
     if normalized.endswith("tool"):
         normalized = normalized[:-4]
 
+    # Handoff tools are always auto-approved (read-only routing signals)
+    if normalized.startswith("handoff_to_"):
+        return False
+
     # Check explicit lists first
     if normalized in TOOLS_AUTO_APPROVE:
         return False
