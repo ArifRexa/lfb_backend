@@ -301,6 +301,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "project__name": "Project",
                 "assignee__name": "Assignee",
                 "assigned_by__name": "Assigned By",
+                "purchase_order__code": "Purchase Order",
+                "customer_order__code": "Customer Order",
             },
             ordered_column=[
                 "id",
