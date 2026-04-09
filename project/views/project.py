@@ -124,6 +124,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
     }
     search_fields = ["name"]
     ordering_fields = [
+        "id",
         "name",
         "status",
         "created_at",
@@ -208,13 +209,9 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
                 "priority": "Priority",
                 "work_type__name": "Work Type",
                 "desired_due_date": "Due Date",
-                
             },
-            ordered_column=[
-                "id"
-            ],
+            ordered_column=["id"],
             filename=f"Purchase Orders {timezone.now()}",
-           
         )
 
     @decorators.action(detail=True, url_path="generate-tasks")

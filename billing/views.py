@@ -656,6 +656,12 @@ class InvoiceViewSet(BaseModelViewSet):
                         ),
                     ),
                 ),
+                _customer_order=Case(
+                    When(
+                        customer_order__isnull=False,
+                        then=JSONObject(id=F("customer_order_id")),
+                    )
+                ),
                 shipping=Case(
                     When(
                         shipment__isnull=False,
@@ -684,12 +690,14 @@ class InvoiceViewSet(BaseModelViewSet):
                 "project",
                 "shipping",
                 "_purchase_order",
+                "_customer_order",
             )
         )
         page = self.paginate_queryset(self.filter_queryset(queryset))
 
         for item in page:
             item["purchase_order"] = item.pop("_purchase_order", None)
+            item["customer_order"] = item.pop("_customer_order", None)
 
         return self.get_paginated_response(page)
 
