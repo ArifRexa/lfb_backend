@@ -289,6 +289,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "project__name",
                 "assignee__name",
                 "assigned_by__name",
+                "purchase_order__code",
+                "customer_order__code",
             ],
             rename_columns={
                 "id": "ID",
