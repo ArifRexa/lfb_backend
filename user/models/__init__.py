@@ -192,3 +192,17 @@ class Address(ModelMixin):
     is_shipping_address = models.BooleanField(default=False)
     is_default_billing_address = models.BooleanField(default=False)
     is_default_shipping_address = models.BooleanField(default=False)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["is_default_billing_address"],
+                condition=models.Q(is_default_billing_address=True),
+                name="unique_default_billing_address",
+            ),
+            models.UniqueConstraint(
+                fields=["is_default_shipping_address"],
+                condition=models.Q(is_default_shipping_address=True),
+                name="unique_default_shipping_address",
+            ),
+        ]
