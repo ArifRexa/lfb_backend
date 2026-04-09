@@ -139,7 +139,7 @@ class TaskFilterSet(BaseModelFilterSet):
 
     exclude_billed_items = filters.BooleanFilter(method="filter_exclude_billed_items")
 
-    vertical = filters.BaseCSVFilter(
+    vertical = filters.MultipleChoiceFilter(
         choices=(
             ("unassigned", "Unassigned"),
             ("design", "Design"),
@@ -229,9 +229,9 @@ class TaskFilterSet(BaseModelFilterSet):
                         UserRoleChoices.WAREHOUSE,
                     ],
                 )
-            elif any(v in vertical_roles for v in value):
+            elif any(v in vertical_roles for v in values):
                 roles = []
-                for v in value:
+                for v in values:
                     if v in vertical_roles:
                         roles.extend(vertical_roles[v])
                 return queryset.filter(assignee__role__in=roles)
