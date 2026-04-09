@@ -190,3 +190,5 @@ class Address(ModelMixin):
     is_residential = models.BooleanField(blank=True, null=True)
     is_billing_address = models.BooleanField(default=False)
     is_shipping_address = models.BooleanField(default=False)
+    is_default_billing_address = models.BooleanField(default=False)
+    is_default_shipping_address = models.BooleanField(default=False)
