@@ -267,7 +267,7 @@ class PayableBillViewSet(BaseModelViewSet):
             )
 
 
-class InvoiceViewSet(BaseModelViewSet):
+class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     queryset = (
         Invoice.objects.all()
         .prefetch_related(
@@ -683,38 +683,7 @@ class InvoiceViewSet(BaseModelViewSet):
             item["purchase_order"] = item.pop("_purchase_order", None)
 
         return self.get_paginated_response(page)
-    
 
-class InvoiceCreateView(IdempotencyMixin, generics.GenericAPIView):
-    serializer_class = InvoiceSerializer
-    IDEMPOTENCY_NAMESPACE = "invoice"
-
-    @extend_schema(
-        request=InvoiceSerializer,
-        responses={201: InvoiceSerializer},
-        parameters=[
-            OpenApiParameter(
-                name="Idempotency-Key",
-                type=str,
-                location=OpenApiParameter.HEADER,
-                required=True,
-                description="Unique key for retry-safe invoice creation",
-            ),
-        ],
-        description="Create invoice with idempotency support.",
-    )
-
-    @transaction.atomic
-    def post(self, request, *args, **kwargs):
-        def process():
-            serializer = self.get_serializer(data=request.data)
-            serializer.is_valid(raise_exception=True)
-            serializer.save()
-
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
-
-        return self.handle_idempotent_request(request, process)
-    
 
 class InvoiceAssetViewSet(BaseModelViewSet):
     queryset = InvoiceAsset.objects.all()

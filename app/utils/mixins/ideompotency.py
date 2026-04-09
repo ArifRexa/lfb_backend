@@ -2,11 +2,11 @@ import json
 import hashlib
 
 from django.core.cache import cache
-from django.db import transaction
 
-from rest_framework import status
 from rest_framework.response import Response
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import ValidationError
+
+from app.utils.exceptions import ConflictException
 
 
 class IdempotencyMixin:
@@ -19,11 +19,11 @@ class IdempotencyMixin:
     - Request body validation via hashing
     - Locking to prevent race conditions
     """
-
     idempotency_header = "HTTP_X_IDEMPOTENCY_KEY"
-    CACHE_TTL = 60 * 60 * 24  # 24 hours
-    LOCK_TTL = 60  # seconds
-    IDEMPOTENCY_NAMESPACE = "default"
+    CACHE_TTL = 60 * 60 * 24 # 24 hours
+    LOCK_TTL = 60 # 1 minute
+    IDEMPOTENT_METHODS = ["POST"] # Only POST by default, can be extended to PUT/PATCH if needed
+
 
     def get_idempotency_key(self, request):
         return (
@@ -32,10 +32,12 @@ class IdempotencyMixin:
         )
 
     def get_namespace(self):
-        """
-        Override this per view (e.g. 'invoice', 'payment')
-        """
-        return self.IDEMPOTENCY_NAMESPACE
+        try:
+            serializer = self.get_serializer_class()
+            model = serializer.Meta.model
+            return f"{model._meta.app_label}.{model._meta.model_name}"
+        except Exception:
+            return f"view.{self.__class__.__name__.lower()}"
 
     def get_cache_key(self, key):
         return f"idempotency:{self.get_namespace()}:{key}"
@@ -48,97 +50,78 @@ class IdempotencyMixin:
             json.dumps(data, sort_keys=True, default=str).encode()
         ).hexdigest()
 
-    def handle_idempotent_request(self, request, handler_func):
-        """
-        handler_func, function that contains your business logic
-        """
+    def initial(self, request, *args, **kwargs):
+        super().initial(request, *args, **kwargs)
+
+        if request.method not in self.IDEMPOTENT_METHODS:
+            return
 
         idem_key = self.get_idempotency_key(request)
 
         if not idem_key:
-            return Response(
-                {"detail": "Idempotency-Key header is required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            raise ValidationError({"detail": "Idempotency-Key header is required"})
 
-        cache_key = self.get_cache_key(idem_key)
-        lock_key = self.get_lock_key(idem_key)
+        self._cache_key = self.get_cache_key(idem_key)
+        self._lock_key = self.get_lock_key(idem_key)
+        self._request_hash = self.get_request_hash(request.data)
 
-        request_hash = self.get_request_hash(request.data)
+        cached = cache.get(self._cache_key)
 
-        # Check cache for existing response
-        cached = cache.get(cache_key)
         if cached:
-            if cached["request_hash"] != request_hash:
-                return Response(
+            if cached["request_hash"] != self._request_hash:
+                raise ValidationError({
+                    "detail": "Request body mismatch for this idempotency key"
+                })
+
+            # store payload only
+            self._cached_payload = cached
+            self._skip_view = True
+            return
+
+        self._skip_view = False
+
+        if not cache.add(self._lock_key, "locked", timeout=self.LOCK_TTL):
+            raise ConflictException()
+
+    # DISPATCH (skip view execution)
+    def dispatch(self, request, *args, **kwargs):
+        self._cached_payload = None
+        self._skip_view = False
+
+        response = super().dispatch(request, *args, **kwargs)
+
+        return response
+
+    # FINALIZE (store response if not cached)
+    def finalize_response(self, request, response, *args, **kwargs):
+
+        # If cached override BEFORE DRF finalizes
+        if hasattr(self, "_cached_payload") and self._cached_payload:
+            response = Response(
+                self._cached_payload["data"],
+                status=self._cached_payload["status"],
+            )
+
+        response = super().finalize_response(request, response, *args, **kwargs)
+
+        # Store response (only if not cached)
+        if (
+            request.method in self.IDEMPOTENT_METHODS
+            and hasattr(self, "_cache_key")
+            and not getattr(self, "_cached_payload", None)
+        ):
+            try:
+                cache.set(
+                    self._cache_key,
                     {
-                        "detail": "Request body does not match previous request for this idempotency key"
+                        "request_hash": self._request_hash,
+                        "data": getattr(response, "data", None),
+                        "status": response.status_code,
                     },
-                    status=status.HTTP_400_BAD_REQUEST,
+                    timeout=self.CACHE_TTL,
                 )
+            finally:
+                # Always release lock
+                cache.delete(self._lock_key)
 
-            return Response(
-                cached["data"],
-                status=cached["status"],
-            )
-
-       # Acquire lock
-        if not cache.add(lock_key, "locked", timeout=self.LOCK_TTL):
-            return Response(
-                {"detail": "Request already in progress"},
-                status=status.HTTP_409_CONFLICT,
-            )
-
-        try:
-            response_obj = handler_func()
-
-            # Normalize DRF Response
-            if isinstance(response_obj, Response):
-                data = response_obj.data
-                status_code = response_obj.status_code
-            else:
-                data = response_obj
-                status_code = status.HTTP_200_OK
-
-            # Cache the response
-            cache.set(
-                cache_key,
-                {
-                    "request_hash": request_hash,
-                    "data": data,
-                    "status": status_code,
-                },
-                timeout=self.CACHE_TTL,
-            )
-
-            return Response(data, status=status_code)
-
-        except APIException as e:
-            cache.set(
-                cache_key,
-                {
-                    "request_hash": request_hash,
-                    "data": e.detail,
-                    "status": e.status_code,
-                },
-                timeout=self.CACHE_TTL,
-            )
-            raise
-
-        except Exception as e:
-            error_data = {"detail": str(e)}
-
-            cache.set(
-                cache_key,
-                {
-                    "request_hash": request_hash,
-                    "data": error_data,
-                    "status": status.HTTP_500_INTERNAL_SERVER_ERROR,
-                },
-                timeout=self.CACHE_TTL,
-            )
-            raise
-
-        finally:
-            # Release lock
-            cache.delete(lock_key)
+        return response

@@ -6,7 +6,6 @@ from billing.views import (
     InvoiceViewSet,
     PayableBillViewSet,
     QuickBooksIntegrationView,
-    InvoiceCreateView,
 )
 
 app_name = "billing"
@@ -24,11 +23,4 @@ router.register(
     basename="quickbooks-integration",
 )
 
-urlpatterns = router.urls + [
-    # Idempotent endpoint for invoice creation
-    path(
-        "idempotent-invoice/",
-        InvoiceCreateView.as_view(),
-        name="idempotent-invoice",
-    ),
-]
+urlpatterns = router.urls
