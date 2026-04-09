@@ -1,6 +1,8 @@
 from django.db.models import F
 from django.db.models.functions import Concat
 from django.db.models.functions.text import Value
+from django.db.models.functions import Lower
+from django.core.cache import cache
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from app.utils.views import BaseModelViewSet
@@ -16,6 +18,9 @@ from user.serializers import (
     UserSerializer,
 )
 from rest_framework import decorators, parsers, response
+
+
+CLIENTS_CACHE_TTL = 300  # 5 minutes
 
 
 class UserViewSet(BaseModelViewSet):
@@ -107,10 +112,16 @@ class UserViewSet(BaseModelViewSet):
         url_path="clients",
     )
     def get_clients(self, request, *args, **kwargs):
+        cache_key = f"users:get_clients:{request.user.id}:{request.get_full_path()}"
+        cached_response = cache.get(cache_key)
+        if cached_response is not None:
+            return response.Response(cached_response)
+
         qs = self.filter_queryset(
             User.objects.prefetch_related("client_profile")
             .filter(superior=None, role=UserRoleChoices.CLIENT)
             .annotate(company_name=F("client_profile__company_name"))
+            .order_by(Lower("name"), "id")
             .values(
                 "id",
                 "name",
@@ -128,4 +139,8 @@ class UserViewSet(BaseModelViewSet):
             )
         )
         page = self.paginate_queryset(qs)
-        return self.get_paginated_response(self.get_serializer(page, many=True).data)
+        paginated_response = self.get_paginated_response(
+            self.get_serializer(page, many=True).data
+        )
+        cache.set(cache_key, paginated_response.data, timeout=CLIENTS_CACHE_TTL)
+        return paginated_response
