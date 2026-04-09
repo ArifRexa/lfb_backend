@@ -2,6 +2,7 @@ from drf_standardized_errors.formatter import ExceptionFormatter as ExceptionFor
 from drf_standardized_errors.types import ErrorResponse
 from django.db.models import ProtectedError
 from rest_framework import status
+from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from drf_standardized_errors.handler import exception_handler
 from drf_standardized_errors.types import Error
@@ -53,3 +54,9 @@ class ScrappingException(Exception):
     def __init__(self, message="", data={}, *args: object) -> None:
         super().__init__(message, *args)
         self.data = data
+
+
+class ConflictException(APIException):
+    status_code = 409
+    default_detail = "Request already in progress"
+    default_code = "conflict"
