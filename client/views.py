@@ -1,9 +1,11 @@
-from datetime import timedelta
+from datetime import date, timedelta
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 
 
 from django.contrib.auth import get_user_model
 from django.db.models import (
+    DurationField,
     F,
     Q,
     Count,
@@ -14,8 +16,10 @@ from django.db.models import (
     ExpressionWrapper,
     Sum,
     FloatField,
+    OuterRef,
+    Subquery,
 )
-from django.db.models.functions import Extract, Round
+from django.db.models.functions import Coalesce, Extract, Round
 from rest_framework import decorators, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
@@ -38,6 +42,7 @@ from client.serializers import (
 from client.serializers import OrderItemSerializer
 from project.constants import TaskStatusChoices
 from project.models import Task, Project
+from project.models.task import TimeTracker
 from project.serializers import TaskSerializer
 from user.constants import UserRoleChoices
 from user.models import User
@@ -133,8 +138,60 @@ class ActionRequiredTaskViewSet(BaseModelViewSet):
 
 
 class ClientReportsViewSetMixin(ExportMixin):
-    report_querysets = {
-        "get_project_time_tracking": (
+    default_report_from_date = date(2026, 3, 1)
+
+    def get_project_time_tracking_queryset(self, request):
+        from_date = (
+            parse_date(request.query_params.get("from_date", ""))
+            or self.default_report_from_date
+        )
+        to_date = (
+            parse_date(request.query_params.get("to_date", ""))
+            or timezone.localdate()
+        )
+
+        if from_date > to_date:
+            from_date, to_date = to_date, from_date
+
+        zero_duration = Value(timedelta(0), output_field=DurationField())
+        main_task_date_range_subquery = (
+            TimeTracker.objects.filter(
+                task__project__client_id=OuterRef("id"),
+                date__gte=from_date,
+                date__lte=to_date,
+                task__parent__isnull=True,
+                task__parent_version__isnull=True,
+                task__is_timer_billable=True,
+            )
+            .values("task__project__client_id")
+            .annotate(total=Sum("total_duration"))
+            .values("total")[:1]
+        )
+        subtask_date_range_subquery = (
+            TimeTracker.objects.filter(
+                task__project__client_id=OuterRef("id"),
+                date__gte=from_date,
+                date__lte=to_date,
+                task__parent__isnull=False,
+                task__parent_version__isnull=True,
+            )
+            .values("task__project__client_id")
+            .annotate(total=Sum("total_duration"))
+            .values("total")[:1]
+        )
+        revision_date_range_subquery = (
+            TimeTracker.objects.filter(
+                task__project__client_id=OuterRef("id"),
+                date__gte=from_date,
+                date__lte=to_date,
+                task__parent_version__isnull=False,
+            )
+            .values("task__project__client_id")
+            .annotate(total=Sum("total_duration"))
+            .values("total")[:1]
+        )
+
+        return (
             User.objects.filter(role="client")
             .values("id")
             .annotate(
@@ -162,6 +219,27 @@ class ClientReportsViewSetMixin(ExportMixin):
                         & Q(project__tasks__is_timer_billable=True),
                         default=timedelta(0),
                     )
+                ),
+                date_range_tasks_elapsed_time=Coalesce(
+                    Subquery(
+                        main_task_date_range_subquery,
+                        output_field=DurationField(),
+                    ),
+                    zero_duration,
+                ),
+                date_range_subtask_elapsed_time=Coalesce(
+                    Subquery(
+                        subtask_date_range_subquery,
+                        output_field=DurationField(),
+                    ),
+                    zero_duration,
+                ),
+                date_range_revision_elapsed_time=Coalesce(
+                    Subquery(
+                        revision_date_range_subquery,
+                        output_field=DurationField(),
+                    ),
+                    zero_duration,
                 ),
             )
             .annotate(
@@ -196,10 +274,43 @@ class ClientReportsViewSetMixin(ExportMixin):
                     ),
                     2,
                 ),
+                date_range_total_duration=F("date_range_tasks_elapsed_time")
+                + F("date_range_subtask_elapsed_time")
+                + F("date_range_revision_elapsed_time"),
+                date_range_tasks_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("date_range_tasks_elapsed_time", "epoch")
+                        / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                date_range_subtask_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("date_range_subtask_elapsed_time", "epoch")
+                        / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                date_range_revision_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("date_range_revision_elapsed_time", "epoch")
+                        / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                date_range_total_hour=Round(
+                    ExpressionWrapper(
+                        Extract("date_range_total_duration", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
             )
             .order_by("-total_elapsed_hour")
         )
-    }
 
     @decorators.action(
         methods=["get"], detail=False, url_path="reports/projects-time-tracking"
@@ -207,7 +318,7 @@ class ClientReportsViewSetMixin(ExportMixin):
     def get_project_time_tracking(self, request):
         # returns total project hour per client
 
-        return Response(self.report_querysets.get("get_project_time_tracking"))
+        return Response(self.get_project_time_tracking_queryset(request))
 
     @decorators.action(
         methods=["get"],
@@ -215,7 +326,7 @@ class ClientReportsViewSetMixin(ExportMixin):
         url_path="reports/projects-time-tracking/export/xlsx",
     )
     def export_project_time_tracking(self, request):
-        qs = self.report_querysets.get("get_project_time_tracking")
+        qs = self.get_project_time_tracking_queryset(request)
         return ExportMixin.export_xlsx(
             self,
             request=request,
@@ -223,26 +334,26 @@ class ClientReportsViewSetMixin(ExportMixin):
             columns=[
                 "id",
                 "name",
-                "total_tasks_elapsed_hour",
-                "total_subtask_elapsed_hour",
-                "total_revision_elapsed_hour",
-                "total_elapsed_hour",
+                "date_range_tasks_elapsed_hour",
+                "date_range_subtask_elapsed_hour",
+                "date_range_revision_elapsed_hour",
+                "date_range_total_hour",
             ],
             rename_columns={
                 "id": "Client ID",
                 "name": "Client Name",
-                "total_tasks_elapsed_hour": "Task Hours",
-                "total_subtask_elapsed_hour": "Subtask Hours",
-                "total_revision_elapsed_hour": "Revision Hours",
-                "total_elapsed_hour": "Total Hours",
+                "date_range_tasks_elapsed_hour": "Task Hours",
+                "date_range_subtask_elapsed_hour": "Subtask Hours",
+                "date_range_revision_elapsed_hour": "Revision Hours",
+                "date_range_total_hour": "Total Hours",
             },
             ordered_column=[
                 "id",
                 "name",
-                "total_tasks_elapsed_hour",
-                "total_subtask_elapsed_hour",
-                "total_revision_elapsed_hour",
-                "total_elapsed_hour",
+                "date_range_tasks_elapsed_hour",
+                "date_range_subtask_elapsed_hour",
+                "date_range_revision_elapsed_hour",
+                "date_range_total_hour",
             ],
             filename=f"Client-Project Time Tracking Report {now()}",
         )
