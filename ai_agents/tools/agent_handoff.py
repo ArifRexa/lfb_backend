@@ -210,14 +210,28 @@ HANDOFF_MAPPING: dict[str, list[tuple[str, str]]] = {
 
 
 def get_handoff_tools_for_agent(agent_name: str) -> list[BaseTool]:
-    """Return the handoff tools an agent should have."""
-    targets = HANDOFF_MAPPING.get(agent_name, [])
-    return [create_handoff_tool(target, desc) for target, desc in targets]
+    """
+    Return the handoff tools an agent should have.
+
+    As of v2 (unified routing), every agent gets the SAME single tool:
+    `route_to_agent`, whose `target` parameter is an enum of all routable
+    agents. The per-agent `handoff_to_<target>` factory is kept as a
+    fallback but is no longer used for active routing.
+    """
+    from ai_agents.tools.route_to_agent import get_route_tool
+
+    # Unknown agents get no routing tool (they can't hand off anywhere)
+    if agent_name not in HANDOFF_MAPPING and agent_name not in {
+        "task_generator",
+        "project_creation",
+    }:
+        return []
+    return [get_route_tool()]
 
 
 def is_handoff_tool(tool_name: str) -> bool:
-    """Check if a tool name is a handoff tool."""
-    return tool_name.startswith("handoff_to_")
+    """Check if a tool name is a handoff/routing tool."""
+    return tool_name == "route_to_agent" or tool_name.startswith("handoff_to_")
 
 
 def detect_handoff_in_results(tool_results: list[Any]) -> dict | None:
