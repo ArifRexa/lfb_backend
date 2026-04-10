@@ -69,6 +69,7 @@ from project.models import (
     TaskRevision,
 )
 
+
 def filter_leads_task(user):
     return (
         Q(assignee=user)
@@ -119,12 +120,17 @@ class TaskReportViewSet(ExportMixin):
         qs = Task.objects.filter(is_billable=True)
         search = request.query_params.get("search", "").strip()
 
+        q = Q()
+
+        if client_id := request.query_params.get("client"):
+            q = Q(project__client_id=client_id)
+
         if search:
             qs = qs.filter(
                 Q(name__icontains=search) | Q(project__name__icontains=search)
             )
 
-        qs = qs.values(
+        qs = qs.filter(q).values(
             "id",
             "name",
             "project_id",
@@ -308,9 +314,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
     def export_xlsx(self, request):
         return super().export_xlsx(
             request,
-            queryset=self.filter_queryset(
-                self.get_queryset()
-            ),
+            queryset=self.filter_queryset(self.get_queryset()),
             columns=[
                 "id",
                 "name",
@@ -962,9 +966,7 @@ class ProductionTaskPipeline(BaseModelViewSet):
         )
 
         task_qs = (
-            Task.objects.filter(task_filter)
-            .select_related("project")
-            .order_by("id")
+            Task.objects.filter(task_filter).select_related("project").order_by("id")
         )
         project_qs = (
             Project.objects.filter(
@@ -1029,9 +1031,7 @@ class ProductionTaskPipeline(BaseModelViewSet):
             tasks__status=TaskStatusChoices.COMPLETED
         )
         task_qs = (
-            Task.objects.filter(task_filter)
-            .select_related("project")
-            .order_by("id")
+            Task.objects.filter(task_filter).select_related("project").order_by("id")
         )
 
         return (
