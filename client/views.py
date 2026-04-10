@@ -143,7 +143,9 @@ class ClientReportsViewSetMixin(ExportMixin):
         from_date = parse_date(request.query_params.get("from_date", ""))
         to_date = parse_date(request.query_params.get("to_date", ""))
 
+        q = Q()
         q_timer_date_range = Q()
+
         if client_id:
             q = Q(client_id=client_id)
 
@@ -159,7 +161,7 @@ class ClientReportsViewSetMixin(ExportMixin):
         # )
 
         qs = (
-            Project.objects.filter()
+            Project.objects.filter(q)
             .alias(
                 tasks_tracked_duration=Sum(
                     "tasks__user_time_trackers__total_duration",
