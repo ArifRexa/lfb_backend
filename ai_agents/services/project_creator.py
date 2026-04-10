@@ -91,6 +91,7 @@ class ProjectCreationService:
         return {
             "project_id": project.id,
             "project_code": project.code,
+            "project_name": project.name,
         }
 
     # -------------------------------------------------------------------------

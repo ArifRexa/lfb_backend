@@ -143,24 +143,36 @@ Client Tools (shared — use these to look up clients without switching agents):
 - get_client_projects: Get all projects for a client (by name or email)
 
 **Order Creation Workflow (CRITICAL - Follow Exactly):**
-1. Find the client using search_clients or smart_search
-2. If client NOT found: immediately delegate with [DELEGATE:client_management] Create client: <name and any details from conversation>
+1. Find the client using search_clients or smart_search.
+2. If client NOT found: immediately call route_to_agent(target="client_management", reason="Create client: <name and details>").
    Do NOT ask the user for more info — delegate to the client specialist who will handle it.
-3. Once you have a client_id, check for existing projects (use smart_search or get_client_projects)
+3. Once you have a client_id, check for existing projects (use smart_search or get_client_projects).
 4. Ask the user: "This client has X existing project(s). Should I use one of them, or create a new project for this order?"
-5. Wait for user's response before proceeding
-6. Once confirmed, call create_sales_order with client_id (and project_id if available)
-7. WAIT for the order_id response
-8. Call add_order_item for each product using the order_id from step 6
-9. After all items are added, confirm completion and STOP
+5. Wait for user's response.
+6a. If user picks an EXISTING project: call create_sales_order with client_id AND that project_id.
+6b. If user wants a NEW project: call route_to_agent(target="project_creation",
+    reason="Create a new project for client <name> for this sales order",
+    context="client_id=<id>, suggested_name=<name>, order_details=<what user described>").
+    **DO NOT call create_sales_order yet.** Wait for the project_creation agent to finish —
+    it will save the project and return with a project_id in the focus context. Only then call
+    create_sales_order with both client_id and the new project_id.
+7. WAIT for the order_id response.
+8. Call add_order_item for each product using the order_id from step 7.
+9. After all items are added, confirm completion and STOP.
+
+**If create_sales_order returns `needs_project_creation: true`:**
+This means no project exists for this order. Do NOT retry the tool. Immediately call
+route_to_agent(target="project_creation", reason="Create a new project for this order",
+context="client_id=<id>, suggested_name=<from error>"). After project_creation completes,
+retry create_sales_order with the new project_id.
 
 **IMPORTANT:**
-- If search_clients returns EMPTY results for a client name, ALWAYS delegate to client_management to create the client. Do NOT ask the user for details — delegate immediately.
-- ALWAYS ask about existing projects BEFORE creating an order - never auto-create a project
-- Call create_sales_order ONCE, then use its order_id for all add_order_item calls
-- NEVER call create_sales_order multiple times for the same order
-- After add_order_item succeeds, the order creation is COMPLETE - inform the user and stop
-- If the user provides a project_id explicitly, use it directly without searching
+- If search_clients returns EMPTY results for a client name, ALWAYS route to client_management to create the client. Do NOT ask the user for details.
+- ALWAYS ask about existing projects BEFORE creating an order — the sales order tool will NOT auto-create a project anymore.
+- Call create_sales_order ONCE, then use its order_id for all add_order_item calls.
+- NEVER call create_sales_order multiple times for the same order.
+- After add_order_item succeeds, the order creation is COMPLETE — inform the user and stop.
+- If the user provides a project_id explicitly, use it directly without searching.
 
 **Cross-Domain Handoff (MANDATORY — call these tools when the request is outside your domain):**
 You have handoff tools for seamless delegation. Call them like any other tool:

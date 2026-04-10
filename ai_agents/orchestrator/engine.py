@@ -612,11 +612,37 @@ class AgentOrchestrator:
         # For project creation: create the project in the database
         if agent_name == "project_creation" and done_reason == "conversation_complete":
             project_result = await self._create_project_from_conversation(decision)
-            if project_result:
+            if project_result and "error" not in project_result:
                 done_data["project_id"] = project_result["project_id"]
                 done_data["project_code"] = project_result["project_code"]
+                done_data["project_name"] = project_result.get("project_name", "")
                 done_data["project_created"] = True
                 done_reason = "project_created"
+            else:
+                # Save failed — surface the error to the user and mark the
+                # conversation as incomplete so they know the project was NOT
+                # created (previously this was silently dropped).
+                error_msg = (
+                    project_result.get("error")
+                    if isinstance(project_result, dict)
+                    else "Unknown error while saving project."
+                )
+                done_data["project_created"] = False
+                done_data["project_save_error"] = error_msg
+                done_reason = "project_save_failed"
+                # Replace the agent's "all done!" message with the real error
+                decision["ai_message"] = AIMessage(
+                    content=(
+                        f"⚠️ {error_msg}\n\n"
+                        "I have all your project details — please let me know if "
+                        "you'd like me to retry, or adjust any information."
+                    )
+                )
+                logger.warning(
+                    "Project creation failed for session %s: %s",
+                    self.session_id,
+                    error_msg,
+                )
 
         # Save done_data to agent_context, preserving focus AND delegation stack
         metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
@@ -629,6 +655,19 @@ class AgentOrchestrator:
         # Preserve delegation stack across agent completions
         if "delegation_stack" in existing_context and "delegation_stack" not in agent_context:
             agent_context["delegation_stack"] = existing_context["delegation_stack"]
+
+        # When project_creation succeeds, publish the new project into
+        # focus.project so the parent agent (e.g. order_management waiting to
+        # create a sales order) sees it on resume via _build_resume_message.
+        if done_reason == "project_created" and done_data.get("project_id"):
+            focus = agent_context.get("focus") or {}
+            focus["project"] = {
+                "id": done_data["project_id"],
+                "code": done_data.get("project_code", ""),
+                "name": done_data.get("project_name", ""),
+                "updated_by": "project_creation",
+            }
+            agent_context["focus"] = focus
         await sync_to_async(self.session_manager.update_metadata)(
             agent_context=agent_context,
         )
@@ -814,7 +853,12 @@ class AgentOrchestrator:
         return "\n".join(parts)
 
     async def _create_project_from_conversation(self, decision: dict) -> dict | None:
-        """Create a project in the database from the completed conversation."""
+        """Create a project in the database from the completed conversation.
+
+        Returns dict with project_id/project_code on success, or dict with
+        "error" key on failure (so the caller can surface the failure to the
+        user instead of silently dropping it).
+        """
         try:
             await self.callbacks.on_status("creating_project")
 
@@ -845,7 +889,29 @@ class AgentOrchestrator:
 
             if not messages:
                 logger.warning("No messages found for project creation")
-                return None
+                return {"error": "No conversation messages found to extract project data from."}
+
+            # Resolve client_id from focus context (set by parent agent before
+            # delegation, e.g. order_management setting focus.client.id). The
+            # service will fall back to extracting from conversation if this
+            # is None.
+            client_id = None
+            try:
+                metadata = await sync_to_async(
+                    lambda: self.session_manager.session.metadata
+                )()
+                focus = (metadata or {}).get("agent_context", {}).get("focus", {})
+                client_focus = focus.get("client") or {}
+                client_id = client_focus.get("id")
+                if client_id:
+                    logger.info(
+                        "Project creation using client_id=%s from focus context",
+                        client_id,
+                    )
+            except Exception as focus_err:
+                logger.warning(
+                    "Could not read focus.client.id from metadata: %s", focus_err
+                )
 
             from ai_agents.services.project_creator import ProjectCreationService
 
@@ -853,7 +919,7 @@ class AgentOrchestrator:
             result = await sync_to_async(service.create_from_conversation)(
                 messages=messages,
                 user=self.user,
-                client_id=None,
+                client_id=client_id,
             )
 
             logger.info(
@@ -865,10 +931,12 @@ class AgentOrchestrator:
 
         except Exception as e:
             logger.error("Error creating project: %s", e, exc_info=True)
-            await self.callbacks.on_error(
-                f"Project conversation completed but failed to save: {str(e)}"
+            err_msg = (
+                f"I gathered all the project details, but saving the project "
+                f"to the database failed: {type(e).__name__}: {str(e)}"
             )
-            return None
+            await self.callbacks.on_error(err_msg)
+            return {"error": err_msg}
 
     # -------------------------------------------------------------------------
     # Tool Execution
