@@ -139,7 +139,7 @@ class TaskFilterSet(BaseModelFilterSet):
 
     exclude_billed_items = filters.BooleanFilter(method="filter_exclude_billed_items")
 
-    vertical = filters.ChoiceFilter(
+    vertical = filters.MultipleChoiceFilter(
         choices=(
             ("unassigned", "Unassigned"),
             ("design", "Design"),
@@ -211,9 +211,11 @@ class TaskFilterSet(BaseModelFilterSet):
         }
         if value:
             queryset = queryset.filter(completed_at__isnull=True)
-            if value == "unassigned":
+            values = [v.strip() for v in value if v]
+
+            if "unassigned" in values:
                 return queryset.filter(assignee__isnull=True)
-            elif value == "other":
+            elif "other" in values:
                 return queryset.filter(
                     assignee__isnull=False,
                 ).exclude(
@@ -227,9 +229,15 @@ class TaskFilterSet(BaseModelFilterSet):
                         UserRoleChoices.WAREHOUSE,
                     ],
                 )
-            elif value in vertical_roles:
-                return queryset.filter(assignee__role__in=vertical_roles.get(value))
-        return queryset
+            elif any(v in vertical_roles for v in values):
+                roles = []
+                for v in values:
+                    if v in vertical_roles:
+                        roles.extend(vertical_roles[v])
+                return queryset.filter(assignee__role__in=roles)
+
+            
+            return queryset
 
     def filter_has_parent(self, queryset, name, value):
         """
