@@ -47,7 +47,7 @@ from project.serializers import TaskSerializer
 from user.constants import UserRoleChoices
 from user.models import User
 from user.serializers import UserBasicInfoSerializer
-
+from project.models.task import TimeTracker
 from django.utils.timezone import now
 
 User = get_user_model()
@@ -139,181 +139,50 @@ class ClientReportsViewSetMixin(ExportMixin):
     default_report_from_date = date(2026, 3, 1)
 
     def get_project_time_tracking_queryset(self, request):
-        client_id = request.query_params.get("client_id")
-        from_date = (
-            parse_date(request.query_params.get("from_date", ""))
-            or self.default_report_from_date
-        )
-        to_date = (
-            parse_date(request.query_params.get("to_date", ""))
-            or timezone.localdate()
-        )
+        client_id = request.query_params.get("client")
+        from_date = parse_date(request.query_params.get("from_date", ""))
+        to_date = parse_date(request.query_params.get("to_date", ""))
 
-        if from_date > to_date:
-            from_date, to_date = to_date, from_date
-
-        zero_duration = Value(timedelta(0), output_field=DurationField())
-        main_task_date_range_subquery = (
-            TimeTracker.objects.filter(
-                task__project__client_id=OuterRef("id"),
-                date__gte=from_date,
-                date__lte=to_date,
-                task__parent__isnull=True,
-                task__parent_version__isnull=True,
-                task__is_timer_billable=True,
-            )
-            .values("task__project__client_id")
-            .annotate(total=Sum("total_duration"))
-            .values("total")[:1]
-        )
-        subtask_date_range_subquery = (
-            TimeTracker.objects.filter(
-                task__project__client_id=OuterRef("id"),
-                date__gte=from_date,
-                date__lte=to_date,
-                task__parent__isnull=False,
-                task__parent_version__isnull=True,
-            )
-            .values("task__project__client_id")
-            .annotate(total=Sum("total_duration"))
-            .values("total")[:1]
-        )
-        revision_date_range_subquery = (
-            TimeTracker.objects.filter(
-                task__project__client_id=OuterRef("id"),
-                date__gte=from_date,
-                date__lte=to_date,
-                task__parent_version__isnull=False,
-            )
-            .values("task__project__client_id")
-            .annotate(total=Sum("total_duration"))
-            .values("total")[:1]
-        )
-
-        client_queryset = User.objects.filter(role="client")
+        q_timer_date_range = Q()
         if client_id:
-            client_queryset = client_queryset.filter(id=client_id)
+            q = Q(client_id=client_id)
 
-        return (
-            client_queryset
-            .values("id")
-            .annotate(
-                name=F("name"),
-                total_tasks_elapsed_time=(
-                    Sum(
-                        "project__tasks__timer_elapsed",
-                        filter=Q(project__tasks__is_timer_running=False)
-                        & Q(project__tasks__is_timer_billable=True),
-                        default=timedelta(0),
-                    )
-                ),
-                total_subtask_elapsed_time=(
-                    Sum(
-                        "project__tasks__subtasks__timer_elapsed",
-                        filter=Q(project__tasks__subtasks__is_timer_running=False)
-                        & Q(project__tasks__is_timer_billable=True),
-                        default=timedelta(0),
-                    )
-                ),
-                total_revision_elapsed_time=(
-                    Sum(
-                        "project__tasks__revisions__timer_elapsed",
-                        filter=Q(project__tasks__revisions__is_timer_running=False)
-                        & Q(project__tasks__is_timer_billable=True),
-                        default=timedelta(0),
-                    )
-                ),
-                date_range_tasks_elapsed_time=Coalesce(
-                    Subquery(
-                        main_task_date_range_subquery,
-                        output_field=DurationField(),
-                    ),
-                    zero_duration,
-                ),
-                date_range_subtask_elapsed_time=Coalesce(
-                    Subquery(
-                        subtask_date_range_subquery,
-                        output_field=DurationField(),
-                    ),
-                    zero_duration,
-                ),
-                date_range_revision_elapsed_time=Coalesce(
-                    Subquery(
-                        revision_date_range_subquery,
-                        output_field=DurationField(),
-                    ),
-                    zero_duration,
-                ),
+        if from_date:
+            q_timer_date_range &= Q(tasks__user_time_trackers__date__gte=from_date)
+        if to_date:
+            q_timer_date_range &= Q(tasks__user_time_trackers__date__lte=to_date)
+
+        # tasks_time_tracker = (
+        #     TimeTracker.objects.filter(task__project=OuterRef("id"))
+        #     .values("task__project")
+        #     .annotate()
+        # )
+
+        qs = (
+            Project.objects.filter()
+            .alias(
+                tasks_tracked_duration=Sum(
+                    "tasks__user_time_trackers__total_duration",
+                    filter=Q(q_timer_date_range),
+                    default=timedelta(),
+                )
             )
             .annotate(
-                total_duration=F("total_tasks_elapsed_time")
-                + F("total_subtask_elapsed_time")
-                + F("total_revision_elapsed_time"),
-                total_tasks_elapsed_hour=Round(
+                tracked_hr=Round(
                     ExpressionWrapper(
-                        Extract("total_tasks_elapsed_time", "epoch") / Value(3600.0),
+                        Extract("tasks_tracked_duration", "epoch") / Value(3600.0),
                         output_field=FloatField(),
                     ),
                     2,
                 ),
-                total_subtask_elapsed_hour=Round(
-                    ExpressionWrapper(
-                        Extract("total_subtask_elapsed_time", "epoch") / Value(3600.0),
-                        output_field=FloatField(),
-                    ),
-                    2,
-                ),
-                total_revision_elapsed_hour=Round(
-                    ExpressionWrapper(
-                        Extract("total_revision_elapsed_time", "epoch") / Value(3600.0),
-                        output_field=FloatField(),
-                    ),
-                    2,
-                ),
-                total_elapsed_hour=Round(
-                    ExpressionWrapper(
-                        Extract("total_duration", "epoch") / Value(3600.0),
-                        output_field=FloatField(),
-                    ),
-                    2,
-                ),
-                date_range_total_duration=F("date_range_tasks_elapsed_time")
-                + F("date_range_subtask_elapsed_time")
-                + F("date_range_revision_elapsed_time"),
-                date_range_tasks_elapsed_hour=Round(
-                    ExpressionWrapper(
-                        Extract("date_range_tasks_elapsed_time", "epoch")
-                        / Value(3600.0),
-                        output_field=FloatField(),
-                    ),
-                    2,
-                ),
-                date_range_subtask_elapsed_hour=Round(
-                    ExpressionWrapper(
-                        Extract("date_range_subtask_elapsed_time", "epoch")
-                        / Value(3600.0),
-                        output_field=FloatField(),
-                    ),
-                    2,
-                ),
-                date_range_revision_elapsed_hour=Round(
-                    ExpressionWrapper(
-                        Extract("date_range_revision_elapsed_time", "epoch")
-                        / Value(3600.0),
-                        output_field=FloatField(),
-                    ),
-                    2,
-                ),
-                date_range_total_hour=Round(
-                    ExpressionWrapper(
-                        Extract("date_range_total_duration", "epoch") / Value(3600.0),
-                        output_field=FloatField(),
-                    ),
-                    2,
-                ),
+                client_name=F("client__name"),
             )
-            .order_by("-total_elapsed_hour")
+            .values("id", "name", "client_id", "client_name", "tracked_hr")
+        ).order_by(
+            "-tracked_hr",
+            "name",
         )
+        return qs
 
     @decorators.action(
         methods=["get"], detail=False, url_path="reports/projects-time-tracking"
@@ -334,31 +203,16 @@ class ClientReportsViewSetMixin(ExportMixin):
             self,
             request=request,
             queryset=qs,
-            columns=[
-                "id",
-                "name",
-                "date_range_tasks_elapsed_hour",
-                "date_range_subtask_elapsed_hour",
-                "date_range_revision_elapsed_hour",
-                "date_range_total_hour",
-            ],
+            columns=["id", "client_id", "client_name", "name", "tracked_hr"],
             rename_columns={
-                "id": "Client ID",
-                "name": "Client Name",
-                "date_range_tasks_elapsed_hour": "Task Hours",
-                "date_range_subtask_elapsed_hour": "Subtask Hours",
-                "date_range_revision_elapsed_hour": "Revision Hours",
-                "date_range_total_hour": "Total Hours",
+                "id": "Project ID",
+                "name": "Project Name",
+                "client_id": "Client ID",
+                "client_name": "Client Name",
+                "tracked_hr": "Total Hour",
             },
-            ordered_column=[
-                "id",
-                "name",
-                "date_range_tasks_elapsed_hour",
-                "date_range_subtask_elapsed_hour",
-                "date_range_revision_elapsed_hour",
-                "date_range_total_hour",
-            ],
-            filename=f"Client-Project Time Tracking Report {now()}",
+            ordered_column=["id", "name", "client_id", "client_name", "tracked_hr"],
+            filename=f"Project Time Tracking Report {now()}",
         )
 
 
