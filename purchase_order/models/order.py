@@ -172,7 +172,7 @@ class OrderVendorService(ModelMixin):
         to="OrderItem",
         null=True,
         blank=True,
-        related_name="item_services",
+        related_name="linked_services",
         on_delete=models.CASCADE,
         help_text="if this is a service for an order item",
     )

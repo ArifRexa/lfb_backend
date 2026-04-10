@@ -1,4 +1,3 @@
-from billing.utils import get_po_entries_for_invoice_po_line
 from purchase_order.constants import VendorTypeChoices
 from project.serializers.task import TaskMiniSerializer
 from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
@@ -30,6 +29,7 @@ from client.models import OrderItem
 from inventory.serializers import (
     ProductOnlyMiniSerializer,
     ProductVariantOnlyMiniSerializer,
+    MiniProductSerializerNoInventoryLocation,
 )
 from library.serializers import AssetSerializer
 from purchase_order.models import OrderItem as POItem
@@ -45,7 +45,11 @@ from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
 )
-from purchase_order.serializers.order import OrderItemSerializer as POItemSerializer, OrderVendorServiceSerializer as POServiceSerializer
+from purchase_order.serializers.order import (
+    OrderItemSerializer as POItemSerializer,
+    OrderVendorServiceSerializer as POServiceSerializer,
+    OrderVendorService as POServiceItem,
+)
 from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
 from rest_framework.exceptions import ValidationError
@@ -329,10 +333,10 @@ class InvoicePOLineSerializer(BaseModelSerializer):
         model = InvoicePOLine
         exclude = ["invoice"]
 
-    def to_representation(self,instance):
+    def to_representation(self, instance):
         data = super().to_representation(instance)
-        data['items'] = POItemSerializer(instance.items.all(),many=True).data
-        data['services'] = POServiceSerializer(instance.services.all(),many=True).data
+        data["items"] = POItemSerializer(instance.items.all(), many=True).data
+        data["services"] = POServiceSerializer(instance.services.all(), many=True).data
         return data
 
 
@@ -939,4 +943,38 @@ class InvoiceListSerializer(BaseModelSerializer):
             "total_amount",
             "due_date",
             "client",
+        ]
+
+
+### CO Audit Serializer
+
+
+class POItemServiceLink(BaseModelSerializer):
+    class Meta:
+        model = POServiceItem
+        fields = "__all__"
+
+
+class COItemPOItemLink(BaseModelSerializer):
+    linked_services = POItemServiceLink(many=True)
+
+    class Meta:
+        model = POItem
+        fields = "__all__"
+
+
+class AuditCOItemSerializer(BaseModelSerializer):
+    purchase_order_items = COItemPOItemLink(many=True)
+    representor_serializers = {"product": MiniProductSerializerNoInventoryLocation}
+
+    class Meta:
+        model = OrderItem
+        fields = [
+            "id",
+            "product",
+            "color",
+            "quantity",
+            "unit_cost",
+            "unit_price",
+            "purchase_order_items",
         ]

@@ -2,8 +2,6 @@ import os
 from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import urljoin
-
-import requests
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import (
@@ -32,7 +30,7 @@ from rest_framework import decorators, parsers, response, status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
 
-import purchase_order
+
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.parsers import CloudEventsJSONParser
@@ -65,6 +63,7 @@ from billing.models import (
     QBOWebhookLog,
 )
 from billing.serializers import (
+    AuditCOItemSerializer,
     BillableOrderItemSerializer,
     BillableProjectSerializer,
     InvoiceAssetSerializer,
@@ -81,16 +80,16 @@ from project.filters import ProjectFilterSet
 from project.models import Project
 from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
-from purchase_order.models import (
-    Order as PurchaseOrder,
-)
+from purchase_order.models import Order as POrder, OrderItem as POItem
 from purchase_order.models import (
     OrderItem as PurchaseOrderItem,
 )
 from purchase_order.models import (
     OrderVendorService,
 )
+from purchase_order.views.order import OrderVendorServiceSerializer
 from user.constants import UserRoleChoices
+from rest_framework import response
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -700,6 +699,29 @@ class InvoiceViewSet(BaseModelViewSet):
             item["customer_order"] = item.pop("_customer_order", None)
 
         return self.get_paginated_response(page)
+
+    @decorators.action(
+        methods=["get"], detail=False, url_path="co-audit/(?P<customer_order>[^/.]+)"
+    )
+    def get_co_audit(self, request, *args, **kwargs):
+        co_id = request.query_params.get("customer_order")
+        items = OrderItem.objects.prefetch_related(
+            Prefetch(
+                "purchase_order_items",
+                queryset=POItem.objects.prefetch_related("linked_services").filter(
+                    order__vendor__vendor_type="product"
+                ),
+            ),
+        ).filter(order_id=co_id)
+
+        services = OrderVendorService.objects.filter(customer_order_id=co_id)
+
+        items_serializer = AuditCOItemSerializer(items, many=True)
+        services_serializer = OrderVendorServiceSerializer(services, many=True)
+
+        return response.Response(
+            {"items": items_serializer.data, "services": services_serializer.data}
+        )
 
 
 class InvoiceAssetViewSet(BaseModelViewSet):
