@@ -169,14 +169,28 @@ class CreateSalesOrderTool(BaseTool):
         client,
     ) -> tuple:
         """
-        Find or create project. Returns (project, was_created, error_dict).
+        Find an EXISTING project. Returns (project, was_created, error_dict).
+
+        This tool never auto-creates a hollow project. If no matching project
+        exists, it returns an error telling the caller (the order_management
+        agent) to route to `project_creation` first and retry with the new
+        project_id. This prevents CO records with incomplete Project rows
+        (no work_type, brief, delivery method, etc.).
         """
         # 1. Direct ID lookup
         if project_id:
             try:
                 return Project.objects.get(id=project_id), False, None
             except Project.DoesNotExist:
-                pass  # Fall through
+                return (
+                    None,
+                    False,
+                    {
+                        "success": False,
+                        "error": f"Project with id={project_id} not found.",
+                        "needs_project_creation": True,
+                    },
+                )
 
         # 2. Search by name for this client
         if project_name and client:
@@ -187,13 +201,24 @@ class CreateSalesOrderTool(BaseTool):
             if project:
                 return project, False, None
 
-        # 3. Create new project
-        name = project_name or f"Order from {client.name}"
-        project = Project.objects.create(
-            name=name,
-            client=client,
+        # 3. No project found — refuse to auto-create. Signal the agent
+        #    to route to project_creation.
+        return (
+            None,
+            False,
+            {
+                "success": False,
+                "error": (
+                    "No matching project found for this order. "
+                    "Route to project_creation agent to create a proper project "
+                    "first, then retry create_sales_order with the returned "
+                    "project_id."
+                ),
+                "needs_project_creation": True,
+                "client_id": client.id if client else None,
+                "suggested_project_name": project_name,
+            },
         )
-        return project, True, None
 
     def _create_order_sync(
         self,
