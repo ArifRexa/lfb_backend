@@ -89,9 +89,7 @@ class OrderViewSet(BaseModelViewSet):
                 "pending_at": "Time",
                 "items_count": "Items Count",
             },
-            ordered_column=[
-                "id"
-            ],
+            ordered_column=["id"],
             filename=f"Orders-{timezone.now()}",
         )
 
@@ -99,7 +97,7 @@ class OrderViewSet(BaseModelViewSet):
 class OrderItemViewSet(BaseModelViewSet):
     serializer_class = OrderItemSerializer
     queryset = (
-        OrderItem.objects.annotate(order_code=F("order__code"))
+        OrderItem.objects.annotate(order_code=F("order__id"))
         .select_related("order", "product", "order__client", "order__project")
         .all()
     )
