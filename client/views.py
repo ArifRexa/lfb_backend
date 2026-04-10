@@ -141,6 +141,7 @@ class ClientReportsViewSetMixin(ExportMixin):
     default_report_from_date = date(2026, 3, 1)
 
     def get_project_time_tracking_queryset(self, request):
+        client_id = request.query_params.get("client_id")
         from_date = (
             parse_date(request.query_params.get("from_date", ""))
             or self.default_report_from_date
@@ -191,8 +192,12 @@ class ClientReportsViewSetMixin(ExportMixin):
             .values("total")[:1]
         )
 
+        client_queryset = User.objects.filter(role="client")
+        if client_id:
+            client_queryset = client_queryset.filter(id=client_id)
+
         return (
-            User.objects.filter(role="client")
+            client_queryset
             .values("id")
             .annotate(
                 name=F("name"),
