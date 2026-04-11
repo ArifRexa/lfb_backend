@@ -23,6 +23,7 @@ from billing.models import (
     PayableBill,
     ProjectTimeTrackerLine,
     InvoicePOLineItem,
+    InvoiceCOLine,
 )
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
@@ -340,6 +341,34 @@ class InvoicePOLineSerializer(BaseModelSerializer):
         return data
 
 
+class InvoiceCOLineSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    items = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        write_only=True,
+    )
+    services = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        write_only=True,
+    )
+    # representor_serializers = {"purchase_order": POMiniSerializer}
+
+    class Meta:
+        model = InvoicePOLine
+        exclude = ["invoice"]
+
+    # def to_representation(self, instance):
+    #     data = super().to_representation(instance)
+    #     data["items"] = POItemSerializer(instance.items.all(), many=True).data
+    #     data["services"] = POServiceSerializer(instance.services.all(), many=True).data
+    #     return data
+
+
 class InvoiceShipmentLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
 
@@ -373,6 +402,10 @@ class InvoiceSerializer(BaseModelSerializer):
         many=True, required=False, allow_null=True, allow_empty=True
     )
     shipment_lines = InvoiceShipmentLineSerializer(
+        many=True, required=False, allow_null=True, allow_empty=True
+    )
+
+    customer_order_lines = InvoiceCOLineSerializer(
         many=True, required=False, allow_null=True, allow_empty=True
     )
 
@@ -856,6 +889,57 @@ class InvoiceSerializer(BaseModelSerializer):
             id__in=list(existing_shipment_lines.keys())
         ).delete()
 
+    def _upsert_customer_order_lines(self, instance, customer_order_lines: list):
+        if customer_order_lines is None:
+            return
+
+        to_create = []
+        to_update = []
+        line_item_links: list[tuple[InvoiceCOLine, list[int] | None]] = []
+        line_service_links: list[tuple[InvoiceCOLine, list[int] | None]] = []
+
+        existing_co_lines = instance.customer_order_lines.in_bulk()
+
+        for i in customer_order_lines:
+            item_data = i.copy()
+            co_item_ids = item_data.pop("items", None)
+            co_service_ids = item_data.pop("services", None)
+
+            if line := existing_co_lines.pop(item_data.get("id"), None):
+                to_update.append(line)
+            else:
+                line = InvoiceCOLine(invoice=instance)
+                to_create.append(line)
+            for attr, value in item_data.items():
+                setattr(line, attr, value)
+            line_item_links.append((line, co_item_ids))
+            line_service_links.append((line, co_service_ids))
+
+        InvoiceCOLine.objects.bulk_create(to_create, batch_size=1500)
+        InvoiceCOLine.objects.bulk_update(
+            to_update,
+            fields=[
+                "name",
+                "customer_order",
+                "description",
+                "quantity",
+                "unit_price",
+                "unit_cost",
+                "is_taxable",
+                "markup_type",
+                "markup",
+                "cost_tax",
+            ],
+        )
+        for item in line_item_links:
+            item[0].items.clear()
+            item[0].items.add(*item[1])
+        for service in line_service_links:
+            service[0].services.clear()
+            service[0].services.add(*service[1])
+
+        InvoiceCOLine.objects.filter(id__in=list(existing_co_lines.keys())).delete()
+
     @transaction.atomic()
     def create(self, validated_data):
         task_lines = validated_data.pop("task_lines", [])
@@ -866,6 +950,7 @@ class InvoiceSerializer(BaseModelSerializer):
         project_tracker_lines = validated_data.pop("project_tracker_lines", [])
         purchase_order_lines = validated_data.pop("purchase_order_lines", [])
         shipment_lines = validated_data.pop("shipment_lines", [])
+        customer_order_lines = validated_data.pop("customer_order_lines", [])
 
         invoice = Invoice.objects.create(**validated_data)
 
@@ -876,6 +961,7 @@ class InvoiceSerializer(BaseModelSerializer):
         self._add_task_lines(invoice, task_lines)
         self._upsert_purchase_order_lines(invoice, purchase_order_lines)
         self._upsert_shipment_lines(invoice, shipment_lines)
+        self._upsert_customer_order_lines(invoice, customer_order_lines)
         return invoice
 
     @transaction.atomic()
@@ -888,6 +974,7 @@ class InvoiceSerializer(BaseModelSerializer):
         project_tracker_lines = validated_data.pop("project_tracker_lines", None)
         purchase_order_lines = validated_data.pop("purchase_order_lines", None)
         shipment_lines = validated_data.pop("shipment_lines", None)
+        customer_order_lines = validated_data.pop("customer_order_lines", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -900,6 +987,7 @@ class InvoiceSerializer(BaseModelSerializer):
         self._update_task_lines(instance, task_lines)
         self._upsert_purchase_order_lines(instance, purchase_order_lines)
         self._upsert_shipment_lines(instance, shipment_lines)
+        self._upsert_customer_order_lines(instance, customer_order_lines)
 
         return instance
 
