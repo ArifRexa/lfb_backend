@@ -27,6 +27,7 @@ from billing.models import (
 )
 from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
+from client.serializers import OrderItemSerializer as COItemSerializers
 from inventory.serializers import (
     ProductOnlyMiniSerializer,
     ProductVariantOnlyMiniSerializer,
@@ -359,14 +360,14 @@ class InvoiceCOLineSerializer(BaseModelSerializer):
     # representor_serializers = {"purchase_order": POMiniSerializer}
 
     class Meta:
-        model = InvoicePOLine
+        model = InvoiceCOLine
         exclude = ["invoice"]
 
-    # def to_representation(self, instance):
-    #     data = super().to_representation(instance)
-    #     data["items"] = POItemSerializer(instance.items.all(), many=True).data
-    #     data["services"] = POServiceSerializer(instance.services.all(), many=True).data
-    #     return data
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["items"] = COItemSerializers(instance.items.all(), many=True).data
+        data["services"] = POServiceSerializer(instance.services.all(), many=True).data
+        return data
 
 
 class InvoiceShipmentLineSerializer(BaseModelSerializer):
