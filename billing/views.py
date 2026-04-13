@@ -77,6 +77,7 @@ from billing.serializers import (
     InvoiceSerializer,
     InvoiceStatusUpdateSerializer,
     PayableBillSerializer,
+    POItemServiceLinkSerializer,
 )
 from client.models import OrderItem
 from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
@@ -719,7 +720,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         services = OrderVendorService.objects.filter(customer_order_id=co_id)
 
         items_serializer = AuditCOItemSerializer(items, many=True)
-        services_serializer = OrderVendorServiceSerializer(services, many=True)
+        services_serializer = POItemServiceLinkSerializer(services, many=True)
 
         return response.Response(
             {"items": items_serializer.data, "services": services_serializer.data}
