@@ -1,10 +1,11 @@
+from decimal import Decimal
+from app.utils import as_money
 from purchase_order.constants import VendorTypeChoices
 from project.serializers.task import TaskMiniSerializer
 from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
 from client.serializers import ShipmentMiniSerializer
 from django.db.models import When, Case, Sum, F, DecimalField, Value
 from django.db.models.functions import Round, Coalesce, Concat
-from decimal import Decimal
 import pandas as pd
 from collections import defaultdict
 from rest_framework import serializers
@@ -334,6 +335,7 @@ class InvoicePOLineSerializer(BaseModelSerializer):
     class Meta:
         model = InvoicePOLine
         exclude = ["invoice"]
+        ignore_always_exclude_fields = ["is_active"]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -362,6 +364,7 @@ class InvoiceCOLineSerializer(BaseModelSerializer):
     class Meta:
         model = InvoiceCOLine
         exclude = ["invoice"]
+        ignore_always_exclude_fields = ["is_active"]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -797,6 +800,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "markup_type",
                 "markup",
                 "cost_tax",
+                "is_active",
             ],
         )
         for item in line_item_links:
@@ -888,6 +892,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "markup_type",
                 "markup",
                 "cost_tax",
+                "is_active",
             ],
         )
         for item in line_item_links:
@@ -1011,7 +1016,6 @@ class COItemPOItemLink(BaseModelSerializer):
 
 
 class AuditCOItemSerializer(BaseModelSerializer):
-    purchase_order_items = COItemPOItemLink(many=True)
     representor_serializers = {"product": MiniProductSerializerNoInventoryLocation}
 
     class Meta:
@@ -1023,5 +1027,45 @@ class AuditCOItemSerializer(BaseModelSerializer):
             "quantity",
             "unit_cost",
             "unit_price",
-            "purchase_order_items",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        calculated_unit_cost = Decimal(0)
+        purchase_order_items = []
+        for po_link in instance.purchase_order_items.all():
+            po = po_link.order
+            po.shipping_cost = 100
+            base_unit_cost = po_link.unit_cost or Decimal("0")
+            shipping_cost = po.shipping_cost or Decimal("0")
+            tax_amount = po.tax_amount or Decimal("0")
+
+            total_po_qty = sum(x.quantity or 0 for x in po.items.all())
+            unit_shipping_cost = (
+                as_money(Decimal(shipping_cost / total_po_qty))
+                if total_po_qty
+                else Decimal("0.00")
+            )
+            unit_tax_amount = (
+                as_money(tax_amount / total_po_qty) if total_po_qty else Decimal("0.00")
+            )
+            extra_per_unit = unit_shipping_cost + unit_tax_amount
+
+            calculated_po_item_unit_cost = as_money(base_unit_cost + extra_per_unit)
+
+            purchase_order_items.append(
+                {
+                    "id": po_link.id,
+                    "order_id": po.id,
+                    "unit_cost": base_unit_cost,
+                    "shipping_cost": shipping_cost,
+                    "tax_amount": tax_amount,
+                    "unit_shipping_cost": unit_shipping_cost,
+                    "unit_tax_amount": unit_tax_amount,
+                    "calculated_unit_cost": as_money(calculated_po_item_unit_cost),
+                }
+            )
+            calculated_unit_cost += calculated_po_item_unit_cost
+        data["calculated_unit_cost"] = as_money(calculated_unit_cost)
+        data["purchase_order_items"] = purchase_order_items
+        return data
