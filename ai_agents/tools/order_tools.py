@@ -23,6 +23,15 @@ from integration.models import GmailEmail
 from inventory.models import Product
 
 
+class OrderItemInput(BaseModel):
+    """A single line item to include when creating an order."""
+    product_id: int = Field(description="ID of the product (use variant ID if specific variant)")
+    quantity: int = Field(description="Quantity to order")
+    color: str = Field(default="", description="Requested color (optional)")
+    unit_price: Optional[float] = Field(default=None, description="Unit price (optional)")
+    email_mention: Optional[str] = Field(default=None, description="How product was mentioned in source")
+
+
 class CreateSalesOrderInput(BaseModel):
     """Input schema for CreateSalesOrderTool."""
     client_id: Optional[int] = Field(
@@ -68,6 +77,11 @@ class CreateSalesOrderInput(BaseModel):
         default=None,
         description="List of ambiguities or uncertainties in extraction"
     )
+    items: Optional[List[OrderItemInput]] = Field(
+        default=None,
+        description="Line items to add to the order. Include ALL products here so "
+                    "the order and items are created together in one step."
+    )
 
 
 class CreateSalesOrderTool(BaseTool):
@@ -93,9 +107,11 @@ class CreateSalesOrderTool(BaseTool):
     2. project_name + client → search existing, or create new
     If nothing provided, a project is auto-created named "Order from {client}".
 
-    After creating the order, use add_order_item tool to add products.
+    IMPORTANT: Include ALL line items in the `items` field so the order and its
+    items are created together atomically. This is the PREFERRED approach.
+    Only use add_order_item separately when adding items to an EXISTING order later.
 
-    Returns: The created order details including order ID.
+    Returns: The created order details including order ID and items created.
     """
     args_schema: Type[BaseModel] = CreateSalesOrderInput
 
@@ -232,7 +248,8 @@ class CreateSalesOrderTool(BaseTool):
         source_slack_message_id: Optional[int] = None,
         ai_confidence: str = "medium",
         extraction_summary: str = "",
-        ambiguities: Optional[List[str]] = None
+        ambiguities: Optional[List[str]] = None,
+        items: Optional[List[dict]] = None,
     ) -> Dict[str, Any]:
         """Execute order creation with auto find-or-create for client and project."""
         try:
@@ -330,7 +347,53 @@ class CreateSalesOrderTool(BaseTool):
                 ai_processing_notes=ai_notes,
             )
 
-            # Evaluate badge rules on the new order
+            # --- Create inline items (if provided) ---
+            created_items = []
+            if items:
+                for item_data in items:
+                    if isinstance(item_data, BaseModel):
+                        item_data = item_data.model_dump()
+                    try:
+                        product = Product.objects.select_related('parent').get(
+                            id=item_data['product_id']
+                        )
+                        oi = OrderItem.objects.create(
+                            order=order,
+                            product=product,
+                            quantity=item_data['quantity'],
+                            color=item_data.get('color', ''),
+                            unit_price=item_data.get('unit_price') or 0,
+                        )
+                        # Track in AI notes
+                        ai_notes['matched_products'].append({
+                            'email_mention': item_data.get('email_mention'),
+                            'matched_to_product_id': product.id,
+                            'matched_to_product_name': product.name,
+                            'is_variant': product.parent is not None,
+                            'parent_product_name': product.parent.name if product.parent else None,
+                            'quantity': item_data['quantity'],
+                            'stock_available': product.quantity,
+                        })
+                        created_items.append({
+                            'order_item_id': oi.id,
+                            'product_id': product.id,
+                            'product_name': product.name,
+                            'quantity': item_data['quantity'],
+                        })
+                    except Product.DoesNotExist:
+                        created_items.append({
+                            'error': f"Product ID {item_data.get('product_id')} not found",
+                        })
+                    except Exception as item_err:
+                        created_items.append({
+                            'error': f"Failed to add item: {str(item_err)}",
+                        })
+                # Save updated AI notes with matched products
+                if ai_notes['matched_products']:
+                    order.ai_processing_notes = ai_notes
+                    order.save(update_fields=['ai_processing_notes'])
+
+            # Evaluate badge rules on the new order (after items so co_no_items resolves)
             try:
                 from ai_agents.services.badge_rules import BadgeRulesEngine
                 BadgeRulesEngine().evaluate_object(order)
@@ -388,7 +451,10 @@ class CreateSalesOrderTool(BaseTool):
                 'project_id': project.id,
                 'project_created': project_created,
                 'created_at': str(order.created_at),
-                'message': f'Sales order #{order.id} created with PENDING status for PM review',
+                'items_created': created_items,
+                'items_count': len([i for i in created_items if 'order_item_id' in i]),
+                'message': f'Sales order #{order.id} created with PENDING status for PM review'
+                           + (f' with {len(created_items)} item(s)' if created_items else ''),
                 'notification_sent': project_managers.exists(),
                 '_context_update': {
                     'order': {

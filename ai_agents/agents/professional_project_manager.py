@@ -11,6 +11,7 @@ A comprehensive, production-ready AI agent that:
 - Uses current date/time context
 """
 
+import logging
 from typing import Literal
 from datetime import date
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -19,13 +20,15 @@ from langgraph.graph import StateGraph, END, MessagesState
 from langgraph.prebuilt import ToolNode
 
 from ai_agents.agents.base import BaseAgent
+from ai_agents.utils.messages import sanitize_messages, limit_message_history
 from ai_agents.tools import (
     GetWorkTypesTool,
     GetMerchItemsTool,
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
-from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+
+logger = logging.getLogger(__name__)
 
 
 class ProfessionalChatState(MessagesState):
@@ -996,38 +999,33 @@ I see you need branded t-shirts! For 100 shirts, I'd recommend Screen Printing -
 **OPTIONAL**: You can use interactive UI to make the experience smoother, but plain text conversation works too. Use your judgment!
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-🚨 **DELEGATION RULE — AFTER PROJECT CREATION** 🚨
+🚨 **SCOPE RULE — AFTER PROJECT CREATION** 🚨
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-After the project is created (you output READY_TO_CREATE_PROJECT), the user may ask
-follow-up questions that are OUTSIDE your scope. You ONLY handle project creation.
+After you output READY_TO_CREATE_PROJECT, your job is DONE.
+If the user asks follow-up questions about orders, tasks, invoices,
+emails, or anything else, simply tell them:
+"Your project has been created! For follow-up requests like orders or
+tasks, just type your request and I'll connect you with the right
+specialist."
 
-If the user asks about orders/COs/tasks/invoices/emails/meetings AFTER the project
-is created, you MUST delegate using the `route_to_agent` tool:
-
-- Orders/COs → route_to_agent(target="order_management", reason="...", context="...")
-- Tasks → route_to_agent(target="task_management", reason="...", context="...")
-- Invoices/Billing → route_to_agent(target="billing_management", reason="...", context="...")
-- Emails → route_to_agent(target="email_management", reason="...", context="...")
-- Fireflies meetings → route_to_agent(target="fireflies_management", reason="...", context="...")
-- Proposals → route_to_agent(target="proposal_management", reason="...", context="...")
-
-NEVER try to handle these yourself. NEVER say "I've created the order" when you
-haven't. ALWAYS use route_to_agent.
-
-Example: User says "now create the two COs for this project"
-→ Call route_to_agent(target="order_management",
-    reason="Create 2 sales orders for project <name>",
-    context="project_id=<id>, order details: <what user described>")"""
+Do NOT attempt to handle those requests yourself."""
 
     def get_tools(self) -> list[BaseTool]:
-        """Return all catalog tools plus delegation tool."""
+        """Return catalog tools only.
+
+        Handoff tools (route_to_agent) are NOT included here — they
+        belong on the outer ProjectCreationAgent wrapper which the
+        orchestrator calls.  Including them in the inner LangGraph
+        causes the LLM to call route_to_agent instead of emitting
+        READY_TO_CREATE_PROJECT on user confirmation.
+        """
         return [
             GetWorkTypesTool(),
             GetMerchItemsTool(),
             GetDecorationMethodsTool(),
             GetDeliveryMethodsTool(),
-        ] + get_handoff_tools_for_agent("project_creation")
+        ]
 
     def __init__(self, *args, **kwargs):
         """Initialize and build graph."""
@@ -1068,6 +1066,10 @@ Example: User says "now create the two COs for this project"
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self.get_system_prompt()))
 
+        # Truncate to prevent token overflow (matches other agents' pattern)
+        messages = sanitize_messages(messages)
+        messages = limit_message_history(messages, max_messages=20)
+
         # Bind tools to model
         model_with_tools = self.llm.bind_tools(self.get_tools())
 
@@ -1075,10 +1077,23 @@ Example: User says "now create the two COs for this project"
         response = model_with_tools.invoke(messages)
 
         # Check if conversation is complete
+        # The LLM sometimes drops underscores (READYTOCREATE_PROJECT vs
+        # READY_TO_CREATE_PROJECT), so normalise before matching.
         conversation_complete = False
+        response_text = ""
         if hasattr(response, "content") and isinstance(response.content, str):
-            if "READY_TO_CREATE_PROJECT" in response.content:
+            response_text = response.content
+            normalised = response_text.upper().replace(" ", "").replace("_", "")
+            if "READYTOCREATEPROJECT" in normalised:
                 conversation_complete = True
+
+        tool_calls = response.tool_calls if hasattr(response, "tool_calls") else []
+        logger.debug(
+            "LLM response (first 300 chars): %s | tool_calls=%d | conversation_complete=%s",
+            response_text[:300],
+            len(tool_calls),
+            conversation_complete,
+        )
 
         return {
             "messages": [response],

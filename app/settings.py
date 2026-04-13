@@ -309,6 +309,29 @@ LOGGING = {
         },
     },
 }
+# ── AI Agents dedicated log file ──
+if env.bool("ENABLED_AI_LOGGING", False):
+    AI_LOG_DIR = BASE_DIR / "logs"
+    AI_LOG_DIR.mkdir(exist_ok=True)
+    LOGGING["formatters"]["ai_verbose"] = {
+        "format": "[{asctime}] {levelname} [{name}] {message}",
+        "style": "{",
+        "datefmt": "%Y-%m-%d %H:%M:%S",
+    }
+    LOGGING["handlers"]["ai_file"] = {
+        "class": "logging.handlers.RotatingFileHandler",
+        "filename": str(AI_LOG_DIR / "ai_agents.log"),
+        "maxBytes": 10 * 1024 * 1024,  # 10 MB
+        "backupCount": 5,
+        "formatter": "ai_verbose",
+        "encoding": "utf-8",
+    }
+    LOGGING["loggers"]["ai_agents"] = {
+        "handlers": ["ai_file", "console"],
+        "level": env.str("AI_LOG_LEVEL", "DEBUG"),
+        "propagate": False,
+    }
+
 if env.bool("ENABLED_VL_LOGGING", True):
     LOGGING["handlers"].update(
         {

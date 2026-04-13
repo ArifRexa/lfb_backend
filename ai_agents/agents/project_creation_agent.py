@@ -72,6 +72,12 @@ class ProjectCreationAgent:
 
         result = self._inner.process_message(user_message, agent_state)
 
+        logger.debug(
+            "Inner agent result: conversation_complete=%s, project_created=%s",
+            result.get("conversation_complete"),
+            result.get("project_created"),
+        )
+
         # Extract the AI response from result messages
         response_content = ""
         response_messages = result.get("messages", [])
@@ -120,31 +126,40 @@ class ProjectCreationAgent:
             "messages": result.get("messages", state.get("messages", [])),
         }
 
-        decision = {
-            "response_type": "done" if is_done else "text",
-            "ai_message": ai_message,
-            "tool_calls": [],
-            "route_to": None,
-            "state": updated_state,
-            "done": is_done,
-            "done_reason": "project_created" if project_created else ("conversation_complete" if conversation_complete else None),
-            "done_data": {
-                "project_id": result.get("project_id"),
-                "project_code": result.get("project_code"),
-                "conversation_complete": conversation_complete,
-                "project_created": project_created,
-            },
-        }
+        logger.info(
+            "Decision: is_done=%s, conversation_complete=%s, project_created=%s",
+            is_done, conversation_complete, project_created,
+        )
 
-        # Apply delegation mixin classification as a safety net
+        # When the conversation is complete, return "done" directly so the
+        # engine triggers _handle_agent_done → _create_project_from_conversation.
+        # classify_response must NOT overwrite this — it doesn't understand
+        # READY_TO_CREATE_PROJECT and would downgrade the decision to "text",
+        # silently skipping project creation.
+        if is_done:
+            return {
+                "response_type": "done",
+                "ai_message": ai_message,
+                "tool_calls": [],
+                "route_to": None,
+                "state": updated_state,
+                "done": True,
+                "done_reason": "conversation_complete",
+                "done_data": {
+                    "project_id": result.get("project_id"),
+                    "project_code": result.get("project_code"),
+                    "conversation_complete": conversation_complete,
+                    "project_created": project_created,
+                },
+            }
+
+        # Not done yet — use classify_response as a safety net for delegation
+        # detection (e.g. user asks something out-of-scope mid-conversation).
         decision = classify_response(ai_message, updated_state, self.agent_name)
-        # Preserve our done_data if the mixin didn't override it
         if not decision.get("done_data"):
             decision["done_data"] = {
-                "project_id": result.get("project_id"),
-                "project_code": result.get("project_code"),
-                "conversation_complete": conversation_complete,
-                "project_created": project_created,
+                "conversation_complete": False,
+                "project_created": False,
             }
 
         return decision

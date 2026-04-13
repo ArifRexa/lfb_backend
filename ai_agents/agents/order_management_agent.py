@@ -211,17 +211,19 @@ Then delegate to project_creation:
 **WAIT** for project_creation to complete. It will return with a project_id
 in the focus context. Then proceed to STEP 4.
 
-**STEP 4 — Create the CO(s).**
-- Call create_sales_order with client_id and project_id.
-- The tool returns an order_id.
+**STEP 4 — Create the CO(s) WITH items.**
+- Call create_sales_order with client_id, project_id, AND the `items` list.
+- Include ALL line items in the `items` field so order + items are created
+  together in ONE call (one approval step for the user).
+- Each item needs: product_id, quantity, and optionally color/unit_price.
 - If create_sales_order returns `needs_project_creation: true` → delegate to
   project_creation, then retry with the new project_id.
-
-**STEP 5 — Add items to each CO.**
-- For each product/item the user described, call add_order_item with the
-  order_id from STEP 4.
-- If multiple COs were requested (e.g., "create 2 COs"), repeat STEP 4-5
+- If multiple COs were requested (e.g., "create 2 COs"), repeat STEP 4
   for each CO with its respective items.
+
+**STEP 5 — (Only if needed) Add more items later.**
+- Use add_order_item ONLY to add items to an ALREADY EXISTING order.
+- Prefer including items in the create_sales_order call instead.
 
 **STEP 6 — Confirm success.**
 - After all COs and their items are created, provide a clear summary:
@@ -253,9 +255,9 @@ returns to you, check the result:
 - When delegated with pre-extracted context, USE provided IDs directly.
 - When creating MULTIPLE COs, create each sequentially — do NOT ask
   the user to confirm each step.
-- Call create_sales_order ONCE per order, then use its order_id for
-  all add_order_item calls.
+- Call create_sales_order ONCE per order, with ALL items in the `items` field.
 - NEVER call create_sales_order multiple times for the same order.
+- NEVER call create_sales_order without items — always include the items list.
 - If the user provides a project_id explicitly, use it directly.
 
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
