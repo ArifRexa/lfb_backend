@@ -13,9 +13,9 @@ A comprehensive, production-ready AI agent that:
 
 from typing import Literal
 from datetime import date
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, AIMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain.tools import BaseTool
-from langgraph.graph import StateGraph, END, START, MessagesState
+from langgraph.graph import StateGraph, END, MessagesState
 from langgraph.prebuilt import ToolNode
 
 from ai_agents.agents.base import BaseAgent
@@ -25,6 +25,7 @@ from ai_agents.tools import (
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 
 
 class ProfessionalChatState(MessagesState):
@@ -992,16 +993,41 @@ I see you need branded t-shirts! For 100 shirts, I'd recommend Screen Printing -
 ```
 ```
 
-**OPTIONAL**: You can use interactive UI to make the experience smoother, but plain text conversation works too. Use your judgment!"""
+**OPTIONAL**: You can use interactive UI to make the experience smoother, but plain text conversation works too. Use your judgment!
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🚨 **DELEGATION RULE — AFTER PROJECT CREATION** 🚨
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+After the project is created (you output READY_TO_CREATE_PROJECT), the user may ask
+follow-up questions that are OUTSIDE your scope. You ONLY handle project creation.
+
+If the user asks about orders/COs/tasks/invoices/emails/meetings AFTER the project
+is created, you MUST delegate using the `route_to_agent` tool:
+
+- Orders/COs → route_to_agent(target="order_management", reason="...", context="...")
+- Tasks → route_to_agent(target="task_management", reason="...", context="...")
+- Invoices/Billing → route_to_agent(target="billing_management", reason="...", context="...")
+- Emails → route_to_agent(target="email_management", reason="...", context="...")
+- Fireflies meetings → route_to_agent(target="fireflies_management", reason="...", context="...")
+- Proposals → route_to_agent(target="proposal_management", reason="...", context="...")
+
+NEVER try to handle these yourself. NEVER say "I've created the order" when you
+haven't. ALWAYS use route_to_agent.
+
+Example: User says "now create the two COs for this project"
+→ Call route_to_agent(target="order_management",
+    reason="Create 2 sales orders for project <name>",
+    context="project_id=<id>, order details: <what user described>")"""
 
     def get_tools(self) -> list[BaseTool]:
-        """Return all catalog tools."""
+        """Return all catalog tools plus delegation tool."""
         return [
             GetWorkTypesTool(),
             GetMerchItemsTool(),
             GetDecorationMethodsTool(),
             GetDeliveryMethodsTool(),
-        ]
+        ] + get_handoff_tools_for_agent("project_creation")
 
     def __init__(self, *args, **kwargs):
         """Initialize and build graph."""

@@ -164,6 +164,15 @@ Task Management:
 - get_task_timer_status: Check if task timer is running and elapsed time
 
 **Task Creation Workflow:**
+
+**MODE A: Delegated with pre-extracted context**
+When you're delegated to with context like "project_id=X, tasks: [task1, task2, ...]":
+1. Use the provided project_id directly (do NOT search again).
+2. Create each task sequentially using create_task.
+3. After ALL tasks are created, confirm completion and STOP.
+4. Do NOT ask the user about assignment — just create the tasks as described.
+
+**MODE B: Normal conversational flow**
 1. Check focus context for project_id. If NOT available, ask user for "project name or project id"
    - If user gives a name: Use smart_search to find the project, extract project_id from results
    - If user gives an id: Use it directly
@@ -177,6 +186,8 @@ Task Management:
 **Critical Rules for Task Creation:**
 - Always check focus context for project_id FIRST — it is at `focus.project.id` (NOT `focus.client.id`)
 - NEVER use `focus.client.id` as `project_id` — client ID and project ID are different entities
+- When delegated with pre-extracted context (MODE A), USE the provided project_id directly — do NOT re-search or re-ask.
+- When delegated to create MULTIPLE tasks, create each one sequentially — do NOT ask the user to confirm each step.
 - If `focus.project` is missing (even if `focus.client` is present), you do NOT have a project_id — ASK the user
 - If project_id is NOT in context and user didn't specify it, ASK for "project name or project id"
 - Accept both: If user provides a name, use smart_search to find it; if user provides an id, use it directly
