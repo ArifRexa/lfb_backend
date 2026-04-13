@@ -320,8 +320,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "project__name",
                 "assignee__name",
                 "assigned_by__name",
+                "parent__name",
                 "purchase_order__code",
                 "customer_order__code",
+                "timer_elapsed_total",
             ],
             rename_columns={
                 "id": "ID",
@@ -334,6 +336,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "assigned_by__name": "Assigned By",
                 "purchase_order__code": "Purchase Order",
                 "customer_order__code": "Customer Order",
+                "timer_elapsed_total": "Total Elapsed Time",
+                "parent__name": "Parent Task",
             },
             ordered_column=[
                 "id",
