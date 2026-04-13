@@ -20,6 +20,7 @@ from user.serializers import (
 from rest_framework import decorators, parsers, response
 
 
+CLIENTS_CACHE_KEY = "users:get_clients"
 CLIENTS_CACHE_TTL = 300  # 5 minutes
 
 
@@ -112,8 +113,7 @@ class UserViewSet(BaseModelViewSet):
         url_path="clients",
     )
     def get_clients(self, request, *args, **kwargs):
-        cache_key = f"users:get_clients:{request.user.id}:{request.get_full_path()}"
-        cached_response = cache.get(cache_key)
+        cached_response = cache.get(CLIENTS_CACHE_KEY)
         if cached_response is not None:
             return response.Response(cached_response)
 
@@ -142,5 +142,5 @@ class UserViewSet(BaseModelViewSet):
         paginated_response = self.get_paginated_response(
             self.get_serializer(page, many=True).data
         )
-        cache.set(cache_key, paginated_response.data, timeout=CLIENTS_CACHE_TTL)
+        cache.set(CLIENTS_CACHE_KEY, paginated_response.data, timeout=CLIENTS_CACHE_TTL)
         return paginated_response
