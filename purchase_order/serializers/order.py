@@ -125,25 +125,24 @@ class OrderSerializer(BaseModelSerializer):
 
         purchase_order = Order.objects.create(**validated_data)
 
-        #Vendor services with ordering support
+        # Vendor services with ordering support
         to_create_vendor_services = []
         for index, data in enumerate(vendor_services_data):
             data = dict(data)
 
             data.pop("id", None)
-            data.pop("ordering", None)  #ignore frontend ordering
+            data.pop("ordering", None)  # ignore frontend ordering
 
             to_create_vendor_services.append(
                 OrderVendorService(
                     **data,
                     order=purchase_order,
-                    ordering=index,  #backend controlled order
+                    ordering=index,  # backend controlled order
                 )
             )
 
         to_create_order_items = [
-            OrderItem(**data | {"order": purchase_order})
-            for data in items_data
+            OrderItem(**data | {"order": purchase_order}) for data in items_data
         ]
 
         OrderVendorService.objects.bulk_create(to_create_vendor_services)
@@ -166,9 +165,7 @@ class OrderSerializer(BaseModelSerializer):
         return instance
 
     def _upsert_vendor_services(
-        self,
-        instance: Order,
-        vendor_services_data: list[dict[str, Any]] | None
+        self, instance: Order, vendor_services_data: list[dict[str, Any]] | None
     ) -> None:
 
         if vendor_services_data is None:
@@ -236,9 +233,7 @@ class OrderSerializer(BaseModelSerializer):
             OrderVendorService.objects.filter(id__in=stale_service_ids).delete()
 
     def _upsert_items(
-        self,
-        instance: Order,
-        items_data: list[dict[str, Any]] | None
+        self, instance: Order, items_data: list[dict[str, Any]] | None
     ) -> None:
 
         if items_data is None:
