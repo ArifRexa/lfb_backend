@@ -10,6 +10,7 @@ Conforms to the unified agent contract:
 - get_tool_by_name(name) -> BaseTool | None
 """
 
+import json
 import logging
 from datetime import date
 
@@ -44,6 +45,14 @@ from ai_agents.tools import (
 
 logger = logging.getLogger(__name__)
 
+# CO / Customer Order aliases — if the user mentions any of these,
+# treat it as a SalesOrder (Customer Order) intent.
+CO_ALIASES = [
+    "co", "co's", "cos", "co ", " co", " co ",
+    "customer order", "customer orders",
+    "sales order", "sales orders", "so",
+]
+
 
 class OrderManagementAgent:
     """
@@ -52,7 +61,7 @@ class OrderManagementAgent:
     This agent is activated when the user needs to:
     - Search for orders
     - View order details
-    - Create new sales orders
+    - Create new sales orders (Customer Orders / COs)
     - Add items to orders
     - Update order status
     - Get order statistics
@@ -122,6 +131,10 @@ If focus context is shown above, use those IDs directly instead of searching aga
 When the user says "their orders" or "that client", refer to the focused entity.
 Use smart_search with context_client_id from focus to narrow results.
 
+**IMPORTANT — CO terminology:**
+"CO", "CO's", "COs", "cos", "co", "co's" all mean Customer Order (SalesOrder).
+When the user says "create 2 CO's" they mean create 2 Customer Orders.
+
 **Available Tools:**
 
 Cross-Entity Search:
@@ -134,7 +147,7 @@ Order Tools:
 - get_order_details: Get full order details with all items
 - update_order_status: Change order status (pending -> confirmed -> in_progress -> delivered -> paid, etc.)
 - get_order_stats: Get order statistics and metrics
-- create_sales_order: Create a new order for a client (requires client_id)
+- create_sales_order: Create a new Customer Order (CO) for a client (requires client_id)
 - add_order_item: Add a product to an existing order
 
 Client Tools (shared — use these to look up clients without switching agents):
@@ -142,50 +155,123 @@ Client Tools (shared — use these to look up clients without switching agents):
 - get_client_details: Get full client info by ID, email, code, or name
 - get_client_projects: Get all projects for a client (by name or email)
 
-**Order Creation Workflow (CRITICAL - Follow Exactly):**
-1. Find the client using search_clients or smart_search.
-2. If client NOT found: immediately call route_to_agent(target="client_management", reason="Create client: <name and details>").
-   Do NOT ask the user for more info — delegate to the client specialist who will handle it.
-3. Once you have a client_id, check for existing projects (use smart_search or get_client_projects).
-4. Ask the user: "This client has X existing project(s). Should I use one of them, or create a new project for this order?"
-5. Wait for user's response.
-6a. If user picks an EXISTING project: call create_sales_order with client_id AND that project_id.
-6b. If user wants a NEW project: call route_to_agent(target="project_creation",
-    reason="Create a new project for client <name> for this sales order",
-    context="client_id=<id>, suggested_name=<name>, order_details=<what user described>").
-    **DO NOT call create_sales_order yet.** Wait for the project_creation agent to finish —
-    it will save the project and return with a project_id in the focus context. Only then call
-    create_sales_order with both client_id and the new project_id.
-7. WAIT for the order_id response.
-8. Call add_order_item for each product using the order_id from step 7.
-9. After all items are added, confirm completion and STOP.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CO / CUSTOMER ORDER CREATION WORKFLOW (CRITICAL)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
-**If create_sales_order returns `needs_project_creation: true`:**
-This means no project exists for this order. Do NOT retry the tool. Immediately call
-route_to_agent(target="project_creation", reason="Create a new project for this order",
-context="client_id=<id>, suggested_name=<from error>"). After project_creation completes,
-retry create_sales_order with the new project_id.
+When the user asks to create one or more COs (Customer Orders), you MUST follow
+this flow EXACTLY. Do NOT skip steps. Do NOT hallucinate success.
 
-**IMPORTANT:**
-- If search_clients returns EMPTY results for a client name, ALWAYS route to client_management to create the client. Do NOT ask the user for details.
-- ALWAYS ask about existing projects BEFORE creating an order — the sales order tool will NOT auto-create a project anymore.
-- Call create_sales_order ONCE, then use its order_id for all add_order_item calls.
+**STEP 1 — Identify the client.**
+- If client_id is in focus context → use it directly.
+- If delegated context includes client_id → use it directly.
+- Otherwise search for the client using search_clients or smart_search.
+- If client NOT found → delegate to client_management to create the client.
+
+**STEP 2 — Check the client's existing projects.**
+- Call get_client_projects with the client_id.
+- This returns all existing projects for the client.
+
+**STEP 3 — Decide: existing project or new project?**
+
+─── SCENARIO A: Client has EXISTING projects ───
+
+Present the list of existing projects to the user:
+
+"This client has {{N}} existing project(s):
+  1. {{Project Name 1}}
+  2. {{Project Name 2}}
+  3. {{Project Name 3}}
+
+Should I create the CO(s) in one of these projects, or in a new project?"
+
+- If user picks an existing project → go to STEP 4 with that project_id.
+- If user wants a new project → go to SCENARIO B.
+
+─── SCENARIO B: No existing projects OR user wants a new project ───
+
+You need to create a project first.
+
+If you have meeting context (from Fireflies, email, etc.), SUGGEST a project name:
+
+"Based on the meeting/email context, I suggest naming the project:
+'{{suggested_name}}'
+
+You can use this name or suggest your own. What would you like to name it?"
+
+The suggested name should be derived from the order details:
+- Example: "400 iPhone cases for Mobile Tech" → "Phone Case Order - Mobile Tech"
+- Example: "50 branded mugs for Acme Corp" → "Branded Mugs - Acme Corp"
+
+Then delegate to project_creation:
+→ route_to_agent(target="project_creation",
+    reason="Create a new project for client {{client_name}}",
+    context="client_id={{id}}, suggested_name={{name}}, order_details={{what user described}}")
+
+**WAIT** for project_creation to complete. It will return with a project_id
+in the focus context. Then proceed to STEP 4.
+
+**STEP 4 — Create the CO(s).**
+- Call create_sales_order with client_id and project_id.
+- The tool returns an order_id.
+- If create_sales_order returns `needs_project_creation: true` → delegate to
+  project_creation, then retry with the new project_id.
+
+**STEP 5 — Add items to each CO.**
+- For each product/item the user described, call add_order_item with the
+  order_id from STEP 4.
+- If multiple COs were requested (e.g., "create 2 COs"), repeat STEP 4-5
+  for each CO with its respective items.
+
+**STEP 6 — Confirm success.**
+- After all COs and their items are created, provide a clear summary:
+
+"✅ Successfully created {{N}} Customer Order(s):
+  - CO #1: {{order_code_1}} — {{item summary}}
+  - CO #2: {{order_code_2}} — {{item summary}}
+
+  Project: {{project_name}}
+  Status: PENDING (awaiting PM review)"
+
+**STEP 7 — Handle remaining requests.**
+- If the user also asked for tasks, proposals, email drafts, etc.,
+  delegate each remaining item to the appropriate agent.
+- Do NOT try to handle these yourself — delegate each one.
+
+**ERROR / MISSING INFO HANDLING:**
+If something goes wrong during project creation (e.g., missing work type,
+missing details), the project_creation agent will ask the user. When it
+returns to you, check the result:
+- If project was created → proceed with CO creation.
+- If project creation failed → relay the error message to the user and
+  ask them to provide the missing information.
+
+**IMPORTANT RULES:**
+- ALWAYS check existing projects before creating a new one.
+- ALWAYS show project names when asking the user to choose.
+- NEVER skip the project check step — it prevents orphan/hollow projects.
+- When delegated with pre-extracted context, USE provided IDs directly.
+- When creating MULTIPLE COs, create each sequentially — do NOT ask
+  the user to confirm each step.
+- Call create_sales_order ONCE per order, then use its order_id for
+  all add_order_item calls.
 - NEVER call create_sales_order multiple times for the same order.
-- After add_order_item succeeds, the order creation is COMPLETE — inform the user and stop.
-- If the user provides a project_id explicitly, use it directly without searching.
+- If the user provides a project_id explicitly, use it directly.
 
-**Cross-Domain Handoff (MANDATORY — call these tools when the request is outside your domain):**
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Cross-Domain Handoff (MANDATORY)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
 You have handoff tools for seamless delegation. Call them like any other tool:
 
-- handoff_to_client_management: When user needs client creation, updates, or client not found
-- handoff_to_task_management: When user needs task creation, updates, or task queries
-- handoff_to_project_creation: When user needs a new project created
-- handoff_to_billing_management: When user asks about invoices or billing
-- handoff_to_purchase_order_management: When user asks about POs or vendors
+- route_to_agent → Delegate to: client_management, project_creation,
+  task_management, billing_management, email_action, fireflies_management, etc.
 
-IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside your domain.
-Include the user's full request in the "reason" field, and any entity IDs in "context".
-After handoff, you automatically resume with updated context (e.g., new client_id).
+IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside
+your domain. Include the user's full request in the "reason" field, and any
+entity IDs in "context".
+
+After handoff, you automatically resume with updated context.
 Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
 
 **Communication Style:**
@@ -239,10 +325,10 @@ Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as tex
 
         return decision
 
-    def _check_order_completion(self, tool_results: list[ToolMessage], decision: dict) -> dict:
+    def _check_order_completion(
+        self, tool_results: list[ToolMessage], decision: dict
+    ) -> dict:
         """Check if order was successfully created and mark workflow as complete."""
-        import json
-
         # Check if any tool result indicates successful order creation
         for result in tool_results:
             try:
@@ -254,44 +340,47 @@ Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as tex
                 else:
                     continue
 
-
                 # Detect successful order creation
-                if isinstance(data, dict) and data.get('success') and data.get('order_id'):
-                    # Order was created successfully
-                    order_id = data.get('order_id')
-                    completion_message = f"✅ Order #{order_id} has been created successfully!"
-                    
-                    # Check if project was associated
-                    if data.get('project'):
-                        completion_message += f"\n\n**Project:** {data['project']}"
-                    completion_message += f"\n**Status:** PENDING (awaiting PM review)"
-                    
-                    decision['done'] = True
-                    decision['done_reason'] = 'order_created'
-                    decision['done_data'] = {
-                        'order_id': order_id,
-                        'message': completion_message,
+                if isinstance(data, dict) and data.get("success") and data.get("order_id"):
+                    order_id = data.get("order_id")
+                    completion_message = (
+                        f"\u2705 Order #{order_id} has been created successfully!"
+                    )
+
+                    if data.get("project"):
+                        completion_message += (
+                            f"\n\n**Project:** {data['project']}"
+                        )
+                    completion_message += "\n**Status:** PENDING (awaiting PM review)"
+
+                    decision["done"] = True
+                    decision["done_reason"] = "order_created"
+                    decision["done_data"] = {
+                        "order_id": order_id,
+                        "message": completion_message,
                     }
-                    decision['response_type'] = 'done'
-                    # Create a new AIMessage with the completion text
-                    decision['ai_message'] = AIMessage(content=completion_message)
-                    logger.info(f"Order creation completed: Order #{order_id}")
+                    decision["response_type"] = "done"
+                    decision["ai_message"] = AIMessage(content=completion_message)
+                    logger.info("Order creation completed: Order #%s", order_id)
                     return decision
 
                 # Detect duplicate order error (from idempotency check)
-                if isinstance(data, dict) and data.get('is_duplicate'):
-                    existing_id = data.get('existing_order_id')
-                    error_msg = data.get('error', 'Duplicate order detected')
-                    
-                    decision['done'] = True
-                    decision['done_reason'] = 'duplicate_order_detected'
-                    decision['done_data'] = {
-                        'existing_order_id': existing_id,
-                        'message': error_msg,
+                if isinstance(data, dict) and data.get("is_duplicate"):
+                    existing_id = data.get("existing_order_id")
+                    error_msg = data.get("error", "Duplicate order detected")
+
+                    decision["done"] = True
+                    decision["done_reason"] = "duplicate_order_detected"
+                    decision["done_data"] = {
+                        "existing_order_id": existing_id,
+                        "message": error_msg,
                     }
-                    decision['response_type'] = 'done'
-                    decision['ai_message'] = AIMessage(content=error_msg)
-                    logger.info(f"Duplicate order prevented, using existing Order #{existing_id}")
+                    decision["response_type"] = "done"
+                    decision["ai_message"] = AIMessage(content=error_msg)
+                    logger.info(
+                        "Duplicate order prevented, using existing Order #%s",
+                        existing_id,
+                    )
                     return decision
 
             except (json.JSONDecodeError, AttributeError):
@@ -305,7 +394,8 @@ Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as tex
                 return tool
         return None
 
-
-    def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
+    def _classify_response(
+        self, ai_message: AIMessage, state: dict
+    ) -> dict:
         """Classify the LLM response into the standard decision format."""
         return classify_response(ai_message, state, self.agent_name)

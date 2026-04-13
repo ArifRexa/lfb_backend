@@ -255,6 +255,9 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             data = json.loads(text_data)
             message_type = data.get("type", "message")
 
+            print("*"*100)
+            print("Received message:", data)
+
             if message_type == "stop":
                 reason = data.get("reason", "User requested stop")
                 await self.orchestrator.cancel(reason)

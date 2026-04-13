@@ -387,6 +387,48 @@ class AgentOrchestrator:
         message_lower = message.lower().strip()
         return any(keyword in message_lower for keyword in PROJECT_CREATION_KEYWORDS)
 
+    def _parse_delegation_context(self, context_str: str, focus: dict) -> dict:
+        """
+        Parse a delegation context string and update focus with any entity IDs.
+
+        Handles patterns like:
+        - "client_id=123, meeting_id=456, items: [...]"
+        - "project_id=789, client_id=123"
+        - "client_id=5, order_id=10"
+        """
+        if not context_str:
+            return focus
+
+        focus = dict(focus)  # Copy to avoid mutating
+
+        import re
+
+        # Parse key=value pairs from the context string
+        patterns = {
+            "client": (r"client_id=(\d+)", r"client_name=([^,\n]+)", r"client=([^,\n]+)"),
+            "project": (r"project_id=(\d+)", r"project_name=([^,\n]+)", r"project=([^,\n]+)"),
+            "order": (r"order_id=(\d+)",),
+            "task": (r"task_id=(\d+)",),
+            "meeting": (r"meeting_id=(\d+)",),
+        }
+
+        for entity_type, regexes in patterns.items():
+            for regex in regexes:
+                match = re.search(regex, context_str, re.IGNORECASE)
+                if match:
+                    value = match.group(1).strip()
+                    if entity_type not in focus:
+                        focus[entity_type] = {}
+                    # Use "id" for numeric, "name" for string
+                    key = "id" if value.isdigit() else "name"
+                    if key == "id":
+                        focus[entity_type]["id"] = int(value)
+                    else:
+                        focus[entity_type]["name"] = value
+                    break
+
+        return focus
+
     async def _route_to_agent(self, agent_name: str, user_message: str, state: dict):
         """Route to a domain agent and enter its tool loop."""
         await self.callbacks.on_status("routing", agent=agent_name)
@@ -484,6 +526,18 @@ class AgentOrchestrator:
                             lambda: self.session_manager.session.metadata
                         )()
                         agent_context = (metadata or {}).get("agent_context", {})
+
+                        # Parse delegation context and update focus
+                        current_focus = agent_context.get("focus", {})
+                        updated_focus = self._parse_delegation_context(
+                            handoff_context, current_focus
+                        )
+                        if updated_focus != current_focus:
+                            agent_context["focus"] = updated_focus
+                            logger.info(
+                                "Updated focus from delegation context: %s",
+                                updated_focus,
+                            )
 
                         current_depth = delegation_depth(agent_context)
                         if (

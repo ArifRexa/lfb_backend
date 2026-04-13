@@ -61,6 +61,7 @@ def _build_guards() -> dict[str, list[tuple[re.Pattern, str]]]:
     ]
     order_patterns = [
         (re.compile(r"\b(create|add|new|make)\b.{0,20}\border", re.I), "order_management"),
+        (re.compile(r"\b(CO|customer.?order|sales.?order).{0,10}\b(creat|add|new)", re.I), "order_management"),
     ]
     project_patterns = [
         (re.compile(r"\b(create|add|new|start)\b.{0,20}\bproject", re.I), "project_creation"),
@@ -72,6 +73,13 @@ def _build_guards() -> dict[str, list[tuple[re.Pattern, str]]]:
     client_patterns = [
         (re.compile(r"\b(create|add|new)\b.{0,20}\bclient", re.I), "client_management"),
         (re.compile(r"\b(update|change|edit)\b.{0,20}\bclient", re.I), "client_management"),
+    ]
+    proposal_patterns = [
+        (re.compile(r"\b(proposal|quote).{0,10}\b(creat|draft|hold|send|review)", re.I), "proposal_management"),
+    ]
+    email_patterns = [
+        (re.compile(r"\b(draft|send|reply|follow.?up).{0,10}\bemail", re.I), "email_action"),
+        (re.compile(r"\b(follow.?up|rush.?pricing).{0,10}\b(draft|email|message)", re.I), "email_action"),
     ]
 
     return {
@@ -93,6 +101,8 @@ def _build_guards() -> dict[str, list[tuple[re.Pattern, str]]]:
         "proposal_management": task_patterns + order_patterns,
         # Opportunity agent should NOT handle tasks, orders
         "opportunity_management": task_patterns + order_patterns,
+        # Fireflies agent should NOT handle orders, projects, tasks, proposals, emails
+        "fireflies_management": order_patterns + project_patterns + task_patterns + proposal_patterns + email_patterns,
     }
 
 
