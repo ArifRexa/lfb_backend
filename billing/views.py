@@ -25,16 +25,17 @@ from django_filters import filterset
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from quickbooks.exceptions import QuickbooksException
+from rest_framework import decorators, generics, parsers, response, status, viewsets
+from rest_framework.exceptions import APIException, ValidationError
+from django.utils import timezone
 from quickbooks.objects.account import Account
-from rest_framework import decorators, parsers, response, status, viewsets
-from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
-
-
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.views import BaseListView, BaseModelViewSet
+from app.utils.mixins.ideompotency import IdempotencyMixin
+from rest_framework.response import Response
 from billing.constants import BillStatusChoices
 from billing.filters import (
     BillableProjectFilterSet,
@@ -269,8 +270,9 @@ class PayableBillViewSet(BaseModelViewSet):
             )
 
 
-class InvoiceViewSet(BaseModelViewSet):
+class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     queryset = Invoice.objects.all().annotate(amount_paid=Sum("payments__amount"))
+
     action_serializers = {
         "list": InvoiceListSerializer,
         "get_project_co_items": BillableOrderItemSerializer,
