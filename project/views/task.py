@@ -308,8 +308,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
     @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
     def running_task_list(self, request, pk=None):
-        project_id = self.get_object().project_id
-        qs = Task.objects.filter(is_timer_running=True, project_id=project_id, user_time_trackers__user=request.user, user_time_trackers__is_active=True).distinct()
+        qs = Task.objects.filter(is_timer_running=True, user_time_trackers__user=request.user, 
+                                 user_time_trackers__is_active=True).distinct()
         serializer = self.get_serializer(qs, many=True)
         return response.Response(serializer.data)
       
