@@ -768,6 +768,116 @@ class InvoiceShipmentLine(ModelMixin):
     is_taxable = models.BooleanField(default=False)
 
 
+class InvoiceCOLine(ModelMixin):
+    invoice = models.ForeignKey(
+        Invoice, on_delete=models.CASCADE, related_name="customer_order_lines"
+    )
+    customer_order = models.ForeignKey("client.Order", on_delete=models.DO_NOTHING)
+    items = models.ManyToManyField(
+        "client.OrderItem",
+        through="InvoiceCOLineItem",
+        blank=True,
+        related_name="invoice_co_lines",
+        help_text="CO items included in this invoice CO group line",
+    )
+    services = models.ManyToManyField(
+        "purchase_order.OrderVendorService",
+        blank=True,
+        through="InvoiceCOVendorServiceLineItem",
+        related_name="invoice_co_lines",
+        help_text="CO vendor services included in this invoice CO group line",
+    )
+    name = models.CharField(default="", blank=True, max_length=255)
+    description = models.TextField(default="", blank=True)
+    quantity = models.PositiveIntegerField(default=1)
+    unit_cost = MoneyField(default=Decimal(0))
+    unit_price = MoneyField(default=Decimal(0))
+    cost_tax = MoneyField(default=Decimal(0))
+    markup = models.FloatField(null=True, blank=True)
+    markup_type = models.CharField(
+        max_length=16, choices=DiscountTypeChoices.choices, blank=True, default=""
+    )
+    markup_amount = models.GeneratedField(
+        expression=Case(
+            When(
+                markup_type=DiscountTypeChoices.PERCENTAGE,
+                then=(
+                    F("unit_cost")
+                    * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2))
+                    * F("markup")
+                    / Value(100)
+                ),
+            ),
+            When(
+                markup_type=DiscountTypeChoices.AMOUNT,
+                then=F("markup")
+                * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2)),
+            ),
+            default=Value(Decimal("0.00")),
+            output_field=MoneyField(),
+        ),
+        output_field=MoneyField(),
+        db_persist=True,
+    )
+    amount = models.GeneratedField(
+        expression=(
+            F("unit_price") * F("quantity")
+            + Coalesce(F("cost_tax"), Value(0))
+            + Case(
+                When(
+                    markup_type=DiscountTypeChoices.PERCENTAGE,
+                    then=(
+                        F("unit_cost")
+                        * F("quantity")
+                        * Coalesce(F("markup"), Value(0))
+                        / Value(100)
+                    ),
+                ),
+                When(
+                    markup_type=DiscountTypeChoices.AMOUNT,
+                    then=Coalesce(F("markup"), Value(0)) * F("quantity"),
+                ),
+                default=Value(Decimal("0.00")),
+                output_field=MoneyField(),
+            )
+        ),
+        output_field=MoneyField(),
+        db_persist=True,
+    )
+    is_taxable = models.BooleanField(default=False)
+
+
+class InvoiceCOLineItem(ModelMixin):
+    """
+    Junction model linking grouped invoice PO lines to source PO items.
+    A single invoice PO line can contain multiple PO items with the same description.
+    """
+
+    invoice_co_line = models.ForeignKey(
+        "InvoiceCOLine",
+        on_delete=models.CASCADE,
+        related_name="co_item_links",
+    )
+    co_item = models.ForeignKey(
+        "client.OrderItem",
+        on_delete=models.DO_NOTHING,
+        related_name="invoice_co_item_links",
+    )
+
+
+class InvoiceCOVendorServiceLineItem(ModelMixin):
+    invoice_co_line = models.ForeignKey(
+        "InvoiceCOLine",
+        on_delete=models.CASCADE,
+        related_name="co_service_links",
+    )
+    vendor_service = models.ForeignKey(
+        "purchase_order.OrderVendorService",
+        on_delete=models.DO_NOTHING,
+        related_name="invoice_co_service_links",
+    )
+
+
 class InvoicePayment(ModelMixin):
     invoice = models.ForeignKey(
         Invoice, on_delete=models.CASCADE, related_name="payments"

@@ -5,7 +5,7 @@ from django.utils.timezone import timedelta
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
-from rest_framework import decorators, response, status
+from rest_framework import decorators, request, response, status
 
 from app.utils.filters import (
     AudienceFilter,
@@ -69,6 +69,7 @@ from project.models import (
     TaskRevision,
 )
 
+
 def filter_leads_task(user):
     return (
         Q(assignee=user)
@@ -116,8 +117,29 @@ class TaskReportViewSet(ExportMixin):
     @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
     def get_billable_tasks(self, request):
         # returns total project hour per client
+        qs = Task.objects.filter(is_billable=True)
+        search = request.query_params.get("search", "").strip()
 
-        return response.Response(self.report_querysets.get("get_billable_tasks"))
+        q = Q()
+
+        if client_id := request.query_params.get("client"):
+            q = Q(project__client_id=client_id)
+
+        if search:
+            qs = qs.filter(
+                Q(name__icontains=search) | Q(project__name__icontains=search)
+            )
+
+        qs = qs.filter(q).values(
+            "id",
+            "name",
+            "project_id",
+            "project__name",
+            "assignee__name",
+            "invoice_task_line__invoice_id",
+        )
+
+        return response.Response(qs)
 
     @decorators.action(
         methods=["get"],
@@ -125,7 +147,22 @@ class TaskReportViewSet(ExportMixin):
         url_path="reports/billable-tasks/export/xlsx",
     )
     def export_project_time_tracking(self, request):
-        qs = self.report_querysets.get("get_billable_tasks")
+        qs = Task.objects.filter(is_billable=True)
+        search = request.query_params.get("search", "").strip()
+
+        if search:
+            qs = qs.filter(
+                Q(name__icontains=search) | Q(project__name__icontains=search)
+            )
+
+        qs = qs.values(
+            "id",
+            "name",
+            "project_id",
+            "project__name",
+            "assignee__name",
+            "invoice_task_line__invoice_id",
+        )
         return ExportMixin.export_xlsx(
             self,
             request=request,
@@ -144,7 +181,7 @@ class TaskReportViewSet(ExportMixin):
                 "project_id": "Project ID",
                 "project__name": "Project Name",
                 "assignee__name": "Assignee",
-                "invoice_task_line__invoice_id": "Invoice ID",
+                "invoice_task_line__invoice_id": "Invoice Code",
             },
             ordered_column=[
                 "id",
@@ -277,9 +314,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
     def export_xlsx(self, request):
         return super().export_xlsx(
             request,
-            queryset=self.filter_queryset(
-                self.get_queryset()
-            ),
+            queryset=self.filter_queryset(self.get_queryset()),
             columns=[
                 "id",
                 "name",
@@ -289,6 +324,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "project__name",
                 "assignee__name",
                 "assigned_by__name",
+                "purchase_order__code",
+                "customer_order__code",
             ],
             rename_columns={
                 "id": "ID",
@@ -299,6 +336,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "project__name": "Project",
                 "assignee__name": "Assignee",
                 "assigned_by__name": "Assigned By",
+                "purchase_order__code": "Purchase Order",
+                "customer_order__code": "Customer Order",
             },
             ordered_column=[
                 "id",
@@ -927,9 +966,7 @@ class ProductionTaskPipeline(BaseModelViewSet):
         )
 
         task_qs = (
-            Task.objects.filter(task_filter)
-            .select_related("project")
-            .order_by("id")
+            Task.objects.filter(task_filter).select_related("project").order_by("id")
         )
         project_qs = (
             Project.objects.filter(
@@ -994,9 +1031,7 @@ class ProductionTaskPipeline(BaseModelViewSet):
             tasks__status=TaskStatusChoices.COMPLETED
         )
         task_qs = (
-            Task.objects.filter(task_filter)
-            .select_related("project")
-            .order_by("id")
+            Task.objects.filter(task_filter).select_related("project").order_by("id")
         )
 
         return (

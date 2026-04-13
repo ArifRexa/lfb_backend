@@ -226,7 +226,14 @@ class ExportMixin:
 
         if not data:
             return HttpResponse("No data to export", status=204)
-        df = pl.DataFrame(data)
+        # Polars infers schema from the first N rows by default; when early rows
+        # contain only nulls (common with optional relations), later string
+        # values can fail to append. Scan all rows to infer a stable schema.
+        try:
+            df = pl.DataFrame(data, infer_schema_length=None)
+        except TypeError:
+            # Backwards-compat for older Polars versions that don't accept None.
+            df = pl.DataFrame(data, infer_schema_length=len(data))
 
         if ordered_column:
             cols = [c for c in ordered_column if c in df.columns] + [

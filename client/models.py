@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from typing import Any
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 import logging
 
@@ -205,8 +206,23 @@ class Order(ModelMixin):
         - matched_products: List of product matches with email mentions
         """,
     )
-    code = models.BigIntegerField(
-        unique=True, editable=False, null=True, blank=True, help_text="CO ID"
+    # code = models.BigIntegerField(
+    #     unique=True, editable=False, null=True, blank=True, help_text="CO ID"
+    # )
+    # Example: id=1 -> CO-001
+    code = models.GeneratedField(
+        expression=Concat(
+            models.Value("CO-"),
+            models.Func(
+                Cast(F("id"), output_field=models.CharField()),
+                models.Value(3),
+                models.Value("0"),
+                function="LPAD",
+                output_field=models.CharField(),
+            ),
+        ),
+        output_field=models.CharField(max_length=24),
+        db_persist=True,
     )
 
     tagged_tasks = GenericRelation(
@@ -229,16 +245,16 @@ class Order(ModelMixin):
         related_name="+",
     )
 
-    def generate_code(self) -> int:
-        latest_code = (
-            Order.objects.aggregate(max_code=models.Max("code")).get("max_code") or 0
-        )
-        return latest_code + 1
+    # def generate_code(self) -> int:
+    #     latest_code = (
+    #         Order.objects.aggregate(max_code=models.Max("code")).get("max_code") or 0
+    #     )
+    #     return latest_code + 1
 
-    def clean_code(self, value):
-        if not value:
-            return self.generate_code()
-        return value
+    # def clean_code(self, value):
+    #     if not value:
+    #         return self.generate_code()
+    #     return value
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
