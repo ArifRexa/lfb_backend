@@ -196,12 +196,12 @@ class Address(ModelMixin):
     class Meta:
         constraints = [
             models.UniqueConstraint(
-                fields=["is_default_billing_address"],
+                fields=["user"],
                 condition=models.Q(is_default_billing_address=True),
                 name="unique_default_billing_address",
             ),
             models.UniqueConstraint(
-                fields=["is_default_shipping_address"],
+                fields=["user"],
                 condition=models.Q(is_default_shipping_address=True),
                 name="unique_default_shipping_address",
             ),
