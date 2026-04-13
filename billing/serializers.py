@@ -1056,7 +1056,6 @@ class AuditCOItemSerializer(BaseModelSerializer):
         cost_tax = Decimal(0)
         for po_link in instance.purchase_order_items.all():
             po = po_link.order
-            po.shipping_cost = 100
             base_unit_cost = po_link.unit_cost or Decimal("0")
             shipping_cost = po.shipping_cost or Decimal("0")
             tax_amount = po.tax_amount or Decimal("0")
