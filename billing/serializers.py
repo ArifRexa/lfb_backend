@@ -997,7 +997,7 @@ class InvoiceListSerializer(BaseModelSerializer):
 
 
 class POItemServiceLinkSerializer(BaseModelSerializer):
-    order_code = serializers.CharField(source="order.code", read_only=True)
+    po_code = serializers.CharField(source="order.code", read_only=True)
 
     class Meta:
         model = POServiceItem
@@ -1008,16 +1008,22 @@ class POItemServiceLinkSerializer(BaseModelSerializer):
         total_lines_in_order = instance.order.vendor_services.aggregate(
             total_qty=Sum("quantity")
         ).get("total_qty")
+
         po_shipping_cost_amount = instance.order.shipping_cost
         po_tax_amount = instance.order.tax_amount
-        line_shipping_cost_amount = Decimal(
+
+        unit_shipping_cost_amount = Decimal(
             po_shipping_cost_amount / total_lines_in_order
         ) or Decimal(0)
-        line_tax_amount = Decimal(po_tax_amount / total_lines_in_order) or Decimal(0)
-        calculated_cost_price = as_money(instance.rate + line_shipping_cost_amount)
+        unit_tax_amount = Decimal(po_tax_amount / total_lines_in_order) or Decimal(0)
+        calculated_cost_price = as_money(instance.rate + unit_shipping_cost_amount)
+
+        data["cost_tax_amount"] = po_tax_amount
+        data["shipping_cost_amount"] = po_shipping_cost_amount
         data["calculated_cost_rate"] = calculated_cost_price
         data["calculated_cost_amount"] = calculated_cost_price * instance.quantity
-        data["cost_tax"] = line_tax_amount
+        data["unit_tax_amount"] = unit_tax_amount
+        data["unit_shipping_cost"] = unit_shipping_cost_amount
         return data
 
 

@@ -586,27 +586,27 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     ),
                     2,
                 ),
-                po_items_total=Subquery(
+                co_items_total=Subquery(
                     PurchaseOrderItem.objects.filter(
-                        order=OuterRef("purchase_order"),
+                        client_order_item__order=OuterRef("customer_order"),
                         order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
                     )
                     .values("order")
                     .annotate(total=(Sum("amount", default=Decimal(0))))
                     .values("total"),
                 ),
-                po_services_total=Subquery(
+                co_services_total=Subquery(
                     OrderVendorService.objects.filter(
-                        order=OuterRef("purchase_order"),
+                        customer_order=OuterRef("customer_order"),
                     )
-                    .values("order")
+                    .values("customer_order")
                     .annotate(total=Sum("amount", default=Decimal(0)))
                     .values("total")
                 ),
             )
             .annotate(
-                amt_total_product=Coalesce(F("po_items_total"), Decimal(0)),
-                amt_total_service=Coalesce(F("po_services_total"), Decimal(0)),
+                amt_total_product=Coalesce(F("co_items_total"), Decimal(0)),
+                amt_total_service=Coalesce(F("co_services_total"), Decimal(0)),
                 amt_total_time=ExpressionWrapper(
                     F("total_elapsed_hour") * F("project__hourly_rate"),
                     output_field=DecimalField(),
