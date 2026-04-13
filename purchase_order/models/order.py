@@ -168,6 +168,21 @@ class OrderVendorService(ModelMixin):
         null=True,
         help_text="vendor service or product",
     )
+    order_item = models.ForeignKey(
+        to="OrderItem",
+        null=True,
+        blank=True,
+        related_name="linked_services",
+        on_delete=models.CASCADE,
+        help_text="if this is a service for an order item",
+    )
+    customer_order = models.ForeignKey(
+        to="client.Order",
+        blank=True,
+        null=True,
+        related_name="po_service_items",
+        on_delete=models.DO_NOTHING,
+    )
     description = models.TextField(default="", blank=True)
     rate = models.DecimalField(max_digits=20, decimal_places=2)
     quantity = models.PositiveIntegerField(default=0)

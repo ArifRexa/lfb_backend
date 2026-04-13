@@ -282,8 +282,6 @@ class ProjectMerchItem(models.Model):
 
 
 class MerchandiseOrder(Project):
-    objects = MerchandiseOrderManager()
-
     class Meta:
         proxy = True
 

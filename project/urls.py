@@ -17,7 +17,10 @@ from project.views import (
 
 from project.views.catalog import DeliveryMethodViewSet
 from project.views.project import ProjectAdditionalFeeViewSet
-from project.views.task import TimeTrackerViewSet
+from project.views.task import (
+    ProductionTaskPipeline,
+    TimeTrackerViewSet,
+)
 
 
 app_name = "project"
@@ -27,6 +30,11 @@ router = DefaultRouter()
 
 router.register("projects", ProjectViewSet, basename="project")
 router.register("tasks", TaskViewSet, basename="task")
+router.register(
+    "production-task-pipeline",
+    ProductionTaskPipeline,
+    basename="production-task-pipeline",
+)
 router.register("archived-tasks", ArchivedTaskViewSet, basename="task-archive")
 router.register("archived-projects", ArchivedProjectViewSet, basename="project-archive")
 router.register(

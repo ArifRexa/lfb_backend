@@ -97,6 +97,20 @@ class MiniProductSerializer(BaseModelSerializer):
         return data
 
 
+class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
+    # same as MiniProductSerializer but excluding inventory_locations
+    class Meta:
+        model = Product
+        fields = [
+            "id",
+            "name",
+            "unit_price",
+            "unit_cost",
+            "sku",
+            "category",
+        ]
+
+
 class StockMovementSerializer(BaseModelSerializer):
     class MovementInventoryLocationSerializer(BaseModelSerializer):
         quantity_delta = serializers.IntegerField()

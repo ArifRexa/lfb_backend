@@ -58,11 +58,13 @@ class ProductViewSet(BaseModelViewSet):
     serializer_class = ProductSerializer
     filterset_class = ProductFilterSet
     search_fields = [
+        "id",
         "name",
         "sku",
         "brand",
         "category",
         "supplier__name",
+        "variants__id",
         "variants__sku",
         "variants__name",
     ]

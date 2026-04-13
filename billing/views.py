@@ -1,18 +1,13 @@
-import purchase_order
-from datetime import timedelta
-
-from django_filters import filterset
-
-from app.utils.parsers import CloudEventsJSONParser
 import os
+from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import urljoin
-from rest_framework.parsers import JSONParser
-import requests
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import (
     Case,
+    DecimalField,
+    ExpressionWrapper,
     F,
     FloatField,
     OuterRef,
@@ -22,39 +17,42 @@ from django.db.models import (
     Sum,
     Value,
     When,
-    ExpressionWrapper,
-    DecimalField,
 )
-from django.db.models.functions import Coalesce, JSONObject, Round, Extract
+from django.db.models.functions import Coalesce, Extract, JSONObject, Round
 from django.shortcuts import redirect
+from django.utils import timezone
+from django_filters import filterset
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from quickbooks.exceptions import QuickbooksException
 from rest_framework import decorators, generics, parsers, response, status, viewsets
 from rest_framework.exceptions import APIException, ValidationError
 from django.utils import timezone
+from quickbooks.objects.account import Account
+from rest_framework.parsers import JSONParser
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
+from app.utils.parsers import CloudEventsJSONParser
 from app.utils.views import BaseListView, BaseModelViewSet
 from app.utils.mixins.ideompotency import IdempotencyMixin
 from rest_framework.response import Response
 from billing.constants import BillStatusChoices
 from billing.filters import (
+    BillableProjectFilterSet,
+    BillableTaskFilterSet,
     InvoiceAssetFilterSet,
     InvoiceFilterSet,
     PayableBillFilterSet,
-    BillableProjectFilterSet,
-    BillableTaskFilterSet,
 )
 from billing.integrations.quickbooks import (
     attach_invoice_assets_to_qbo,
     authorize_user,
+    create_qbo_bill,
     create_qbo_invoice,
     execute_qbo_webhook_signal,
     get_authorization_url,
     get_qbo_client,
     get_qbo_invoice,
-    create_qbo_bill,
 )
 from billing.models import (
     Bill,
@@ -66,13 +64,15 @@ from billing.models import (
     QBOWebhookLog,
 )
 from billing.serializers import (
+    AuditCOItemSerializer,
     BillableOrderItemSerializer,
     BillableProjectSerializer,
     InvoiceAssetSerializer,
+    InvoiceListSerializer,
     InvoicePaymentSerializer,
     InvoiceSerializer,
-    PayableBillSerializer,
     InvoiceStatusUpdateSerializer,
+    PayableBillSerializer,
 )
 from billing.tasks import send_bill_email_task
 from client.models import OrderItem
@@ -81,13 +81,16 @@ from project.filters import ProjectFilterSet
 from project.models import Project
 from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
+from purchase_order.models import Order as POrder, OrderItem as POItem
 from purchase_order.models import (
     OrderItem as PurchaseOrderItem,
-    Order as PurchaseOrder,
+)
+from purchase_order.models import (
     OrderVendorService,
 )
+from purchase_order.views.order import OrderVendorServiceSerializer
 from user.constants import UserRoleChoices
-from quickbooks.objects.account import Account
+from rest_framework import response
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -268,28 +271,35 @@ class PayableBillViewSet(BaseModelViewSet):
 
 
 class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
-    queryset = (
-        Invoice.objects.all()
-        .prefetch_related(
-            "task_lines",
-            "project_tracker_lines",
-            "vendor_service_lines",
-            "additional_fee_lines",
-            Prefetch(
-                "product_lines",
-                queryset=InvoiceProductLineItem.objects.filter(
-                    parent__isnull=True
-                ).prefetch_related("sub_lines"),
-            ),
-        )
-        .annotate(amount_paid=Sum("payments__amount"))
-    )
+    queryset = Invoice.objects.all().annotate(amount_paid=Sum("payments__amount"))
+
     action_serializers = {
+        "list": InvoiceListSerializer,
         "get_project_co_items": BillableOrderItemSerializer,
         "cl_payments": InvoicePaymentSerializer,  # create/list payments
         "update_status": InvoiceStatusUpdateSerializer,
     }
     serializer_class = InvoiceSerializer
+
+    def get_queryset(self):
+        if not self.action == "list":
+            return (
+                super()
+                .get_queryset()
+                .prefetch_related(
+                    "task_lines",
+                    "project_tracker_lines",
+                    "vendor_service_lines",
+                    "additional_fee_lines",
+                    Prefetch(
+                        "product_lines",
+                        queryset=InvoiceProductLineItem.objects.filter(
+                            parent__isnull=True
+                        ).prefetch_related("sub_lines"),
+                    ),
+                )
+            )
+        return super().get_queryset()
 
     @extend_schema(
         parameters=[
@@ -647,6 +657,12 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                         ),
                     ),
                 ),
+                _customer_order=Case(
+                    When(
+                        customer_order__isnull=False,
+                        then=JSONObject(id=F("customer_order_id")),
+                    )
+                ),
                 shipping=Case(
                     When(
                         shipment__isnull=False,
@@ -675,14 +691,39 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 "project",
                 "shipping",
                 "_purchase_order",
+                "_customer_order",
             )
         )
         page = self.paginate_queryset(self.filter_queryset(queryset))
 
         for item in page:
             item["purchase_order"] = item.pop("_purchase_order", None)
+            item["customer_order"] = item.pop("_customer_order", None)
 
         return self.get_paginated_response(page)
+
+    @decorators.action(
+        methods=["get"], detail=False, url_path="co-audit/(?P<customer_order>[^/.]+)"
+    )
+    def get_co_audit(self, request, *args, **kwargs):
+        co_id = request.query_params.get("customer_order")
+        items = OrderItem.objects.prefetch_related(
+            Prefetch(
+                "purchase_order_items",
+                queryset=POItem.objects.prefetch_related("linked_services").filter(
+                    order__vendor__vendor_type="product"
+                ),
+            ),
+        ).filter(order_id=co_id)
+
+        services = OrderVendorService.objects.filter(customer_order_id=co_id)
+
+        items_serializer = AuditCOItemSerializer(items, many=True)
+        services_serializer = OrderVendorServiceSerializer(services, many=True)
+
+        return response.Response(
+            {"items": items_serializer.data, "services": services_serializer.data}
+        )
 
 
 class InvoiceAssetViewSet(BaseModelViewSet):
