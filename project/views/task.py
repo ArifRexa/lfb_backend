@@ -34,6 +34,7 @@ from project.serializers import (
     AcceptAISuggestionSerializer,
     ClientWiseTaskSerializer,
     ProjectWiseTaskSerializer,
+    RunningTaskSerializer,
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskCommentSerializer,
@@ -262,6 +263,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         "list_or_add_comment": TaskCommentSerializer,
         "list_or_add_revision": TaskRevisionSerializer,
         "get_or_set_status": TaskUpdateStatusSerializer,
+        "running_task_list": RunningTaskSerializer,
         "start_time_tracker": None,
         "stop_time_tracker": None,
         "update-user-tracker-timer": None,
@@ -303,6 +305,14 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
             )
         )
         return qs
+
+    @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
+    def running_task_list(self, request, pk=None):
+        project_id = self.get_object().project_id
+        qs = Task.objects.filter(is_timer_running=True, project_id=project_id)
+        serializer = self.get_serializer(qs, many=True)
+        return response.Response(serializer.data)
+      
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
