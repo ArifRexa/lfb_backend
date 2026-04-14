@@ -19,11 +19,28 @@ from client.serializers import (
 )
 
 
+class OrderVendorServiceSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "vendor_service": MiniVendorServiceSerializer,
+        "project": ProjectMiniSerializer,
+    }
+
+    class Meta:
+        model = OrderVendorService
+        fields = "__all__"
+        extra_kwargs = {
+            "order": {"required": False},
+            "ordering": {"required": False},
+        }
+        ref_name = "purchase_order_vendor_service"
+
+
 class OrderItemSerializer(BaseModelSerializer):
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     project = ProjectMiniSerializer(
         source="client_order_item.order.project", read_only=True
     )
+    linked_services = OrderVendorServiceSerializer(many=True, read_only=True)
 
     @property
     def representor_serializers(self):
@@ -43,22 +60,6 @@ class OrderItemSerializer(BaseModelSerializer):
         }
         validators = []
         ref_name = "purchase_order_item"
-
-
-class OrderVendorServiceSerializer(BaseModelSerializer):
-    representor_serializers = {
-        "vendor_service": MiniVendorServiceSerializer,
-        "project": ProjectMiniSerializer,
-    }
-
-    class Meta:
-        model = OrderVendorService
-        fields = "__all__"
-        extra_kwargs = {
-            "order": {"required": False},
-            "ordering": {"required": False},
-        }
-        ref_name = "purchase_order_vendor_service"
 
 
 class OrderSerializer(BaseModelSerializer):
@@ -181,6 +182,7 @@ class OrderSerializer(BaseModelSerializer):
             "rate",
             "quantity",
             "ordering",
+            'customer_order_item',
         )
 
         to_update_services = []

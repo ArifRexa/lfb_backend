@@ -717,7 +717,9 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             ),
         ).filter(order_id=co_id)
 
-        services = OrderVendorService.objects.filter(customer_order_id=co_id)
+        services = OrderVendorService.objects.filter(customer_order_id=co_id).exclude(
+            customer_order_item__isnull=False
+        ) # only the services that don't belong to any COItem. Those services are calculated for that COItem 
 
         items_serializer = AuditCOItemSerializer(items, many=True)
         services_serializer = POItemServiceLinkSerializer(services, many=True)
