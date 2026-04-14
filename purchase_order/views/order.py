@@ -5,6 +5,7 @@ from django.db.models import (
     DecimalField,
     F,
     OuterRef,
+    Prefetch,
     Subquery,
     Sum,
     Value,
@@ -30,15 +31,16 @@ from app.utils.views import ExportMixin
 
 class OrderViewSet(BaseModelViewSet):
     queryset = (
-        Order.objects.select_related("vendor")
+        Order.objects.select_related("vendor",)
         .prefetch_related(
-            "items",
-            "items__product__parent",
-            "items__product__inventory_locations__location",
-            "items__client",
-            "items__client_order_item",
-            "vendor_services",
-            "vendor_services__vendor_service",
+          Prefetch("items", OrderItem.objects.prefetch_related(
+                Prefetch('client_order_item__linked_services', 
+                OrderVendorService.objects.filter(
+                    order__vendor_id=    F("order__vendor_id")            ).select_related("vendor_service"))
+            )),
+            Prefetch("vendor_services", queryset=OrderVendorService.objects.filter(
+                client_order_item__isnull=True
+            ).select_related("vendor_service")) # fetching only the vendor services that are not linked to a client order item as the orders items have their own vendor services (`linked_services` field),
         )
         .all()
     )
