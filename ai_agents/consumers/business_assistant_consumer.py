@@ -125,6 +125,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             on_interactive=self._send_interactive,
             on_project_created=self._send_project_created,
             on_upload_prompt=self._send_upload_prompt,
+            on_plan_event=self._send_plan_event,
         )
 
         self.orchestrator = AgentOrchestrator(
@@ -331,6 +332,10 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 }
             )
         )
+
+    async def _send_plan_event(self, event: dict):
+        """Forward planner/executor progress events to the client."""
+        await self.send(json.dumps({"type": "plan_event", **event}))
 
     async def _send_error(self, message: str):
         """Send error message to client."""

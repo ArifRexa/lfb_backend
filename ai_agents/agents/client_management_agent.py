@@ -31,6 +31,7 @@ from ai_agents.tools import (
     SearchClientsTool,
     GetClientDetailsTool,
     UpdateClientTool,
+    CreateClientTool,
     GetClientOrdersTool,
     GetClientStatsTool,
     GetClientProjectsTool,
@@ -79,6 +80,7 @@ class ClientManagementAgent:
             SearchClientsTool(),
             GetClientDetailsTool(),
             UpdateClientTool(),
+            CreateClientTool(),
             GetClientOrdersTool(),
             GetClientStatsTool(),
             GetClientProjectsTool(),
@@ -124,6 +126,10 @@ Client Tools:
 - search_clients: Find clients by name, email, phone, or company name
 - get_client_details: Get full client info by ID, email, code, or name (excludes password)
 - update_client: Update client info (name, phone, address, company, website) - CANNOT update email/password
+- create_client: Create a new client profile with name, email, phone, company, address, website.
+  BEFORE creating: always call search_clients first to check if a matching client already exists.
+  If the user only provided partial info (e.g. just email), ask for any missing required fields
+  (name is required) in ONE clarifying message instead of guessing.
 - get_client_orders: Get all orders for a specific client
 - get_client_stats: Get overall client statistics
 
@@ -151,6 +157,12 @@ IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside you
 Include the user's full request in the "reason" field, and any entity IDs in "context".
 After handoff, you automatically resume with updated context.
 Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
+
+**CRITICAL — NEVER self-handoff:**
+You ARE the client_management agent. NEVER call route_to_agent with target="client_management".
+For client creation, lookup, or updates, call your OWN domain tools directly
+(create_client, search_clients, update_client, etc.). If you're missing required
+fields, ASK the user one clarifying question — do not route.
 
 **Communication Style:**
 - Be warm and helpful (you're part of Bravo's team)

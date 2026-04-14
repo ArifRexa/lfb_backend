@@ -320,14 +320,29 @@ Generate the complete HTML brief now:"""
                     items = [item.item_name for item in extracted.merchandise_items]
                     total_qty = f" ({qty_sum} {', '.join(set(items))})"
 
+            # Include extracted top-level extras so they don't get lost.
+            # The model has no dedicated columns for these, so they live in
+            # the description text (and again in the HTML brief).
+            extras_lines = []
+            if extracted.color_preferences:
+                extras_lines.append(f"Colors: {extracted.color_preferences}")
+            if extracted.purpose_or_goal:
+                extras_lines.append(f"Purpose: {extracted.purpose_or_goal}")
+            if extracted.special_requirements:
+                extras_lines.append(f"Requirements: {extracted.special_requirements}")
+            extras_block = "\n".join(extras_lines)
+
             prompt = (
                 f"Write a SHORT, SIMPLE project description in 2-4 sentences.\n\n"
                 f"Project: {extracted.project_name}\n"
                 f"Type: {extracted.work_type_name}\n"
                 f"Request: {extracted.short_description}\n"
                 f"Deadline: {extracted.deadline_mentioned or 'Not specified'}\n"
-                f"Priority: {extracted.urgency_level}{total_qty}\n\n"
-                f"Write a brief plain text summary (2-4 sentences only). No bullet points, no formatting."
+                f"Priority: {extracted.urgency_level}{total_qty}\n"
+                + (f"{extras_block}\n" if extras_block else "")
+                + "\nWrite a brief plain text summary (2-4 sentences only). "
+                "Mention any colors, purpose, and special requirements naturally. "
+                "No bullet points, no formatting."
             )
 
             response = self.llm.invoke([
@@ -453,14 +468,34 @@ Generate the complete HTML brief now:"""
                         name__icontains=item_data.decoration_method, is_active=True
                     ).first()
 
+                # ProjectMerchItem has no `quantity`, `design_details`, or
+                # `additional_notes` columns. Pack everything we extracted into
+                # the existing `sizes` text field so nothing is lost. Format:
+                #   "Total: 400. Sizes: 50 S, 100 M, ...
+                #    Design: <details>. Notes: <notes>."
+                size_parts = []
+                if item_data.quantity:
+                    size_parts.append(f"Total: {item_data.quantity}")
+                if item_data.sizes:
+                    size_parts.append(f"Sizes: {item_data.sizes}")
+                if item_data.design_details:
+                    size_parts.append(f"Design: {item_data.design_details}")
+                if item_data.additional_notes:
+                    size_parts.append(f"Notes: {item_data.additional_notes}")
+                sizes_field = ". ".join(size_parts)
+
                 ProjectMerchItem.objects.create(
                     project=project,
                     merch_item=merch_item,
                     brand=item_data.brand_preference or "",
-                    sizes=item_data.sizes or "",
+                    sizes=sizes_field,
                     decoration_method=decoration_method,
                 )
-                logger.debug("Added merch item: %s (qty: %s)", item_data.item_name, item_data.quantity)
+                logger.debug(
+                    "Added merch item: %s (qty: %s, packed into sizes)",
+                    item_data.item_name,
+                    item_data.quantity,
+                )
 
             except Exception as e:
                 logger.error("Error creating merch item %s: %s", item_data.item_name, e, exc_info=True)

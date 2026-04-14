@@ -504,6 +504,24 @@ GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 # OpenAI API key for AI agents
 # Get from https://platform.openai.com/api-keys
 OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
+OPENAI_MODEL = env.str("OPENAI_MODEL", "gpt-4o-mini")
+OPENAI_MODEL_FAST = env.str("OPENAI_MODEL_FAST", "gpt-4o-mini")
+
+# Anthropic configuration (optional alternative provider)
+# Get key from https://console.anthropic.com/
+ANTHROPIC_API_KEY = env.str("ANTHROPIC_API_KEY", "")
+ANTHROPIC_MODEL = env.str("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+ANTHROPIC_MODEL_FAST = env.str("ANTHROPIC_MODEL_FAST", "claude-haiku-4-5")
+
+# LLM provider switch: "openai" (default/fallback) or "anthropic"
+LLM_PROVIDER = env.str("LLM_PROVIDER", "openai").lower()
+LLM_ENABLE_CACHE = env.bool("LLM_ENABLE_CACHE", True)
+
+# Bravo planner/executor feature flags
+BRAVO_USE_PLANNER = env.bool("BRAVO_USE_PLANNER", False)
+BRAVO_PARALLEL_TOOL_CALLS = env.bool("BRAVO_PARALLEL_TOOL_CALLS", True)
+# Unified LLM router — replaces shortcuts/regex/supervisor layers when True
+BRAVO_NEW_ROUTER = env.bool("BRAVO_NEW_ROUTER", False)
 
 # ========================================
 # Bravo Workflow Engine Configuration

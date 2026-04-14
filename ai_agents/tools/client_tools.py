@@ -701,6 +701,28 @@ class CreateClientTool(BaseTool):
         import uuid
 
         try:
+            # Idempotency: if a client with this email already exists, return
+            # it instead of failing or creating a duplicate. Prevents the agent
+            # from retry-looping when the LLM skipped the search_clients step.
+            existing = User.objects.filter(email__iexact=email).first()
+            if existing:
+                from client.models import ClientProfile
+                profile = ClientProfile.objects.filter(user=existing).first()
+                return {
+                    "success": True,
+                    "already_exists": True,
+                    "client_id": existing.id,
+                    "client_name": existing.name,
+                    "client_email": existing.email,
+                    "client_username": existing.username,
+                    "company_name": getattr(profile, "company_name", None),
+                    "website": getattr(profile, "website", None),
+                    "message": (
+                        f"Client {existing.name} ({existing.email}) already exists "
+                        f"with id={existing.id} — returned existing record."
+                    ),
+                }
+
             with transaction.atomic():
                 # Generate username from email (before @)
                 username = email.split("@")[0] + "_" + str(uuid.uuid4())[:8]
@@ -718,15 +740,17 @@ class CreateClientTool(BaseTool):
                     role=UserRoleChoices.CLIENT,
                 )
 
-                # Create client profile if we have any profile info (company, address, or website)
+                # Create client profile if we have any profile info.
+                # Profile.address is NOT NULL — fall back to empty string when
+                # the caller didn't supply an address.
                 if company_name or address or website:
                     from client.models import ClientProfile
 
                     ClientProfile.objects.create(
                         user=user,
-                        company_name=company_name,
-                        address=address,
-                        website=website,
+                        company_name=company_name or "",
+                        address=address or "",
+                        website=website or "",
                     )
 
                 return {

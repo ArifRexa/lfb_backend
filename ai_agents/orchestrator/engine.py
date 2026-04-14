@@ -91,6 +91,7 @@ class OrchestratorCallbacks:
     on_interactive: Callable[..., Coroutine] = None
     on_project_created: Callable[..., Coroutine] = None
     on_upload_prompt: Callable[..., Coroutine] = None
+    on_plan_event: Callable[..., Coroutine] = None
 
 
 class AgentOrchestrator:
@@ -175,6 +176,12 @@ class AgentOrchestrator:
             if self._cancelled:
                 return
 
+            # --- NEW UNIFIED ROUTER PATH ---
+            if getattr(settings, "BRAVO_NEW_ROUTER", False):
+                if await self._route_via_llm_router(user_message, state, current_agent_name):
+                    return
+                # Router declined / fell through → continue to legacy path below
+
             # If a domain agent is active, delegate directly
             if (
                 current_agent_name != "supervisor"
@@ -212,6 +219,12 @@ class AgentOrchestrator:
                     agent_name, _ = shortcut
                     logger.debug("Shortcut routing to %s", agent_name)
                     await self._route_to_agent(agent_name, user_message, state)
+                    return
+
+            # Planner path: multi-domain queries get a plan + executor
+            if getattr(settings, "BRAVO_USE_PLANNER", False):
+                from ai_agents.orchestrator.engine_planner import maybe_run_planner
+                if await maybe_run_planner(self, user_message, state):
                     return
 
             # Ask supervisor to route
@@ -512,6 +525,44 @@ class AgentOrchestrator:
                     result = await self._execute_tool(
                         handoff_call["name"], handoff_call["args"]
                     )
+                    # --- Self-handoff guard ---
+                    # If the agent tried to route to itself, reject the handoff
+                    # and feed an instruction back via a ToolMessage so the LLM
+                    # retries using its OWN domain tools instead of looping.
+                    if (
+                        isinstance(result, dict)
+                        and result.get("_handoff")
+                        and result.get("target_agent") == agent_name
+                    ):
+                        logger.warning(
+                            "Self-handoff blocked: %s -> %s (LLM should use its own tools)",
+                            agent_name,
+                            result.get("target_agent"),
+                        )
+                        current_state = await self.load_state()
+                        current_state.setdefault("messages", []).append(
+                            ToolMessage(
+                                content=(
+                                    "Self-handoff rejected. You ARE the "
+                                    f"'{agent_name}' agent. Do not call "
+                                    "route_to_agent with your own name. "
+                                    "Call your own domain tools directly to "
+                                    "fulfill the user's request, or ask a "
+                                    "clarifying question if you lack info."
+                                ),
+                                tool_call_id=handoff_call["id"],
+                            )
+                        )
+                        # Remove handoff call so it isn't processed again
+                        read_calls = [
+                            tc for tc in read_calls if tc["id"] != handoff_call["id"]
+                        ]
+                        # Get a new decision from the agent with the corrective message
+                        decision = await sync_to_async(
+                            self.active_agent.get_llm_decision
+                        )("", current_state) if self.active_agent else decision
+                        continue
+
                     if isinstance(result, dict) and result.get("_handoff"):
                         target_agent = result["target_agent"]
                         handoff_reason = result.get("reason", "")
@@ -694,7 +745,7 @@ class AgentOrchestrator:
                 )
                 logger.warning(
                     "Project creation failed for session %s: %s",
-                    self.session_id,
+                    self.session_manager.session_id,
                     error_msg,
                 )
 
@@ -829,15 +880,34 @@ class AgentOrchestrator:
                 )
                 await self.callbacks.on_status("routing")
 
+                # Inject session focus into the message so supervisor can route
+                # context-bound follow-ups like "give me details of the task"
+                # when the active project/client is already known.
+                focus = (existing_context or {}).get("focus", {}) or {}
+                focus_hint = self._format_focus_hint(focus)
+                routing_msg = (
+                    f"{user_message}\n\n[active context: {focus_hint}]"
+                    if focus_hint
+                    else user_message
+                )
+
                 supervisor_decision = await sync_to_async(
                     self.supervisor.get_llm_decision
-                )(user_message, state)
+                )(routing_msg, state)
 
                 if supervisor_decision["response_type"] == "route":
                     route_to = supervisor_decision["route_to"]
-                    await self._route_to_agent(route_to, user_message, state)
+                    # Pass the enriched message so the next agent inherits focus
+                    await self._route_to_agent(route_to, routing_msg, state)
                     return
                 elif supervisor_decision["response_type"] == "text":
+                    # Suppress: we don't want the user to see "I'll route you"
+                    # AND the previous agent's "I can't help" text. Better to
+                    # silently fall through to the default supervisor path with
+                    # the original message and focus context.
+                    logger.debug(
+                        "[wrong_domain] supervisor returned text; finalizing with focus-enriched message"
+                    )
                     await self._finalize_response(
                         supervisor_decision, agent_name="supervisor"
                     )
@@ -1367,6 +1437,79 @@ class AgentOrchestrator:
             if isinstance(msg, HumanMessage):
                 return msg.content
         return ""
+
+    async def _route_via_llm_router(
+        self, user_message: str, state: dict, current_agent_name: str
+    ) -> bool:
+        """Unified LLM router path. Returns True if handled, False to fall through.
+
+        Always calls the LLM router (with caching). The router sees the active
+        agent as context and decides to stay or switch — no deterministic
+        stickiness that would trap the user with a stale agent.
+        """
+        from ai_agents.orchestrator.llm_router import LLMRouter
+
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        agent_context = (metadata or {}).get("agent_context", {}) if metadata else {}
+        focus = agent_context.get("focus", {}) or {}
+
+        if not getattr(self, "_router", None):
+            self._router = LLMRouter()
+
+        decision = await sync_to_async(self._router.route)(
+            user_message,
+            agent_registry=AGENT_REGISTRY,
+            focus=focus,
+            active_agent=current_agent_name,
+            history=state.get("messages", []),
+        )
+
+        if decision.action == "answer":
+            # When router chooses to answer directly, reset active agent so
+            # the next turn starts fresh (no sticky state trapping the user).
+            if current_agent_name and current_agent_name != "supervisor":
+                await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+                self.active_agent = None
+            await self.callbacks.on_response(
+                decision.answer or "How can I help?", agent="supervisor"
+            )
+            await self.callbacks.on_status("complete")
+            return True
+
+        if decision.action == "plan":
+            if getattr(settings, "BRAVO_USE_PLANNER", False):
+                from ai_agents.orchestrator.engine_planner import maybe_run_planner
+                if await maybe_run_planner(self, user_message, state):
+                    return True
+            logger.debug("[router] action=plan but planner unavailable — falling through")
+            return False
+
+        if decision.action == "route" and decision.target:
+            # Router may choose the same agent (sticky) or a different one —
+            # _route_to_agent handles both paths identically.
+            await self._route_to_agent(decision.target, user_message, state)
+            return True
+
+        return False
+
+    @staticmethod
+    def _format_focus_hint(focus: dict) -> str:
+        """Render session focus into a compact hint string for routing prompts."""
+        if not focus:
+            return ""
+        bits = []
+        proj = focus.get("project") or {}
+        if proj.get("id"):
+            label = proj.get("name") or proj.get("code") or proj.get("id")
+            bits.append(f"project={label} (id={proj['id']})")
+        client = focus.get("client") or {}
+        if client.get("id"):
+            label = client.get("name") or client.get("id")
+            bits.append(f"client={label} (id={client['id']})")
+        task = focus.get("task") or {}
+        if task.get("id"):
+            bits.append(f"task=id={task['id']}")
+        return ", ".join(bits)
 
     @staticmethod
     def _parse_interactive_message(content: str) -> tuple[str, dict | None]:

@@ -149,11 +149,13 @@ class HITLManager:
             or tool_args.get("client_id")
             or tool_args.get("project_id")
         )
+        new_status = tool_args.get("new_status")
+
+        # Status change on a known entity — include both for clarity
+        if entity_id and new_status:
+            return f"{name} #{entity_id} -> {new_status}"
         if entity_id:
             return f"{name} #{entity_id}"
-
-        # Status changes
-        new_status = tool_args.get("new_status")
         if new_status:
             return f"{name} -> {new_status}"
 

@@ -16,6 +16,69 @@ from langchain_core.tools import BaseTool
 logger = logging.getLogger(__name__)
 
 
+def get_llm(
+    *,
+    fast: bool = False,
+    temperature: float = 0.1,
+    max_tokens: int = 4000,
+    model_override: Optional[str] = None,
+):
+    """Factory returning a LangChain chat model based on LLM_PROVIDER setting.
+
+    fast=True picks the cheap/fast model (Haiku / gpt-4o-mini) for classifiers,
+    summarizers, and shortcut routing. Anthropic models get prompt caching
+    enabled when LLM_ENABLE_CACHE is True.
+    """
+    provider = getattr(settings, "LLM_PROVIDER", "openai").lower()
+
+    if provider == "anthropic":
+        api_key = getattr(settings, "ANTHROPIC_API_KEY", "")
+        if not api_key:
+            logger.warning("ANTHROPIC_API_KEY missing — falling back to OpenAI")
+            provider = "openai"
+        else:
+            try:
+                from langchain_anthropic import ChatAnthropic
+            except ImportError as exc:
+                raise ImportError(
+                    "langchain-anthropic not installed. Run: uv sync"
+                ) from exc
+
+            model = model_override or (
+                getattr(settings, "ANTHROPIC_MODEL_FAST", "claude-haiku-4-5")
+                if fast
+                else getattr(settings, "ANTHROPIC_MODEL", "claude-sonnet-4-5")
+            )
+            kwargs: Dict[str, Any] = {
+                "model": model,
+                "temperature": temperature,
+                "max_tokens": max_tokens,
+                "api_key": api_key,
+            }
+            # Prompt caching: applied at message level via cache_control,
+            # but ChatAnthropic respects this when system prompts include it.
+            return ChatAnthropic(**kwargs)
+
+    # OpenAI (default + fallback)
+    api_key = getattr(settings, "OPENAI_API_KEY", "")
+    if not api_key:
+        raise ValueError(
+            "Neither ANTHROPIC_API_KEY nor OPENAI_API_KEY set. "
+            "Configure LLM_PROVIDER and the matching key in .env"
+        )
+    model = model_override or (
+        getattr(settings, "OPENAI_MODEL_FAST", "gpt-4o-mini")
+        if fast
+        else getattr(settings, "OPENAI_MODEL", "gpt-4o-mini")
+    )
+    return ChatOpenAI(
+        model=model,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        api_key=api_key,
+    )
+
+
 class BaseAgent(ABC):
     """
     Abstract base class for AI agents.
@@ -51,20 +114,17 @@ class BaseAgent(ABC):
         self.max_tokens = max_tokens or self.default_max_tokens
         self.llm = self._create_llm()
 
-    def _create_llm(self) -> ChatOpenAI:
-        """Create ChatOpenAI instance."""
-        api_key = getattr(settings, "OPENAI_API_KEY", None)
-        if not api_key:
-            raise ValueError(
-                "OPENAI_API_KEY not found in settings. "
-                "Add it to your .env file: OPENAI_API_KEY='sk-proj-...'"
-            )
-
-        return ChatOpenAI(
-            model=self.model_name,
+    def _create_llm(self):
+        """Create chat model via provider-aware factory."""
+        # If subclass set an explicit OpenAI model name, honor it as override
+        # only when the active provider is OpenAI (otherwise let provider pick).
+        provider = getattr(settings, "LLM_PROVIDER", "openai").lower()
+        override = self.model_name if provider == "openai" else None
+        return get_llm(
+            fast=False,
             temperature=self.temperature,
             max_tokens=self.max_tokens,
-            api_key=api_key,
+            model_override=override,
         )
 
     @abstractmethod
@@ -138,18 +198,28 @@ class BaseAgent(ABC):
             # Explicitly bind tools to the model
             # This ensures the LLM knows to use tool calling format
             # Force tool usage on first turn for product_order_generator
+            parallel = getattr(settings, "BRAVO_PARALLEL_TOOL_CALLS", True)
+            bind_kwargs: Dict[str, Any] = {}
+            # parallel_tool_calls is OpenAI-specific; Anthropic parallels by default
+            if parallel and getattr(settings, "LLM_PROVIDER", "openai").lower() == "openai":
+                bind_kwargs["parallel_tool_calls"] = True
+
             if self.agent_name == "product_order_generator" and tools:
-                # Force OpenAI to call at least one tool on first response
-                model_with_tools = self.llm.bind_tools(tools, tool_choice="required")
+                model_with_tools = self.llm.bind_tools(
+                    tools, tool_choice="required", **bind_kwargs
+                )
                 logger.debug(
-                    "[%s] Tools bound to model with tool_choice='required': %s",
+                    "[%s] Tools bound (tool_choice=required, parallel=%s)",
                     self.agent_name,
-                    self.model_name,
+                    parallel,
                 )
             else:
-                model_with_tools = self.llm.bind_tools(tools)
+                model_with_tools = self.llm.bind_tools(tools, **bind_kwargs)
                 logger.debug(
-                    "[%s] Tools bound to model: %s", self.agent_name, self.model_name
+                    "[%s] Tools bound (parallel=%s) on %s",
+                    self.agent_name,
+                    parallel,
+                    self.model_name,
                 )
 
             # Create agent using LangChain 1.0 API

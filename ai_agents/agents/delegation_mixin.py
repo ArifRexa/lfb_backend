@@ -17,6 +17,7 @@ Usage in any domain agent:
 import logging
 import re
 
+from django.conf import settings
 from langchain_core.messages import AIMessage, HumanMessage
 
 from ai_agents.orchestrator.delegation import parse_delegation
@@ -38,6 +39,16 @@ WRONG_DOMAIN_PHRASES = [
     "don't have the tools",
     "don't have tools for",
     "not equipped to",
+    "i can't provide",
+    "i cannot provide",
+    "unable to provide",
+    "can't directly",
+    "cannot directly",
+    "route your request",
+    "route you to",
+    "appropriate specialist",
+    "i don't have access",
+    "i do not have access",
 ]
 
 # ---------------------------------------------------------------------------
@@ -58,6 +69,10 @@ def _build_guards() -> dict[str, list[tuple[re.Pattern, str]]]:
     task_patterns = [
         (re.compile(r"\b(create|add|new|make)\b.{0,20}\btask", re.I), "task_management"),
         (re.compile(r"\btask.{0,10}\b(creat|assign|updat|status)", re.I), "task_management"),
+        # READ intent: "show me task", "list tasks", "task details", "give me the task"
+        (re.compile(r"\b(show|list|get|find|search|view|see|give|tell)\b.{0,30}\btask", re.I), "task_management"),
+        (re.compile(r"\btask.{0,30}\b(detail|info|status|progress|description|list)", re.I), "task_management"),
+        (re.compile(r"\b(detail|info|status|progress).{0,15}\bof\b.{0,15}\btask", re.I), "task_management"),
     ]
     order_patterns = [
         (re.compile(r"\b(create|add|new|make)\b.{0,20}\border", re.I), "order_management"),
@@ -187,43 +202,45 @@ def classify_response(
         content = content.replace(f"[DONE:{done_reason}]", "").strip()
         ai_message = AIMessage(content=content)
 
-    # --- Fallback: detect implicit wrong_domain phrases ---
-    if not done and not tool_calls and content:
-        content_lower = content.lower()
-        if any(phrase in content_lower for phrase in WRONG_DOMAIN_PHRASES):
-            done = True
-            done_reason = "wrong_domain"
-            logger.debug(
-                "[%s] Implicit wrong_domain detected in response", agent_name
-            )
-
-    # --- Programmatic guard: detect cross-domain intent ---
-    # Check both the agent's response AND the user's last message from state.
-    # If either reveals a cross-domain intent, force delegation.
-    if not done and not tool_calls:
-        # Check agent response content
-        cross_domain_target = _detect_cross_domain_intent(content, agent_name) if content else None
-
-        # Also check user's last message (more reliable — the user said what they want)
-        if not cross_domain_target:
-            user_msg = _get_last_user_message(state)
-            if user_msg:
-                cross_domain_target = _detect_cross_domain_intent(user_msg, agent_name)
-                if cross_domain_target:
-                    # Use user message as delegation context (more useful than agent's confused response)
-                    content = user_msg
+    # --- Programmatic guard (LEGACY): only runs when the unified LLM router
+    # is disabled. When BRAVO_NEW_ROUTER=True, the LLMRouter at the top of
+    # process_message already decided routing correctly — firing more regex
+    # guards on the agent's SUCCESS response causes false-positive delegation
+    # loops (e.g. task_management → order_management → project_creation).
+    use_new_router = getattr(settings, "BRAVO_NEW_ROUTER", False)
+    if not use_new_router and not done and not tool_calls:
+        # Only inspect the USER'S message, never the agent's response —
+        # agent outputs naturally include domain words ("task", "project")
+        # when reporting results, which triggered false delegations.
+        user_msg = _get_last_user_message(state)
+        cross_domain_target = (
+            _detect_cross_domain_intent(user_msg, agent_name) if user_msg else None
+        )
 
         if cross_domain_target:
             done = True
             done_reason = "delegate"
             done_data = {
                 "delegate_to": cross_domain_target,
-                "context": content,
+                "context": user_msg,
             }
             logger.info(
                 "[%s] Programmatic guard: cross-domain intent detected -> %s",
                 agent_name,
                 cross_domain_target,
+            )
+
+    # --- Fallback: detect implicit wrong_domain phrases ---
+    # Also gated: when new router is on, the agent's refusal text is the
+    # CORRECT routing signal (router will re-route on next turn); we don't
+    # want to trigger a mid-turn regex reroute.
+    if not use_new_router and not done and not tool_calls and content:
+        content_lower = content.lower()
+        if any(phrase in content_lower for phrase in WRONG_DOMAIN_PHRASES):
+            done = True
+            done_reason = "wrong_domain"
+            logger.debug(
+                "[%s] Implicit wrong_domain detected in response", agent_name
             )
 
     # --- Determine response type ---
