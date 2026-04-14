@@ -168,8 +168,8 @@ class OrderVendorService(ModelMixin):
         null=True,
         help_text="vendor service or product",
     )
-    order_item = models.ForeignKey(
-        to="OrderItem",
+    client_order_item = models.ForeignKey(
+        to="client.OrderItem",
         null=True,
         blank=True,
         related_name="linked_services",
