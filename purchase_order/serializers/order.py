@@ -46,7 +46,10 @@ class OrderItemSerializer(BaseModelSerializer):
     linked_services = serializers.SerializerMethodField()
 
     def get_linked_services(self, obj):
-        return OrderVendorServiceSerializer(obj.client_order_item.linked_services.all(), many=True).data
+        qs = obj.client_order_item.linked_services.filter(order_id=obj.order_id).order_by(
+            "ordering", "id"
+        )
+        return OrderVendorServiceSerializer(qs, many=True).data
 
     @property
     def representor_serializers(self):
