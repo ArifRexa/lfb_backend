@@ -187,6 +187,7 @@ class OrderVendorService(ModelMixin):
     rate = models.DecimalField(max_digits=20, decimal_places=2)
     quantity = models.PositiveIntegerField(default=0)
     amount = models.DecimalField(max_digits=20, decimal_places=2)
+    ordering = models.PositiveSmallIntegerField(default=0) # for manual ordering of services within an order
 
 
 class OrderItem(ModelMixin):

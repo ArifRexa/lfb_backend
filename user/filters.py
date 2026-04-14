@@ -114,5 +114,7 @@ class AddressFilterSet(BaseModelFilterSet):
             "user",
             "is_billing_address",
             "is_shipping_address",
+            "is_default_billing_address",
+            "is_default_shipping_address",
             "is_residential",
         ]

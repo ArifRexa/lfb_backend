@@ -3,11 +3,15 @@ from purchase_order.filters import VendorServiceFilterSet, VendorFilterSet
 from purchase_order.models import Vendor
 from purchase_order.serializers.vendor import VendorSerializer
 from purchase_order.models.vendor import VendorService, PricingGroup
+from django.core.cache import cache
+from rest_framework.response import Response
 from purchase_order.serializers.vendor import (
     PricingGroupSerializer,
     VendorServiceSerializer,
 )
 
+VENDOR_LIST_CACHE_TTL = 60 * 60 * 24 # Cache for 24 hours
+VENDOR_LIST_CACHE_KEYS = "vendors:list:keys"
 
 class VendorViewSet(BaseModelViewSet):
     queryset = Vendor.objects.all()
@@ -15,6 +19,23 @@ class VendorViewSet(BaseModelViewSet):
     search_fields = ["name", "email", "phone_number", "tax_id"]
     filterset_class = VendorFilterSet
     ordering = ["name"]
+
+    def list(self, request, *args, **kwargs):
+        cache_key = f"vendors:list:{request.get_full_path()}"
+
+        cached_response = cache.get(cache_key)
+        if cached_response is not None:
+            return Response(cached_response)
+
+        response = super().list(request, *args, **kwargs)
+        cache.set(cache_key, response.data, timeout=VENDOR_LIST_CACHE_TTL)
+
+        cached_keys = cache.get(VENDOR_LIST_CACHE_KEYS, [])
+        if cache_key not in cached_keys:
+            cached_keys.append(cache_key)
+            cache.set(VENDOR_LIST_CACHE_KEYS, cached_keys, timeout=None)
+
+        return response
 
 
 class VendorServiceViewSet(BaseModelViewSet):

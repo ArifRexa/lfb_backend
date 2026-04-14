@@ -2,8 +2,8 @@ import os
 from datetime import timedelta
 from decimal import Decimal
 from urllib.parse import urljoin
+
 from django.core.cache import cache
-from django.db import transaction
 from django.db.models import (
     Case,
     DecimalField,
@@ -21,26 +21,32 @@ from django.db.models import (
 from django.db.models.functions import Coalesce, Extract, JSONObject, Round
 from django.shortcuts import redirect
 from django.utils import timezone
-from django_filters import filterset
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
 from quickbooks.exceptions import QuickbooksException
+from rest_framework import decorators, generics, parsers, response, status, viewsets
+from rest_framework.exceptions import APIException, ValidationError
+from django.utils import timezone
 from quickbooks.objects.account import Account
-from rest_framework import decorators, parsers, response, status, viewsets
+from rest_framework import decorators, status, viewsets
+from rest_framework import response
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
 
-
+from app.utils.parsers import CloudEventsJSONParser
+from app.utils.views import BaseModelViewSet
+from rest_framework.parsers import JSONParser
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.views import BaseListView, BaseModelViewSet
+from app.utils.mixins.ideompotency import IdempotencyMixin
+from rest_framework.response import Response
 from billing.constants import BillStatusChoices
 from billing.filters import (
     BillableProjectFilterSet,
     BillableTaskFilterSet,
     InvoiceAssetFilterSet,
-    InvoiceFilterSet,
     PayableBillFilterSet,
 )
 from billing.integrations.quickbooks import (
@@ -54,7 +60,6 @@ from billing.integrations.quickbooks import (
     get_qbo_invoice,
 )
 from billing.models import (
-    Bill,
     Invoice,
     InvoiceAsset,
     InvoicePayment,
@@ -73,14 +78,12 @@ from billing.serializers import (
     InvoiceStatusUpdateSerializer,
     PayableBillSerializer,
 )
-from billing.tasks import send_bill_email_task
 from client.models import OrderItem
 from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
-from project.filters import ProjectFilterSet
 from project.models import Project
 from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
-from purchase_order.models import Order as POrder, OrderItem as POItem
+from purchase_order.models import OrderItem as POItem
 from purchase_order.models import (
     OrderItem as PurchaseOrderItem,
 )
@@ -88,8 +91,6 @@ from purchase_order.models import (
     OrderVendorService,
 )
 from purchase_order.views.order import OrderVendorServiceSerializer
-from user.constants import UserRoleChoices
-from rest_framework import response
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -269,8 +270,9 @@ class PayableBillViewSet(BaseModelViewSet):
             )
 
 
-class InvoiceViewSet(BaseModelViewSet):
+class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     queryset = Invoice.objects.all().annotate(amount_paid=Sum("payments__amount"))
+
     action_serializers = {
         "list": InvoiceListSerializer,
         "get_project_co_items": BillableOrderItemSerializer,
@@ -703,8 +705,8 @@ class InvoiceViewSet(BaseModelViewSet):
     @decorators.action(
         methods=["get"], detail=False, url_path="co-audit/(?P<customer_order>[^/.]+)"
     )
-    def get_co_audit(self, request, *args, **kwargs):
-        co_id = request.query_params.get("customer_order")
+    def get_co_audit(self, request, customer_order, *args, **kwargs):
+        co_id = customer_order
         items = OrderItem.objects.prefetch_related(
             Prefetch(
                 "purchase_order_items",
