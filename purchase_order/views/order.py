@@ -24,6 +24,7 @@ from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
+    LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
     OrderReceiveShipmentSerializer,
     OrderVendorServiceSerializer,
 )
@@ -49,7 +50,24 @@ class OrderViewSet(BaseModelViewSet):
                 "vendor_services",
                 queryset=OrderVendorService.objects.filter(
                     client_order_item__isnull=True
-                ).select_related("vendor_service"),
+                ).select_related(
+                    "vendor_service",
+                    "vendor_service__vendor",
+                    "project",
+                    "project__client",
+                ),
+            ),
+            Prefetch(
+                "vendor_services",
+                queryset=OrderVendorService.objects.filter(
+                    client_order_item__isnull=False
+                ).select_related(
+                    "vendor_service",
+                    "vendor_service__vendor",
+                    "project",
+                    "project__client",
+                ),
+                to_attr=LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
             ),
         )
         .all()

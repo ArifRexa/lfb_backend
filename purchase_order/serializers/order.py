@@ -18,6 +18,9 @@ from client.serializers import (
     OrderItemSerializer as ClientOrderItemSerializer,
 )
 
+# Matches Prefetch(..., to_attr=...) on OrderViewSet for line-level vendor services.
+LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR = "_prefetched_line_vendor_services"
+
 
 class OrderVendorServiceSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
@@ -46,6 +49,16 @@ class OrderItemSerializer(BaseModelSerializer):
     linked_services = serializers.SerializerMethodField()
 
     def get_linked_services(self, obj):
+        order = obj.order
+        prefetched = getattr(order, LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR, None)
+        if prefetched is not None:
+            services = [
+                s
+                for s in prefetched
+                if s.client_order_item_id == obj.client_order_item_id
+            ]
+            services.sort(key=lambda s: (s.ordering, s.id))
+            return OrderVendorServiceSerializer(services, many=True).data
         qs = obj.client_order_item.linked_services.filter(order_id=obj.order_id).order_by(
             "ordering", "id"
         )
