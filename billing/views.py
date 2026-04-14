@@ -711,7 +711,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         items = OrderItem.objects.prefetch_related(
             Prefetch(
                 "purchase_order_items",
-                queryset=POItem.objects.prefetch_related("linked_services").filter(
+                queryset=POItem.objects.filter(
                     order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
                 ),
             ),
