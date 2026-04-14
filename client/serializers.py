@@ -61,6 +61,11 @@ class BrandKitPublicSerializer(BaseModelSerializer):
 class OrderItemSerializer(BaseModelSerializer):
     order_code = serializers.CharField(read_only=True, source="order.code")
     representor_serializers = {"product": MiniProductSerializer}
+    linked_services = serializers.SerializerMethodField()
+
+    def get_linked_services(self, obj):
+        from purchase_order.serializers.order import OrderVendorServiceSerializer
+        return OrderVendorServiceSerializer(obj.linked_services.all(), many=True).data
 
     class Meta:
         model = OrderItem

@@ -20,6 +20,8 @@ from client.serializers import (
 
 
 class OrderVendorServiceSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
+
     representor_serializers = {
         "vendor_service": MiniVendorServiceSerializer,
         "project": ProjectMiniSerializer,
@@ -36,11 +38,12 @@ class OrderVendorServiceSerializer(BaseModelSerializer):
 
 
 class OrderItemSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)   
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     project = ProjectMiniSerializer(
         source="client_order_item.order.project", read_only=True
     )
-    linked_services = OrderVendorServiceSerializer(many=True, read_only=True)
+
 
     @property
     def representor_serializers(self):
@@ -168,13 +171,19 @@ class OrderSerializer(BaseModelSerializer):
     def _upsert_vendor_services(
         self, instance: Order, vendor_services_data: list[dict[str, Any]] | None
     ) -> None:
-
+        
         if vendor_services_data is None:
+            return
+
+        if vendor_services_data == []:
+            instance.vendor_services.all().delete()
             return
 
         existing_services = {
             service.id: service for service in instance.vendor_services.all()
         }
+
+        #TODO: I want id based upsert like I did for billing
 
         service_fields = (
             "vendor_service",
@@ -182,7 +191,8 @@ class OrderSerializer(BaseModelSerializer):
             "rate",
             "quantity",
             "ordering",
-            'customer_order_item',
+            'client_order_item',
+            "customer_order",
         )
 
         to_update_services = []
