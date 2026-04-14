@@ -10,8 +10,9 @@ from purchase_order.serializers.vendor import (
     VendorServiceSerializer,
 )
 
-VENDOR_LIST_CACHE_TTL = 60 * 60 * 24 # Cache for 24 hours
+VENDOR_LIST_CACHE_TTL = 60 * 60 * 24  # Cache for 24 hours
 VENDOR_LIST_CACHE_KEYS = "vendors:list:keys"
+
 
 class VendorViewSet(BaseModelViewSet):
     queryset = Vendor.objects.all()
@@ -25,7 +26,9 @@ class VendorViewSet(BaseModelViewSet):
 
         cached_response = cache.get(cache_key)
         if cached_response is not None:
-            return Response(cached_response)
+            res = Response(cached_response)
+            res["Cache-Control"] = "private, max-age=60"
+            return res
 
         response = super().list(request, *args, **kwargs)
         cache.set(cache_key, response.data, timeout=VENDOR_LIST_CACHE_TTL)
@@ -35,6 +38,7 @@ class VendorViewSet(BaseModelViewSet):
             cached_keys.append(cache_key)
             cache.set(VENDOR_LIST_CACHE_KEYS, cached_keys, timeout=None)
 
+        response["Cache-Control"] = "private, max-age=60"
         return response
 
 
