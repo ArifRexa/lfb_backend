@@ -1,44 +1,74 @@
-from django.utils import timezone
 from django.db.models import (
     Case,
     Count,
     DecimalField,
     F,
     OuterRef,
+    Prefetch,
     Subquery,
     Sum,
     Value,
     When,
 )
 from django.db.models.functions import Coalesce
-
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, status
-from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
+from rest_framework import response
+from rest_framework.parsers import FormParser, MultiPartParser
+
 from app.utils.views import BaseModelViewSet
+from app.utils.views import ExportMixin
+from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
+    LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
     OrderReceiveShipmentSerializer,
     OrderVendorServiceSerializer,
 )
-from rest_framework import response
-from rest_framework.parsers import MultiPartParser, FormParser
-from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 from purchase_order.services.invoice_matching import InvoiceMatchingService
-from app.utils.views import ExportMixin
 
 class OrderViewSet(BaseModelViewSet):
     queryset = (
-        Order.objects.select_related("vendor")
+        Order.objects.select_related("vendor",)
         .prefetch_related(
-            "items",
-            "items__product__parent",
-            "items__product__inventory_locations__location",
-            "items__client",
-            "items__client_order_item",
-            "vendor_services",
-            "vendor_services__vendor_service",
+            Prefetch(
+                "items",
+                OrderItem.objects.select_related(
+                    "client_order_item",
+                    "client_order_item__order",
+                    "client_order_item__order__project",
+                    "client_order_item__order__project__client",
+                    "product",
+                    "product__parent",
+                    "client",
+                ),
+            ),
+            Prefetch(
+                "vendor_services",
+                queryset=OrderVendorService.objects.filter(
+                    client_order_item__isnull=True
+                ).select_related(
+                    "vendor_service",
+                    "vendor_service__vendor",
+                    "project",
+                    "project__client",
+                ),
+            ),
+            Prefetch(
+                "vendor_services",
+                queryset=OrderVendorService.objects.filter(
+                    client_order_item__isnull=False
+                ).select_related(
+                    "vendor_service",
+                    "vendor_service__vendor",
+                    "project",
+                    "project__client",
+                ),
+                to_attr=LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
+            ),
         )
         .all()
     )

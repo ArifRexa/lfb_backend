@@ -4,6 +4,7 @@ import io
 import os
 from PIL import Image
 from django.core.files.base import ContentFile
+from decimal import ROUND_HALF_UP, Decimal
 
 
 def str_to_bool(value) -> bool:
@@ -64,3 +65,7 @@ def convert_to_webp(value, quality=80) -> ContentFile | None:
     img.save(buffer, format="WEBP", quality=quality)
     new_name = os.path.splitext(value.name)[0] + ".webp"
     return ContentFile(buffer.getvalue(), name=new_name)
+
+
+def as_money(v: Decimal):
+    return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)

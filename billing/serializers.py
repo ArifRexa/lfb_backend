@@ -1,13 +1,13 @@
-from purchase_order.constants import VendorTypeChoices
-from project.serializers.task import TaskMiniSerializer
-from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
-from client.serializers import ShipmentMiniSerializer
+from decimal import Decimal
+
+import pandas as pd
+from django.db import transaction
 from django.db.models import When, Case, Sum, F, DecimalField, Value
 from django.db.models.functions import Round, Coalesce, Concat
-from decimal import Decimal
-import pandas as pd
-from collections import defaultdict
 from rest_framework import serializers
+from rest_framework.exceptions import ValidationError
+
+from app.utils import as_money
 from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
 from billing.models import (
     Bill,
@@ -22,40 +22,33 @@ from billing.models import (
     InvoiceVendorServiceLine,
     PayableBill,
     ProjectTimeTrackerLine,
-    InvoicePOLineItem,
     InvoiceCOLine,
 )
-from client.constants import ClientBillingTypeChoices
 from client.models import OrderItem
 from client.serializers import OrderItemSerializer as COItemSerializers
+from client.serializers import ShipmentMiniSerializer
 from inventory.serializers import (
     ProductOnlyMiniSerializer,
     ProductVariantOnlyMiniSerializer,
     MiniProductSerializerNoInventoryLocation,
 )
 from library.serializers import AssetSerializer
-from purchase_order.models import OrderItem as POItem
 from project.models import Project
 from project.serializers.project import ProjectMiniSerializer
-from purchase_order.serializers.vendor import (
-    MiniVendorServiceSerializer,
-    VendorMiniSerializer,
-)
-from user.serializers import UserBasicInfoSerializer
-from project.serializers.project import ProjectMiniSerializer
-from purchase_order.serializers.vendor import (
-    MiniVendorServiceSerializer,
-    VendorMiniSerializer,
-)
+from project.serializers.task import TaskMiniSerializer
+from purchase_order.models import OrderItem as POItem
 from purchase_order.serializers.order import (
     OrderItemSerializer as POItemSerializer,
     OrderVendorServiceSerializer as POServiceSerializer,
     OrderVendorService as POServiceItem,
 )
+from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
+from purchase_order.serializers.vendor import (
+    MiniVendorServiceSerializer,
+    VendorMiniSerializer,
+)
 from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
-from rest_framework.exceptions import ValidationError
-from django.db import transaction
 
 
 class BillMiniSerializer(BaseModelSerializer):
@@ -73,6 +66,7 @@ class BillableProjectSerializer(BaseModelSerializer):
     billable_amount = serializers.ReadOnlyField(source="computed_billing_amount")
     latest_invoice = BillMiniSerializer(read_only=True)
     related_tasks = serializers.ListField(read_only=True)
+
     # def get_billable_amount(self, obj):
     #     if obj.client.billing_type == ClientBillingTypeChoices.RETAINER:
     #         return obj.client.retainer_amount
@@ -334,6 +328,7 @@ class InvoicePOLineSerializer(BaseModelSerializer):
     class Meta:
         model = InvoicePOLine
         exclude = ["invoice"]
+        ignore_always_exclude_fields = ["is_active"]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -357,11 +352,13 @@ class InvoiceCOLineSerializer(BaseModelSerializer):
         allow_empty=True,
         write_only=True,
     )
+
     # representor_serializers = {"purchase_order": POMiniSerializer}
 
     class Meta:
         model = InvoiceCOLine
         exclude = ["invoice"]
+        ignore_always_exclude_fields = ["is_active"]
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
@@ -425,6 +422,7 @@ class InvoiceSerializer(BaseModelSerializer):
         "ship_to_address": AddressSerializer,
         "billing_address": AddressSerializer,
     }
+
     # read_only_fields = ["qbo_id", "code"]
 
     class Meta:
@@ -797,6 +795,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "markup_type",
                 "markup",
                 "cost_tax",
+                "is_active",
             ],
         )
         for item in line_item_links:
@@ -888,6 +887,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "markup_type",
                 "markup",
                 "cost_tax",
+                "is_active",
             ],
         )
         for item in line_item_links:
@@ -996,14 +996,39 @@ class InvoiceListSerializer(BaseModelSerializer):
 ### CO Audit Serializer
 
 
-class POItemServiceLink(BaseModelSerializer):
+class POItemServiceLinkSerializer(BaseModelSerializer):
+    po_code = serializers.CharField(source="order.code", read_only=True)
+
     class Meta:
         model = POServiceItem
         fields = "__all__"
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        total_lines_in_order = instance.order.vendor_services.aggregate(
+            total_qty=Sum("quantity")
+        ).get("total_qty")
+
+        po_shipping_cost_amount = instance.order.shipping_cost
+        po_tax_amount = instance.order.tax_amount
+
+        unit_shipping_cost_amount = Decimal(
+            po_shipping_cost_amount / total_lines_in_order
+        ) or Decimal(0)
+        unit_tax_amount = Decimal(po_tax_amount / total_lines_in_order) or Decimal(0)
+        calculated_cost_price = as_money(instance.rate + unit_shipping_cost_amount)
+
+        data["cost_tax_amount"] = po_tax_amount
+        data["shipping_cost_amount"] = po_shipping_cost_amount
+        data["calculated_cost_rate"] = calculated_cost_price
+        data["calculated_cost_amount"] = calculated_cost_price * instance.quantity
+        data["unit_tax_amount"] = unit_tax_amount
+        data["unit_shipping_cost"] = unit_shipping_cost_amount
+        return data
+
 
 class COItemPOItemLink(BaseModelSerializer):
-    linked_services = POItemServiceLink(many=True)
+    linked_services = POItemServiceLinkSerializer(many=True)
 
     class Meta:
         model = POItem
@@ -1011,7 +1036,6 @@ class COItemPOItemLink(BaseModelSerializer):
 
 
 class AuditCOItemSerializer(BaseModelSerializer):
-    purchase_order_items = COItemPOItemLink(many=True)
     representor_serializers = {"product": MiniProductSerializerNoInventoryLocation}
 
     class Meta:
@@ -1023,5 +1047,49 @@ class AuditCOItemSerializer(BaseModelSerializer):
             "quantity",
             "unit_cost",
             "unit_price",
-            "purchase_order_items",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        calculated_unit_cost = Decimal(0)
+        purchase_order_items = []
+        cost_tax = Decimal(0)
+        for po_link in instance.purchase_order_items.all():
+            po = po_link.order
+            base_unit_cost = po_link.unit_cost or Decimal("0")
+            shipping_cost = po.shipping_cost or Decimal("0")
+            tax_amount = po.tax_amount or Decimal("0")
+
+            total_po_qty = sum(x.quantity or 0 for x in po.items.all())
+            unit_shipping_cost = (
+                as_money(Decimal(shipping_cost / total_po_qty))
+                if total_po_qty
+                else Decimal("0.00")
+            )
+            unit_tax_amount = (
+                as_money(tax_amount / total_po_qty) if total_po_qty else Decimal("0.00")
+            )
+            extra_per_unit = unit_shipping_cost
+
+            calculated_po_item_unit_cost = as_money(base_unit_cost + extra_per_unit)
+
+            cost_tax += unit_tax_amount
+
+            purchase_order_items.append(
+                {
+                    "id": po_link.id,
+                    "order_id": po.id,
+                    "order_code": po.code,
+                    "unit_cost": base_unit_cost,
+                    "shipping_cost": shipping_cost,
+                    "tax_amount": tax_amount,
+                    "unit_shipping_cost": unit_shipping_cost,
+                    "unit_tax_amount": unit_tax_amount,
+                    "calculated_unit_cost": as_money(calculated_po_item_unit_cost),
+                }
+            )
+            calculated_unit_cost += calculated_po_item_unit_cost
+        data["calculated_unit_cost"] = as_money(calculated_unit_cost)
+        data["purchase_order_items"] = purchase_order_items
+        data["cost_tax"] = cost_tax
+        return data
