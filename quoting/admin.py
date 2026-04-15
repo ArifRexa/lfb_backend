@@ -12,12 +12,14 @@ class QuoteLineItemInline(admin.TabularInline):
     model = QuoteLineItem
     extra = 0
     readonly_fields = ["line_total"]
+    raw_id_fields = ["product", "vendor", "pricing_rule"]
 
 
 class QuoteServiceLineInline(admin.TabularInline):
     model = QuoteServiceLine
     extra = 0
     readonly_fields = ["client_rate", "line_total"]
+    raw_id_fields = ["vendor_service"]
 
 
 @admin.register(Quote)
@@ -27,6 +29,8 @@ class QuoteAdmin(admin.ModelAdmin):
     search_fields = ["code", "title", "client__name"]
     inlines = [QuoteLineItemInline, QuoteServiceLineInline]
     readonly_fields = ["code", "subtotal", "tax_amount", "total"]
+    raw_id_fields = ["client", "project", "prepared_by", "converted_order", "parent_quote", "ship_to_address"]
+    list_select_related = ["client", "project", "prepared_by"]
 
 
 @admin.register(PricingRule)
