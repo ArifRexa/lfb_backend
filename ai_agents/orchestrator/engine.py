@@ -76,6 +76,131 @@ _EMAIL_TOOL_TITLES = {
 }
 
 
+# ---------------------------------------------------------------------------
+# Data-table interactive UI configs (additive — read-only tools only)
+# ---------------------------------------------------------------------------
+# Each entry declares how to turn a tool's JSON result into a `data_table`
+# interactive_ui payload for the frontend. If a tool is NOT in this map, the
+# legacy markdown response flows through unchanged. If `_build_table_interactive`
+# raises on unexpected data, we silently skip the table and fall back to markdown.
+#
+# Shape:
+#   rows_key:      key in tool_result that contains the list of rows
+#   title:         display title
+#   empty_message: optional empty-state hint
+#   columns:       list of {key, label, kind?, truncate?}
+#   row_actions:   list of {label, value, icon?, variant?}
+#                  (value supports {id} placeholder substituted from row)
+# ---------------------------------------------------------------------------
+
+_TABLE_TOOL_CONFIGS: dict[str, dict] = {
+    "get_badges": {
+        "rows_key": "badges",
+        "title": "Badges",
+        "empty_message": "No open badges.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "badge_type", "label": "Type", "kind": "status"},
+            {"key": "rule_key", "label": "Rule", "kind": "badge"},
+            {"key": "description", "label": "Issue", "truncate": 60},
+            {"key": "owner", "label": "Owner"},
+            {"key": "hours_open", "label": "Hrs", "kind": "number"},
+        ],
+        "row_actions": [
+            {"label": "Resolve", "value": "resolve badge {id}", "icon": "resolve", "variant": "primary"},
+        ],
+    },
+    "get_blocking_badges": {
+        "rows_key": "badges",
+        "title": "Blocking badges",
+        "empty_message": "Nothing blocking — ready to advance.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "rule_key", "label": "Rule", "kind": "badge"},
+            {"key": "description", "label": "Issue", "truncate": 60},
+            {"key": "owner", "label": "Owner"},
+            {"key": "hours_open", "label": "Hrs", "kind": "number"},
+        ],
+        "row_actions": [
+            {"label": "Resolve", "value": "resolve badge {id}", "icon": "resolve", "variant": "primary"},
+        ],
+    },
+    "get_bravo_help_badges": {
+        "rows_key": "badges",
+        "title": "Bravo-Can-Help badges",
+        "empty_message": "No Bravo-help badges pending.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "rule_key", "label": "Rule", "kind": "badge"},
+            {"key": "description", "label": "Issue", "truncate": 60},
+            {"key": "suggested_action", "label": "Suggested action", "truncate": 60},
+            {"key": "hours_open", "label": "Hrs", "kind": "number"},
+        ],
+    },
+    "search_inventory_products": {
+        "rows_key": "products",
+        "title": "Products",
+        "empty_message": "No products matched.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "name", "label": "Name", "truncate": 50},
+            {"key": "sku", "label": "SKU", "kind": "badge"},
+            {"key": "brand", "label": "Brand"},
+            {"key": "total_quantity", "label": "Qty", "kind": "number"},
+            {"key": "unit_price", "label": "Price", "kind": "number"},
+        ],
+    },
+    "get_low_stock_products": {
+        "rows_key": "low_stock_products",
+        "title": "Low-stock products",
+        "empty_message": "No products below threshold.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "name", "label": "Name", "truncate": 50},
+            {"key": "sku", "label": "SKU", "kind": "badge"},
+            {"key": "current_quantity", "label": "On hand", "kind": "number"},
+            {"key": "alert_threshold", "label": "Alert at", "kind": "number"},
+        ],
+    },
+    "search_inventory_locations": {
+        "rows_key": "locations",
+        "title": "Locations",
+        "empty_message": "No locations found.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "name", "label": "Name"},
+            {"key": "ordering", "label": "Order", "kind": "number"},
+            {"key": "is_active", "label": "Active", "kind": "status"},
+        ],
+    },
+    "get_stock_movements": {
+        "rows_key": "movements",
+        "title": "Stock movements",
+        "empty_message": "No movements recorded.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "movement_type", "label": "Type", "kind": "status"},
+            {"key": "quantity_delta", "label": "Δ Qty", "kind": "number"},
+            {"key": "source", "label": "Source", "kind": "badge"},
+            {"key": "staff", "label": "By"},
+            {"key": "performed_at", "label": "When", "kind": "date"},
+        ],
+    },
+    "get_production_stage_by_purchase_order": {
+        "rows_key": "tasks",
+        "title": "Production stages for PO",
+        "empty_message": "No tasks linked to this PO.",
+        "columns": [
+            {"key": "id", "label": "Task ID", "kind": "id"},
+            {"key": "name", "label": "Task", "truncate": 50},
+            {"key": "status", "label": "Status", "kind": "status"},
+            {"key": "production_stage", "label": "Stage", "kind": "status"},
+            {"key": "production_stage_updated_at", "label": "Updated", "kind": "date"},
+        ],
+    },
+}
+
+
 @dataclass
 class OrchestratorCallbacks:
     """
@@ -121,6 +246,9 @@ class AgentOrchestrator:
         self._reroute_depth = 0
         self._cached_user_context: list | None = None
         self._pending_email_list: dict | None = None
+        # Additive: holds a data_table interactive payload to emit at finalize
+        # time. If None, the legacy markdown response flows through unchanged.
+        self._pending_table: dict | None = None
         # Idempotency guard: recent (parent, child, reason_hash) handoffs
         # completed in this session turn — blocks re-delegation loops.
         self._recent_handoffs: set[tuple[str, str, str]] = set()
@@ -144,6 +272,7 @@ class AgentOrchestrator:
         self._processing = True
         self._reroute_depth = 0
         self._pending_email_list = None
+        self._pending_table = None
         self._recent_handoffs = set()
 
         try:
@@ -703,6 +832,25 @@ class AgentOrchestrator:
                         self._pending_email_list = self._build_email_list_interactive(
                             result, tc["name"]
                         )
+
+                    # Capture data-table-friendly tool results. Any failure in
+                    # the builder falls back silently to the markdown reply.
+                    if (
+                        tc["name"] in _TABLE_TOOL_CONFIGS
+                        and isinstance(result, dict)
+                    ):
+                        try:
+                            table_payload = self._build_table_interactive(
+                                result, tc["name"]
+                            )
+                            if table_payload:
+                                self._pending_table = table_payload
+                        except Exception as table_err:
+                            logger.debug(
+                                "Table interactive build skipped for %s: %s",
+                                tc["name"],
+                                table_err,
+                            )
 
                 # Extract and persist focus context updates from tool results
                 if read_results:
@@ -1522,6 +1670,25 @@ class AgentOrchestrator:
             await self.callbacks.on_status("complete")
             return
 
+        # Consumer-side data-table rendering (additive; wrapped so any failure
+        # falls back to the legacy markdown response below).
+        if self._pending_table:
+            table_payload = self._pending_table
+            self._pending_table = None
+            try:
+                first_line = content.split("\n")[0].strip() if content else ""
+                if first_line and len(first_line) < 200 and "|" not in first_line:
+                    table_payload["text_before"] = first_line
+                await self.callbacks.on_interactive(table_payload)
+                await self.callbacks.on_status("complete")
+                return
+            except Exception as emit_err:
+                logger.warning(
+                    "Data-table interactive emit failed; falling back to text: %s",
+                    emit_err,
+                )
+                # Fall through to regular on_response below.
+
         # Parse for interactive UI elements
         cleaned_text, interactive_data = self._parse_interactive_message(content)
 
@@ -1667,4 +1834,48 @@ class AgentOrchestrator:
             "total": total,
             "showing": len(emails),
             "emails": emails,
+        }
+
+    @staticmethod
+    def _build_table_interactive(
+        tool_result: dict, tool_name: str
+    ) -> dict | None:
+        """
+        Build a data_table interactive payload from a tool result dict.
+
+        Returns None (instead of raising) when the result shape doesn't match
+        what the config expects, so the caller falls back to markdown.
+        """
+        config = _TABLE_TOOL_CONFIGS.get(tool_name)
+        if not config:
+            return None
+
+        rows_raw = tool_result.get(config["rows_key"])
+        if not isinstance(rows_raw, list):
+            return None
+
+        # Normalize rows: each row must be a dict and carry an `id` for
+        # row_action {id} substitution. Skip rows that aren't dicts.
+        rows: list[dict] = []
+        for r in rows_raw:
+            if not isinstance(r, dict):
+                continue
+            if "id" not in r:
+                # Try common id keys so row_actions can still reference {id}.
+                for k in ("badge_id", "product_id", "task_id", "movement_id"):
+                    if k in r:
+                        r = {**r, "id": r[k]}
+                        break
+            rows.append(r)
+
+        total = tool_result.get("total") or tool_result.get("count") or len(rows)
+        return {
+            "type": "data_table",
+            "title": config.get("title"),
+            "empty_message": config.get("empty_message"),
+            "columns": config["columns"],
+            "rows": rows,
+            "row_actions": config.get("row_actions"),
+            "total": total,
+            "showing": len(rows),
         }

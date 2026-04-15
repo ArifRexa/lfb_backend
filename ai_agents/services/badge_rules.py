@@ -124,7 +124,29 @@ BADGE_RULES = {
             "owner_role": "admin",
         },
     ],
+    "product": [
+        {
+            "rule_key": "product_low_stock",
+            "badge_type": "warning",
+            "description": "Stock below reorder threshold — consider reordering",
+            "check": lambda obj: _is_product_low_stock(obj),
+            "owner_role": "warehouse",
+        },
+    ],
 }
+
+
+def _is_product_low_stock(product) -> bool:
+    """Low-stock check — only for products with a defined alert threshold."""
+    if product.alert_on_quantity is None:
+        return False
+    # Skip parent products (variants carry inventory); only trigger on leaf rows
+    if product.parent_id is None and product.variants.exists():
+        return False
+    try:
+        return int(product.quantity or 0) <= int(product.alert_on_quantity)
+    except Exception:
+        return False
 
 
 def _is_invoice_outstanding(bill):
@@ -226,7 +248,9 @@ class BadgeRulesEngine:
 
         Strategy:
         1. If the object has a project with assignees, prefer assignees with matching role
-        2. Fall back to querying any active user with that role
+        2. Fall back to any active user with that exact role
+        3. Fall back through a role chain (super_admin → owner → admin → any active staff)
+           so badges are never lost due to missing staff with a specific role.
         """
         from django.contrib.auth import get_user_model
 
@@ -235,7 +259,7 @@ class BadgeRulesEngine:
         if target_role is None:
             return None
 
-        # Try to find from project assignees first
+        # 1. Try from project assignees first
         project = self._get_related_project(obj)
         if project:
             assignee = project.assignees.filter(
@@ -244,8 +268,24 @@ class BadgeRulesEngine:
             if assignee:
                 return assignee
 
-        # Fall back to any active user with that role
-        return User.objects.filter(role=target_role, is_active=True).first()
+        # 2. Any active user with that exact role
+        user = User.objects.filter(role=target_role, is_active=True).first()
+        if user:
+            return user
+
+        # 3. Fallback chain (handles small teams missing specific roles like admin)
+        fallback_roles = [
+            UserRoleChoices.SUPER_ADMIN,
+            UserRoleChoices.OWNER,
+            UserRoleChoices.ADMIN,
+            UserRoleChoices.PROJECT_MANAGER,
+            UserRoleChoices.PRODUCTION_LEAD,
+        ]
+        return (
+            User.objects.filter(role__in=fallback_roles, is_active=True)
+            .order_by("role")
+            .first()
+        )
 
     def _get_related_project(self, obj):
         """Get the related Project from any object type."""

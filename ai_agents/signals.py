@@ -80,3 +80,37 @@ def evaluate_bill_badges(sender, instance, **kwargs):
             )
     except Exception:
         logger.exception("Error evaluating badges for Bill pk=%s", instance.pk)
+
+
+@receiver(post_save, sender="client.Order")
+def evaluate_client_order_badges(sender, instance, **kwargs):
+    """Re-evaluate Client Order (CO) badges when a CO is saved."""
+    from ai_agents.services.badge_rules import BadgeRulesEngine
+
+    try:
+        engine = BadgeRulesEngine()
+        created, resolved = engine.evaluate_object(instance)
+        if created or resolved:
+            logger.info(
+                "CO %s badges: %d created, %d resolved",
+                instance.pk, len(created), len(resolved),
+            )
+    except Exception:
+        logger.exception("Error evaluating badges for CO pk=%s", instance.pk)
+
+
+@receiver(post_save, sender="inventory.Product")
+def evaluate_product_badges(sender, instance, **kwargs):
+    """Re-evaluate Product (inventory) badges when a product is saved."""
+    from ai_agents.services.badge_rules import BadgeRulesEngine
+
+    try:
+        engine = BadgeRulesEngine()
+        created, resolved = engine.evaluate_object(instance)
+        if created or resolved:
+            logger.info(
+                "Product %s badges: %d created, %d resolved",
+                instance.pk, len(created), len(resolved),
+            )
+    except Exception:
+        logger.exception("Error evaluating badges for Product pk=%s", instance.pk)

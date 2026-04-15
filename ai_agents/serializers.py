@@ -328,3 +328,13 @@ class BadgeResolveSerializer(serializers.Serializer):
         choices=BadgeResolutionMethod.choices,
         default=BadgeResolutionMethod.HUMAN,
     )
+
+
+class BadgeEscalateSerializer(serializers.Serializer):
+    escalate_to = serializers.IntegerField(
+        help_text="User ID who should receive the escalation",
+    )
+    reason = serializers.CharField(
+        required=False, default="", allow_blank=True,
+        help_text="Optional note appended to resolution_note as [escalation reason]",
+    )

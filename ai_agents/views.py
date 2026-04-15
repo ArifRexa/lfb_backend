@@ -13,6 +13,7 @@ from app.utils.views import BaseModelViewSet
 from ai_agents.models import Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage
 from ai_agents.serializers import (
     BadgeDetailSerializer,
+    BadgeEscalateSerializer,
     BadgeListSerializer,
     BadgeResolveSerializer,
     ChatSessionListSerializer,
@@ -436,10 +437,11 @@ class BadgeViewSet(BaseModelViewSet):
     Endpoints:
       GET    /badges/              — List badges (filtered by current user by default)
       GET    /badges/{id}/         — Badge detail
-      POST   /badges/{id}/resolve/ — Manually resolve a badge
-      GET    /badges/count/        — Badge count summary for nav avatar
-      GET    /badges/digest/       — Grouped badge digest (3 sections)
-      GET    /badges/for-object/   — All badges for a specific object
+      POST   /badges/{id}/resolve/  — Manually resolve a badge
+      POST   /badges/{id}/escalate/ — Escalate a blocking badge to another user
+      GET    /badges/count/         — Badge count summary for nav avatar
+      GET    /badges/digest/        — Grouped badge digest (3 sections)
+      GET    /badges/for-object/    — All badges for a specific object
     """
 
     serializer_class = BadgeListSerializer
@@ -511,6 +513,43 @@ class BadgeViewSet(BaseModelViewSet):
             method=ser.validated_data["resolution_method"],
             note=ser.validated_data.get("resolution_note", ""),
         )
+        return response.Response(BadgeDetailSerializer(badge).data)
+
+    @extend_schema(
+        description="Escalate a blocking badge to another user.",
+        request=BadgeEscalateSerializer,
+        responses={200: BadgeDetailSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="escalate")
+    def escalate(self, request, pk=None):
+        """Escalate a badge to another user."""
+        badge = self.get_object()
+        if badge.is_resolved:
+            return response.Response(
+                {"error": "Badge is already resolved"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ser = BadgeEscalateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+
+        from user.models import User
+        try:
+            target = User.objects.get(id=ser.validated_data["escalate_to"])
+        except User.DoesNotExist:
+            return response.Response(
+                {"error": f"User {ser.validated_data['escalate_to']} not found"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        badge.escalate(target)
+        reason = ser.validated_data.get("reason", "")
+        if reason:
+            badge.resolution_note = (
+                (badge.resolution_note or "") + f"\n[escalation reason] {reason}"
+            )
+            badge.save(update_fields=["resolution_note", "updated_at"])
+
         return response.Response(BadgeDetailSerializer(badge).data)
 
     @extend_schema(

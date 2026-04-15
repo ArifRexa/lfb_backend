@@ -129,8 +129,9 @@ class BadgeFilterSet(BaseModelFilterSet):
     rule_key = filters.CharFilter(
         field_name="rule_key", lookup_expr="exact", label="Rule Key"
     )
-    content_type = filters.NumberFilter(
-        field_name="content_type__id", label="Content Type ID"
+    content_type = filters.CharFilter(
+        method="filter_content_type",
+        label="Content Type (model name like 'task' or numeric ID)",
     )
     object_id = filters.NumberFilter(
         field_name="object_id", label="Object ID"
@@ -155,3 +156,17 @@ class BadgeFilterSet(BaseModelFilterSet):
         if value is True:
             return queryset.filter(resolved_at__isnull=False)
         return queryset.filter(resolved_at__isnull=True)
+
+    def filter_content_type(self, queryset, name, value):
+        """Accept either a numeric ContentType ID or a model name (e.g. 'task')."""
+        if value is None or value == "":
+            return queryset
+        if str(value).isdigit():
+            return queryset.filter(content_type_id=int(value))
+        from django.contrib.contenttypes.models import ContentType
+
+        try:
+            ct = ContentType.objects.get(model=str(value).lower())
+        except ContentType.DoesNotExist:
+            return queryset.none()
+        return queryset.filter(content_type=ct)
