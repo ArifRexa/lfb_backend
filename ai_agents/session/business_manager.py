@@ -65,8 +65,9 @@ class BusinessSessionManager:
 
         return self._session
 
-    # Agents truncate to ~20-30 messages anyway, so loading more from DB is wasteful
-    MAX_MESSAGES_TO_LOAD = 40
+    # Raised for claude-opus-4-6 (1M context). Agents further trim via
+    # utils.messages.MAX_HISTORY_DEFAULT / MAX_HISTORY_WITH_TOOLS.
+    MAX_MESSAGES_TO_LOAD = 200
 
     def load_state(self, user) -> dict[str, Any]:
         """

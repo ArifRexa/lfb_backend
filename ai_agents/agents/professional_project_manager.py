@@ -20,7 +20,12 @@ from langgraph.graph import StateGraph, END, MessagesState
 from langgraph.prebuilt import ToolNode
 
 from ai_agents.agents.base import BaseAgent
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.tools import (
     GetWorkTypesTool,
     GetMerchItemsTool,
@@ -1068,7 +1073,7 @@ Do NOT attempt to handle those requests yourself."""
 
         # Truncate to prevent token overflow (matches other agents' pattern)
         messages = sanitize_messages(messages)
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
 
         # Bind tools to model
         model_with_tools = self.llm.bind_tools(self.get_tools())

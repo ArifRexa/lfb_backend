@@ -18,7 +18,12 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain.tools import BaseTool
 
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.tools.handoff_tools import (
     CheckHandoffReadinessTool,
@@ -116,7 +121,7 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -133,7 +138,7 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=30)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)

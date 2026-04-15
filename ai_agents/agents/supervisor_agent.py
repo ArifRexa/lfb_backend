@@ -23,7 +23,12 @@ from langchain_core.messages import (
     SystemMessage,
 )
 
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.context.focus import format_focus_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -232,8 +237,8 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:shipment_management] -- shipment tracking, delivery status, delayed shipments, logistics
   Examples: "track shipment", "delayed shipments", "shipment status", "where is the shipment?", "delivery summary"
 
-- [ROUTE:dashboard] -- daily attention items, risk review, today's changes, personal work summary
-  Examples: "what needs attention today?", "what's at risk this week?", "what changed today?", "my work summary"
+- [ROUTE:dashboard] -- daily attention items, risk review, today's changes, personal work summary, badges (open items requiring action)
+  Examples: "what needs attention today?", "what's at risk this week?", "what changed today?", "my work summary", "show my badges", "what badges do I have", "badge count", "unresolved badges", "resolve badge 5", "badges on project C001"
 
 - [ROUTE:data_hygiene] -- duplicate detection, missing data audit, stale record review
   Examples: "find duplicate clients", "audit missing data", "stale projects", "data quality check"
@@ -280,7 +285,7 @@ Rules:
                 0, SystemMessage(content=self._get_system_prompt(current_state))
             )
 
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
 
         # No tools bound - pure text response

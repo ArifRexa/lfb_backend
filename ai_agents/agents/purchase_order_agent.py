@@ -18,7 +18,12 @@ from langchain_openai import ChatOpenAI
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain.tools import BaseTool
 
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.tools.purchase_order_tools import (
     SearchPurchaseOrdersTool,
@@ -29,6 +34,7 @@ from ai_agents.tools.purchase_order_tools import (
     GetVendorDetailsTool,
     CreateVendorTool,
     GetVendorServicePricingTool,
+    PrepopulatePurchaseOrderTool,
 )
 from ai_agents.tools.client_tools import SearchClientsTool, GetClientDetailsTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
@@ -65,6 +71,7 @@ class PurchaseOrderAgent:
         return [
             SearchPurchaseOrdersTool(),
             GetPurchaseOrderDetailsTool(),
+            PrepopulatePurchaseOrderTool(),
             CreatePurchaseOrderTool(),
             UpdatePurchaseOrderStatusTool(),
             SearchVendorsTool(),
@@ -96,6 +103,11 @@ You handle all purchase order (PO) lifecycle management and vendor operations.
 Purchase Order CRUD:
 - search_purchase_orders: Search POs by vendor, status, date range, or keyword
 - get_purchase_order_details: Full details of a specific PO by ID or PO number
+- prepopulate_purchase_order: Build a PO draft from a task_id — returns suggested
+  vendor, items (from the linked client order), calculated due date (in-hands minus
+  vendor lead time minus 2-day buffer), ship-to fields, and any timeline warning.
+  ALWAYS call this FIRST when creating a PO from an existing task so the user
+  doesn't have to retype things Bravo can infer. Surface due_date_warning to the user.
 - create_purchase_order: Create a new purchase order for a vendor (HITL required)
   REQUIRES: vendor_id — search for vendor first if you only have a name
 - update_purchase_order_status: Update PO status, add tracking number or notes (HITL required)
@@ -141,7 +153,7 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -158,7 +170,7 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=30)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)

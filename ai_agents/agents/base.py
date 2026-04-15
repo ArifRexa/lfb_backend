@@ -54,6 +54,12 @@ def get_llm(
                 "temperature": temperature,
                 "max_tokens": max_tokens,
                 "api_key": api_key,
+                # Rate-limit resilience: more retries + shorter per-request
+                # timeout so a 429 doesn't stall the whole turn for minutes.
+                "max_retries": getattr(settings, "ANTHROPIC_MAX_RETRIES", 5),
+                "default_request_timeout": getattr(
+                    settings, "ANTHROPIC_REQUEST_TIMEOUT", 60.0
+                ),
             }
             # Prompt caching: applied at message level via cache_control,
             # but ChatAnthropic respects this when system prompts include it.

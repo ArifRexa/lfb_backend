@@ -615,3 +615,60 @@ class GetVendorServicePricingTool(BaseTool):
             "services_count": len(services),
             "services": services,
         }
+
+
+# =============================================================================
+# PREPOPULATE PURCHASE ORDER FROM TASK
+# =============================================================================
+
+
+class PrepopulatePurchaseOrderInput(BaseModel):
+    task_id: int = Field(description="Task ID to pre-populate the PO draft from")
+
+
+class PrepopulatePurchaseOrderTool(BaseTool):
+    """
+    Build a pre-populated PO draft from a task's linked customer order and project.
+
+    Returns vendor suggestion, items (from CO), calculated due date with timeline
+    warning, and ship-to fields. Read-only — does NOT create the PO.
+
+    Use this BEFORE create_purchase_order so the user doesn't have to retype
+    everything Bravo can already infer.
+    """
+
+    name: str = "prepopulate_purchase_order"
+    description: str = (
+        "Given a task_id, return a pre-populated PO draft (vendor, items, due date, "
+        "ship-to, timeline warnings) inferred from the task's customer order, project, "
+        "and vendor lead time. Use this first when creating a PO from a task."
+    )
+    args_schema: Type[BaseModel] = PrepopulatePurchaseOrderInput
+
+    def _run(self, task_id: int) -> Dict[str, Any]:
+        return self._build_sync(task_id)
+
+    async def _arun(self, task_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._build_sync)(task_id)
+
+    def _build_sync(self, task_id: int) -> Dict[str, Any]:
+        from project.models import Task
+        from purchase_order.services.po_prepopulation import POPrePopulator
+
+        try:
+            task = (
+                Task.objects.select_related("project", "customer_order")
+                .get(id=task_id)
+            )
+        except Task.DoesNotExist:
+            return {"error": f"Task {task_id} not found."}
+
+        draft = POPrePopulator().build_po_draft(task)
+        return {
+            "task_id": task_id,
+            "draft": draft,
+            "note": (
+                "Review the draft, then call create_purchase_order with the confirmed "
+                "values. Surface any due_date_warning to the user before proceeding."
+            ),
+        }

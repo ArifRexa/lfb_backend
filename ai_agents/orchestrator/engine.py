@@ -121,6 +121,9 @@ class AgentOrchestrator:
         self._reroute_depth = 0
         self._cached_user_context: list | None = None
         self._pending_email_list: dict | None = None
+        # Idempotency guard: recent (parent, child, reason_hash) handoffs
+        # completed in this session turn — blocks re-delegation loops.
+        self._recent_handoffs: set[tuple[str, str, str]] = set()
 
     # -------------------------------------------------------------------------
     # Public API
@@ -141,6 +144,7 @@ class AgentOrchestrator:
         self._processing = True
         self._reroute_depth = 0
         self._pending_email_list = None
+        self._recent_handoffs = set()
 
         try:
             # Guard: block new messages while approvals are pending
@@ -567,6 +571,46 @@ class AgentOrchestrator:
                         target_agent = result["target_agent"]
                         handoff_reason = result.get("reason", "")
                         handoff_context = result.get("context", "")
+
+                        # --- Idempotency guard ---
+                        # If this exact handoff (parent -> target with the same
+                        # reason) already completed in this turn, reject it and
+                        # feed the result back to the LLM so it concludes or
+                        # moves on instead of looping.
+                        if self._was_handoff_completed(
+                            agent_name, target_agent, handoff_reason
+                        ):
+                            logger.warning(
+                                "Repeat handoff blocked: %s -> %s (reason already "
+                                "completed this turn: %s...)",
+                                agent_name,
+                                target_agent,
+                                handoff_reason[:80],
+                            )
+                            current_state = await self.load_state()
+                            current_state.setdefault("messages", []).append(
+                                ToolMessage(
+                                    content=(
+                                        f"Handoff rejected: this same sub-task "
+                                        f"('{handoff_reason[:120]}') was ALREADY "
+                                        f"delegated to '{target_agent}' and "
+                                        f"completed in this turn. Do NOT call "
+                                        f"route_to_agent again for the same "
+                                        f"request. Either move on to a distinct "
+                                        f"remaining sub-task, or finish with "
+                                        f"[DONE:completed]."
+                                    ),
+                                    tool_call_id=handoff_call["id"],
+                                )
+                            )
+                            read_calls = [
+                                tc for tc in read_calls
+                                if tc["id"] != handoff_call["id"]
+                            ]
+                            decision = await sync_to_async(
+                                self.active_agent.get_llm_decision
+                            )("", current_state) if self.active_agent else decision
+                            continue
                         user_message_for_child = (
                             handoff_reason
                             + (f"\n{handoff_context}" if handoff_context else "")
@@ -857,6 +901,13 @@ class AgentOrchestrator:
                     child_agent=agent_name,
                     child_result=done_data,
                     focus=agent_context.get("focus", {}),
+                    done_reason=done_reason,
+                )
+
+                # Mark this handoff as completed so the parent can't re-delegate
+                # the same sub-task in a loop (idempotency guard).
+                self._record_completed_handoff(
+                    parent_agent_name, agent_name, parent_frame.get("task_description", "")
                 )
 
                 state = await self.load_state()
@@ -936,21 +987,72 @@ class AgentOrchestrator:
                 }
             )
 
+    @staticmethod
+    def _handoff_key(parent: str, target: str, reason: str) -> tuple[str, str, str]:
+        """Normalized idempotency key for a parent→child handoff."""
+        normalized = " ".join((reason or "").lower().split())[:200]
+        return (parent or "", target or "", normalized)
+
+    def _record_completed_handoff(
+        self, parent: str, target: str, reason: str
+    ) -> None:
+        self._recent_handoffs.add(self._handoff_key(parent, target, reason))
+
+    def _was_handoff_completed(
+        self, parent: str, target: str, reason: str
+    ) -> bool:
+        return self._handoff_key(parent, target, reason) in self._recent_handoffs
+
     def _build_resume_message(
         self,
         original_message: str,
         child_agent: str,
         child_result: dict,
         focus: dict,
+        done_reason: str | None = None,
     ) -> str:
         """
         Build a context-rich message for the parent agent when resuming
         after a child delegation completes.
+
+        Surfaces the child's outcome (success / duplicate / failure) so the
+        parent doesn't re-delegate the same sub-task in a loop.
         """
         parts = []
+        child_result = child_result or {}
 
         # Summarize what the child did
         parts.append(f"[SYSTEM: The {child_agent} agent just completed a sub-task.]")
+
+        # --- Outcome signal: critical so parent doesn't re-delegate -------
+        outcome_lines: list[str] = []
+        if done_reason == "duplicate_order_detected" or child_result.get("is_duplicate"):
+            existing_id = (
+                child_result.get("existing_order_id")
+                or child_result.get("order_id")
+                or "unknown"
+            )
+            outcome_lines.append(
+                f"⚠️ DUPLICATE DETECTED: Order #{existing_id} already exists for this "
+                "request. DO NOT call route_to_agent for order_management again with "
+                "the same items. Treat this sub-task as DONE."
+            )
+        elif done_reason == "order_created" and child_result.get("order_id"):
+            outcome_lines.append(
+                f"✅ Order #{child_result['order_id']} was created successfully. "
+                "DO NOT re-create the same order. Move on to the next distinct "
+                "sub-task or complete."
+            )
+        elif done_reason == "project_created" and child_result.get("project_id"):
+            outcome_lines.append(
+                f"✅ Project (ID: {child_result['project_id']}) was created "
+                "successfully. Do not re-create it."
+            )
+        elif done_reason and done_reason not in ("conversation_complete",):
+            outcome_lines.append(f"Child agent completed with: {done_reason}")
+
+        if outcome_lines:
+            parts.extend(outcome_lines)
 
         # Include focus context so parent knows what was created/found
         if focus.get("client"):
@@ -972,7 +1074,12 @@ class AgentOrchestrator:
         # Include the original user intent
         if original_message:
             parts.append(f"Original request: {original_message}")
-            parts.append("Please continue with the original request using the context above.")
+            parts.append(
+                "Please continue with the original request using the context above. "
+                "If a sub-task already completed (see outcome above), skip it and "
+                "either move on to a distinct remaining sub-task or conclude with "
+                "[DONE:completed]. Do NOT re-issue the same route_to_agent call."
+            )
 
         return "\n".join(parts)
 
