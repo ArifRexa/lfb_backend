@@ -32,4 +32,8 @@ urlpatterns = [
         r"v1/billing/",
         include("billing.urls", namespace="v1:billing"),
     ),
+    re_path(
+        r"v1/quoting/",
+        include("quoting.urls", namespace="v1:quoting"),
+    ),
 ]
