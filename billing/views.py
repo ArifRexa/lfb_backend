@@ -1,3 +1,4 @@
+import logging
 from datetime import timedelta
 from decimal import Decimal
 import os
@@ -710,9 +711,11 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             ),
         ).filter(order_id=co_id)
 
-        services = OrderVendorService.objects.filter(customer_order_id=co_id).exclude(
+        services = OrderVendorService.objects.filter(
+            customer_order_id=co_id
+        ).exclude(
             customer_order_item__isnull=False
-        ) # only the services that don't belong to any COItem. Those services are calculated for that COItem 
+        )  # only the services that don't belong to any COItem. Those services are calculated for that COItem
 
         items_serializer = AuditCOItemSerializer(items, many=True)
         services_serializer = POItemServiceLinkSerializer(services, many=True)
@@ -763,7 +766,7 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
 
     @decorators.action(methods=["post", "get"], detail=False, url_path="listen-webhook")
     def listen_qbo_webhook(self, request):
-        print(request.data)
+        logging.debug(f"QBO webhook received: {request.data}")
         qbLogInstance = QBOWebhookLog()
         qbLogInstance.data = request.data
         # Enable cloud event payload format on the webhooks
