@@ -162,6 +162,11 @@ class TaskFilterSet(BaseModelFilterSet):
         method="filter_invoice_status",
     )
 
+    has_purchase_order = filters.BooleanFilter(method="filter_has_purchase_order")
+    has_customer_order = filters.BooleanFilter(method="filter_has_customer_order")
+    has_shipment = filters.BooleanFilter(method="filter_has_shipment")
+    has_billing = filters.BooleanFilter(method="filter_has_billing")
+
     def filter_invoice_status(self, queryset, name, value):
         if value:
             if value == "generated":
@@ -286,6 +291,26 @@ class TaskFilterSet(BaseModelFilterSet):
                 # TODO: FILTER FOR OTHER ROLES
             }
             return queryset.filter(role_based_filters.get(role, Q()))
+
+    def filter_has_purchase_order(self, queryset, name, value):
+        if value:
+            return queryset.filter(purchase_order_items__isnull=False)
+        return queryset.filter(purchase_order_items__isnull=True)
+    
+    def filter_has_customer_order(self, queryset, name, value):
+        if value:
+            return queryset.filter(customer_order_items__isnull=False)
+        return queryset.filter(customer_order_items__isnull=True)
+    
+    def filter_has_shipment(self, queryset, name, value):
+        if value:
+            return queryset.filter(shipments__isnull=False)
+        return queryset.filter(shipments__isnull=True)
+    
+    def filter_has_billing(self, queryset, name, value):
+        if value:
+            return queryset.filter(invoice_task_line__isnull=False)
+        return queryset.filter(invoice_task_line__isnull=True)
 
     class Meta:
         model = Task
