@@ -31,8 +31,8 @@ class QuoteAdmin(admin.ModelAdmin):
 
 @admin.register(PricingRule)
 class PricingRuleAdmin(admin.ModelAdmin):
-    list_display = ["name", "category", "markup_method", "markup_value", "use_baseline_cost", "is_active"]
-    list_filter = ["is_active", "markup_method"]
+    list_display = ["name", "category", "margin_type", "margin_value", "use_baseline_cost", "is_active"]
+    list_filter = ["is_active", "margin_type"]
 
 
 @admin.register(ShippingMarkupRule)
