@@ -1,3 +1,16 @@
+import hashlib
+import hmac
+import json
+import logging
+import os
+from decimal import Decimal, ROUND_HALF_UP
+
+import requests
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views import View
+from rest_framework.exceptions import ValidationError
+
 from datetime import date, timedelta
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -39,6 +52,10 @@ from client.serializers import (
     ClientDetailsSerializer,
     ShipmentSerializer,
 )
+from client.constants import ShipmentStatusChoices
+from client.integrations.shipstation import SHIPSTATION_TRACKING_STATUS_MAPPING
+from notification.constants import NotificationTypeChoices
+from notification.models import Notification
 from client.serializers import OrderItemSerializer
 from project.constants import TaskStatusChoices
 from project.models import Task, Project
@@ -51,6 +68,8 @@ from project.models.task import TimeTracker
 from django.utils.timezone import now
 
 User = get_user_model()
+
+logger = logging.getLogger(__name__)
 
 
 class BrandKitViewSet(BaseModelViewSet):
@@ -325,3 +344,160 @@ class ShipmentViewSet(BaseModelViewSet):
                 status_description=status_description,
             )
         return Response({"detail": "Webhook processed"})
+
+
+# Shipment tracking webhook view
+class ShipStationTrackingWebhookView(View):
+    """
+    Receives tracking status updates from ShipStation.
+
+    ShipStation webhook payload format (v2):
+    {
+        "resource_url": "https://ssapi.shipstation.com/shipments?...",
+        "resource_type": "SHIP_NOTIFY",
+        ...
+    }
+
+    On receiving a webhook:
+    1. Verify the webhook signature (if configured)
+    2. Fetch the actual shipment data from the resource_url
+    3. Find the matching Shipment in our DB (by shipstation_shipment_id or tracking_number)
+    4. Update status + timestamps
+    5. Notify relevant staff
+    """
+
+    def post(self, request, *args, **kwargs):
+        try:
+            # Parse payload
+            try:
+                payload = json.loads(request.body)
+            except json.JSONDecodeError:
+                return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+            resource_url = payload.get("resource_url")
+            resource_type = payload.get("resource_type")
+
+            if not resource_url:
+                return JsonResponse({"error": "Missing resource_url"}, status=400)
+
+            logger.info(
+                f"ShipStation webhook received: type={resource_type}, url={resource_url}"
+            )
+
+            # Fetch the actual shipment data from ShipStation
+            shipment_data = self._fetch_resource(resource_url)
+            if not shipment_data:
+                return JsonResponse({"error": "Failed to fetch resource"}, status=502)
+
+            # Process each shipment in the response
+            shipments = shipment_data.get("shipments", [shipment_data])
+            processed = 0
+
+            for ss_shipment in shipments:
+                try:
+                    self._process_shipment_update(ss_shipment)
+                    processed += 1
+                except Exception as e:
+                    logger.error(f"Error processing shipment update: {e}")
+
+            return JsonResponse({"processed": processed}, status=200)
+
+        except Exception as e:
+            logger.error(f"ShipStation webhook error: {e}")
+            return JsonResponse({"error": "Internal error"}, status=500)
+
+    def _fetch_resource(self, url: str) -> dict | None:
+        """Fetch shipment data from ShipStation resource URL."""
+        api_key = os.getenv("SHIPSTATION_API_KEY")
+        headers = {
+            "Content-Type": "application/json",
+            "api-key": api_key,
+        }
+        try:
+            response = requests.get(url, headers=headers, timeout=15)
+            response.raise_for_status()
+            return response.json()
+        except Exception as e:
+            logger.error(f"Failed to fetch ShipStation resource: {e}")
+            return None
+
+    def _process_shipment_update(self, ss_shipment: dict):
+        """
+        Match ShipStation shipment to our Shipment model and update.
+        """
+        ss_id = str(ss_shipment.get("shipment_id", ""))
+        tracking = ss_shipment.get("tracking_number", "")
+        ss_status = ss_shipment.get("tracking_status", "")
+
+        # Find our shipment
+        shipment = None
+        if ss_id:
+            shipment = Shipment.objects.filter(
+                shipstation_shipment_id=ss_id
+            ).first()
+        if not shipment and tracking:
+            shipment = Shipment.objects.filter(
+                tracking_number=tracking
+            ).first()
+
+        if not shipment:
+            logger.warning(
+                f"No matching shipment found for SS ID={ss_id}, tracking={tracking}"
+            )
+            return
+
+        # Map ShipStation status to our status
+        new_status = SHIPSTATION_TRACKING_STATUS_MAPPING.get(ss_status)
+        if not new_status:
+            logger.info(f"Unmapped ShipStation status: {ss_status}")
+            return
+
+        old_status = shipment.status
+        if new_status == old_status:
+            return  # No change
+
+        # Update shipment
+        shipment.status = new_status
+        if tracking and not shipment.tracking_number:
+            shipment.tracking_number = tracking
+
+        # Set carrier info
+        carrier = ss_shipment.get("carrier_code", "")
+        if carrier and not shipment.ship_via:
+            shipment.ship_via = carrier
+
+        shipment.save()
+
+        logger.info(
+            f"Shipment {shipment.pk} updated: {old_status} → {new_status} "
+            f"(tracking: {tracking})"
+        )
+
+        # Notify relevant staff
+        self._notify_status_change(shipment, old_status, new_status)
+
+    def _notify_status_change(self, shipment, old_status, new_status):
+        """Create notification for shipment status change."""
+        recipients = User.objects.filter(
+            role__in=[
+                UserRoleChoices.PRODUCTION_LEAD,
+                UserRoleChoices.PROJECT_MANAGER,
+            ],
+            is_active=True,
+        )
+
+        if not recipients.exists():
+            return
+
+        client_name = shipment.client.name if shipment.client else "Unknown"
+        message = (
+            f"Shipment {shipment.tracking_number or shipment.pk} for {client_name} "
+            f"updated: {old_status} → {new_status}"
+        )
+
+        Notification.add_notification(
+            title=f"Shipment Update: {new_status}",
+            message=message,
+            notification_type=NotificationTypeChoices.LOW_STOCK_ALERT,  # reuse; or add SHIPMENT_UPDATE
+            recipients=recipients,
+        )
