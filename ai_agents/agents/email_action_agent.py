@@ -33,11 +33,11 @@ from ai_agents.tools.email_action_tools import (
 from ai_agents.tools.email_tools import (
     SearchEmailsTool,
     GetEmailDetailTool,
-    GetRecentEmailsTool,
     LinkSenderToClientTool,
     LinkSenderToProjectTool,
     PrepareProjectFromEmailTool,
 )
+from ai_agents.tools.memory_tools import GetRecentEmailsTool
 from ai_agents.tools.email_analysis_tools import (
     ClassifyEmailIntentTool,
     ExtractActionItemsTool,

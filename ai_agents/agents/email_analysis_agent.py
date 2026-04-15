@@ -37,10 +37,9 @@ from ai_agents.tools.email_tools import (
     GetEmailThreadTool,
     GetEmailsByClientTool,
     GetEmailsByProjectTool,
-    GetRecentEmailsTool,
     SearchEmailAttachmentsTool,
 )
-from ai_agents.tools.memory_tools import RememberPreferenceTool
+from ai_agents.tools.memory_tools import GetRecentEmailsTool, RememberPreferenceTool
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
