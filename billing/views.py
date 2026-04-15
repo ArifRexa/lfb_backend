@@ -584,9 +584,9 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     PurchaseOrderItem.objects.filter(
                         client_order_item__order=OuterRef("customer_order"),
                         order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
-                    ).values(
-                        'customer_order'
                     )
+                    .order_by()
+                    .values("client_order_item__order")
                     .annotate(total=(Sum("amount", default=Decimal(0))))
                     .values("total")[:1],
                 ),
