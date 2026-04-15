@@ -45,6 +45,10 @@ from ai_agents.tools import (
     SearchClientsTool,
     GetClientDetailsTool,
     GetClientProjectsTool,
+    GetBadgesTool,
+    GetBadgeCountTool,
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
 )
 
 
@@ -104,6 +108,11 @@ class OrderManagementAgent:
             SearchClientsTool(),
             GetClientDetailsTool(),
             GetClientProjectsTool(),
+            # Badge reads
+            GetBadgesTool(),
+            GetBadgeCountTool(),
+            GetBlockingBadgesTool(),
+            GetBravoHelpBadgesTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:

@@ -34,6 +34,15 @@ from ai_agents.tools.inventory_tools import (
     GetStockMovementsTool,
     SearchLocationsTool,
 )
+from ai_agents.tools.inventory_extensions import (
+    CreateInventoryProductTool,
+    UpdateProductPricingTool,
+    UpdateProductReorderThresholdTool,
+    UpdateProductIsActiveTool,
+    CreateInventoryLocationTool,
+    UpdateLocationIsActiveTool,
+    UpdateLocationOrderingTool,
+)
 from ai_agents.tools.client_tools import SearchClientsTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
 
@@ -78,6 +87,14 @@ class InventoryAgent:
             SearchLocationsTool(),
             SearchClientsTool(),
             RememberPreferenceTool(),
+            # Extension write tools (HITL-gated)
+            CreateInventoryProductTool(),
+            UpdateProductPricingTool(),
+            UpdateProductReorderThresholdTool(),
+            UpdateProductIsActiveTool(),
+            CreateInventoryLocationTool(),
+            UpdateLocationIsActiveTool(),
+            UpdateLocationOrderingTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -106,10 +123,19 @@ Stock Movements:
 - create_stock_movement: Record a stock adjustment, shipment in, or shipment out (HITL required)
   Movement types: adjustment, shipment_in, shipment_out
   REQUIRES: product_id and location_id
-- get_stock_movements: View movement history for a product or location
+- get_stock_movements: View movement history for a product, optionally filtered by source, movement_type, or staff_id
 
 Locations:
 - search_inventory_locations: Search warehouse/storage locations
+- create_inventory_location: Add a new warehouse/location (HITL)
+- update_location_is_active: Activate / deactivate (soft-delete) a location (HITL)
+- update_location_ordering: Change display ordering of a location (HITL)
+
+Product CRUD (all HITL-gated):
+- create_inventory_product: Onboard a new Product (name, sku, client_id, parent_id, category, brand, supplier_id, unit_cost, unit_price, alert_on_quantity)
+- update_product_pricing: Change unit_cost and/or unit_price on a product
+- update_product_reorder_threshold: Set or clear alert_on_quantity (low-stock threshold)
+- update_product_is_active: Soft-delete / restore a product via is_active (DO NOT hard delete — history and orders reference this)
 
 Client helpers:
 - search_clients: Find a client by name/email

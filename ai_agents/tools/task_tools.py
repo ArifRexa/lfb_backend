@@ -563,7 +563,15 @@ class GetTaskDetailsTool(BaseTool):
         try:
             task = (
                 Task.objects.select_related(
-                    "project", "assignee", "assigned_by", "parent"
+                    "project",
+                    "assignee",
+                    "assigned_by",
+                    "parent",
+                    "section",
+                    "purchase_order",
+                    "customer_order",
+                    "billing",
+                    "shipment",
                 )
                 .prefetch_related("subtasks")
                 .get(id=task_id)
@@ -622,6 +630,48 @@ class GetTaskDetailsTool(BaseTool):
                 "completed_at": str(task.completed_at) if task.completed_at else None,
                 "is_active": task.is_active,
                 "is_ai_generated": task.is_ai_generated,
+                "is_billable": task.is_billable,
+                "section": {
+                    "id": task.section.id,
+                    "name": task.section.name,
+                }
+                if task.section
+                else None,
+                "production_stage": task.production_stage or None,
+                "production_stage_updated_at": str(task.production_stage_updated_at)
+                if task.production_stage_updated_at
+                else None,
+                "purchase_order": {
+                    "id": task.purchase_order.id,
+                    "code": getattr(task.purchase_order, "code", None),
+                    "status": getattr(task.purchase_order, "status", None),
+                }
+                if task.purchase_order
+                else None,
+                "customer_order": {
+                    "id": task.customer_order.id,
+                    "code": getattr(task.customer_order, "code", None),
+                    "status": getattr(task.customer_order, "status", None),
+                }
+                if task.customer_order
+                else None,
+                "billing": {
+                    "id": task.billing.id,
+                    "status": getattr(task.billing, "status", None),
+                }
+                if task.billing
+                else None,
+                "shipment": {
+                    "id": task.shipment.id,
+                    "status": getattr(task.shipment, "status", None),
+                }
+                if task.shipment
+                else None,
+                "timer": {
+                    "is_running": task.is_timer_running,
+                    "elapsed_minutes": task.total_tracked_minutes(),
+                    "is_billable": task.is_timer_billable,
+                },
                 "subtasks": subtasks,
                 "subtask_count": len(subtasks),
                 "created_at": str(task.created_at),

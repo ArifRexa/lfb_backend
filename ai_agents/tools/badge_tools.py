@@ -65,7 +65,7 @@ class GetBadgesTool(BaseTool):
 
         from ai_agents.models import Badge
 
-        qs = Badge.objects.select_related("owner", "content_type")
+        qs = Badge.objects.select_related("owner", "content_type", "escalated_to")
 
         if not include_resolved:
             qs = qs.filter(resolved_at__isnull=True)
@@ -101,9 +101,17 @@ class GetBadgesTool(BaseTool):
                 "object_type": b.content_type.model,
                 "object_id": b.object_id,
                 "resolved": b.is_resolved,
+                "resolved_at": str(b.resolved_at) if b.resolved_at else None,
+                "resolution_method": b.resolution_method or None,
+                "resolution_note": b.resolution_note or None,
                 "escalated": b.escalated,
+                "escalated_at": str(b.escalated_at) if b.escalated_at else None,
+                "escalated_to": b.escalated_to.name if b.escalated_to else None,
+                "escalated_to_id": b.escalated_to_id,
                 "hours_open": round(b.hours_open, 1),
                 "suggested_action": b.suggested_action or None,
+                "suggested_tool": b.suggested_tool or None,
+                "created_at": str(b.created_at),
             })
 
         return {"count": qs.count(), "badges": badges}

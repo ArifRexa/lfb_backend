@@ -60,7 +60,19 @@ class DashboardAgent:
         self.tools = self._get_tools()
 
     def _get_tools(self) -> list[BaseTool]:
-        from ai_agents.tools.badge_tools import GetBadgeCountTool, GetBadgesTool
+        from ai_agents.tools.badge_tools import (
+            GetBadgeCountTool,
+            GetBadgesTool,
+            CreateBadgeTool,
+            ResolveBadgeTool,
+        )
+        from ai_agents.tools.badge_extensions import (
+            GetBlockingBadgesTool,
+            GetBravoHelpBadgesTool,
+            EscalateBadgeTool,
+            ResolveBadgesBulkTool,
+            ReassignBadgeOwnerTool,
+        )
 
         return [
             GetAttentionItemsTool(),
@@ -68,8 +80,17 @@ class DashboardAgent:
             GetTodayChangesTool(),
             GetPersonalSummaryTool(),
             RememberPreferenceTool(),
+            # Badge reads
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBlockingBadgesTool(),
+            GetBravoHelpBadgesTool(),
+            # Badge writes (HITL-gated)
+            CreateBadgeTool(),
+            ResolveBadgeTool(),
+            EscalateBadgeTool(),
+            ResolveBadgesBulkTool(),
+            ReassignBadgeOwnerTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -90,6 +111,16 @@ You provide executive summaries, daily reviews, and operational overviews.
 - get_weekly_risk: "What's at risk this week?" — upcoming deadlines, stalled projects
 - get_today_changes: "What changed today?" — new projects, completed tasks, updates
 - get_personal_summary: Personal work summary for a specific user
+
+Badge management:
+- get_badges: List badges by owner/object/type with full resolution + escalation metadata
+- get_badge_count: Summary counts (blocking, warning, info, bravo)
+- get_blocking_badges: Blocking badges gating a specific object — use before stage transitions
+- get_bravo_help_badges: Badges flagged 'bravo' with suggested_action Bravo can auto-resolve
+- create_badge / resolve_badge (HITL): Manual badge lifecycle
+- escalate_badge (HITL): Escalate a stuck blocking badge to a specific user
+- resolve_badges_bulk (HITL): Close multiple badges in one call (e.g., project cleanup)
+- reassign_badge_owner (HITL): Change the responsible owner on an open badge
 
 **Response Style:**
 - Lead with the most critical items (overdue, blocked, at-risk)

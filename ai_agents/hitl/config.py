@@ -69,6 +69,31 @@ TOOLS_REQUIRE_APPROVAL = [
     # Badge write operations
     "create_badge",
     "resolve_badge",
+    # Project/Task extension write operations
+    "update_project_hourly_rate",
+    "add_project_assignee",
+    "remove_project_assignee",
+    "update_project_billing_config",
+    "create_project_proposal",
+    "add_project_merch_item",
+    "update_task_production_stage",
+    "update_task_purchase_order",
+    "update_task_shipment",
+    "update_task_billing",
+    "update_task_section",
+    "update_task_is_billable",
+    # Inventory extension write operations
+    "create_inventory_product",
+    "update_product_pricing",
+    "update_product_reorder_threshold",
+    "update_product_is_active",
+    "create_inventory_location",
+    "update_location_is_active",
+    "update_location_ordering",
+    # Badge extension write operations
+    "escalate_badge",
+    "resolve_badges_bulk",
+    "reassign_badge_owner",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -175,6 +200,11 @@ TOOLS_AUTO_APPROVE = [
     # Badge read operations
     "get_badges",
     "get_badge_count",
+    # Project/Task extension read operations
+    "get_production_stage_by_purchase_order",
+    # Badge extension read operations
+    "get_blocking_badges",
+    "get_bravo_help_badges",
 ]
 
 
@@ -587,6 +617,190 @@ TOOL_FIELD_SCHEMAS = {
             "resolution_note": {"type": "textarea", "required": False, "label": "Resolution Note"},
         },
         "read_only": ["badge_id"],
+    },
+    # -- Project / Task extension schemas --
+    "update_project_hourly_rate": {
+        "editable": {
+            "hourly_rate": {"type": "number", "required": True, "label": "Hourly Rate ($)"},
+        },
+        "read_only": ["project_id"],
+    },
+    "add_project_assignee": {
+        "editable": {},
+        "read_only": ["project_id", "user_id"],
+    },
+    "remove_project_assignee": {
+        "editable": {},
+        "read_only": ["project_id", "user_id"],
+    },
+    "update_project_billing_config": {
+        "editable": {
+            "billing_type": {
+                "type": "select",
+                "required": False,
+                "label": "Billing Type",
+                "options": [
+                    {"value": "hourly", "label": "Hourly"},
+                    {"value": "flat", "label": "Flat"},
+                    {"value": "retainer", "label": "Retainer"},
+                    {"value": "project", "label": "Project"},
+                    {"value": "", "label": "(unset)"},
+                ],
+            },
+            "billing_amount": {"type": "number", "required": False, "label": "Billing Amount ($)"},
+            "billing_cycle_day": {"type": "number", "required": False, "label": "Billing Day (1-28)"},
+        },
+        "read_only": ["project_id"],
+    },
+    "create_project_proposal": {
+        "editable": {
+            "est_price": {"type": "number", "required": True, "label": "Estimated Price ($)"},
+            "est_delivery_date": {"type": "date", "required": False, "label": "Estimated Delivery Date"},
+            "num_allowed_task_revisions": {"type": "number", "required": False, "label": "Allowed Task Revisions"},
+            "url": {"type": "text", "required": True, "label": "Proposal URL"},
+        },
+        "read_only": ["project_id"],
+    },
+    "add_project_merch_item": {
+        "editable": {
+            "brand": {"type": "text", "required": False, "label": "Brand"},
+            "sizes": {"type": "textarea", "required": False, "label": "Sizes Breakdown"},
+        },
+        "read_only": ["project_id", "merch_item_id", "decoration_method_id"],
+    },
+    "update_task_production_stage": {
+        "editable": {
+            "production_stage": {
+                "type": "select",
+                "required": True,
+                "label": "Production Stage",
+                "options": [
+                    {"value": "not_started", "label": "Not Started"},
+                    {"value": "out_for_vendor_quote", "label": "Out for Vendor Quote"},
+                    {"value": "in_design", "label": "In Design"},
+                    {"value": "awaiting_client_review", "label": "Awaiting Client Review"},
+                    {"value": "in_production", "label": "In Progress Production"},
+                    {"value": "complete_in_hands", "label": "Complete / In Hands"},
+                    {"value": "ready_to_bill", "label": "Ready to Bill"},
+                    {"value": "billed", "label": "Billed"},
+                ],
+            },
+        },
+        "read_only": ["task_id"],
+    },
+    "update_task_purchase_order": {
+        "editable": {},
+        "read_only": ["task_id", "purchase_order_id"],
+    },
+    "update_task_shipment": {
+        "editable": {},
+        "read_only": ["task_id", "shipment_id"],
+    },
+    "update_task_billing": {
+        "editable": {},
+        "read_only": ["task_id", "billing_id"],
+    },
+    "update_task_section": {
+        "editable": {},
+        "read_only": ["task_id", "section_id"],
+    },
+    "update_task_is_billable": {
+        "editable": {
+            "is_billable": {
+                "type": "select",
+                "required": True,
+                "label": "Is Billable",
+                "options": [
+                    {"value": True, "label": "Yes"},
+                    {"value": False, "label": "No"},
+                ],
+            },
+        },
+        "read_only": ["task_id"],
+    },
+    # -- Inventory extension schemas --
+    "create_inventory_product": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Product Name"},
+            "sku": {"type": "text", "required": False, "label": "SKU"},
+            "category": {"type": "text", "required": False, "label": "Category"},
+            "brand": {"type": "text", "required": False, "label": "Brand"},
+            "unit_cost": {"type": "number", "required": False, "label": "Unit Cost ($)"},
+            "unit_price": {"type": "number", "required": False, "label": "Unit Price ($)"},
+            "alert_on_quantity": {"type": "number", "required": False, "label": "Low-Stock Alert Qty"},
+        },
+        "read_only": ["client_id", "parent_id", "supplier_id"],
+    },
+    "update_product_pricing": {
+        "editable": {
+            "unit_cost": {"type": "number", "required": False, "label": "Unit Cost ($)"},
+            "unit_price": {"type": "number", "required": False, "label": "Unit Price ($)"},
+        },
+        "read_only": ["product_id"],
+    },
+    "update_product_reorder_threshold": {
+        "editable": {
+            "alert_on_quantity": {"type": "number", "required": False, "label": "Low-Stock Alert Qty"},
+        },
+        "read_only": ["product_id"],
+    },
+    "update_product_is_active": {
+        "editable": {
+            "is_active": {
+                "type": "select",
+                "required": True,
+                "label": "Is Active",
+                "options": [
+                    {"value": True, "label": "Active"},
+                    {"value": False, "label": "Deactivated (soft-delete)"},
+                ],
+            },
+        },
+        "read_only": ["id"],
+    },
+    "create_inventory_location": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Location Name"},
+            "ordering": {"type": "number", "required": False, "label": "Display Ordering"},
+        },
+        "read_only": [],
+    },
+    "update_location_is_active": {
+        "editable": {
+            "is_active": {
+                "type": "select",
+                "required": True,
+                "label": "Is Active",
+                "options": [
+                    {"value": True, "label": "Active"},
+                    {"value": False, "label": "Deactivated (soft-delete)"},
+                ],
+            },
+        },
+        "read_only": ["id"],
+    },
+    "update_location_ordering": {
+        "editable": {
+            "ordering": {"type": "number", "required": True, "label": "Display Ordering"},
+        },
+        "read_only": ["location_id"],
+    },
+    # -- Badge extension schemas --
+    "escalate_badge": {
+        "editable": {
+            "reason": {"type": "textarea", "required": False, "label": "Escalation Reason"},
+        },
+        "read_only": ["badge_id", "escalate_to_user_id"],
+    },
+    "resolve_badges_bulk": {
+        "editable": {
+            "resolution_note": {"type": "textarea", "required": False, "label": "Resolution Note"},
+        },
+        "read_only": ["badge_ids"],
+    },
+    "reassign_badge_owner": {
+        "editable": {},
+        "read_only": ["badge_id", "new_owner_id"],
     },
 }
 

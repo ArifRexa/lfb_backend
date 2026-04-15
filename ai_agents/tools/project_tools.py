@@ -80,6 +80,11 @@ class GetActiveProjectsTool(BaseTool):
                     else None,
                     "task_count": project.tasks.count(),
                     "sub_requests_count": project.revisions.count(),
+                    "hourly_rate": str(project.hourly_rate),
+                    "billing_type": project.billing_type or None,
+                    "billing_amount": str(project.billing_amount)
+                    if project.billing_amount is not None
+                    else None,
                     "created_at": str(project.created_at),
                 }
             )
@@ -127,6 +132,7 @@ class GetProjectDetailsTool(BaseTool):
                     "assets",
                     "merch_items__merch_item",
                     "merch_items__decoration_method",
+                    "assignees",
                 )
                 .get(id=project_id)
             )
@@ -314,6 +320,24 @@ class GetProjectDetailsTool(BaseTool):
                 # REVISION CONTROL (NEW!)
                 "num_allowed_task_revisions": project.num_allowed_task_revisions,
                 "count_used_task_revisions": project.count_used_task_revisions,
+                # BILLING CONFIG
+                "hourly_rate": str(project.hourly_rate),
+                "billing_type": project.billing_type or None,
+                "billing_amount": str(project.billing_amount)
+                if project.billing_amount is not None
+                else None,
+                "billing_cycle_day": project.billing_cycle_day,
+                "last_billing_date": str(project.last_billing_date)
+                if project.last_billing_date
+                else None,
+                "next_billing_date": str(project.next_billing_date)
+                if project.next_billing_date
+                else None,
+                # ASSIGNEES
+                "assignees": [
+                    {"id": u.id, "name": u.name, "email": u.email, "role": u.role}
+                    for u in project.assignees.all()
+                ],
                 # ASSETS (NEW!)
                 "assets": assets,
                 # PROPOSAL (NEW!)

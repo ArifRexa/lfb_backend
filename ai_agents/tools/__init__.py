@@ -58,6 +58,28 @@ from .fireflies_tools import (
 from .inventory_tools import (
     SearchProductsTool,
 )
+from .badge_tools import (
+    GetBadgesTool,
+    GetBadgeCountTool,
+    CreateBadgeTool,
+    ResolveBadgeTool,
+)
+from .badge_extensions import (
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
+    EscalateBadgeTool,
+    ResolveBadgesBulkTool,
+    ReassignBadgeOwnerTool,
+)
+from .inventory_extensions import (
+    CreateInventoryProductTool,
+    UpdateProductPricingTool,
+    UpdateProductReorderThresholdTool,
+    UpdateProductIsActiveTool,
+    CreateInventoryLocationTool,
+    UpdateLocationIsActiveTool,
+    UpdateLocationOrderingTool,
+)
 from .order_tools import (
     CreateSalesOrderTool,
     AddOrderItemTool,
@@ -125,6 +147,21 @@ from .project_management_tools import (
     GetClientProjectsTool,
     UpdateProjectCodeTool,
 )
+from .project_task_extensions import (
+    UpdateProjectHourlyRateTool,
+    AddProjectAssigneeTool,
+    RemoveProjectAssigneeTool,
+    UpdateProjectBillingConfigTool,
+    CreateProjectProposalTool,
+    AddProjectMerchItemTool,
+    UpdateTaskProductionStageTool,
+    GetProductionStageByPurchaseOrderTool,
+    UpdateTaskPurchaseOrderTool,
+    UpdateTaskShipmentTool,
+    UpdateTaskBillingTool,
+    UpdateTaskSectionTool,
+    UpdateTaskIsBillableTool,
+)
 
 
 __all__ = [
@@ -164,6 +201,23 @@ __all__ = [
     "GetDeliveryMethodsTool",
     # Inventory tools
     "SearchProductsTool",
+    "CreateInventoryProductTool",
+    "UpdateProductPricingTool",
+    "UpdateProductReorderThresholdTool",
+    "UpdateProductIsActiveTool",
+    "CreateInventoryLocationTool",
+    "UpdateLocationIsActiveTool",
+    "UpdateLocationOrderingTool",
+    # Badge tools
+    "GetBadgesTool",
+    "GetBadgeCountTool",
+    "CreateBadgeTool",
+    "ResolveBadgeTool",
+    "GetBlockingBadgesTool",
+    "GetBravoHelpBadgesTool",
+    "EscalateBadgeTool",
+    "ResolveBadgesBulkTool",
+    "ReassignBadgeOwnerTool",
     # Order tools
     "CreateSalesOrderTool",
     "AddOrderItemTool",
@@ -192,6 +246,20 @@ __all__ = [
     "GetProjectStatsTool",
     "GetClientProjectsTool",
     "UpdateProjectCodeTool",
+    # Project/Task extension tools
+    "UpdateProjectHourlyRateTool",
+    "AddProjectAssigneeTool",
+    "RemoveProjectAssigneeTool",
+    "UpdateProjectBillingConfigTool",
+    "CreateProjectProposalTool",
+    "AddProjectMerchItemTool",
+    "UpdateTaskProductionStageTool",
+    "GetProductionStageByPurchaseOrderTool",
+    "UpdateTaskPurchaseOrderTool",
+    "UpdateTaskShipmentTool",
+    "UpdateTaskBillingTool",
+    "UpdateTaskSectionTool",
+    "UpdateTaskIsBillableTool",
     # Email tools
     "SearchEmailsTool",
     "GetEmailDetailTool",

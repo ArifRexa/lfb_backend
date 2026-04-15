@@ -48,6 +48,17 @@ from ai_agents.tools import (
     AddTaskCommentTool,
     GetTaskTimerStatusTool,
     RememberPreferenceTool,
+    UpdateTaskProductionStageTool,
+    GetProductionStageByPurchaseOrderTool,
+    UpdateTaskPurchaseOrderTool,
+    UpdateTaskShipmentTool,
+    UpdateTaskBillingTool,
+    UpdateTaskSectionTool,
+    UpdateTaskIsBillableTool,
+    GetBadgesTool,
+    GetBadgeCountTool,
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,6 +113,19 @@ class TaskManagementAgent:
             AddTaskCommentTool(),
             GetTaskTimerStatusTool(),
             RememberPreferenceTool(),
+            # Production & linking tools (extensions)
+            UpdateTaskProductionStageTool(),
+            GetProductionStageByPurchaseOrderTool(),
+            UpdateTaskPurchaseOrderTool(),
+            UpdateTaskShipmentTool(),
+            UpdateTaskBillingTool(),
+            UpdateTaskSectionTool(),
+            UpdateTaskIsBillableTool(),
+            # Badge reads (read-only; writes on dashboard_agent)
+            GetBadgesTool(),
+            GetBadgeCountTool(),
+            GetBlockingBadgesTool(),
+            GetBravoHelpBadgesTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -167,6 +191,17 @@ Task Management:
 - toggle_task_timer: Start or stop task timer for time tracking
 - add_task_comment: Add comments to a task (visible to team)
 - get_task_timer_status: Check if task timer is running and elapsed time
+
+Production / Linking (production tasks are tasks tied to a purchase order):
+- update_task_production_stage: Advance a production task's stage
+  (not_started, out_for_vendor_quote, in_design, awaiting_client_review, in_production, complete_in_hands, ready_to_bill, billed).
+  This is SEPARATE from task status — use this when user says "advance", "move to", or names a production stage.
+- get_production_stage_by_purchase_order: List production stages for all tasks on a PO
+- update_task_purchase_order: Link (or unlink, null) a task to a PurchaseOrder
+- update_task_shipment: Link (or unlink) a task to a Shipment
+- update_task_billing: Link (or unlink) a task to a Bill
+- update_task_section: Move a task to a Section (or clear)
+- update_task_is_billable: Toggle the is_billable flag on a task
 
 **Task Creation Workflow:**
 

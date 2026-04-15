@@ -44,6 +44,18 @@ from ai_agents.tools import (
     # Project write tools
     UpdateProjectStatusTool,
     RememberPreferenceTool,
+    # Badge reads
+    GetBadgesTool,
+    GetBadgeCountTool,
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
+    # Extension tools
+    UpdateProjectHourlyRateTool,
+    AddProjectAssigneeTool,
+    RemoveProjectAssigneeTool,
+    UpdateProjectBillingConfigTool,
+    CreateProjectProposalTool,
+    AddProjectMerchItemTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,6 +107,18 @@ class ProjectManagementAgent:
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
             RememberPreferenceTool(),
+            # Badge reads (read-only; writes live on dashboard_agent)
+            GetBadgesTool(),
+            GetBadgeCountTool(),
+            GetBlockingBadgesTool(),
+            GetBravoHelpBadgesTool(),
+            # Extension tools (project billing/assignees/proposal/merch)
+            UpdateProjectHourlyRateTool(),
+            AddProjectAssigneeTool(),
+            RemoveProjectAssigneeTool(),
+            UpdateProjectBillingConfigTool(),
+            CreateProjectProposalTool(),
+            AddProjectMerchItemTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -172,6 +196,13 @@ Project Status Update:
   This tool requires user approval before execution.
   Always fetch project details first to confirm the current status before updating.
 
+Project Write Tools (all require approval):
+- update_project_hourly_rate: Set a project's hourly_rate (for timer/out-of-scope billing).
+- update_project_billing_config: Update billing_type, billing_amount, and/or billing_cycle_day (1-28) on a project.
+- add_project_assignee / remove_project_assignee: Manage the project's assignees M2M (user_id).
+- create_project_proposal: Create a ProjectProposal (est_price, est_delivery_date, url, num_allowed_task_revisions).
+- add_project_merch_item: Add a ProjectMerchItem (merch_item_id, brand, sizes, decoration_method_id).
+
 **Project Short Code Resolution Rules:**
 1. When user references a code (e.g. "show me MCL"), call search_project_by_code(code). Codes come from the Project database.
 2. If match_type is "single": use that project. Set focus.
@@ -204,6 +235,15 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 - "mark project as completed" → use update_project_status tool
 - "change project status to in_progress" → use update_project_status tool
 - "set MCL for project X" / "update project code" → use update_project_code tool
+- "set hourly rate ..." → use update_project_hourly_rate tool
+- "add user/person as assignee" / "assign X to project" → use add_project_assignee tool
+- "remove assignee from project" → use remove_project_assignee tool
+- "update project billing" / "set billing type/amount/cycle day" → use update_project_billing_config tool
+- "create proposal for project" / "add proposal" → use create_project_proposal tool
+- "add merch item" / "add merchandise" to project → use add_project_merch_item tool
+
+IMPORTANT: "assign X to project" operates on PROJECT assignees (M2M) and belongs to YOU — use add_project_assignee.
+"assign X to task" operates on a TASK assignee and belongs to task_management — delegate in that case.
 
 **Communication Style:**
 - Be warm and helpful (you're part of Bravo's team)

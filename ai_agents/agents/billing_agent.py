@@ -38,6 +38,11 @@ from ai_agents.tools.billing_tools import (
 )
 from ai_agents.tools.client_tools import SearchClientsTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
+from ai_agents.tools.badge_tools import GetBadgesTool, GetBadgeCountTool
+from ai_agents.tools.badge_extensions import (
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
+)
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 
@@ -79,6 +84,11 @@ class BillingAgent:
             GetBillingSummaryTool(),
             SearchClientsTool(),
             RememberPreferenceTool(),
+            # Badge reads
+            GetBadgesTool(),
+            GetBadgeCountTool(),
+            GetBlockingBadgesTool(),
+            GetBravoHelpBadgesTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:

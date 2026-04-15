@@ -209,6 +209,12 @@ async def _run_step(orchestrator, user_message: str, step: PlanStep, run: _PlanR
             ))
             return
 
+        # Ensure orchestrator.active_agent is set for the duration of the step
+        # so _tool_loop can call continue_with_tool_results on it. Restore
+        # the prior value after the step to avoid leaking planner state into
+        # the main conversation flow.
+        prior_active_agent = orchestrator.active_agent
+        orchestrator.active_agent = agent
         try:
             decision = await sync_to_async(agent.get_llm_decision)(step_query, {"messages": []})
             await orchestrator._tool_loop(decision, step.agent)
@@ -216,6 +222,8 @@ async def _run_step(orchestrator, user_message: str, step: PlanStep, run: _PlanR
             logger.exception("[planner] step %d (%s) crashed", step.n, step.agent)
             capture["errored"] = True
             capture["error"] = str(exc)
+        finally:
+            orchestrator.active_agent = prior_active_agent
     finally:
         callbacks.on_response = orig_on_response
         callbacks.on_error = orig_on_error

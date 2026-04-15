@@ -274,9 +274,13 @@ class SearchInventoryProductsTool(BaseTool):
                 "brand": p.brand or None,
                 "category": p.category or None,
                 "supplier": p.supplier.name if p.supplier else None,
+                "supplier_id": p.supplier_id,
                 "variant_count": variant_count,
                 "total_quantity": total_qty,
                 "alert_on_quantity": p.alert_on_quantity,
+                "unit_cost": float(p.unit_cost) if p.unit_cost is not None else None,
+                "unit_price": float(p.unit_price) if p.unit_price is not None else None,
+                "is_active": p.is_active,
             })
 
         if not results:
@@ -319,9 +323,11 @@ class GetInventoryProductDetailsTool(BaseTool):
         locations = []
         for loc in product.inventory_locations.select_related("location").all():
             locations.append({
+                "location_id": loc.location_id,
                 "location": loc.location.name,
                 "quantity": loc.quantity,
                 "client": loc.client.name if loc.client else None,
+                "shopify_integration": loc.shopify_integration or None,
             })
 
         total_qty = sum(l["quantity"] for l in locations)
@@ -356,6 +362,11 @@ class GetInventoryProductDetailsTool(BaseTool):
             "is_low_stock": is_low_stock,
             "unit_cost": float(product.unit_cost) if product.unit_cost else None,
             "unit_price": float(product.unit_price) if product.unit_price else None,
+            "supplier_id": product.supplier_id,
+            "is_active": product.is_active,
+            "shopify_integration": product.shopify_integration or None,
+            "storefront_url": product.storefront_url or None,
+            "colors": list(product.colors or []),
             "locations": locations,
             "variant_count": len(variants),
             "variants": variants,
@@ -515,12 +526,16 @@ class CreateStockMovementTool(BaseTool):
             quantity_delta=quantity_delta, quantity_before=current_qty,
             note=note, source="manual",
         )
-        inv_loc = product.inventory_locations.filter(location=location).first()
-        loc_qty = inv_loc.quantity if inv_loc else 0
-        new_loc_qty = max(0, loc_qty + quantity_delta)
 
+        # IMPORTANT: Pass quantity_delta (not quantity) to InventoryLocation here.
+        # StockMovement.get_location_adjustment_entities() reads the `quantity_delta`
+        # attribute from each location_changes entry; without it, stock silently no-ops.
         movement.location_changes = [
-            InventoryLocation(product=product, location=location, quantity=new_loc_qty)
+            InventoryLocation(
+                product=product,
+                location=location,
+                quantity_delta=quantity_delta,
+            )
         ]
         movement.save()
 
@@ -541,22 +556,59 @@ class CreateStockMovementTool(BaseTool):
 class GetStockMovementsInput(BaseModel):
     product_id: int = Field(description="Product ID to get movement history for")
     limit: int = Field(default=10, description="Max results")
+    source: Optional[str] = Field(
+        default=None,
+        description="Filter by source: shopify, email, form, system, other, manual",
+    )
+    movement_type: Optional[str] = Field(
+        default=None,
+        description="Filter by type: adjustment, shipment_in, shipment_out",
+    )
+    staff_id: Optional[int] = Field(
+        default=None, description="Filter by staff user id who performed the movement"
+    )
 
 
 class GetStockMovementsTool(BaseTool):
     """Get stock movement history for a product. Read-only."""
 
     name: str = "get_stock_movements"
-    description: str = "Get stock movement history for a product. Read-only."
+    description: str = (
+        "Get stock movement history for a product, optionally filtered by source, "
+        "movement_type, or staff. Read-only."
+    )
     args_schema: Type[BaseModel] = GetStockMovementsInput
 
-    def _run(self, product_id: int, limit: int = 10) -> Dict[str, Any]:
-        return self._get_sync(product_id, min(limit, 30))
+    def _run(
+        self,
+        product_id: int,
+        limit: int = 10,
+        source: Optional[str] = None,
+        movement_type: Optional[str] = None,
+        staff_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        return self._get_sync(product_id, min(limit, 30), source, movement_type, staff_id)
 
-    async def _arun(self, product_id: int, limit: int = 10) -> Dict[str, Any]:
-        return await sync_to_async(self._get_sync)(product_id, min(limit, 30))
+    async def _arun(
+        self,
+        product_id: int,
+        limit: int = 10,
+        source: Optional[str] = None,
+        movement_type: Optional[str] = None,
+        staff_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._get_sync)(
+            product_id, min(limit, 30), source, movement_type, staff_id
+        )
 
-    def _get_sync(self, product_id: int, limit: int) -> Dict[str, Any]:
+    def _get_sync(
+        self,
+        product_id: int,
+        limit: int,
+        source: Optional[str],
+        movement_type: Optional[str],
+        staff_id: Optional[int],
+    ) -> Dict[str, Any]:
         from inventory.models import StockMovement
 
         try:
@@ -564,13 +616,23 @@ class GetStockMovementsTool(BaseTool):
         except Product.DoesNotExist:
             return {"error": f"Product {product_id} not found"}
 
+        qs = StockMovement.objects.filter(product=product).select_related("staff")
+        if source:
+            qs = qs.filter(source=source)
+        if movement_type:
+            qs = qs.filter(movement_type=movement_type)
+        if staff_id is not None:
+            qs = qs.filter(staff_id=staff_id)
+
         movements = []
-        for m in StockMovement.objects.filter(product=product).select_related("staff").order_by("-performed_at")[:limit]:
+        for m in qs.order_by("-performed_at")[:limit]:
             movements.append({
                 "id": m.id, "movement_type": m.movement_type,
                 "quantity_delta": m.quantity_delta, "quantity_before": m.quantity_before,
                 "quantity_after": m.quantity_after, "source": m.source,
-                "note": m.note or None, "staff": m.staff.name if m.staff else None,
+                "note": m.note or None,
+                "staff": m.staff.name if m.staff else None,
+                "staff_id": m.staff_id,
                 "performed_at": str(m.performed_at),
             })
 
@@ -609,7 +671,15 @@ class SearchLocationsTool(BaseTool):
         if query:
             qs = qs.filter(name__icontains=query)
 
-        locations = [{"id": loc.id, "name": loc.name} for loc in qs.order_by("ordering", "name")]
+        locations = [
+            {
+                "id": loc.id,
+                "name": loc.name,
+                "ordering": loc.ordering,
+                "is_active": loc.is_active,
+            }
+            for loc in qs.order_by("ordering", "name")
+        ]
 
         if not locations:
             return {"message": "No locations found.", "count": 0}
