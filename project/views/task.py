@@ -949,7 +949,16 @@ class ArchivedTaskViewSet(TaskViewSet):
             count_revisions=Count("revisions"),
         )
     )
-    http_method_names = ["get"]
+    http_method_names = ["get", "patch"]
+
+
+    @decorators.action(methods=["patch"], detail=True, url_path="unarchive")
+    def unarchive(self, request, pk=None, *args, **kwargs):
+        task = self.get_object()
+        task.status = TaskStatusChoices.PENDING
+        task.archived_at = None
+        task.save(update_fields=["status", "archived_at"])
+        return response.Response({"id": task.id, "status": task.status})
 
 
 class ProductionTaskPipeline(BaseModelViewSet):
