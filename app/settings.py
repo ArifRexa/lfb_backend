@@ -78,6 +78,7 @@ APPS = [
     "ai_agents.apps.AiAgentsConfig",
     "billing",
     "preference",
+    "quoting",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS
@@ -266,6 +267,14 @@ CELERY_BEAT_SCHEDULE = {
     "stop-all-running-timers": {
         "task": "project.tasks.stop_all_running_timers",
         "schedule": crontab(hour=19, minute=0),  # Daily at 7:00 PM
+    },
+    "check-stock-levels": {
+        "task": "inventory.tasks.check_stock_levels_task",
+        "schedule": crontab(hour=7, minute=0),  # Run daily at 7 AM
+    },
+    "expire-old-quotes": {
+        "task": "quoting.tasks.expire_old_quotes",
+        "schedule": crontab(hour=0, minute=0),  # Run at midnight
     },
     # Bravo: Cleanup abandoned workflow drafts daily at 3 AM
     "cleanup-abandoned-workflow-drafts": {

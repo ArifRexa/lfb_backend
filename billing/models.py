@@ -692,6 +692,9 @@ class InvoicePOLine(ModelMixin):
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
+    is_group = models.BooleanField(
+        default=False, help_text="whether this is a group line"
+    )
 
 
 class InvoicePOLineItem(ModelMixin):
@@ -811,6 +814,9 @@ class InvoiceCOLine(ModelMixin):
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
+    is_group = models.BooleanField(
+        default=False, help_text="whether this is a group line"
+    )
 
 
 class InvoiceCOLineItem(ModelMixin):

@@ -796,6 +796,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "markup",
                 "cost_tax",
                 "is_active",
+                "is_group",
             ],
         )
         for item in line_item_links:
@@ -888,6 +889,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "markup",
                 "cost_tax",
                 "is_active",
+                "is_group",
             ],
         )
         for item in line_item_links:

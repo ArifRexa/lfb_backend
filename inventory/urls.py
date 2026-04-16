@@ -6,6 +6,7 @@ from inventory.views import (
     ProductViewSet,
     ShopifyInventoryWebhookView,
     StockMovementViewSet,
+    generate_store_reorder,
 )
 
 app_name = "inventory"
@@ -21,5 +22,10 @@ urlpatterns = router.urls + [
         "webhooks/shopify/inventory/",
         ShopifyInventoryWebhookView.as_view(),
         name="shopify-inventory-webhook",
-    )
+    ),
+    path(
+        "generate-store-reorder/",
+        generate_store_reorder,
+        name="generate-store-reorder",
+    ),
 ]

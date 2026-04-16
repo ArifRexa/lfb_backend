@@ -99,6 +99,28 @@ class TaskItemSerializer(BaseModelSerializer):
         ]
 
 
+class RunningTaskSerializer(serializers.ModelSerializer):
+    project_id = serializers.IntegerField(read_only=True)
+    project_name = serializers.CharField(source="project.name", read_only=True)
+    assignee_id = serializers.IntegerField(read_only=True)
+    assignee_name = serializers.CharField(source="assignee.name", read_only=True)
+
+    class Meta:
+        model = Task
+        fields = [
+            "id",
+            "name",
+            "status",
+            "project_id",
+            "project_name",
+            "assignee_id",
+            "assignee_name",
+            "timer_started_at",
+            "timer_elapsed",
+            "is_timer_running",
+        ]
+
+
 class ClientWiseTaskSerializer(BaseModelSerializer):
     client_id = serializers.IntegerField(source="id", read_only=True)
     client_name = serializers.CharField(source="name", read_only=True)
