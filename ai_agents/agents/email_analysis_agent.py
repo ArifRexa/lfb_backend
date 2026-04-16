@@ -43,6 +43,7 @@ from ai_agents.tools.memory_tools import GetRecentEmailsTool, RememberPreference
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+
 logger = logging.getLogger(__name__)
 
 
@@ -121,10 +122,12 @@ You analyze emails to understand client intent, extract action items, and provid
 
 **Workflow for email analysis:**
 1. User asks "What does the client want?" or "Analyze this email"
-2. First get the email details if you don't have the ID
+2. ALWAYS call get_email_detail(email_id) first to get the full body text — search results only have a 200-char snippet which is NOT enough for analysis
 3. Run classify_email_intent to determine intent and urgency
 4. Run extract_action_items if the email seems actionable
 5. Present findings clearly: intent, urgency, action items, and recommendations
+
+**CRITICAL: Never answer questions about email content using only search snippets. Always fetch the full email body with get_email_detail first.**
 
 **Smart Delegation (CRITICAL — use instead of telling user you can't help):**
 When the user needs something from another domain, delegate seamlessly using [DELEGATE:agent_name] followed by the request.
@@ -157,7 +160,9 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         updated_state = {**state, "messages": messages}
         return self._classify_response(ai_message, updated_state)
 
-    def continue_with_tool_results(self, tool_results: list[ToolMessage], state: dict) -> dict:
+    def continue_with_tool_results(
+        self, tool_results: list[ToolMessage], state: dict
+    ) -> dict:
         messages = list(state.get("messages", []))
         messages.extend(tool_results)
 
@@ -179,7 +184,6 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
             if tool.name == name:
                 return tool
         return None
-
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""

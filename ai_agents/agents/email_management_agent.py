@@ -208,6 +208,12 @@ Do NOT repeat email subjects, dates, or attachment names — the cards display a
 For a **single email detail** (get_email_detail), describe the content in plain text and mention
 any attachments by filename so the user knows what's available.
 
+**CRITICAL RULE — Always Fetch Full Email When User Asks About Content:**
+When the user asks "what is this email about", "tell me about that email", "what does it say",
+or any question about the content/body of an email — you MUST call get_email_detail(email_id)
+FIRST to get the full body text. Search results only contain a short snippet (200 chars) which
+is NOT enough to answer content questions. NEVER answer content questions from search snippets alone.
+
 **Guidelines:**
 - When user says "email 3" or "the third email", look up the `email_id` of the 3rd item from
   the LAST tool result — NEVER use the ordinal number (3) as the email_id directly.
