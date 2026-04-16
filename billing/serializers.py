@@ -1086,10 +1086,46 @@ class AuditCOItemSerializer(BaseModelSerializer):
                     "unit_shipping_cost": unit_shipping_cost,
                     "unit_tax_amount": unit_tax_amount,
                     "calculated_unit_cost": as_money(calculated_po_item_unit_cost),
+                    "type": "po_item",
                 }
             )
             calculated_unit_cost += calculated_po_item_unit_cost
+
+        for service in instance.linked_services.all():
+            service_rate = service.rate or Decimal("0")
+            service_shipping_cost = service.order.shipping_cost or Decimal("0")
+            service_tax_amount = service.order.tax_amount or Decimal("0")
+            service_quantity = service.quantity or 0
+            unit_shipping_cost = (
+                as_money(service_shipping_cost / service_quantity)
+                if service_quantity
+                else Decimal("0.00")
+            )
+            unit_tax_amount = (
+                as_money(service_tax_amount / service_quantity)
+                if service_quantity
+                else Decimal("0.00")
+            )
+            calculated_service_unit_cost = as_money(service_rate + unit_shipping_cost)
+
+            purchase_order_items.append(
+                {
+                    "id": service.id,
+                    "order_id": service.order.id,
+                    "order_code": service.order.code,
+                    "unit_cost": service_rate,
+                    "shipping_cost": service_shipping_cost,
+                    "tax_amount": service_tax_amount,
+                    "unit_shipping_cost": unit_shipping_cost,
+                    "unit_tax_amount": unit_tax_amount,
+                    "calculated_unit_cost": calculated_service_unit_cost,
+                    "type": "linked_service",
+                }
+            )
+            calculated_unit_cost += calculated_service_unit_cost
+            cost_tax += unit_tax_amount
+
         data["calculated_unit_cost"] = as_money(calculated_unit_cost)
         data["purchase_order_items"] = purchase_order_items
-        data["cost_tax"] = cost_tax
+        data["cost_tax"] = as_money(cost_tax)
         return data
