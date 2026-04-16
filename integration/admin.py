@@ -977,7 +977,7 @@ class GmailEmailAdmin(admin.ModelAdmin):
         ai_detail = obj.processing_status
         checks.append(check(obj.is_processed_by_ai, 'AI Processed', ai_detail))
 
-        return format_html(''.join(checks))
+        return mark_safe(''.join(checks))
     pipeline_checklist.short_description = 'Pipeline Checklist'
 
     def attachments_display(self, obj):
