@@ -1,4 +1,5 @@
 from rest_framework.routers import DefaultRouter
+from django.urls import path
 
 from client.views import (
     ActionRequiredTaskViewSet,
@@ -7,6 +8,7 @@ from client.views import (
     OrderItemViewSet,
     OrderViewSet,
     ShipmentViewSet,
+    ShipStationTrackingWebhookView,
 )
 
 app_name = "client"
@@ -19,3 +21,10 @@ router.register(r"action-required-tasks", ActionRequiredTaskViewSet)
 router.register(r"shipments", ShipmentViewSet)
 router.register(r"clients", ClientViewSet, basename="clients")
 urlpatterns = router.urls
+urlpatterns += [
+    path(
+        "webhooks/shipstation/tracking/",
+        ShipStationTrackingWebhookView.as_view(),
+        name="shipstation-tracking-webhook",
+    ),
+]

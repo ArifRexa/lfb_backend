@@ -19,6 +19,8 @@ from inventory.filters import (
 )
 from inventory.integration.shopify import get_access_token, list_shopify_locations
 
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.permissions import IsAuthenticated
 from app.utils.views import BaseModelViewSet
 from inventory.models import InventoryLocation, Location, Product, StockMovement
 from inventory.serializers import (
@@ -299,6 +301,85 @@ class ProductViewSet(BaseModelViewSet):
                 data={"message": str(e)}, status=status.HTTP_400_BAD_REQUEST
             )
         return response.Response(data={"message": "Success"})
+    
+    # New addition to inventory app:
+    @action(detail=False, methods=["get"])
+    def low_stock_report(self, request):
+        """
+        GET /api/v1/inventory/products/low_stock_report/
+
+        Returns all products currently at or below their alert threshold.
+        """
+        from inventory.services.reorder import ReorderService
+        service = ReorderService()
+        alerts = service.check_all_stock_levels()
+        return Response(alerts)
+
+
+    @action(detail=True, methods=["get"])
+    def reorder_recommendation(self, request, pk=None):
+        """
+        GET /api/v1/inventory/products/{id}/reorder_recommendation/
+
+        Returns reorder recommendation for a specific product.
+        """
+        from inventory.services.reorder import ReorderService
+        product = self.get_object()
+        service = ReorderService()
+        recommendation = service.generate_reorder_recommendation(product)
+        return Response(recommendation)
+
+
+    @action(detail=False, methods=["post"])
+    def trigger_stock_check(self, request):
+        """
+        POST /api/v1/inventory/products/trigger_stock_check/
+
+        Manually trigger a stock level check (creates alerts for low stock).
+        Normally runs on schedule via Celery beat.
+        """
+        from inventory.services.reorder import ReorderService
+        service = ReorderService()
+        alerts = service.check_all_stock_levels()
+        created = service.create_restock_alerts(alerts) if alerts else 0
+        return Response({
+            "alerts_found": len(alerts),
+            "alerts_created": created,
+        })
+    
+
+# New addition to inventory app FOR STORE REORDER EMAIL GENERATION:
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def generate_store_reorder(request):
+    """
+    POST /api/v1/inventory/generate-store-reorder/
+    {"client_id": 123}
+
+    Generates a structured reorder recommendation for a client store.
+    Used for Hattie B's store reorder emails.
+    """
+    client_id = request.data.get("client_id")
+    if not client_id:
+        return Response(
+            {"error": "client_id is required"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    from user.models import User
+    from inventory.services.reorder import ReorderService
+
+    try:
+        client_user = User.objects.get(pk=client_id)
+    except User.DoesNotExist:
+        return Response(
+            {"error": f"Client {client_id} not found"},
+            status=status.HTTP_404_NOT_FOUND,
+        )
+
+    service = ReorderService()
+    email_data = service.generate_store_reorder_email(client_user)
+    return Response(email_data)
 
 
 class InventoryLocationViewSet(BaseModelViewSet):
