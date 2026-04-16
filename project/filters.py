@@ -118,6 +118,10 @@ class ProjectFilterSet(BaseModelFilterSet):
 
 
 class TaskFilterSet(BaseModelFilterSet):
+    """
+    complete filter with associated foreign fields
+    """
+
     action_required = filters.BooleanFilter(method="filter_action_required")
     dependency_eligible = filters.NumberFilter(
         method="filter_eligible_for_dependency",
@@ -241,7 +245,6 @@ class TaskFilterSet(BaseModelFilterSet):
                         roles.extend(vertical_roles[v])
                 return queryset.filter(assignee__role__in=roles)
 
-            
             return queryset
 
     def filter_has_parent(self, queryset, name, value):
@@ -293,24 +296,16 @@ class TaskFilterSet(BaseModelFilterSet):
             return queryset.filter(role_based_filters.get(role, Q()))
 
     def filter_has_purchase_order(self, queryset, name, value):
-        if value:
-            return queryset.filter(purchase_order_items__isnull=False)
-        return queryset.filter(purchase_order_items__isnull=True)
-    
+        return queryset.filter(purchase_order__isnull=not value)
+
     def filter_has_customer_order(self, queryset, name, value):
-        if value:
-            return queryset.filter(customer_order_items__isnull=False)
-        return queryset.filter(customer_order_items__isnull=True)
-    
+        return queryset.filter(customer_order__isnull=not value)
+
     def filter_has_shipment(self, queryset, name, value):
-        if value:
-            return queryset.filter(shipments__isnull=False)
-        return queryset.filter(shipments__isnull=True)
-    
+        return queryset.filter(shipment__isnull=not value)
+
     def filter_has_billing(self, queryset, name, value):
-        if value:
-            return queryset.filter(invoice_task_line__isnull=False)
-        return queryset.filter(invoice_task_line__isnull=True)
+        return queryset.filter(billing__isnull=not value)
 
     class Meta:
         model = Task

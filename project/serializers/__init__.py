@@ -21,6 +21,7 @@ from .task import (
     TaskRevisionSerializer,
     TaskSerializer,
     TaskUpdateStatusSerializer,
+    TaskMiniSerializer,
 )
 from .section import (
     SectionSerializer,
@@ -57,6 +58,7 @@ __all__ = [
     "TaskRevisionSerializer",
     "TaskSerializer",
     "TaskUpdateStatusSerializer",
+    "TaskMiniSerializer",
     # Section serializers
     "SectionSerializer",
     "SectionMiniSerializer",

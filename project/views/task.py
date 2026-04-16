@@ -43,7 +43,11 @@ from project.serializers import (
     TaskSerializer,
     TaskUpdateStatusSerializer,
 )
-from project.serializers.task import TaskStatusTrackingSerializer, TimeTrackerSerializer
+from project.serializers.task import (
+    TaskProjectUsersSerializer,
+    TaskStatusTrackingSerializer,
+    TimeTrackerSerializer,
+)
 from user.models import User
 from user.constants import UserRoleChoices
 
@@ -274,6 +278,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         "stop_time_tracker": None,
         "update-user-tracker-timer": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
+        "list_mini": TaskProjectUsersSerializer,
     }
     # ordering = ["=due_at"]
     ordering_fields = [
@@ -314,11 +319,13 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
     @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
     def running_task_list(self, request, pk=None):
-        qs = Task.objects.filter(is_timer_running=True, user_time_trackers__user=request.user, 
-                                 user_time_trackers__is_active=True).distinct()
+        qs = Task.objects.filter(
+            is_timer_running=True,
+            user_time_trackers__user=request.user,
+            user_time_trackers__is_active=True,
+        ).distinct()
         serializer = self.get_serializer(qs, many=True)
         return response.Response(serializer.data)
-      
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -928,6 +935,22 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
             }
         )
 
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="list-mini",
+        pagination_class=StandardCursorPagination,
+    )
+    def list_mini(self, request, *args, **kwargs):
+        qs = self.filter_queryset(
+            Task.objects.all()
+            .select_related("assignee", "project", "project__client", "assigned_by")
+            .order_by("name")
+        )
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
 
 class ArchivedTaskViewSet(TaskViewSet):
     queryset = queryset = (
@@ -950,7 +973,6 @@ class ArchivedTaskViewSet(TaskViewSet):
         )
     )
     http_method_names = ["get", "patch"]
-
 
     @decorators.action(methods=["patch"], detail=True, url_path="unarchive")
     def unarchive(self, request, pk=None, *args, **kwargs):
