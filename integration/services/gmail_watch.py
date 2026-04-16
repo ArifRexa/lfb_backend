@@ -239,6 +239,8 @@ class GmailWatchService:
         Renew all watches that are expiring within specified hours.
         Called by Celery beat task daily.
 
+        Renews both OAuth GmailAccount watches AND ServiceAccountConfig watches.
+
         Args:
             hours: Renew watches expiring within this many hours
 
@@ -249,7 +251,7 @@ class GmailWatchService:
 
         threshold = timezone.now() + timedelta(hours=hours)
 
-        # Fetch expiring accounts in a sync context (exclude service account sentinels)
+        # Fetch expiring OAuth accounts (exclude service account sentinels)
         @sync_to_async
         def get_expiring_accounts():
             return list(
@@ -260,33 +262,74 @@ class GmailWatchService:
                 ).exclude(is_service_account=True)
             )
 
+        # Fetch expiring service account configs
+        @sync_to_async
+        def get_expiring_service_accounts():
+            return list(
+                ServiceAccountConfig.objects.filter(
+                    is_active=True,
+                    is_watching=True,
+                    watch_expiration__lte=threshold,
+                )
+            )
+
         expiring_accounts = await get_expiring_accounts()
+        expiring_sa_configs = await get_expiring_service_accounts()
 
         results = {
-            "total": len(expiring_accounts),
+            "total": len(expiring_accounts) + len(expiring_sa_configs),
             "renewed": 0,
             "failed": 0,
             "errors": [],
+            "oauth_renewed": 0,
+            "service_account_renewed": 0,
         }
 
+        # Renew OAuth account watches
         for account in expiring_accounts:
             try:
                 await GmailWatchService.renew_watch(account)
                 results["renewed"] += 1
+                results["oauth_renewed"] += 1
             except Exception as e:
                 results["failed"] += 1
                 results["errors"].append({
                     "email": account.email_address,
-                    "error": str(e)
+                    "error": str(e),
+                    "type": "oauth",
                 })
                 logger.error(
                     f"Failed to renew watch for {account.email_address}: {e}",
                     exc_info=True
                 )
 
+        # Renew service account watches
+        for sa_config in expiring_sa_configs:
+            try:
+                await GmailWatchService.setup_watch_service_account(sa_config)
+                results["renewed"] += 1
+                results["service_account_renewed"] += 1
+                logger.info(
+                    f"Renewed service account watch for {sa_config.delegated_user_email}"
+                )
+            except Exception as e:
+                results["failed"] += 1
+                results["errors"].append({
+                    "email": sa_config.delegated_user_email,
+                    "error": str(e),
+                    "type": "service_account",
+                })
+                logger.error(
+                    f"Failed to renew service account watch for "
+                    f"{sa_config.delegated_user_email}: {e}",
+                    exc_info=True
+                )
+
         logger.info(
             f"Watch renewal completed. Total: {results['total']}, "
-            f"Renewed: {results['renewed']}, Failed: {results['failed']}"
+            f"Renewed: {results['renewed']} "
+            f"(OAuth: {results['oauth_renewed']}, SA: {results['service_account_renewed']}), "
+            f"Failed: {results['failed']}"
         )
 
         return results
