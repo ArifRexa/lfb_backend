@@ -1080,13 +1080,18 @@ def renew_gmail_watches_task():
         loop.close()
 
         logger.info(
-            f"Watch renewal completed: {result['renewed']} renewed, {result['failed']} failed"
+            f"Watch renewal completed: {result['renewed']} renewed "
+            f"(OAuth: {result.get('oauth_renewed', 0)}, "
+            f"SA: {result.get('service_account_renewed', 0)}), "
+            f"{result['failed']} failed"
         )
 
         return {
             "status": "success",
             "total": result["total"],
             "renewed": result["renewed"],
+            "oauth_renewed": result.get("oauth_renewed", 0),
+            "service_account_renewed": result.get("service_account_renewed", 0),
             "failed": result["failed"],
             "errors": result["errors"],
         }
