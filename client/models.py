@@ -147,6 +147,15 @@ class Order(ModelMixin):
         help_text="Project this order is associated with",
     )
 
+    task = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        related_name="customer_orders",
+        null=True,
+        blank=True,
+        help_text="Task this order is associated with. sets the customer_order field for task",
+    )
+
     source_email = models.ForeignKey(
         "integration.GmailEmail",
         on_delete=models.SET_NULL,
@@ -245,41 +254,31 @@ class Order(ModelMixin):
             setattr(self, f"{value}_at", timezone.now())
         return value
 
-    def clean_client(self, value):
-        """
-        if order has project, use the client from project
-        """
-        if self.project:
-            # Prefer the client attached to the project; fall back to provided value
-            project_client = getattr(self.project, "client", None)
-            if project_client:
-                return project_client
-            if value:
-                return value
-            raise ValidationError("Project is missing client; please provide client.")
-
+    def clean_task(self, value):
         if value:
-            return value
+            self.task = value
+            self.project = value.project
+            self.client = value.project.client
+        return value
 
-        raise ValidationError("Client is required.")
-
-    def on_set_status_delivered(self):
-        # create accounting task to generate invoice once order is completed
-        assign_to_user = User.objects.filter(
-            role=UserRoleChoices.PROJECT_MANAGER, is_active=True
-        ).first()
-        task = Task.objects.create(
-            project=self.project,
-            name="Generate Invoice",
-            description=f"Generate invoice for completed Order: {self.pk}.",
-            status=TaskStatusChoices.PENDING,
-            assignee=assign_to_user,
-        )
-        TaskTaggedObject.objects.create(
-            name=f"Order: {self.code}",
-            task=task,
-            content_object=self,
-        )
+    #! keep the below code. we might have to restore that again
+    # def on_set_status_delivered(self):
+    #     # create accounting task to generate invoice once order is completed
+    #     assign_to_user = User.objects.filter(
+    #         role=UserRoleChoices.PROJECT_MANAGER, is_active=True
+    #     ).first()
+    #     task = Task.objects.create(
+    #         project=self.project,
+    #         name="Generate Invoice",
+    #         description=f"Generate invoice for completed Order: {self.pk}.",
+    #         status=TaskStatusChoices.PENDING,
+    #         assignee=assign_to_user,
+    #     )
+    #     TaskTaggedObject.objects.create(
+    #         name=f"Order: {self.code}",
+    #         task=task,
+    #         content_object=self,
+    #     )
 
 
 class OrderItem(ModelMixin):
