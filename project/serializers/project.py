@@ -217,6 +217,15 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
         #     ],
         # }
 
+        _forward_stages = {
+            ProjectStatusChoices.IN_PROGRESS,
+            ProjectStatusChoices.REVIEW,
+            ProjectStatusChoices.APPROVED,
+            ProjectStatusChoices.COMPLETED,
+            ProjectStatusChoices.BILLABLE,
+            ProjectStatusChoices.BILLED,
+        }
+
         if value != instance._old_status:
             if role := self.context["request"].user.role:
                 if (
@@ -226,6 +235,17 @@ class ProjectStatusUpdateSerializer(BaseModelSerializer):
                     raise serializers.ValidationError(
                         "You dont have the permission to set this status."
                     )
+
+            if value in _forward_stages:
+                from ai_agents.services.badge_rules import BadgeRulesEngine
+                engine = BadgeRulesEngine()
+                if not engine.can_advance_stage(instance):
+                    blocking = engine.get_blocking_badges(instance)
+                    descriptions = "; ".join(b.description for b in blocking[:3])
+                    raise serializers.ValidationError(
+                        f"Cannot advance stage — {len(blocking)} blocking badge(s) must be resolved first: {descriptions}"
+                    )
+
             # if value in status_prerequisites and not all(
             #     [
             #         getattr(instance, f"{status}_at")

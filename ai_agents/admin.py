@@ -6,12 +6,15 @@ Admin interface for viewing and managing chat sessions.
 
 from django.contrib import admin
 from ai_agents.models import (
+    Badge,
     ChatSession,
     ChatMessage,
     ChatSessionEvent,
     BusinessSession,
     BusinessMessage,
     BusinessOperation,
+    WorkflowDraft,
+    BravoAuditEvent,
     UserContext,
 )
 
@@ -190,8 +193,84 @@ class BusinessOperationAdmin(admin.ModelAdmin):
     session_short.short_description = "Session"
 
 
+# =============================================================================
+# Bravo Workflow Engine Admin
+# =============================================================================
+
+
+@admin.register(WorkflowDraft)
+class WorkflowDraftAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "session_short",
+        "workflow_type",
+        "current_step",
+        "status",
+        "expires_at",
+        "updated_at",
+    ]
+    list_filter = ["status", "workflow_type", "created_at"]
+    search_fields = ["session__session_id", "workflow_type"]
+    readonly_fields = ["created_at", "updated_at"]
+    raw_id_fields = ["session"]
+
+    def session_short(self, obj):
+        return obj.session.session_id[:8] + "..."
+    session_short.short_description = "Session"
+
+
+@admin.register(BravoAuditEvent)
+class BravoAuditEventAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "session_short",
+        "event_type",
+        "workflow_type",
+        "llm_calls_count",
+        "estimated_cost_usd",
+        "created_at",
+    ]
+    list_filter = ["event_type", "workflow_type", "created_at"]
+    search_fields = ["session__session_id", "workflow_type", "input_request"]
+    readonly_fields = ["created_at", "updated_at"]
+    raw_id_fields = ["session"]
+
+    def session_short(self, obj):
+        return obj.session.session_id[:8] + "..."
+    session_short.short_description = "Session"
+
+
 @admin.register(UserContext)
 class UserContextAdmin(admin.ModelAdmin):
     list_display = ["id", "user", "updated_at"]
     search_fields = ["user__username", "user__email"]
     raw_id_fields = ["user"]
+
+
+# =============================================================================
+# Badge System Admin
+# =============================================================================
+
+
+@admin.register(Badge)
+class BadgeAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "badge_type",
+        "description_short",
+        "rule_key",
+        "owner",
+        "content_type",
+        "object_id",
+        "resolved_at",
+        "escalated",
+        "created_at",
+    ]
+    list_filter = ["badge_type", "resolved_at", "escalated", "rule_key", "created_at"]
+    search_fields = ["description", "rule_key", "owner__name", "owner__email"]
+    readonly_fields = ["created_at", "updated_at"]
+    raw_id_fields = ["owner", "escalated_to"]
+
+    def description_short(self, obj):
+        return obj.description[:60] + "..." if len(obj.description) > 60 else obj.description
+    description_short.short_description = "Description"

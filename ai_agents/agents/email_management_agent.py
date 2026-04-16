@@ -21,8 +21,15 @@ from langchain_core.messages import (
 )
 from langchain.tools import BaseTool
 
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.context.focus import format_focus_for_prompt
+from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.tools import (
     SearchEmailsTool,
     GetEmailDetailTool,
@@ -97,7 +104,7 @@ class EmailManagementAgent:
             GetClientDetailsTool(),
             # --- Memory ---
             RememberPreferenceTool(),
-        ]
+        ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
@@ -108,7 +115,7 @@ class EmailManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout's email management specialist.
+        return f"""You are Bravo's email management specialist.
 Today is {today}.
 {context_section}
 You handle email search, thread viewing, attachment content, project/client email listings,
@@ -201,6 +208,12 @@ Do NOT repeat email subjects, dates, or attachment names — the cards display a
 For a **single email detail** (get_email_detail), describe the content in plain text and mention
 any attachments by filename so the user knows what's available.
 
+**CRITICAL RULE — Always Fetch Full Email When User Asks About Content:**
+When the user asks "what is this email about", "tell me about that email", "what does it say",
+or any question about the content/body of an email — you MUST call get_email_detail(email_id)
+FIRST to get the full body text. Search results only contain a short snippet (200 chars) which
+is NOT enough to answer content questions. NEVER answer content questions from search snippets alone.
+
 **Guidelines:**
 - When user says "email 3" or "the third email", look up the `email_id` of the 3rd item from
   the LAST tool result — NEVER use the ordinal number (3) as the email_id directly.
@@ -210,9 +223,17 @@ any attachments by filename so the user knows what's available.
 - Present threads in chronological order.
 - For linking, confirm before proceeding (write operation).
 
-**Wrong domain (CRITICAL):**
-If the request is outside email management (e.g. "create a task", "update project status"),
-respond with [DONE:wrong_domain] so the supervisor re-routes. NEVER refuse without this marker."""
+**Smart Delegation (CRITICAL — use instead of telling user you can't help):**
+When the user needs something from another domain, delegate seamlessly:
+- "create a task from this email" → [DELEGATE:email_action] <user's request with email context>
+- "create a project from this email" → [DELEGATE:email_action] <user's request>
+- "client info" → [DELEGATE:client_management] <user's request>
+- "project details" → [DELEGATE:project_management] <user's request>
+- "analyze this email" → [DELEGATE:email_analysis] <user's request>
+
+After delegation completes, you will automatically resume with the updated context.
+NEVER tell the user "I can't help" — ALWAYS delegate to the right specialist.
+If truly unsure which specialist, use [DONE:wrong_domain] as a fallback."""
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
         """Call LLM with tools bound but do NOT execute tools."""
@@ -222,7 +243,7 @@ respond with [DONE:wrong_domain] so the supervisor re-routes. NEVER refuse witho
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -243,7 +264,7 @@ respond with [DONE:wrong_domain] so the supervisor re-routes. NEVER refuse witho
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=30)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -260,61 +281,7 @@ respond with [DONE:wrong_domain] so the supervisor re-routes. NEVER refuse witho
                 return tool
         return None
 
-    _WRONG_DOMAIN_PHRASES = [
-        "unable to assist",
-        "unable to search",
-        "unable to access",
-        "can't help with",
-        "cannot help with",
-        "can't search",
-        "cannot search",
-        "not my area",
-        "outside my scope",
-        "beyond my capabilities",
-        "i'm not able to",
-        "i am not able to",
-        "i'm unable to",
-        "i am unable to",
-        "not within my domain",
-    ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
-        content = ai_message.content if hasattr(ai_message, "content") else ""
-        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
-
-        done = False
-        done_reason = None
-        if "[DONE:" in content:
-            done = True
-            start = content.find("[DONE:") + 6
-            end = content.find("]", start)
-            if end > start:
-                done_reason = content[start:end].strip()
-            content = content.replace(f"[DONE:{done_reason}]", "").strip()
-            ai_message = AIMessage(content=content)
-
-        # Fallback: detect implicit wrong_domain
-        if not done and not tool_calls and content:
-            content_lower = content.lower()
-            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
-                done = True
-                done_reason = "wrong_domain"
-
-        if done:
-            response_type = "done"
-        elif tool_calls:
-            response_type = "tool_calls"
-        else:
-            response_type = "text"
-
-        return {
-            "response_type": response_type,
-            "ai_message": ai_message,
-            "tool_calls": tool_calls or [],
-            "route_to": None,
-            "state": state,
-            "done": done,
-            "done_reason": done_reason,
-            "done_data": {},
-        }
+        return classify_response(ai_message, state, self.agent_name)

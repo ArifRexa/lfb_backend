@@ -82,7 +82,16 @@ def sanitize_messages(messages: list) -> list:
     return sanitized
 
 
-def limit_message_history(messages: list, max_messages: int = 20) -> list:
+# Centralized history-window limits.
+# Tuned for claude-opus-4-6 (1M context). Raise/lower here to affect all agents.
+# - MAX_HISTORY_DEFAULT:    initial LLM call (routing / first decision)
+# - MAX_HISTORY_WITH_TOOLS: follow-up LLM call after tool execution
+#   (needs more room because tool results add messages)
+MAX_HISTORY_DEFAULT = 100
+MAX_HISTORY_WITH_TOOLS = 150
+
+
+def limit_message_history(messages: list, max_messages: int = MAX_HISTORY_DEFAULT) -> list:
     """
     Limit message history to prevent token overflow.
 

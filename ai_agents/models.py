@@ -4,6 +4,8 @@ AI Agents Models
 Database models for storing AI chatbot conversations and sessions.
 """
 
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from app.utils.mixins.models import ModelMixin
 from project.models import Project
@@ -452,6 +454,221 @@ class BusinessOperation(ModelMixin):
         return f"{self.operation_type}: {name}"
 
 
+# =============================================================================
+# Bravo Workflow Engine Models
+# =============================================================================
+
+
+class WorkflowDraft(ModelMixin):
+    """
+    Persists in-progress Bravo workflows for resume capability.
+
+    Tracks workflow state across steps so workflows can be resumed if
+    the user disconnects or switches sessions.
+    """
+
+    class Status(models.TextChoices):
+        IN_PROGRESS = "in_progress", "In Progress"
+        COMPLETED = "completed", "Completed"
+        ABANDONED = "abandoned", "Abandoned"
+
+    session = models.ForeignKey(
+        BusinessSession,
+        on_delete=models.CASCADE,
+        related_name="workflow_drafts",
+    )
+
+    workflow_type = models.CharField(
+        max_length=100,
+        help_text="Workflow identifier, e.g. 'create_client', 'prepare_proposal'",
+    )
+
+    current_step = models.CharField(
+        max_length=100,
+        help_text="Currently active step in the workflow",
+    )
+
+    completed_steps = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="List of step names already completed",
+    )
+
+    collected_entities = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Data gathered so far (resolved names, IDs, etc.)",
+    )
+
+    unresolved_ambiguities = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Questions still pending for the user",
+    )
+
+    draft_payload = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="The object being built (e.g. client record, proposal)",
+    )
+
+    pending_writes = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Collected write operations for atomic execution",
+    )
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.IN_PROGRESS,
+    )
+
+    abandoned_reason = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Why this workflow was abandoned (timeout, user_cancelled, error)",
+    )
+
+    expires_at = models.DateTimeField(
+        help_text="Auto-cleanup deadline (default: created_at + 7 days)",
+    )
+
+    # Entity lock tracking
+    locked_entity_type = models.CharField(
+        max_length=50,
+        blank=True,
+        help_text="Entity type being locked (e.g. 'client', 'proposal')",
+    )
+    locked_entity_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        help_text="ID of the locked entity",
+    )
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [
+            models.Index(fields=["session", "-updated_at"]),
+            models.Index(fields=["status", "expires_at"]),
+            models.Index(fields=["workflow_type", "status"]),
+        ]
+
+    def __str__(self):
+        return f"WorkflowDraft({self.workflow_type}, step={self.current_step}, {self.status})"
+
+
+class BravoAuditEvent(ModelMixin):
+    """
+    Complete audit trail of every Bravo workflow action.
+
+    Extends BusinessOperation (which tracks individual tool calls) by tracking
+    higher-level workflow events: start, step completion, confirmation, errors.
+    """
+
+    session = models.ForeignKey(
+        BusinessSession,
+        on_delete=models.CASCADE,
+        related_name="audit_events",
+    )
+
+    # What happened
+    event_type = models.CharField(
+        max_length=50,
+        help_text="Event type: workflow_started, step_completed, entity_resolved, "
+        "action_proposed, user_confirmed, action_executed, error",
+    )
+
+    workflow_type = models.CharField(
+        max_length=100,
+        blank=True,
+        help_text="Workflow identifier (e.g. 'create_client')",
+    )
+
+    # Context
+    input_request = models.TextField(
+        blank=True,
+        help_text="Original user request that triggered this event",
+    )
+
+    resolved_entities = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Entities resolved during this event (e.g. client_id, project_id)",
+    )
+
+    sources_referenced = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Data sources used (e.g. 'client_table', 'email_search')",
+    )
+
+    # Action details
+    action_proposed = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="What action was proposed to the user",
+    )
+
+    user_confirmation = models.CharField(
+        max_length=20,
+        blank=True,
+        help_text="User's response: approved, rejected, edited",
+    )
+
+    action_executed = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="What action was actually executed",
+    )
+
+    # Result
+    outputs = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Results of the action (e.g. created entity IDs)",
+    )
+
+    error_message = models.TextField(
+        blank=True,
+        help_text="Error details if the action failed",
+    )
+
+    # Cost tracking
+    llm_calls_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of LLM calls made during this event",
+    )
+
+    llm_tokens_input = models.PositiveIntegerField(
+        default=0,
+        help_text="Total input tokens consumed",
+    )
+
+    llm_tokens_output = models.PositiveIntegerField(
+        default=0,
+        help_text="Total output tokens consumed",
+    )
+
+    estimated_cost_usd = models.DecimalField(
+        max_digits=8,
+        decimal_places=6,
+        default=0,
+        help_text="Estimated LLM cost in USD",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["session", "-created_at"]),
+            models.Index(fields=["workflow_type", "-created_at"]),
+            models.Index(fields=["event_type", "-created_at"]),
+        ]
+
+    def __str__(self):
+        return f"BravoAuditEvent({self.event_type}, workflow={self.workflow_type})"
+
+
 class UserContext(ModelMixin):
     """
     Per-user context store. One row per user; all key-value pairs in context_data.
@@ -474,3 +691,154 @@ class UserContext(ModelMixin):
 
     def __str__(self):
         return f"UserContext for {self.user_id}"
+
+
+# ---------------------------------------------------------------------------
+# Badge System (WF13) — operational alerts for missing/wrong data
+# ---------------------------------------------------------------------------
+
+
+class BadgeType(models.TextChoices):
+    BLOCKING = "blocking", "Blocking"
+    WARNING = "warning", "Warning"
+    INFO = "info", "Info"
+    BRAVO_CAN_HELP = "bravo", "Bravo Can Help"
+
+
+class BadgeResolutionMethod(models.TextChoices):
+    HUMAN = "human", "Human"
+    AUTO = "auto", "Automatic"
+    BRAVO = "bravo", "Bravo Assisted"
+
+
+class Badge(ModelMixin):
+    """
+    First-class object representing something missing, wrong, or needing attention.
+
+    Attached to ANY model via GenericForeignKey (Project, Task, PO, Invoice, etc.).
+    Each Badge has exactly ONE owner responsible for resolving it.
+    Blocking badges prevent stage transitions on the parent object.
+    """
+
+    badge_type = models.CharField(
+        max_length=16,
+        choices=BadgeType.choices,
+        db_index=True,
+    )
+
+    # GenericFK to parent object
+    content_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.CASCADE,
+        related_name="badges",
+    )
+    object_id = models.PositiveIntegerField()
+    parent_object = GenericForeignKey("content_type", "object_id")
+
+    # Badge details
+    description = models.TextField(
+        help_text="Human-readable description of what's missing/wrong",
+    )
+    rule_key = models.CharField(
+        max_length=64,
+        help_text="Machine key for the rule that created this badge (e.g. 'co_no_in_hands_date')",
+        db_index=True,
+    )
+
+    # Ownership — exactly ONE person
+    owner = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="owned_badges",
+    )
+
+    # Resolution
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    resolution_method = models.CharField(
+        max_length=16,
+        choices=BadgeResolutionMethod.choices,
+        null=True,
+        blank=True,
+    )
+    resolution_note = models.TextField(blank=True)
+
+    # Escalation
+    escalated = models.BooleanField(default=False)
+    escalated_at = models.DateTimeField(null=True, blank=True)
+    escalated_to = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="escalated_badges",
+    )
+
+    # Bravo suggestion (for BRAVO_CAN_HELP type)
+    suggested_action = models.TextField(
+        blank=True,
+        help_text="What Bravo suggests to resolve this",
+    )
+    suggested_tool = models.CharField(
+        max_length=128,
+        blank=True,
+        help_text="Tool Bravo would use to resolve this",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["content_type", "object_id"]),
+            models.Index(fields=["owner", "badge_type", "resolved_at"]),
+            models.Index(fields=["resolved_at"]),
+            models.Index(fields=["rule_key", "content_type", "object_id"]),
+        ]
+
+    def __str__(self):
+        status = "OPEN" if not self.resolved_at else "RESOLVED"
+        return f"[{self.badge_type.upper()}] {self.description[:50]} ({status})"
+
+    @property
+    def is_resolved(self):
+        return self.resolved_at is not None
+
+    @property
+    def is_blocking(self):
+        return self.badge_type == BadgeType.BLOCKING and not self.is_resolved
+
+    @property
+    def hours_open(self):
+        if self.is_resolved:
+            return 0
+        from django.utils import timezone
+        delta = timezone.now() - self.created_at
+        return delta.total_seconds() / 3600
+
+    @property
+    def needs_escalation(self):
+        """Blocking badges unresolved >48 hours need escalation."""
+        return (
+            self.badge_type == BadgeType.BLOCKING
+            and not self.is_resolved
+            and not self.escalated
+            and self.hours_open >= 48
+        )
+
+    def resolve(self, method="human", note=""):
+        """Resolve this badge."""
+        from django.utils import timezone
+        self.resolved_at = timezone.now()
+        self.resolution_method = method
+        self.resolution_note = note
+        self.save(update_fields=[
+            "resolved_at", "resolution_method", "resolution_note", "updated_at",
+        ])
+
+    def escalate(self, escalate_to_user):
+        """Escalate to next level up."""
+        from django.utils import timezone
+        self.escalated = True
+        self.escalated_at = timezone.now()
+        self.escalated_to = escalate_to_user
+        self.save(update_fields=[
+            "escalated", "escalated_at", "escalated_to", "updated_at",
+        ])

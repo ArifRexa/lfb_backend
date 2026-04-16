@@ -5,7 +5,7 @@ Filterset for chat sessions.
 """
 from django_filters import rest_framework as filters
 from app.utils.filters import BaseModelFilterSet
-from ai_agents.models import ChatSession, BusinessSession
+from ai_agents.models import Badge, ChatSession, BusinessSession
 
 
 class ChatSessionFilterSet(BaseModelFilterSet):
@@ -108,3 +108,65 @@ class BusinessSessionFilterSet(BaseModelFilterSet):
             "started_after",
             "started_before",
         ]
+
+
+class BadgeFilterSet(BaseModelFilterSet):
+    """Filter for Badge model."""
+
+    badge_type = filters.ChoiceFilter(
+        choices=[
+            ("blocking", "Blocking"),
+            ("warning", "Warning"),
+            ("info", "Info"),
+            ("bravo", "Bravo Can Help"),
+        ],
+        label="Badge Type",
+    )
+    owner = filters.NumberFilter(field_name="owner__id", label="Owner ID")
+    resolved = filters.BooleanFilter(
+        method="filter_resolved", label="Resolved"
+    )
+    rule_key = filters.CharFilter(
+        field_name="rule_key", lookup_expr="exact", label="Rule Key"
+    )
+    content_type = filters.CharFilter(
+        method="filter_content_type",
+        label="Content Type (model name like 'task' or numeric ID)",
+    )
+    object_id = filters.NumberFilter(
+        field_name="object_id", label="Object ID"
+    )
+    escalated = filters.BooleanFilter(
+        field_name="escalated", label="Escalated"
+    )
+
+    class Meta:
+        model = Badge
+        fields = [
+            "badge_type",
+            "owner",
+            "resolved",
+            "rule_key",
+            "content_type",
+            "object_id",
+            "escalated",
+        ]
+
+    def filter_resolved(self, queryset, name, value):
+        if value is True:
+            return queryset.filter(resolved_at__isnull=False)
+        return queryset.filter(resolved_at__isnull=True)
+
+    def filter_content_type(self, queryset, name, value):
+        """Accept either a numeric ContentType ID or a model name (e.g. 'task')."""
+        if value is None or value == "":
+            return queryset
+        if str(value).isdigit():
+            return queryset.filter(content_type_id=int(value))
+        from django.contrib.contenttypes.models import ContentType
+
+        try:
+            ct = ContentType.objects.get(model=str(value).lower())
+        except ContentType.DoesNotExist:
+            return queryset.none()
+        return queryset.filter(content_type=ct)

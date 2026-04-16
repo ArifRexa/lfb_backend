@@ -1,6 +1,7 @@
 """
 Integration serializers.
 """
+
 from .slack import (
     SlackAccountSerializer,
     SlackChannelSerializer,
@@ -24,30 +25,33 @@ from .gmail import (
     CreateSenderMappingSerializer,
     ServiceAccountStatusSerializer,
 )
+from .fireflies import FirefliesMeetingSerializer
 
 __all__ = [
     # Slack
-    'SlackAccountSerializer',
-    'SlackChannelSerializer',
-    'SlackChannelSelectionSerializer',
-    'SlackMessageSerializer',
-    'SlackMessageListSerializer',
-    'ProjectSlackChannelSerializer',
-    'ConnectChannelToProjectSerializer',
-    'SlackAccountWithAuthSerializer',
+    "SlackAccountSerializer",
+    "SlackChannelSerializer",
+    "SlackChannelSelectionSerializer",
+    "SlackMessageSerializer",
+    "SlackMessageListSerializer",
+    "ProjectSlackChannelSerializer",
+    "ConnectChannelToProjectSerializer",
+    "SlackAccountWithAuthSerializer",
     # Gmail
-    'GmailAccountSerializer',
-    'GmailEmailListSerializer',
-    'GmailEmailDetailSerializer',
-    'GmailAccountWithAuthSerializer',
+    "GmailAccountSerializer",
+    "GmailEmailListSerializer",
+    "GmailEmailDetailSerializer",
+    "GmailAccountWithAuthSerializer",
     # Email Threads
-    'EmailThreadListSerializer',
-    'EmailThreadDetailSerializer',
-    'LinkThreadSerializer',
+    "EmailThreadListSerializer",
+    "EmailThreadDetailSerializer",
+    "LinkThreadSerializer",
     # Sender Mappings
-    'SenderClientMappingSerializer',
-    'SenderProjectMappingSerializer',
-    'CreateSenderMappingSerializer',
+    "SenderClientMappingSerializer",
+    "SenderProjectMappingSerializer",
+    "CreateSenderMappingSerializer",
     # Service Account
-    'ServiceAccountStatusSerializer',
+    "ServiceAccountStatusSerializer",
+    # Fireflies
+    "FirefliesMeetingSerializer",
 ]

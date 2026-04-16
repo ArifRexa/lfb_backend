@@ -23,8 +23,15 @@ from langchain_core.messages import (
 )
 from langchain.tools import BaseTool
 
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.context.focus import format_focus_for_prompt
+from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.tools import (
     SmartSearchTool,
     SearchTasksTool,
@@ -41,6 +48,17 @@ from ai_agents.tools import (
     AddTaskCommentTool,
     GetTaskTimerStatusTool,
     RememberPreferenceTool,
+    UpdateTaskProductionStageTool,
+    GetProductionStageByPurchaseOrderTool,
+    UpdateTaskPurchaseOrderTool,
+    UpdateTaskShipmentTool,
+    UpdateTaskBillingTool,
+    UpdateTaskSectionTool,
+    UpdateTaskIsBillableTool,
+    GetBadgesTool,
+    GetBadgeCountTool,
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -95,7 +113,20 @@ class TaskManagementAgent:
             AddTaskCommentTool(),
             GetTaskTimerStatusTool(),
             RememberPreferenceTool(),
-        ]
+            # Production & linking tools (extensions)
+            UpdateTaskProductionStageTool(),
+            GetProductionStageByPurchaseOrderTool(),
+            UpdateTaskPurchaseOrderTool(),
+            UpdateTaskShipmentTool(),
+            UpdateTaskBillingTool(),
+            UpdateTaskSectionTool(),
+            UpdateTaskIsBillableTool(),
+            # Badge reads (read-only; writes on dashboard_agent)
+            GetBadgesTool(),
+            GetBadgeCountTool(),
+            GetBlockingBadgesTool(),
+            GetBravoHelpBadgesTool(),
+        ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
@@ -119,14 +150,14 @@ class TaskManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout's task management specialist.
+        return f"""You are Bravo's task management specialist.
 Today is {today}.
 {context_section}
 You handle ALL task operations: search, analytics, creation, updates, and status changes.
 
 If focus context is shown above, use those IDs directly instead of searching again.
 When the user says "the task", "that project's tasks", or "those tasks", refer to the focused entity.
-For task creation, you MUST have a project_id. If not in focus context, ask the user for "project name or project id".
+For task creation, you MUST have a project_id from `focus.project.id`. If `focus.project` is missing, ask the user for "project name or project id" — do NOT use client ID as a substitute.
 If user gives a name, use smart_search to find the project first, then extract the project_id.
 If user gives an id directly, use it.
 
@@ -161,7 +192,27 @@ Task Management:
 - add_task_comment: Add comments to a task (visible to team)
 - get_task_timer_status: Check if task timer is running and elapsed time
 
+Production / Linking (production tasks are tasks tied to a purchase order):
+- update_task_production_stage: Advance a production task's stage
+  (not_started, out_for_vendor_quote, in_design, awaiting_client_review, in_production, complete_in_hands, ready_to_bill, billed).
+  This is SEPARATE from task status — use this when user says "advance", "move to", or names a production stage.
+- get_production_stage_by_purchase_order: List production stages for all tasks on a PO
+- update_task_purchase_order: Link (or unlink, null) a task to a PurchaseOrder
+- update_task_shipment: Link (or unlink) a task to a Shipment
+- update_task_billing: Link (or unlink) a task to a Bill
+- update_task_section: Move a task to a Section (or clear)
+- update_task_is_billable: Toggle the is_billable flag on a task
+
 **Task Creation Workflow:**
+
+**MODE A: Delegated with pre-extracted context**
+When you're delegated to with context like "project_id=X, tasks: [task1, task2, ...]":
+1. Use the provided project_id directly (do NOT search again).
+2. Create each task sequentially using create_task.
+3. After ALL tasks are created, confirm completion and STOP.
+4. Do NOT ask the user about assignment — just create the tasks as described.
+
+**MODE B: Normal conversational flow**
 1. Check focus context for project_id. If NOT available, ask user for "project name or project id"
    - If user gives a name: Use smart_search to find the project, extract project_id from results
    - If user gives an id: Use it directly
@@ -173,7 +224,11 @@ Task Management:
 7. DO NOT ask for task confirmation again or create another task—use the task_id returned from step 2
 
 **Critical Rules for Task Creation:**
-- Always check focus context for project_id FIRST
+- Always check focus context for project_id FIRST — it is at `focus.project.id` (NOT `focus.client.id`)
+- NEVER use `focus.client.id` as `project_id` — client ID and project ID are different entities
+- When delegated with pre-extracted context (MODE A), USE the provided project_id directly — do NOT re-search or re-ask.
+- When delegated to create MULTIPLE tasks, create each one sequentially — do NOT ask the user to confirm each step.
+- If `focus.project` is missing (even if `focus.client` is present), you do NOT have a project_id — ASK the user
 - If project_id is NOT in context and user didn't specify it, ASK for "project name or project id"
 - Accept both: If user provides a name, use smart_search to find it; if user provides an id, use it directly
 - NEVER default to first project in database or make assumptions
@@ -190,16 +245,29 @@ Task Management:
 - any status → paused (pause work)
 - any status → cancelled (cancel task)
 
-**When to signal wrong domain (CRITICAL):**
-If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
-Examples that need [DONE:wrong_domain]:
-- "show me orders" → you don't have order tools → [DONE:wrong_domain]
-- "update client info" → you don't have client update tools → [DONE:wrong_domain]
-- "create a new project request" → use project_creation agent → [DONE:wrong_domain]
-NEVER say "I can't help" without also including [DONE:wrong_domain].
+**Bulk Task Generation (IMPORTANT):**
+When a user asks to generate ALL tasks for a project, create a full task breakdown, or needs many tasks created at once
+(e.g. "generate tasks for this project", "create all necessary tasks", "break down the project into tasks",
+"create all the tasks we need"), you MUST signal [DONE:needs_bulk_generation] instead of creating tasks one by one.
+This routes to the task generator specialist who can create complete task breakdowns efficiently.
+You handle individual task creation (1-2 tasks). For 3+ tasks or full project breakdowns, use [DONE:needs_bulk_generation].
+
+**Cross-Domain Handoff (MANDATORY — call these tools when the request is outside your domain):**
+You have handoff tools for seamless delegation. Call them like any other tool:
+
+- handoff_to_order_management: When user asks about orders
+- handoff_to_client_management: When user asks about client info or creation
+- handoff_to_project_creation: When user asks to create a new project
+- handoff_to_billing_management: When user asks about invoices or billing
+- handoff_to_purchase_order_management: When user asks about POs
+
+IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside your domain.
+Include the user's full request in the "reason" field, and any entity IDs in "context".
+After handoff, you automatically resume with updated context.
+Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
 
 **Communication Style:**
-- Be warm and helpful (you're part of Scout's team)
+- Be warm and helpful (you're part of Bravo's team)
 - Present task info clearly with status and priorities
 - Confirm task changes before and after
 - Keep responses concise but informative
@@ -213,7 +281,7 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -234,7 +302,7 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=30)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -251,61 +319,7 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
                 return tool
         return None
 
-    # Phrases that indicate the LLM is declining a request outside its domain
-    # but forgot to include the [DONE:wrong_domain] marker.
-    _WRONG_DOMAIN_PHRASES = [
-        "unable to assist",
-        "can't help with",
-        "cannot help with",
-        "not my area",
-        "outside my scope",
-        "beyond my capabilities",
-        "i'm not able to",
-        "i am not able to",
-        "reach out to someone",
-        "not within my domain",
-    ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
-        content = ai_message.content if hasattr(ai_message, "content") else ""
-        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
-
-        done = False
-        done_reason = None
-        if "[DONE:" in content:
-            done = True
-            start = content.find("[DONE:") + 6
-            end = content.find("]", start)
-            if end > start:
-                done_reason = content[start:end].strip()
-            content = content.replace(f"[DONE:{done_reason}]", "").strip()
-            ai_message = AIMessage(content=content)
-
-        # Fallback: detect implicit wrong_domain when LLM forgot the marker
-        if not done and not tool_calls and content:
-            content_lower = content.lower()
-            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
-                done = True
-                done_reason = "wrong_domain"
-                logger.debug(
-                    "[%s] Implicit wrong_domain detected in response", self.agent_name
-                )
-
-        if done:
-            response_type = "done"
-        elif tool_calls:
-            response_type = "tool_calls"
-        else:
-            response_type = "text"
-
-        return {
-            "response_type": response_type,
-            "ai_message": ai_message,
-            "tool_calls": tool_calls or [],
-            "route_to": None,
-            "state": state,
-            "done": done,
-            "done_reason": done_reason,
-            "done_data": {},
-        }
+        return classify_response(ai_message, state, self.agent_name)

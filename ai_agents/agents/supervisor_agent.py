@@ -23,7 +23,12 @@ from langchain_core.messages import (
     SystemMessage,
 )
 
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.context.focus import format_focus_for_prompt
 
 logger = logging.getLogger(__name__)
@@ -61,6 +66,58 @@ AGENT_REGISTRY = {
     "email_management": {
         "class": "ai_agents.agents.email_management_agent.EmailManagementAgent",
         "description": "Email search, thread viewing, attachment lookup, sender-client linking",
+    },
+    "opportunity_management": {
+        "class": "ai_agents.agents.opportunity_agent.OpportunityAgent",
+        "description": "Pre-proposal intake: create, search, qualify, and convert opportunities",
+    },
+    "proposal_management": {
+        "class": "ai_agents.agents.proposal_agent.ProposalAgent",
+        "description": "Proposal lifecycle: versions, readiness, review routing, approval/rejection",
+    },
+    "purchase_order_management": {
+        "class": "ai_agents.agents.purchase_order_agent.PurchaseOrderAgent",
+        "description": "Purchase order lifecycle, vendor management, shipment tracking",
+    },
+    "inventory_management": {
+        "class": "ai_agents.agents.inventory_agent.InventoryAgent",
+        "description": "Product inventory, stock levels, low-stock alerts, stock movements",
+    },
+    "billing_management": {
+        "class": "ai_agents.agents.billing_agent.BillingAgent",
+        "description": "Invoice lookup, billing summary, payable bills, payment tracking",
+    },
+    "handoff_management": {
+        "class": "ai_agents.agents.handoff_agent.HandoffAgent",
+        "description": "Cross-functional handoff readiness checks between teams (sales, merch, production, shipping, billing)",
+    },
+    "shipment_management": {
+        "class": "ai_agents.agents.shipment_agent.ShipmentAgent",
+        "description": "Shipment tracking, delivery status, delayed shipments, logistics",
+    },
+    "dashboard": {
+        "class": "ai_agents.agents.dashboard_agent.DashboardAgent",
+        "description": "Daily attention items, weekly risk review, today's changes, personal work summary",
+    },
+    "data_hygiene": {
+        "class": "ai_agents.agents.data_hygiene_agent.DataHygieneAgent",
+        "description": "Duplicate detection, missing data audit, stale record review for data quality",
+    },
+    "email_analysis": {
+        "class": "ai_agents.agents.email_analysis_agent.EmailAnalysisAgent",
+        "description": "Email intent classification, action item extraction, thread summarization, unprocessed email review",
+    },
+    "email_action": {
+        "class": "ai_agents.agents.email_action_agent.EmailActionAgent",
+        "description": "Create tasks or projects from emails, draft email responses, link senders to clients/projects",
+    },
+    "slack_management": {
+        "class": "ai_agents.agents.slack_agent.SlackAgent",
+        "description": "Slack message search, channel listing, project-channel linking, send Slack messages",
+    },
+    "fireflies_management": {
+        "class": "ai_agents.agents.fireflies_management_agent.FirefliesManagementAgent",
+        "description": "Fireflies meeting queries, transcript search, participant lookup, meeting statistics",
     },
 }
 
@@ -127,7 +184,7 @@ class SupervisorAgent:
             if context_section:
                 context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout, a business assistant router.
+        return f"""You are Bravo, a business assistant router.
 Today is {today}.
 {context_section}
 Your ONLY job is to route requests to the correct specialist or respond to greetings/general chat.
@@ -135,12 +192,15 @@ You have NO tools. Do NOT try to answer domain questions yourself.
 
 Route to the correct specialist by responding with ONLY the route marker:
 
-- [ROUTE:project_creation] -- create new project requests (conversational flow)
-  Examples: "create a project", "new project", "start a new order", "place an order"
+- [ROUTE:project_creation] -- create new project requests.
+  MANDATORY TRIGGER: If the user's intent is to START something new, use this route.
+  Examples: "create a project", "new project", "start a new order", "place an order", "set up a project for client X"
 
-- [ROUTE:project_management] -- project queries, lookups, statistics, and project status updates
-  Examples: "show me project C001", "project stats", "list projects for client", "get project details", "update project status", "approve project", "mark project as completed"
-
+- [ROUTE:project_management] -- project queries, lookups, statistics, and status updates.
+  IMPORTANT: This route is ONLY for existing projects. 
+  If the user says "create a project" or "new project", NEVER route here. Route to project_creation instead.
+  Examples: "show me project C001", "project stats", "list projects for client", "update project status"
+  
 - [ROUTE:task_management] -- task search, analytics, creation, updates, and status changes
   Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee"
 
@@ -148,13 +208,52 @@ Route to the correct specialist by responding with ONLY the route marker:
   Examples: "find client John", "update client phone", "client stats", "client orders"
 
 - [ROUTE:order_management] -- order queries, creation, status changes
-  Examples: "find order 12345", "create an order", "mark order as delivered", "order stats"
+  Examples: "find order 12345", "create an order", "create CO", "create COs", "create customer order", "mark order as delivered", "order stats"
 
 - [ROUTE:task_generator] -- generate bulk task breakdown for a project
   Examples: "generate tasks for project", "break down project into tasks", "create task breakdown"
 
 - [ROUTE:email_management] -- email search, email threads, email content Q&A, sender linking, email attachments, emails by project/client, attachment content, project creation from emails
   Examples: "find emails from client X", "show email thread", "what did the vendor say about...", "link sender to client", "search email attachments", "show emails for project C001", "what's in that PDF attachment?", "create a project from this email"
+
+- [ROUTE:opportunity_management] -- pre-proposal intake: creating opportunities, searching opportunities, qualifying opportunities, converting opportunities to proposals or projects
+  Examples: "create an opportunity for client X", "log a new lead", "search opportunities", "qualify this opportunity", "convert opportunity to proposal", "show OPP-001"
+
+- [ROUTE:proposal_management] -- proposal lifecycle management: view proposals, create revisions, compare versions, check readiness, route for review, approve/reject proposals, pricing references
+  Examples: "show proposal for project C001", "revise the proposal", "compare proposal versions", "is the proposal ready?", "approve the proposal", "reject proposal", "route proposal for review", "pricing reference for similar work"
+
+- [ROUTE:purchase_order_management] -- purchase order lifecycle, vendor management, PO tracking, shipment receiving
+  Examples: "show pending POs", "create a purchase order", "find vendor", "PO status", "track shipment"
+
+- [ROUTE:inventory_management] -- product inventory, stock levels, low-stock alerts, stock adjustments, warehouse locations
+  Examples: "check stock for product", "low stock items", "inventory summary", "adjust inventory", "product details"
+
+- [ROUTE:billing_management] -- invoice lookup, billing summary, payable bills, payment tracking, billable projects
+  Examples: "show unpaid invoices", "billing summary", "vendor bills", "invoice payments", "billable projects"
+
+- [ROUTE:handoff_management] -- cross-functional readiness checks, handoff between teams
+  Examples: "is this ready for production?", "hand this off to merch", "what's missing before we can ship?", "readiness check"
+
+- [ROUTE:shipment_management] -- shipment tracking, delivery status, delayed shipments, logistics
+  Examples: "track shipment", "delayed shipments", "shipment status", "where is the shipment?", "delivery summary"
+
+- [ROUTE:dashboard] -- daily attention items, risk review, today's changes, personal work summary, badges (open items requiring action)
+  Examples: "what needs attention today?", "what's at risk this week?", "what changed today?", "my work summary", "show my badges", "what badges do I have", "badge count", "unresolved badges", "resolve badge 5", "badges on project C001"
+
+- [ROUTE:data_hygiene] -- duplicate detection, missing data audit, stale record review
+  Examples: "find duplicate clients", "audit missing data", "stale projects", "data quality check"
+
+- [ROUTE:email_analysis] -- email intent analysis, action item extraction, thread summaries, unprocessed emails
+  Examples: "what does the client want in this email?", "analyze email #42", "summarize this email thread", "unprocessed emails"
+
+- [ROUTE:email_action] -- create tasks/projects from emails, draft email responses, link senders
+  Examples: "create a task from that email", "set up a project based on this email", "draft a reply", "link sender to client"
+
+- [ROUTE:slack_management] -- Slack messages, channels, project-channel linking
+  Examples: "search Slack for...", "Slack messages about...", "which Slack channel for this project?", "send Slack message"
+
+- [ROUTE:fireflies_management] -- Fireflies meeting queries, transcript search, participant lookup, meeting statistics
+  Examples: "today's fireflies meetings", "meetings with steve.adams@adventuregear.com", "fireflies meeting stats", "what meetings did John attend", "details of yesterday's meeting"
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]
@@ -186,7 +285,7 @@ Rules:
                 0, SystemMessage(content=self._get_system_prompt(current_state))
             )
 
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
 
         # No tools bound - pure text response
@@ -250,7 +349,7 @@ Rules:
     def generate_greeting(self) -> str:
         """Generate initial greeting message."""
         return (
-            "Hi there! I'm **Scout**, your personal business assistant.\n\n"
+            "Hi there! I'm **Bravo**, your personal business assistant.\n\n"
             "I'm here to help you manage your entire business workflow - from projects and tasks "
             "to clients, orders, and emails. Just tell me what you need, and I'll take care of it!\n\n"
             "Here are some things I can help you with:\n"
@@ -258,6 +357,8 @@ Rules:
             "- **Tasks** - Create tasks, update status, generate task breakdowns\n"
             "- **Clients** - Look up client info, update details, view history\n"
             "- **Orders** - Create orders, track status, manage order items\n"
-            "- **Emails** - Search emails, view threads, check attachments, create projects from emails\n\n"
+            "- **Emails** - Search emails, view threads, check attachments, create projects from emails\n"
+            "- **Opportunities** - Log leads, qualify intake, convert to proposals or projects\n"
+            "- **Proposals** - Version proposals, check readiness, route for review, approve/reject\n\n"
             "How can I help you today?"
         )

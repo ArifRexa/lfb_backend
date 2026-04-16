@@ -75,7 +75,7 @@ APPS = [
     "integration",
     "purchase_order",
     "inventory",
-    "ai_agents",
+    "ai_agents.apps.AiAgentsConfig",
     "billing",
     "preference",
     "quoting",
@@ -276,6 +276,21 @@ CELERY_BEAT_SCHEDULE = {
         "task": "quoting.tasks.expire_old_quotes",
         "schedule": crontab(hour=0, minute=0),  # Run at midnight
     },
+    # Bravo: Cleanup abandoned workflow drafts daily at 3 AM
+    "cleanup-abandoned-workflow-drafts": {
+        "task": "ai_agents.cleanup_abandoned_workflow_drafts",
+        "schedule": crontab(hour=3, minute=0),  # Daily at 3:00 AM
+    },
+    # Bravo: Daily badge digest at 8 AM
+    "daily-badge-digest": {
+        "task": "ai_agents.generate_daily_badge_digests",
+        "schedule": crontab(hour=8, minute=0),  # Daily at 8:00 AM
+    },
+    # Bravo: Check for badge escalations every hour
+    "check-badge-escalations": {
+        "task": "ai_agents.check_badge_escalations",
+        "schedule": crontab(minute=0),  # Every hour at :00
+    },
 }
 LOGGING = {
     "version": 1,
@@ -304,6 +319,29 @@ LOGGING = {
         },
     },
 }
+# ── AI Agents dedicated log file ──
+if env.bool("ENABLED_AI_LOGGING", False):
+    AI_LOG_DIR = BASE_DIR / "logs"
+    AI_LOG_DIR.mkdir(exist_ok=True)
+    LOGGING["formatters"]["ai_verbose"] = {
+        "format": "[{asctime}] {levelname} [{name}] {message}",
+        "style": "{",
+        "datefmt": "%Y-%m-%d %H:%M:%S",
+    }
+    LOGGING["handlers"]["ai_file"] = {
+        "class": "logging.handlers.RotatingFileHandler",
+        "filename": str(AI_LOG_DIR / "ai_agents.log"),
+        "maxBytes": 10 * 1024 * 1024,  # 10 MB
+        "backupCount": 5,
+        "formatter": "ai_verbose",
+        "encoding": "utf-8",
+    }
+    LOGGING["loggers"]["ai_agents"] = {
+        "handlers": ["ai_file", "console"],
+        "level": env.str("AI_LOG_LEVEL", "DEBUG"),
+        "propagate": False,
+    }
+
 if env.bool("ENABLED_VL_LOGGING", True):
     LOGGING["handlers"].update(
         {
@@ -426,6 +464,18 @@ SLACK_REDIRECT_URI = env.str(
 SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
 
 # ========================================
+# Fireflies.ai Integration Configuration
+# ========================================
+FIREFLIES_API_KEY = env.str("FIREFLIES_API_KEY", "")
+FIREFLIES_WEBHOOK_SECRET = env.str("FIREFLIES_WEBHOOK_SECRET", "")
+
+# ========================================
+# Used to auto-append account reference to PO vendor messages.
+# ========================================
+FEDEX_ACCOUNT_NUMBER = env.str("FEDEX_ACCOUNT_NUMBER", "")
+UPS_ACCOUNT_NUMBER = env.str("UPS_ACCOUNT_NUMBER", "")
+
+# ========================================
 # Gmail Integration Configuration
 # ========================================
 # "oauth" = Use per-user OAuth flow (legacy)
@@ -464,6 +514,41 @@ GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 # OpenAI API key for AI agents
 # Get from https://platform.openai.com/api-keys
 OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
+OPENAI_MODEL = env.str("OPENAI_MODEL", "gpt-4o-mini")
+OPENAI_MODEL_FAST = env.str("OPENAI_MODEL_FAST", "gpt-4o-mini")
+
+# Anthropic configuration (optional alternative provider)
+# Get key from https://console.anthropic.com/
+ANTHROPIC_API_KEY = env.str("ANTHROPIC_API_KEY", "")
+ANTHROPIC_MODEL = env.str("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+ANTHROPIC_MODEL_FAST = env.str("ANTHROPIC_MODEL_FAST", "claude-haiku-4-5")
+
+# LLM provider switch: "openai" (default/fallback) or "anthropic"
+LLM_PROVIDER = env.str("LLM_PROVIDER", "openai").lower()
+LLM_ENABLE_CACHE = env.bool("LLM_ENABLE_CACHE", True)
+
+# Bravo planner/executor feature flags
+BRAVO_USE_PLANNER = env.bool("BRAVO_USE_PLANNER", False)
+BRAVO_PARALLEL_TOOL_CALLS = env.bool("BRAVO_PARALLEL_TOOL_CALLS", True)
+# Unified LLM router — replaces shortcuts/regex/supervisor layers when True
+BRAVO_NEW_ROUTER = env.bool("BRAVO_NEW_ROUTER", False)
+
+# ========================================
+# Bravo Workflow Engine Configuration
+# ========================================
+
+# Feature flags for Bravo workflow system (Phase 1)
+USE_WORKFLOW_ENGINE = env.bool("USE_WORKFLOW_ENGINE", False)
+USE_HIERARCHICAL_ROUTING = env.bool("USE_HIERARCHICAL_ROUTING", False)
+
+# Cost governance: per-session and per-user LLM call limits
+BRAVO_COST_LIMITS = {
+    "max_llm_calls_per_session": env.int("BRAVO_MAX_LLM_CALLS_PER_SESSION", 50),
+    "max_llm_calls_per_user_per_day": env.int(
+        "BRAVO_MAX_LLM_CALLS_PER_USER_PER_DAY", 500
+    ),
+    "max_llm_calls_per_workflow": env.int("BRAVO_MAX_LLM_CALLS_PER_WORKFLOW", 20),
+}
 
 # ========================================
 # Email Configuration
