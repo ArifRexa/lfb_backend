@@ -118,24 +118,26 @@ class UserViewSet(BaseModelViewSet):
             return response.Response(cached_response)
 
         qs = self.filter_queryset(
-            User.objects.prefetch_related("client_profile")
-            .filter(superior=None, role=UserRoleChoices.CLIENT)
-            .annotate(company_name=F("client_profile__company_name"))
-            .order_by(Lower("name"), "id")
-            .values(
-                "id",
-                "name",
-                "image",
-                "email",
-                "username",
-                "role",
-                "company_name",
-                "is_shopify_inventory",
-                "shopify_store_code",
-                "tax_value",
-                "tax_type",
-                "service_markup_value",
-                "service_markup_type",
+            self.filter_queryset(
+                User.objects.prefetch_related("client_profile")
+                .filter(superior=None, role=UserRoleChoices.CLIENT)
+                .annotate(company_name=F("client_profile__company_name"))
+                .order_by(Lower("name"), "id")
+                .values(
+                    "id",
+                    "name",
+                    "image",
+                    "email",
+                    "username",
+                    "role",
+                    "company_name",
+                    "is_shopify_inventory",
+                    "shopify_store_code",
+                    "tax_value",
+                    "tax_type",
+                    "service_markup_value",
+                    "service_markup_type",
+                )
             )
         )
         page = self.paginate_queryset(qs)
