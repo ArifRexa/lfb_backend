@@ -279,7 +279,7 @@ def notify_to_asssignee_and_assigne_by_on_comment(sender, instance, created, **k
         notification = Notification.objects.create(
             title=title,
             message=message,
-            content_object=instance,  # Link to the comment
+            content_object=instance.task,  # Link to the task
             notification_type=NotificationTypeChoices.NEW_COMMENT,
         )
         notification.recipients.set(recipients)
