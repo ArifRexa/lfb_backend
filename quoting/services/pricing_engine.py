@@ -27,7 +27,7 @@ import logging
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
-from django.db import transaction
+from django.db import transaction, models
 
 from inventory.models import Product
 from purchase_order.models import Vendor, VendorService, VendorServicePricing

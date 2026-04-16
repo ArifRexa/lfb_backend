@@ -24,7 +24,7 @@ class QuoteLineItemSerializer(serializers.ModelSerializer):
     class Meta:
         model = QuoteLineItem
         fields = [
-            "id", "product", "vendor", "pricing_rule",
+            "id", "quote", "product", "vendor", "pricing_rule",
             "description", "sku", "color", "size", "category", "quantity",
             # Cost components
             "blank_cost", "print_cost", "tagging_cost", "decoration_cost", "item_cost",
