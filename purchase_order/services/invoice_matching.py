@@ -825,3 +825,92 @@ class InvoiceMatchingService:
             stock_movements_created=stock_movements_count,
             purchase_order_fully_received=fully_received,
         )
+
+    def check_invoice_amount_tolerance(
+        self,
+        purchase_order: Order,
+        invoice_total: float,
+    ) -> dict:
+        """
+        Compare vendor invoice total against PO total and create a Badge.
+
+        Tolerance rules (client spec):
+          PO total < $500  → tolerance ±$1.00  → within=Warning badge, outside=Blocking badge
+          PO total >= $500 → tolerance ±$5.00  → within=Warning badge, outside=Blocking badge
+
+        Returns a dict with keys: match (bool), difference (Decimal), badge_created (bool).
+        """
+        from decimal import Decimal
+        from django.contrib.contenttypes.models import ContentType
+        from ai_agents.models import Badge, BadgeType
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+
+        po_total = Decimal(str(purchase_order.total_amount or 0))
+        inv_total = Decimal(str(invoice_total))
+        difference = abs(po_total - inv_total)
+
+        if po_total < Decimal("500"):
+            tolerance = Decimal("1.00")
+        else:
+            tolerance = Decimal("5.00")
+
+        within_tolerance = difference <= tolerance
+
+        # Resolve badge owner: prefer production manager role, fall back to created_by
+        owner = None
+        try:
+            owner = User.objects.filter(role="production_manager", is_active=True).first()
+        except Exception:
+            pass
+        if not owner:
+            owner = purchase_order.created_by
+
+        if not owner:
+            # No owner found — skip badge creation
+            return {"match": within_tolerance, "difference": difference, "badge_created": False}
+
+        ct = ContentType.objects.get_for_model(purchase_order)
+        rule_key = "po_vendor_invoice_amount_mismatch"
+
+        # Resolve any previously open badge for this rule on this PO first
+        from django.utils import timezone as tz
+        Badge.objects.filter(
+            content_type=ct,
+            object_id=purchase_order.pk,
+            rule_key=rule_key,
+            resolved_at__isnull=True,
+        ).update(
+            resolved_at=tz.now(),
+            resolution_method="auto",
+            resolution_note="Re-evaluated on new invoice submission.",
+        )
+
+        badge_type = BadgeType.WARNING if within_tolerance else BadgeType.BLOCKING
+        po_total_display = f"${po_total:,.2f}"
+        inv_total_display = f"${inv_total:,.2f}"
+        diff_display = f"${difference:,.2f}"
+
+        if within_tolerance:
+            description = (
+                f"Vendor invoice total ({inv_total_display}) differs from PO total "
+                f"({po_total_display}) by {diff_display} — within tolerance. Please review."
+            )
+        else:
+            description = (
+                f"Vendor invoice total ({inv_total_display}) differs from PO total "
+                f"({po_total_display}) by {diff_display} — outside tolerance (±${tolerance}). "
+                "Must be resolved before billing."
+            )
+
+        Badge.objects.create(
+            badge_type=badge_type,
+            content_type=ct,
+            object_id=purchase_order.pk,
+            description=description,
+            rule_key=rule_key,
+            owner=owner,
+        )
+
+        return {"match": within_tolerance, "difference": difference, "badge_created": True}

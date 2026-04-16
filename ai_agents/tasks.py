@@ -466,3 +466,187 @@ def test_agent_task():
             "status": "error",
             "message": str(e)
         }
+
+
+# =============================================================================
+# Bravo Workflow Engine Tasks
+# =============================================================================
+
+
+@shared_task(
+    name="ai_agents.cleanup_abandoned_workflow_drafts",
+    bind=True,
+    max_retries=1,
+)
+def cleanup_abandoned_workflow_drafts(self):
+    """
+    Mark expired WorkflowDrafts as abandoned and release their locks.
+
+    Runs daily at 3 AM via Celery beat. Finds drafts where:
+    - status is "in_progress"
+    - expires_at has passed
+    """
+    from ai_agents.models import WorkflowDraft
+    from ai_agents.workflows.locks import release_workflow_lock
+
+    now = timezone.now()
+    expired_drafts = WorkflowDraft.objects.filter(
+        status=WorkflowDraft.Status.IN_PROGRESS,
+        expires_at__lt=now,
+    )
+
+    count = 0
+    for draft in expired_drafts:
+        # Release any held locks
+        if draft.locked_entity_type and draft.locked_entity_id:
+            release_workflow_lock(draft.workflow_type, draft.locked_entity_id)
+
+        draft.status = WorkflowDraft.Status.ABANDONED
+        draft.abandoned_reason = "timeout"
+        draft.save(update_fields=["status", "abandoned_reason", "updated_at"])
+        count += 1
+
+    if count > 0:
+        logger.info("Cleaned up %d abandoned workflow drafts", count)
+
+    return {"abandoned_count": count}
+
+
+# =============================================================================
+# Badge System Tasks
+# =============================================================================
+
+
+@shared_task(
+    name="ai_agents.generate_daily_badge_digests",
+    bind=True,
+    max_retries=1,
+)
+def generate_daily_badge_digests(self):
+    """
+    Generate and deliver daily badge digests for all users with open badges.
+
+    Runs every morning at 8 AM via Celery Beat.
+    Groups badges into 3 sections:
+      1. "Needs attention today" — Blocking + time-sensitive Warnings
+      2. "Bravo can resolve" — BravoCanHelp badges with suggested action
+      3. "Low priority" — Info badges
+    Delivers via the existing Notification system (real-time WebSocket).
+    """
+    from django.contrib.auth import get_user_model
+    from ai_agents.models import Badge
+    from notification.constants import NotificationTypeChoices
+    from notification.models import Notification
+
+    User = get_user_model()
+    users_with_badges = User.objects.filter(
+        owned_badges__resolved_at__isnull=True,
+        is_active=True,
+    ).distinct()
+
+    delivered = 0
+    for user in users_with_badges:
+        open_badges = list(Badge.objects.filter(
+            owner=user,
+            resolved_at__isnull=True,
+        ).select_related("content_type").order_by("-badge_type", "-created_at"))
+
+        if not open_badges:
+            continue
+
+        # Also include badges escalated TO this user
+        escalated_to_me = list(Badge.objects.filter(
+            escalated_to=user,
+            resolved_at__isnull=True,
+        ).exclude(owner=user).select_related("content_type"))
+
+        needs_attention = [b for b in open_badges if b.badge_type in ("blocking", "warning")]
+        needs_attention.extend(escalated_to_me)
+        bravo_can_help = [b for b in open_badges if b.badge_type == "bravo"]
+        low_priority = [b for b in open_badges if b.badge_type == "info"]
+
+        # Build digest message
+        lines = [f"Good morning! Here's your badge digest:"]
+        if needs_attention:
+            lines.append(f"\nNeeds Attention ({len(needs_attention)}):")
+            for b in needs_attention[:10]:
+                prefix = "BLOCKING" if b.badge_type == "blocking" else "WARNING"
+                lines.append(f"  [{prefix}] {b.description}")
+            if len(needs_attention) > 10:
+                lines.append(f"  ... and {len(needs_attention) - 10} more")
+
+        if bravo_can_help:
+            lines.append(f"\nBravo Can Help ({len(bravo_can_help)}):")
+            for b in bravo_can_help[:5]:
+                lines.append(f"  {b.description}")
+                if b.suggested_action:
+                    lines.append(f"    Suggestion: {b.suggested_action}")
+
+        if low_priority:
+            lines.append(f"\nLow Priority ({len(low_priority)}):")
+            for b in low_priority[:5]:
+                lines.append(f"  {b.description}")
+
+        total = len(needs_attention) + len(bravo_can_help) + len(low_priority)
+        message = "\n".join(lines)
+
+        # Deliver via Notification system
+        try:
+            notification = Notification.objects.create(
+                title=f"Daily Badge Digest — {total} items need attention",
+                message=message,
+                notification_type=NotificationTypeChoices.BADGE_DIGEST,
+            )
+            notification.recipients.add(user)
+            delivered += 1
+        except Exception:
+            logger.exception("Failed to create badge digest for user %s", user.pk)
+
+    logger.info("Badge digests delivered to %d users", delivered)
+    return {"delivered": delivered}
+
+
+@shared_task(
+    name="ai_agents.check_badge_escalations",
+    bind=True,
+    max_retries=1,
+)
+def check_badge_escalations(self):
+    """
+    Check for blocking badges that need escalation.
+
+    Runs every hour via Celery Beat.
+    Blocking badges unresolved >48 hours:
+      → Escalate to owner's superior (via user.superior FK)
+      → Original owner is kept; escalated_to is set
+    """
+    from ai_agents.models import Badge
+
+    badges_to_check = Badge.objects.filter(
+        badge_type="blocking",
+        resolved_at__isnull=True,
+        escalated=False,
+    ).select_related("owner", "owner__superior")
+
+    escalated_count = 0
+    for badge in badges_to_check:
+        if not badge.needs_escalation:
+            continue
+
+        manager = badge.owner.superior if hasattr(badge.owner, "superior") else None
+        if manager and manager.is_active:
+            badge.escalate(manager)
+            escalated_count += 1
+            logger.info(
+                "Badge %s escalated from %s to %s",
+                badge.pk, badge.owner, manager,
+            )
+        else:
+            logger.warning(
+                "Badge %s needs escalation but owner %s has no active superior",
+                badge.pk, badge.owner,
+            )
+
+    if escalated_count > 0:
+        logger.info("Escalated %d blocking badges", escalated_count)
+    return {"escalated": escalated_count}

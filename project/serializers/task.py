@@ -204,6 +204,7 @@ class TaskSerializer(BaseModelSerializer):
             "ai_suggested_priority",
             "ai_suggestion_created_at",
             "ai_suggestion_reason",
+            "production_stage_updated_at",
         ]
 
     def get_latest_revision(self, obj):

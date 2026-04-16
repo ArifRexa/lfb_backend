@@ -1,0 +1,205 @@
+"""
+API views for Fireflies.ai integration.
+Provides webhook endpoint for receiving meeting transcripts.
+"""
+
+import logging
+from rest_framework import status, viewsets
+from rest_framework.decorators import action
+from rest_framework.response import Response
+from rest_framework.permissions import AllowAny
+from drf_spectacular.utils import extend_schema, extend_schema_view
+from django.views.decorators.csrf import csrf_exempt
+from django.utils.decorators import method_decorator
+
+from integration.models import FirefliesMeeting
+from integration.services import FirefliesService
+from integration.tasks import (
+    process_fireflies_webhook_task,
+)
+
+logger = logging.getLogger(__name__)
+
+
+@method_decorator(csrf_exempt, name="dispatch")
+@extend_schema_view()
+class FirefliesViewSet(viewsets.GenericViewSet):
+    """
+    ViewSet for Fireflies.ai integration endpoints.
+    Handles webhook notifications and meeting transcript management.
+    """
+
+    permission_classes = [AllowAny]
+    serializer_class = None
+
+    @extend_schema(
+        methods=["post"],
+        summary="Fireflies Webhook",
+        description="Receives webhook notifications from Fireflies.ai when transcription completes",
+        request={
+            "type": "object",
+            "properties": {
+                "meetingId": {"type": "string", "description": "Fireflies meeting ID"},
+                "eventType": {"type": "string", "description": "Type of event"},
+                "clientReferenceId": {
+                    "type": "string",
+                    "description": "Custom reference ID",
+                },
+            },
+            "required": ["meetingId"],
+        },
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "example": "success"},
+                    "message": {"type": "string", "example": "Webhook received"},
+                },
+            },
+            400: {
+                "type": "object",
+                "properties": {
+                    "status": {"type": "string", "example": "error"},
+                    "message": {"type": "string"},
+                },
+            },
+        },
+    )
+    @action(
+        detail=False,
+        methods=["get", "post"],
+        url_path="webhook",
+        permission_classes=[AllowAny],
+    )
+    def webhook(self, request):
+        """
+        Handle Fireflies webhook notifications.
+
+        This endpoint receives real-time notifications from Fireflies.ai
+        when a meeting transcription is complete. The webhook contains
+        basic meeting info (meetingId, eventType, clientReferenceId).
+
+        Also handles GET requests for webhook testing from Fireflies dashboard.
+        """
+        logger.info(
+            f"Fireflies webhook received: method={request.method}, data={request.data}"
+        )
+
+        try:
+            meeting_id = (
+                request.data.get("meetingId")
+                or request.data.get("meeting_id")
+                or request.query_params.get("meetingId")
+                or request.query_params.get("meeting_id")
+            )
+            event_type = (
+                request.data.get("event")
+                or request.data.get("eventType")
+                or request.data.get("event_type")
+                or "transcription_completed"
+            )
+            client_reference_id = request.data.get(
+                "clientReferenceId"
+            ) or request.data.get("client_reference_id")
+
+            if not meeting_id:
+                logger.warning(
+                    f"Fireflies webhook missing meetingId. Received data: {request.data}"
+                )
+                return Response(
+                    {"status": "error", "message": "Missing meetingId field"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            logger.info(
+                f"Fireflies webhook received: meeting_id={meeting_id}, "
+                f"event_type={event_type}, client_reference_id={client_reference_id}"
+            )
+
+            event_type_mapping = {
+                "meeting.transcribed": "transcription_completed",
+                "meeting.summarized": "summary_completed",
+            }
+            mapped_event_type = event_type_mapping.get(event_type, event_type)
+
+            process_fireflies_webhook_task.delay(
+                meeting_id=meeting_id,
+                client_reference_id=client_reference_id,
+            )
+
+            return Response(
+                {"status": "success", "message": "Webhook received, processing queued"},
+                status=status.HTTP_200_OK,
+            )
+
+        except Exception as e:
+            logger.error(f"Error processing Fireflies webhook: {e}", exc_info=True)
+            return Response(
+                {"status": "error", "message": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    @extend_schema(
+        methods=["get"],
+        summary="List Fireflies Meetings",
+        description="Get all meeting transcripts stored from Fireflies",
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "results": {"type": "array", "items": {"type": "object"}},
+                },
+            },
+        },
+    )
+    @action(detail=False, methods=["get"], url_path="meetings")
+    def list_meetings(self, request):
+        """
+        List all Fireflies meetings stored in the system.
+        """
+        from integration.serializers import FirefliesMeetingSerializer
+
+        meetings = FirefliesMeeting.objects.all()[:50]
+        serializer = FirefliesMeetingSerializer(meetings, many=True)
+        return Response({"results": serializer.data})
+
+    @extend_schema(
+        methods=["get"],
+        summary="Get Meeting Details",
+        description="Get details of a specific Fireflies meeting by fireflies_id or database id",
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "integer"},
+                    "fireflies_id": {"type": "string"},
+                    "title": {"type": "string"},
+                    "transcript_text": {"type": "string"},
+                    "summary": {"type": "string"},
+                    "is_processed": {"type": "boolean"},
+                },
+            },
+        },
+    )
+    @action(detail=False, methods=["get"], url_path="meetings/(?P<meeting_id>[^/.]+)")
+    def meeting_detail(self, request, meeting_id=None):
+        """
+        Get details of a specific Fireflies meeting.
+        Can lookup by fireflies_id (string) or database id (integer).
+        """
+        from integration.serializers import FirefliesMeetingSerializer
+
+        try:
+            meeting = FirefliesMeeting.objects.get(fireflies_id=meeting_id)
+            serializer = FirefliesMeetingSerializer(meeting)
+            return Response(serializer.data)
+        except FirefliesMeeting.DoesNotExist:
+            try:
+                meeting = FirefliesMeeting.objects.get(id=int(meeting_id))
+                serializer = FirefliesMeetingSerializer(meeting)
+                return Response(serializer.data)
+            except (FirefliesMeeting.DoesNotExist, ValueError):
+                return Response(
+                    {"status": "error", "message": "Meeting not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )

@@ -22,6 +22,9 @@ class NotificationTypeChoices(TextChoices):
 
     NEW_COMMENT = "new_comment", "New Comment"
 
+    BADGE_DIGEST = "badge_digest", "Badge Digest"
+    BADGE_ESCALATION = "badge_escalation", "Badge Escalation"
+
     OTHER = "other", "Other"
 
     @classmethod

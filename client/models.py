@@ -155,6 +155,22 @@ class Order(ModelMixin):
         blank=True,
         help_text="Email that triggered the creation of this order (for AI-generated orders)",
     )
+    source_fireflies = models.ForeignKey(
+        "integration.FirefliesMeeting",
+        on_delete=models.SET_NULL,
+        related_name="created_orders",
+        null=True,
+        blank=True,
+        help_text="Fireflies transcript that triggered the creation of this order",
+    )
+    source_slack_message = models.ForeignKey(
+        "integration.SlackMessage",
+        on_delete=models.SET_NULL,
+        related_name="created_orders",
+        null=True,
+        blank=True,
+        help_text="Slack message that triggered the creation of this order",
+    )
     status = models.CharField(
         max_length=32,
         choices=OrderStatusChoices.choices,
@@ -262,6 +278,26 @@ class Order(ModelMixin):
             return value
 
         raise ValidationError("Client is required.")
+
+    def can_activate(self):
+        """
+        CO can move from Draft (pending) to Active (confirmed) only when
+        ALL Blocking Badges are resolved.
+        """
+        from ai_agents.services.badge_rules import BadgeRulesEngine
+
+        return not BadgeRulesEngine().has_blocking_badges(self)
+
+    def activate(self):
+        """Move CO from Draft (pending) to Active (confirmed) if all badges cleared."""
+        if self.status != OrderStatusChoices.PENDING:
+            raise ValidationError("Only pending (Draft) orders can be activated.")
+        if not self.can_activate():
+            raise ValidationError(
+                "Cannot activate CO: unresolved blocking badges must be cleared first."
+            )
+        self.status = OrderStatusChoices.CONFIRMED
+        self.save(update_fields=["status", "confirmed_at"])
 
     def on_set_status_delivered(self):
         # create accounting task to generate invoice once order is completed

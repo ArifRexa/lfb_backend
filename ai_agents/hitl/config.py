@@ -19,14 +19,12 @@ TOOLS_REQUIRE_APPROVAL = [
     "update_project_status",
     "cancel_project",
     "update_project_code",
-
     # Task operations
     "create_task",
     "update_task",
     "update_task_status",
     "delete_task",
     "assign_task",
-
     # Order operations
     "create_sales_order",
     "add_order_item",
@@ -34,18 +32,68 @@ TOOLS_REQUIRE_APPROVAL = [
     "update_order",
     "cancel_order",
     "send_invoice",
-
     # Inventory operations
     "update_inventory",
     "create_product",
-
     # Client operations
     "create_client",
     "update_client",
-
     # Email write operations
     "link_sender_to_client",
     "link_sender_to_project",
+    # Opportunity write operations
+    "create_opportunity",
+    "update_opportunity",
+    "convert_opportunity_to_proposal",
+    "convert_opportunity_to_project",
+    # Proposal write operations
+    "create_proposal_version",
+    "duplicate_proposal",
+    "route_proposal_for_review",
+    "approve_proposal",
+    "reject_proposal",
+    # Purchase Order write operations
+    "create_purchase_order",
+    "update_purchase_order_status",
+    "create_vendor",
+    # Inventory write operations
+    "create_stock_movement",
+    # Handoff write operations
+    "create_handoff_checklist",
+    "complete_handoff",
+    # Email action write operations
+    "create_task_from_email",
+    "create_project_from_email",
+    # Slack write operations
+    "send_slack_message",
+    # Badge write operations
+    "create_badge",
+    "resolve_badge",
+    # Project/Task extension write operations
+    "update_project_hourly_rate",
+    "add_project_assignee",
+    "remove_project_assignee",
+    "update_project_billing_config",
+    "create_project_proposal",
+    "add_project_merch_item",
+    "update_task_production_stage",
+    "update_task_purchase_order",
+    "update_task_shipment",
+    "update_task_billing",
+    "update_task_section",
+    "update_task_is_billable",
+    # Inventory extension write operations
+    "create_inventory_product",
+    "update_product_pricing",
+    "update_product_reorder_threshold",
+    "update_product_is_active",
+    "create_inventory_location",
+    "update_location_is_active",
+    "update_location_ordering",
+    # Badge extension write operations
+    "escalate_badge",
+    "resolve_badges_bulk",
+    "reassign_badge_owner",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -78,11 +126,18 @@ TOOLS_AUTO_APPROVE = [
     "smart_search",
     "get_order_details",
     "get_order_stats",
-
     # Timer operations - low risk
     "start_timer",
     "stop_timer",
-
+    # Opportunity read operations
+    "search_opportunities",
+    "get_opportunity_details",
+    "qualify_opportunity",
+    # Proposal read operations
+    "get_proposal_details",
+    "compare_proposal_versions",
+    "check_proposal_readiness",
+    "get_pricing_references",
     # Email read operations
     "search_emails",
     "get_email_detail",
@@ -94,6 +149,62 @@ TOOLS_AUTO_APPROVE = [
     "get_recent_emails",
     "prepare_project_from_email",
     "remember_preference",
+    # Purchase Order read operations
+    "search_purchase_orders",
+    "get_purchase_order_details",
+    "search_vendors",
+    "get_vendor_details",
+    "get_vendor_service_pricing",
+    # Inventory read operations
+    "search_inventory_products",
+    "get_inventory_product_details",
+    "get_inventory_summary",
+    "get_low_stock_products",
+    "get_stock_movements",
+    "search_inventory_locations",
+    # Billing read operations
+    "search_invoices",
+    "get_invoice_details",
+    "get_billable_projects",
+    "search_payable_bills",
+    "get_invoice_payments",
+    "get_billing_summary",
+    # Handoff read operations
+    "check_handoff_readiness",
+    "get_handoff_history",
+    # Shipment read operations
+    "search_shipments",
+    "get_shipment_details",
+    "get_delayed_shipments",
+    "get_shipment_summary",
+    # Dashboard read operations
+    "get_attention_items",
+    "get_weekly_risk",
+    "get_today_changes",
+    "get_personal_summary",
+    # Data hygiene read operations
+    "detect_duplicates",
+    "missing_data_audit",
+    "stale_record_review",
+    # Email analysis read operations
+    "classify_email_intent",
+    "extract_action_items",
+    "summarize_email_thread",
+    "get_unprocessed_emails",
+    "suggest_email_response",
+    # Slack read operations
+    "search_slack_messages",
+    "get_slack_channels",
+    "get_project_slack_channel",
+    "get_slack_messages",
+    # Badge read operations
+    "get_badges",
+    "get_badge_count",
+    # Project/Task extension read operations
+    "get_production_stage_by_purchase_order",
+    # Badge extension read operations
+    "get_blocking_badges",
+    "get_bravo_help_badges",
 ]
 
 
@@ -150,7 +261,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["project_id", "parent_task_id", "depends_on_task_id", "status"],
     },
-
     "update_task": {
         "editable": {
             "name": {
@@ -183,7 +293,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["task_id"],
     },
-
     "update_task_status": {
         "editable": {
             "new_status": {
@@ -207,7 +316,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["task_id"],
     },
-
     "create_sales_order": {
         "editable": {
             "extraction_summary": {
@@ -228,7 +336,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["client_id", "project_id", "source_email_id"],
     },
-
     "add_order_item": {
         "editable": {
             "quantity": {
@@ -239,7 +346,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["order_id", "product_id", "email_mention"],
     },
-
     "update_client": {
         "editable": {
             "name": {
@@ -270,7 +376,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["client_id"],
     },
-
     "update_project_status": {
         "editable": {
             "new_status": {
@@ -298,7 +403,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["project_id"],
     },
-
     "update_project_code": {
         "editable": {
             "code": {
@@ -309,7 +413,6 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["project_id"],
     },
-
     "update_order_status": {
         "editable": {
             "new_status": {
@@ -334,6 +437,370 @@ TOOL_FIELD_SCHEMAS = {
             },
         },
         "read_only": ["order_id"],
+    },
+    "create_opportunity": {
+        "editable": {
+            "title": {"type": "text", "required": True, "label": "Opportunity Title"},
+            "opportunity_type": {
+                "type": "select",
+                "required": False,
+                "label": "Type",
+                "options": [
+                    {"value": "merchandise", "label": "Merchandise"},
+                    {"value": "design", "label": "Design"},
+                    {"value": "print", "label": "Print"},
+                    {"value": "branding", "label": "Branding"},
+                    {"value": "website", "label": "Website"},
+                    {"value": "photography", "label": "Photography"},
+                    {"value": "other", "label": "Other"},
+                ],
+            },
+            "scope_summary": {"type": "textarea", "required": False, "label": "Scope Summary"},
+            "estimated_budget": {"type": "number", "required": False, "label": "Estimated Budget ($)"},
+            "target_date": {"type": "date", "required": False, "label": "Target Date"},
+            "urgency": {
+                "type": "select",
+                "required": False,
+                "label": "Urgency",
+                "options": [
+                    {"value": "low", "label": "Low"},
+                    {"value": "normal", "label": "Normal"},
+                    {"value": "high", "label": "High"},
+                    {"value": "urgent", "label": "Urgent"},
+                ],
+            },
+            "source": {"type": "text", "required": False, "label": "Source (referral, email, etc.)"},
+            "notes": {"type": "textarea", "required": False, "label": "Internal Notes"},
+        },
+        "read_only": ["client_id"],
+    },
+    "update_opportunity": {
+        "editable": {
+            "status": {
+                "type": "select",
+                "required": False,
+                "label": "Status",
+                "options": [
+                    {"value": "new", "label": "New"},
+                    {"value": "qualified", "label": "Qualified"},
+                    {"value": "proposal_requested", "label": "Proposal Requested"},
+                    {"value": "converted", "label": "Converted"},
+                    {"value": "lost", "label": "Lost"},
+                    {"value": "archived", "label": "Archived"},
+                ],
+            },
+            "scope_summary": {"type": "textarea", "required": False, "label": "Scope Summary"},
+            "estimated_budget": {"type": "number", "required": False, "label": "Estimated Budget ($)"},
+            "target_date": {"type": "date", "required": False, "label": "Target Date"},
+            "notes": {"type": "textarea", "required": False, "label": "Notes"},
+        },
+        "read_only": ["opportunity_id"],
+    },
+    "create_proposal_version": {
+        "editable": {
+            "change_summary": {"type": "textarea", "required": True, "label": "What Changed"},
+            "change_reason": {"type": "text", "required": False, "label": "Why It Changed"},
+            "est_price": {"type": "number", "required": False, "label": "Estimated Price ($)"},
+            "est_delivery_date": {"type": "date", "required": False, "label": "Estimated Delivery Date"},
+            "scope_notes": {"type": "textarea", "required": False, "label": "Scope Notes"},
+            "proposal_title": {"type": "text", "required": False, "label": "Proposal Title"},
+            "approach": {"type": "textarea", "required": False, "label": "Approach / Methodology"},
+            "timeline_summary": {"type": "textarea", "required": False, "label": "Timeline Summary"},
+            "terms": {"type": "textarea", "required": False, "label": "Terms & Conditions"},
+        },
+        "read_only": ["proposal_id"],
+    },
+    "approve_proposal": {
+        "editable": {
+            "notes": {"type": "textarea", "required": False, "label": "Approval Notes"},
+        },
+        "read_only": ["proposal_id"],
+    },
+    "reject_proposal": {
+        "editable": {
+            "reason": {"type": "textarea", "required": True, "label": "Rejection Reason"},
+        },
+        "read_only": ["proposal_id"],
+    },
+    "route_proposal_for_review": {
+        "editable": {
+            "notes": {"type": "textarea", "required": False, "label": "Notes for Reviewers"},
+            "due_date": {"type": "date", "required": False, "label": "Review Deadline"},
+        },
+        "read_only": ["proposal_id", "review_teams"],
+    },
+    "create_purchase_order": {
+        "editable": {
+            "order_date": {"type": "date", "required": True, "label": "Order Date"},
+            "due_date": {"type": "date", "required": False, "label": "Expected Delivery"},
+            "message_to_vendor": {"type": "textarea", "required": False, "label": "Message to Vendor"},
+        },
+        "read_only": ["vendor_id", "items"],
+    },
+    "update_purchase_order_status": {
+        "editable": {
+            "new_status": {
+                "type": "select",
+                "required": True,
+                "label": "New Status",
+                "options": [
+                    {"value": "pending", "label": "Pending"},
+                    {"value": "placed", "label": "Placed"},
+                    {"value": "accepted", "label": "Accepted"},
+                    {"value": "in_transit", "label": "In Transit"},
+                    {"value": "out_for_delivery", "label": "Out for Delivery"},
+                    {"value": "delivered", "label": "Delivered"},
+                    {"value": "returned", "label": "Returned"},
+                ],
+            },
+            "tracking_number": {"type": "text", "required": False, "label": "Tracking Number"},
+            "status_description": {"type": "textarea", "required": False, "label": "Status Notes"},
+        },
+        "read_only": ["po_id"],
+    },
+    "create_vendor": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Vendor Name"},
+            "vendor_type": {
+                "type": "select",
+                "required": True,
+                "label": "Vendor Type",
+                "options": [
+                    {"value": "product", "label": "Product"},
+                    {"value": "service", "label": "Service"},
+                    {"value": "other", "label": "Other"},
+                ],
+            },
+            "email": {"type": "text", "required": False, "label": "Email"},
+            "phone_number": {"type": "text", "required": False, "label": "Phone"},
+            "website": {"type": "text", "required": False, "label": "Website"},
+            "notes": {"type": "textarea", "required": False, "label": "Notes"},
+        },
+        "read_only": [],
+    },
+    "create_stock_movement": {
+        "editable": {
+            "quantity_delta": {"type": "number", "required": True, "label": "Quantity Change"},
+            "movement_type": {
+                "type": "select",
+                "required": True,
+                "label": "Movement Type",
+                "options": [
+                    {"value": "adjustment", "label": "Adjustment"},
+                    {"value": "shipment_in", "label": "Shipment In"},
+                    {"value": "shipment_out", "label": "Shipment Out"},
+                ],
+            },
+            "note": {"type": "textarea", "required": False, "label": "Note / Reason"},
+        },
+        "read_only": ["product_id", "location_id"],
+    },
+    "create_badge": {
+        "editable": {
+            "badge_type": {
+                "type": "select",
+                "required": True,
+                "label": "Badge Type",
+                "options": [
+                    {"value": "blocking", "label": "Blocking"},
+                    {"value": "warning", "label": "Warning"},
+                    {"value": "info", "label": "Info"},
+                    {"value": "bravo", "label": "Bravo Can Help"},
+                ],
+            },
+            "description": {"type": "textarea", "required": True, "label": "Description"},
+        },
+        "read_only": ["object_type", "object_id", "owner_id", "rule_key"],
+    },
+    "resolve_badge": {
+        "editable": {
+            "resolution_note": {"type": "textarea", "required": False, "label": "Resolution Note"},
+        },
+        "read_only": ["badge_id"],
+    },
+    # -- Project / Task extension schemas --
+    "update_project_hourly_rate": {
+        "editable": {
+            "hourly_rate": {"type": "number", "required": True, "label": "Hourly Rate ($)"},
+        },
+        "read_only": ["project_id"],
+    },
+    "add_project_assignee": {
+        "editable": {},
+        "read_only": ["project_id", "user_id"],
+    },
+    "remove_project_assignee": {
+        "editable": {},
+        "read_only": ["project_id", "user_id"],
+    },
+    "update_project_billing_config": {
+        "editable": {
+            "billing_type": {
+                "type": "select",
+                "required": False,
+                "label": "Billing Type",
+                "options": [
+                    {"value": "hourly", "label": "Hourly"},
+                    {"value": "flat", "label": "Flat"},
+                    {"value": "retainer", "label": "Retainer"},
+                    {"value": "project", "label": "Project"},
+                    {"value": "", "label": "(unset)"},
+                ],
+            },
+            "billing_amount": {"type": "number", "required": False, "label": "Billing Amount ($)"},
+            "billing_cycle_day": {"type": "number", "required": False, "label": "Billing Day (1-28)"},
+        },
+        "read_only": ["project_id"],
+    },
+    "create_project_proposal": {
+        "editable": {
+            "est_price": {"type": "number", "required": True, "label": "Estimated Price ($)"},
+            "est_delivery_date": {"type": "date", "required": False, "label": "Estimated Delivery Date"},
+            "num_allowed_task_revisions": {"type": "number", "required": False, "label": "Allowed Task Revisions"},
+            "url": {"type": "text", "required": True, "label": "Proposal URL"},
+        },
+        "read_only": ["project_id"],
+    },
+    "add_project_merch_item": {
+        "editable": {
+            "brand": {"type": "text", "required": False, "label": "Brand"},
+            "sizes": {"type": "textarea", "required": False, "label": "Sizes Breakdown"},
+        },
+        "read_only": ["project_id", "merch_item_id", "decoration_method_id"],
+    },
+    "update_task_production_stage": {
+        "editable": {
+            "production_stage": {
+                "type": "select",
+                "required": True,
+                "label": "Production Stage",
+                "options": [
+                    {"value": "not_started", "label": "Not Started"},
+                    {"value": "out_for_vendor_quote", "label": "Out for Vendor Quote"},
+                    {"value": "in_design", "label": "In Design"},
+                    {"value": "awaiting_client_review", "label": "Awaiting Client Review"},
+                    {"value": "in_production", "label": "In Progress Production"},
+                    {"value": "complete_in_hands", "label": "Complete / In Hands"},
+                    {"value": "ready_to_bill", "label": "Ready to Bill"},
+                    {"value": "billed", "label": "Billed"},
+                ],
+            },
+        },
+        "read_only": ["task_id"],
+    },
+    "update_task_purchase_order": {
+        "editable": {},
+        "read_only": ["task_id", "purchase_order_id"],
+    },
+    "update_task_shipment": {
+        "editable": {},
+        "read_only": ["task_id", "shipment_id"],
+    },
+    "update_task_billing": {
+        "editable": {},
+        "read_only": ["task_id", "billing_id"],
+    },
+    "update_task_section": {
+        "editable": {},
+        "read_only": ["task_id", "section_id"],
+    },
+    "update_task_is_billable": {
+        "editable": {
+            "is_billable": {
+                "type": "select",
+                "required": True,
+                "label": "Is Billable",
+                "options": [
+                    {"value": True, "label": "Yes"},
+                    {"value": False, "label": "No"},
+                ],
+            },
+        },
+        "read_only": ["task_id"],
+    },
+    # -- Inventory extension schemas --
+    "create_inventory_product": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Product Name"},
+            "sku": {"type": "text", "required": False, "label": "SKU"},
+            "category": {"type": "text", "required": False, "label": "Category"},
+            "brand": {"type": "text", "required": False, "label": "Brand"},
+            "unit_cost": {"type": "number", "required": False, "label": "Unit Cost ($)"},
+            "unit_price": {"type": "number", "required": False, "label": "Unit Price ($)"},
+            "alert_on_quantity": {"type": "number", "required": False, "label": "Low-Stock Alert Qty"},
+        },
+        "read_only": ["client_id", "parent_id", "supplier_id"],
+    },
+    "update_product_pricing": {
+        "editable": {
+            "unit_cost": {"type": "number", "required": False, "label": "Unit Cost ($)"},
+            "unit_price": {"type": "number", "required": False, "label": "Unit Price ($)"},
+        },
+        "read_only": ["product_id"],
+    },
+    "update_product_reorder_threshold": {
+        "editable": {
+            "alert_on_quantity": {"type": "number", "required": False, "label": "Low-Stock Alert Qty"},
+        },
+        "read_only": ["product_id"],
+    },
+    "update_product_is_active": {
+        "editable": {
+            "is_active": {
+                "type": "select",
+                "required": True,
+                "label": "Is Active",
+                "options": [
+                    {"value": True, "label": "Active"},
+                    {"value": False, "label": "Deactivated (soft-delete)"},
+                ],
+            },
+        },
+        "read_only": ["id"],
+    },
+    "create_inventory_location": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Location Name"},
+            "ordering": {"type": "number", "required": False, "label": "Display Ordering"},
+        },
+        "read_only": [],
+    },
+    "update_location_is_active": {
+        "editable": {
+            "is_active": {
+                "type": "select",
+                "required": True,
+                "label": "Is Active",
+                "options": [
+                    {"value": True, "label": "Active"},
+                    {"value": False, "label": "Deactivated (soft-delete)"},
+                ],
+            },
+        },
+        "read_only": ["id"],
+    },
+    "update_location_ordering": {
+        "editable": {
+            "ordering": {"type": "number", "required": True, "label": "Display Ordering"},
+        },
+        "read_only": ["location_id"],
+    },
+    # -- Badge extension schemas --
+    "escalate_badge": {
+        "editable": {
+            "reason": {"type": "textarea", "required": False, "label": "Escalation Reason"},
+        },
+        "read_only": ["badge_id", "escalate_to_user_id"],
+    },
+    "resolve_badges_bulk": {
+        "editable": {
+            "resolution_note": {"type": "textarea", "required": False, "label": "Resolution Note"},
+        },
+        "read_only": ["badge_ids"],
+    },
+    "reassign_badge_owner": {
+        "editable": {},
+        "read_only": ["badge_id", "new_owner_id"],
     },
 }
 
@@ -361,6 +828,10 @@ def requires_approval(tool_name: str, tool_args: dict = None) -> bool:
     normalized = tool_name.lower()
     if normalized.endswith("tool"):
         normalized = normalized[:-4]
+
+    # Handoff / routing tools are always auto-approved (read-only routing signals)
+    if normalized == "route_to_agent" or normalized.startswith("handoff_to_"):
+        return False
 
     # Check explicit lists first
     if normalized in TOOLS_AUTO_APPROVE:

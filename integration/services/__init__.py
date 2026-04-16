@@ -1,6 +1,7 @@
 """
 Integration services for third-party integrations.
 """
+
 from .slack_oauth import SlackOAuthService
 from .slack_message_fetcher import SlackMessageFetcherService
 from .gmail_oauth import GmailOAuthService
@@ -12,17 +13,22 @@ from .gmail_service_account import (
     get_access_token_for_auth_mode,
     get_access_token_for_auth_mode_async,
 )
+from .fireflies_service import FirefliesService
+from .fireflies_meeting_service import FirefliesMeetingService
 
 __all__ = [
     # Slack
-    'SlackOAuthService',
-    'SlackMessageFetcherService',
+    "SlackOAuthService",
+    "SlackMessageFetcherService",
     # Gmail
-    'GmailOAuthService',
-    'GmailMessageFetcherService',
-    'GmailWatchService',
-    'GmailAttachmentService',
-    'GmailServiceAccountService',
-    'get_access_token_for_auth_mode',
-    'get_access_token_for_auth_mode_async',
+    "GmailOAuthService",
+    "GmailMessageFetcherService",
+    "GmailWatchService",
+    "GmailAttachmentService",
+    "GmailServiceAccountService",
+    "get_access_token_for_auth_mode",
+    "get_access_token_for_auth_mode_async",
+    # Fireflies
+    "FirefliesService",
+    "FirefliesMeetingService",
 ]

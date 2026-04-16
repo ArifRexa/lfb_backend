@@ -8,6 +8,8 @@ from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
 from project.models import Project, Task
 from project.constants import ProjectStatusChoices
+from user.models import User
+from user.constants import UserRoleChoices
 from ai_agents.utils import clean_html
 
 
@@ -78,6 +80,11 @@ class GetActiveProjectsTool(BaseTool):
                     else None,
                     "task_count": project.tasks.count(),
                     "sub_requests_count": project.revisions.count(),
+                    "hourly_rate": str(project.hourly_rate),
+                    "billing_type": project.billing_type or None,
+                    "billing_amount": str(project.billing_amount)
+                    if project.billing_amount is not None
+                    else None,
                     "created_at": str(project.created_at),
                 }
             )
@@ -120,7 +127,13 @@ class GetProjectDetailsTool(BaseTool):
                     "work_type",
                     "delivery_method",
                 )
-                .prefetch_related("revisions", "assets", "merch_items__merch_item", "merch_items__decoration_method")
+                .prefetch_related(
+                    "revisions",
+                    "assets",
+                    "merch_items__merch_item",
+                    "merch_items__decoration_method",
+                    "assignees",
+                )
                 .get(id=project_id)
             )
 
@@ -146,28 +159,36 @@ class GetProjectDetailsTool(BaseTool):
             assets = []
             for asset in project.assets.filter(is_active=True):
                 # Get filename from the file field
-                file_name = asset.file.name.split('/')[-1] if asset.file else 'Unnamed'
-                assets.append({
-                    'id': asset.id,
-                    'file_name': file_name,
-                    'file_type': asset.file_type,
-                    'asset_type': asset.asset_type,
-                    'url': asset.file.url if asset.file else None,
-                    'tags': asset.tags if asset.tags else [],
-                    'details': asset.details,
-                })
+                file_name = asset.file.name.split("/")[-1] if asset.file else "Unnamed"
+                assets.append(
+                    {
+                        "id": asset.id,
+                        "file_name": file_name,
+                        "file_type": asset.file_type,
+                        "asset_type": asset.asset_type,
+                        "url": asset.file.url if asset.file else None,
+                        "tags": asset.tags if asset.tags else [],
+                        "details": asset.details,
+                    }
+                )
 
             # Get merchandise items (from ProjectMerchItem relationship)
             merch_items = []
             for project_merch in project.merch_items.all():
-                merch_items.append({
-                    "merch_item_name": project_merch.merch_item.name if project_merch.merch_item else None,
-                    "merch_item_id": project_merch.merch_item_id,
-                    "brand": project_merch.brand,
-                    "sizes": project_merch.sizes,  # This is a TextField containing size info
-                    "decoration_method": project_merch.decoration_method.name if project_merch.decoration_method else None,
-                    "decoration_method_id": project_merch.decoration_method_id,
-                })
+                merch_items.append(
+                    {
+                        "merch_item_name": project_merch.merch_item.name
+                        if project_merch.merch_item
+                        else None,
+                        "merch_item_id": project_merch.merch_item_id,
+                        "brand": project_merch.brand,
+                        "sizes": project_merch.sizes,  # This is a TextField containing size info
+                        "decoration_method": project_merch.decoration_method.name
+                        if project_merch.decoration_method
+                        else None,
+                        "decoration_method_id": project_merch.decoration_method_id,
+                    }
+                )
 
             # Calculate total quantity from merch_items sizes (Option B)
             def _calculate_quantity_from_sizes(merch_items_list):
@@ -182,19 +203,19 @@ class GetProjectDetailsTool(BaseTool):
                 import re
 
                 for item in merch_items_list:
-                    sizes_text = item.get('sizes', '')
+                    sizes_text = item.get("sizes", "")
                     if not sizes_text:
                         continue
 
                     # Try to find patterns like "Size: Number" or "Size (Number)"
                     # Pattern 1: "S: 10" or "Small: 20"
-                    qty_matches = re.findall(r':\s*(\d+)', sizes_text)
+                    qty_matches = re.findall(r":\s*(\d+)", sizes_text)
                     if qty_matches:
                         total_qty += sum(int(q) for q in qty_matches)
                         continue
 
                     # Pattern 2: "S (10)" or "Small (20)"
-                    qty_matches = re.findall(r'\((\d+)\)', sizes_text)
+                    qty_matches = re.findall(r"\((\d+)\)", sizes_text)
                     if qty_matches:
                         total_qty += sum(int(q) for q in qty_matches)
 
@@ -215,7 +236,9 @@ class GetProjectDetailsTool(BaseTool):
                 ship_address_parts.append(project.ship_to_state)
             if project.ship_to_zip:
                 ship_address_parts.append(project.ship_to_zip)
-            full_ship_address = ', '.join(ship_address_parts) if ship_address_parts else ''
+            full_ship_address = (
+                ", ".join(ship_address_parts) if ship_address_parts else ""
+            )
 
             # Get proposal (NEW!)
             proposal_data = None
@@ -233,13 +256,17 @@ class GetProjectDetailsTool(BaseTool):
             # Build focus context update
             ctx_update = {
                 "project": {
-                    "id": project.id, "name": project.name, "code": project.code,
-                    "status": project.status, "client_id": project.client_id,
+                    "id": project.id,
+                    "name": project.name,
+                    "code": project.code,
+                    "status": project.status,
+                    "client_id": project.client_id,
                 },
             }
             if project.client:
                 ctx_update["client"] = {
-                    "id": project.client.id, "name": project.client.name,
+                    "id": project.client.id,
+                    "name": project.client.name,
                     "code": project.client.code,
                 }
 
@@ -258,7 +285,7 @@ class GetProjectDetailsTool(BaseTool):
                 if project.client
                 else None,
                 "priority": project.priority,
-                "complexity": project.complexity or '',
+                "complexity": project.complexity or "",
                 "work_type": project.work_type.name if project.work_type else None,
                 "work_type_category": project.work_type.category
                 if project.work_type
@@ -293,6 +320,24 @@ class GetProjectDetailsTool(BaseTool):
                 # REVISION CONTROL (NEW!)
                 "num_allowed_task_revisions": project.num_allowed_task_revisions,
                 "count_used_task_revisions": project.count_used_task_revisions,
+                # BILLING CONFIG
+                "hourly_rate": str(project.hourly_rate),
+                "billing_type": project.billing_type or None,
+                "billing_amount": str(project.billing_amount)
+                if project.billing_amount is not None
+                else None,
+                "billing_cycle_day": project.billing_cycle_day,
+                "last_billing_date": str(project.last_billing_date)
+                if project.last_billing_date
+                else None,
+                "next_billing_date": str(project.next_billing_date)
+                if project.next_billing_date
+                else None,
+                # ASSIGNEES
+                "assignees": [
+                    {"id": u.id, "name": u.name, "email": u.email, "role": u.role}
+                    for u in project.assignees.all()
+                ],
                 # ASSETS (NEW!)
                 "assets": assets,
                 # PROPOSAL (NEW!)
@@ -520,3 +565,141 @@ class GetProjectTasksTool(BaseTool):
             return tasks
         except Exception as e:
             return [{"error": str(e)}]
+
+
+# =============================================================================
+# PROJECT CREATION TOOLS
+# =============================================================================
+
+
+class CreateProjectInput(BaseModel):
+    """Input schema for CreateProjectTool."""
+
+    name: str = Field(description="Project name")
+    description: str = Field(description="Project description with order details")
+    client_id: int = Field(description="ID of the client this project is for")
+    priority: Optional[int] = Field(
+        default=2, description="Project priority: 1=Urgent, 2=High, 3=Medium, 4=Low"
+    )
+    complexity: Optional[str] = Field(
+        default="medium", description="Project complexity: simple, medium, complex"
+    )
+    start_date: Optional[str] = Field(
+        default=None, description="Project start date (YYYY-MM-DD)"
+    )
+    est_end_date: Optional[str] = Field(
+        default=None, description="Estimated end date (YYYY-MM-DD)"
+    )
+
+
+class CreateProjectTool(BaseTool):
+    """
+    Create a new project for a client.
+    Use this when processing order intake and a project needs to be created.
+    """
+
+    name: str = "create_project"
+    description: str = """
+    Create a new project for a client.
+    Use this during order intake when a new project is needed for the order.
+    Projects are the containers for orders and tasks.
+
+    Returns: The created project details including ID for use in order creation.
+    """
+    args_schema: Type[BaseModel] = CreateProjectInput
+
+    def _run(
+        self,
+        name: str,
+        description: str,
+        client_id: int,
+        priority: str = "medium",
+        complexity: str = "standard",
+        start_date: Optional[str] = None,
+        est_end_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._create_project_sync(
+            name, description, client_id, priority, complexity, start_date, est_end_date
+        )
+
+    async def _arun(
+        self,
+        name: str,
+        description: str,
+        client_id: int,
+        priority: str = "medium",
+        complexity: str = "standard",
+        start_date: Optional[str] = None,
+        est_end_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._create_project_sync)(
+            name, description, client_id, priority, complexity, start_date, est_end_date
+        )
+
+    def _create_project_sync(
+        self,
+        name: str,
+        description: str,
+        client_id: int,
+        priority: str = "medium",
+        complexity: str = "standard",
+        start_date: Optional[str] = None,
+        est_end_date: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create a new project."""
+        from django.db import transaction
+        from datetime import datetime
+
+        try:
+            with transaction.atomic():
+                # Get client
+                client = User.objects.get(id=client_id, role=UserRoleChoices.CLIENT)
+
+                # Create project
+                project = Project.objects.create(
+                    name=name,
+                    description=description,
+                    client=client,
+                    priority=priority,
+                    complexity=complexity,
+                    status=ProjectStatusChoices.PENDING,
+                )
+
+                # Set dates if provided
+                if start_date:
+                    try:
+                        project.start_date = datetime.fromisoformat(start_date).date()
+                    except:
+                        pass
+
+                if est_end_date:
+                    try:
+                        project.est_end_date = datetime.fromisoformat(
+                            est_end_date
+                        ).date()
+                    except:
+                        pass
+
+                project.save()
+
+                return {
+                    "success": True,
+                    "project_id": project.id,
+                    "project_name": project.name,
+                    "client_name": client.name,
+                    "status": project.status,
+                    "message": f"Project '{project.name}' created successfully for {client.name}",
+                }
+
+        except User.DoesNotExist:
+            return {
+                "success": False,
+                "error": f"Client with ID {client_id} not found",
+                "message": "Failed to create project - invalid client",
+            }
+        except Exception as e:
+            return {
+                "success": False,
+                "error": str(e),
+                "message": "Failed to create project",
+            }

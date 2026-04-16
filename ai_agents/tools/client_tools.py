@@ -348,6 +348,7 @@ class UpdateClientTool(BaseTool):
             return {"error": f"Client with ID {client_id} not found"}
 
         updated_fields = []
+        user_save_error = None
 
         # Update user fields
         if name:
@@ -363,7 +364,19 @@ class UpdateClientTool(BaseTool):
             updated_fields.append("address")
 
         if updated_fields:
-            client.save(update_fields=updated_fields + ["updated_at"])
+            try:
+                client.save(update_fields=updated_fields + ["updated_at"])
+            except Exception as e:
+                user_save_error = str(e)
+                # Check if it's a duplicate phone error
+                if "phone" in str(e).lower() or "unique" in str(e).lower():
+                    user_save_error = f"Phone number '{phone}' is already in use by another client"
+                else:
+                    user_save_error = f"Failed to update: {user_save_error}"
+                # Revert phone change if it caused the error
+                if "phone" in updated_fields:
+                    client.phone = None
+                    updated_fields.remove("phone")
 
         # Update profile fields
         profile_updated = []
@@ -384,18 +397,18 @@ class UpdateClientTool(BaseTool):
 
         all_updated = updated_fields + profile_updated
 
-        if not all_updated:
+        if not all_updated and not user_save_error:
             return {
                 "success": False,
                 "message": "No fields were provided to update",
                 "client_id": client_id,
             }
 
-        return {
+        result = {
             "success": True,
             "client_id": client_id,
             "updated_fields": all_updated,
-            "message": f"Successfully updated: {', '.join(all_updated)}",
+            "message": f"Successfully updated: {', '.join(all_updated)}" if all_updated else "No fields updated",
             "client": {
                 "id": client.id,
                 "name": client.name,
@@ -403,6 +416,13 @@ class UpdateClientTool(BaseTool):
                 "phone": client.phone,
             },
         }
+
+        if user_save_error:
+            result["warning"] = user_save_error
+            result["success"] = False
+            result["message"] = user_save_error
+
+        return result
 
 
 class GetClientOrdersInput(BaseModel):
@@ -604,3 +624,149 @@ class GetClientStatsTool(BaseTool):
             "with_recent_projects": with_recent_projects,
             "with_recent_orders": with_recent_orders,
         }
+
+
+# =============================================================================
+# CLIENT CREATION TOOLS
+# =============================================================================
+
+
+class CreateClientInput(BaseModel):
+    """Input schema for CreateClientTool."""
+
+    name: str = Field(description="Full name of the client contact person")
+    email: str = Field(description="Email address of the client")
+    company_name: Optional[str] = Field(
+        default=None, description="Company name (if different from email domain)"
+    )
+    phone: Optional[str] = Field(default=None, description="Phone number if available")
+    address: Optional[str] = Field(
+        default=None, description="Shipping/billing address if available"
+    )
+    website: Optional[str] = Field(default=None, description="Website URL if available")
+
+
+class CreateClientTool(BaseTool):
+    """
+    Create a new client in the system.
+    Use this when extracting orders from transcripts and the client doesn't exist.
+    """
+
+    name: str = "create_client"
+    description: str = """
+    Create a new client in the system.
+    Use this when processing order intake and the client doesn't already exist.
+    The client will be created with CLIENT role and can place orders.
+
+    Returns: The created client details including ID for use in order creation.
+    """
+    args_schema: Type[BaseModel] = CreateClientInput
+
+    def _run(
+        self,
+        name: str,
+        email: str,
+        company_name: Optional[str] = None,
+        phone: Optional[str] = None,
+        address: Optional[str] = None,
+        website: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._create_client_sync(name, email, company_name, phone, address, website)
+
+    async def _arun(
+        self,
+        name: str,
+        email: str,
+        company_name: Optional[str] = None,
+        phone: Optional[str] = None,
+        address: Optional[str] = None,
+        website: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._create_client_sync)(
+            name, email, company_name, phone, address, website
+        )
+
+    def _create_client_sync(
+        self,
+        name: str,
+        email: str,
+        company_name: Optional[str] = None,
+        phone: Optional[str] = None,
+        address: Optional[str] = None,
+        website: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create a new client."""
+        from django.db import transaction
+        from django.contrib.auth.hashers import make_password
+        import uuid
+
+        try:
+            # Idempotency: if a client with this email already exists, return
+            # it instead of failing or creating a duplicate. Prevents the agent
+            # from retry-looping when the LLM skipped the search_clients step.
+            existing = User.objects.filter(email__iexact=email).first()
+            if existing:
+                from client.models import ClientProfile
+                profile = ClientProfile.objects.filter(user=existing).first()
+                return {
+                    "success": True,
+                    "already_exists": True,
+                    "client_id": existing.id,
+                    "client_name": existing.name,
+                    "client_email": existing.email,
+                    "client_username": existing.username,
+                    "company_name": getattr(profile, "company_name", None),
+                    "website": getattr(profile, "website", None),
+                    "message": (
+                        f"Client {existing.name} ({existing.email}) already exists "
+                        f"with id={existing.id} — returned existing record."
+                    ),
+                }
+
+            with transaction.atomic():
+                # Generate username from email (before @)
+                username = email.split("@")[0] + "_" + str(uuid.uuid4())[:8]
+
+                # Generate a temporary password (user will change later)
+                temp_password = make_password(uuid.uuid4().hex)
+
+                # Create the user with CLIENT role
+                user = User.objects.create(
+                    username=username,
+                    name=name,
+                    email=email,
+                    phone=phone,
+                    password=temp_password,  # Required field
+                    role=UserRoleChoices.CLIENT,
+                )
+
+                # Create client profile if we have any profile info.
+                # Profile.address is NOT NULL — fall back to empty string when
+                # the caller didn't supply an address.
+                if company_name or address or website:
+                    from client.models import ClientProfile
+
+                    ClientProfile.objects.create(
+                        user=user,
+                        company_name=company_name or "",
+                        address=address or "",
+                        website=website or "",
+                    )
+
+                return {
+                    "success": True,
+                    "client_id": user.id,
+                    "client_name": user.name,
+                    "client_email": user.email,
+                    "client_username": user.username,
+                    "company_name": company_name,
+                    "website": website,
+                    "message": f"Client {user.name} ({user.email}) created successfully",
+                }
+
+        except Exception as e:
+            return {
+                "success": False,
+                "error": str(e),
+                "message": "Failed to create client",
+            }

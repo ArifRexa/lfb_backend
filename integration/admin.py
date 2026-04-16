@@ -2,13 +2,24 @@
 Django admin configuration for integration app.
 """
 from django.contrib import admin
-from django.utils.html import format_html
 from django.urls import reverse
+from django.utils.html import format_html
 from django.utils.safestring import mark_safe
+
 from integration.models import (
-    SlackAccount, SlackChannel, SlackMessage, ProjectSlackChannel,
-    GmailAccount, GmailEmail, BillingEmail, ProcessingStatus,
-    ServiceAccountConfig, EmailThread, SenderClientMapping, SenderProjectMapping,
+    BillingEmail,
+    EmailThread,
+    FirefliesMeeting,
+    GmailAccount,
+    GmailEmail,
+    ProcessingStatus,
+    ProjectSlackChannel,
+    SenderClientMapping,
+    SenderProjectMapping,
+    ServiceAccountConfig,
+    SlackAccount,
+    SlackChannel,
+    SlackMessage,
 )
 
 
@@ -1821,3 +1832,133 @@ class SenderProjectMappingAdmin(admin.ModelAdmin):
             return format_html('<span style="color:#dc3545;">0/{}</span>', total_from_sender)
         return '0'
     email_count.short_description = 'Linked/Total'
+
+
+
+@admin.register(FirefliesMeeting)
+class FirefliesMeetingAdmin(admin.ModelAdmin):
+    """Admin interface for FirefliesMeeting model."""
+
+    list_display = [
+        "id",
+        "fireflies_id",
+        "title",
+        "meeting_date",
+        "organizer_email",
+        "is_processed",
+        "processing_status",
+        "created_at",
+    ]
+
+    list_filter = [
+        "is_processed",
+        "processing_status",
+        "event_type",
+        "meeting_date",
+        "created_at",
+    ]
+
+    search_fields = [
+        "fireflies_id",
+        "title",
+        "organizer_email",
+        "client_reference_id",
+    ]
+
+    readonly_fields = [
+        "id",
+        "fireflies_id",
+        "event_type",
+        "client_reference_id",
+        "transcript_text",
+        "transcript_json",
+        "summary",
+        "action_items",
+        "questions",
+        "topics",
+        "participants",
+        "recording_url",
+        "processing_result",
+        "created_at",
+        "updated_at",
+        "created_by",
+        "updated_by",
+    ]
+
+    fieldsets = (
+        (
+            "Fireflies Information",
+            {
+                "fields": (
+                    "id",
+                    "fireflies_id",
+                    "event_type",
+                    "client_reference_id",
+                    "title",
+                    "meeting_date",
+                    "meeting_url",
+                    "duration_minutes",
+                )
+            },
+        ),
+        (
+            "Participants",
+            {
+                "fields": (
+                    "organizer_email",
+                    "participants",
+                ),
+            },
+        ),
+        (
+            "Transcript",
+            {
+                "fields": (
+                    "transcript_text",
+                    "transcript_json",
+                    "summary",
+                ),
+                "classes": ("collapse",),
+            },
+        ),
+        (
+            "AI Analysis",
+            {
+                "fields": (
+                    "action_items",
+                    "questions",
+                    "topics",
+                ),
+                "classes": ("collapse",),
+            },
+        ),
+        (
+            "Status",
+            {
+                "fields": (
+                    "is_processed",
+                    "processing_status",
+                    "processing_result",
+                    "linked_project",
+                )
+            },
+        ),
+        (
+            "Media",
+            {
+                "fields": ("recording_url",),
+            },
+        ),
+        (
+            "Metadata",
+            {
+                "fields": (
+                    "created_at",
+                    "updated_at",
+                    "created_by",
+                    "updated_by",
+                ),
+                "classes": ("collapse",),
+            },
+        ),
+    )
