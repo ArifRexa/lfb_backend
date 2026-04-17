@@ -192,3 +192,5 @@ uv.lock
 
 # MeiliSearch data
 meili_data/
+integration/management/commands/create_dummy_fireflies_meetings.py
+test_order_intake_ai.py

@@ -5,7 +5,9 @@ from typing import Any, Dict, List, Optional, Type
 from datetime import datetime, timedelta
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
+from asgiref.sync import sync_to_async
 from django.utils import timezone
+from django.db.models import Q
 
 from integration.models.slack import SlackChannel, SlackMessage, ProjectSlackChannel
 from integration.services.slack import SlackService
@@ -201,3 +203,154 @@ class SendSlackMessageTool(BaseTool):
     async def _arun(self, *args, **kwargs):
         """Async version - not implemented."""
         raise NotImplementedError("Async not supported")
+
+
+# =============================================================================
+# SEARCH SLACK MESSAGES
+# =============================================================================
+
+
+class SearchSlackMessagesInput(BaseModel):
+    query: str = Field(description="Search text in Slack messages")
+    channel_id: Optional[int] = Field(default=None, description="Filter by SlackChannel ID")
+    limit: int = Field(default=10, description="Max results")
+
+
+class SearchSlackMessagesTool(BaseTool):
+    """Search Slack messages by text across monitored channels. Read-only."""
+
+    name: str = "search_slack_messages"
+    description: str = """
+    Search Slack messages by text content across all channels.
+    Optionally filter by specific channel.
+    Read-only.
+    """
+    args_schema: Type[BaseModel] = SearchSlackMessagesInput
+
+    def _run(self, query: str, channel_id: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
+        return self._search_sync(query, channel_id, min(limit, 30))
+
+    async def _arun(self, query: str, channel_id: Optional[int] = None, limit: int = 10) -> Dict[str, Any]:
+        return await sync_to_async(self._search_sync)(query, channel_id, min(limit, 30))
+
+    def _search_sync(self, query: str, channel_id: Optional[int], limit: int) -> Dict[str, Any]:
+        qs = SlackMessage.objects.select_related("channel", "channel__account").filter(
+            message_text__icontains=query
+        )
+
+        if channel_id:
+            qs = qs.filter(channel_id=channel_id)
+
+        total = qs.count()
+        results = []
+        for msg in qs.order_by("-message_ts")[:limit]:
+            results.append({
+                "id": msg.id,
+                "channel": msg.channel.channel_name,
+                "workspace": msg.channel.account.workspace_name,
+                "user": msg.slack_user_name or msg.slack_user_id,
+                "text": msg.message_text[:300] if msg.message_text else None,
+                "is_thread_reply": bool(msg.thread_ts),
+                "timestamp": msg.message_ts,
+            })
+
+        if not results:
+            return {"message": f"No Slack messages found matching '{query}'.", "count": 0}
+
+        return {"total_matches": total, "showing": len(results), "messages": results}
+
+
+# =============================================================================
+# GET SLACK CHANNELS LIST
+# =============================================================================
+
+
+class GetSlackChannelsInput(BaseModel):
+    monitoring_only: bool = Field(default=False, description="Only show channels being actively monitored")
+
+
+class GetSlackChannelsTool(BaseTool):
+    """List Slack channels and their monitoring status. Read-only."""
+
+    name: str = "get_slack_channels"
+    description: str = """
+    List all connected Slack channels with monitoring status.
+    Read-only.
+    """
+    args_schema: Type[BaseModel] = GetSlackChannelsInput
+
+    def _run(self, monitoring_only: bool = False) -> Dict[str, Any]:
+        return self._get_sync(monitoring_only)
+
+    async def _arun(self, monitoring_only: bool = False) -> Dict[str, Any]:
+        return await sync_to_async(self._get_sync)(monitoring_only)
+
+    def _get_sync(self, monitoring_only: bool) -> Dict[str, Any]:
+        qs = SlackChannel.objects.select_related("account").all()
+
+        if monitoring_only:
+            qs = qs.filter(is_monitoring=True)
+
+        results = []
+        for ch in qs.order_by("channel_name"):
+            results.append({
+                "id": ch.id,
+                "channel_name": ch.channel_name,
+                "workspace": ch.account.workspace_name,
+                "is_private": ch.is_private,
+                "is_monitoring": ch.is_monitoring,
+                "last_fetched_at": str(ch.last_fetched_at) if ch.last_fetched_at else None,
+            })
+
+        if not results:
+            return {"message": "No Slack channels found.", "count": 0}
+
+        return {"count": len(results), "channels": results}
+
+
+# =============================================================================
+# GET PROJECT SLACK CHANNEL
+# =============================================================================
+
+
+class GetProjectSlackChannelInput(BaseModel):
+    project_id: int = Field(description="Project ID to find linked Slack channel for")
+
+
+class GetProjectSlackChannelTool(BaseTool):
+    """Find the Slack channel linked to a project. Read-only."""
+
+    name: str = "get_project_slack_channel"
+    description: str = """
+    Find which Slack channel is linked to a specific project.
+    Read-only.
+    """
+    args_schema: Type[BaseModel] = GetProjectSlackChannelInput
+
+    def _run(self, project_id: int) -> Dict[str, Any]:
+        return self._get_sync(project_id)
+
+    async def _arun(self, project_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._get_sync)(project_id)
+
+    def _get_sync(self, project_id: int) -> Dict[str, Any]:
+        try:
+            link = ProjectSlackChannel.objects.select_related(
+                "project", "slack_channel", "slack_channel__account"
+            ).get(project_id=project_id)
+        except ProjectSlackChannel.DoesNotExist:
+            return {"message": f"No Slack channel linked to project {project_id}.", "linked": False}
+
+        ch = link.slack_channel
+        msg_count = ch.messages.count()
+
+        return {
+            "linked": True,
+            "project_id": project_id,
+            "project_name": link.project.name,
+            "channel_id": ch.id,
+            "channel_name": ch.channel_name,
+            "workspace": ch.account.workspace_name,
+            "is_monitoring": ch.is_monitoring,
+            "total_messages": msg_count,
+        }

@@ -21,8 +21,15 @@ from langchain_core.messages import (
 )
 from langchain.tools import BaseTool
 
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.context.focus import format_focus_for_prompt
+from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
@@ -37,6 +44,18 @@ from ai_agents.tools import (
     # Project write tools
     UpdateProjectStatusTool,
     RememberPreferenceTool,
+    # Badge reads
+    GetBadgesTool,
+    GetBadgeCountTool,
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
+    # Extension tools
+    UpdateProjectHourlyRateTool,
+    AddProjectAssigneeTool,
+    RemoveProjectAssigneeTool,
+    UpdateProjectBillingConfigTool,
+    CreateProjectProposalTool,
+    AddProjectMerchItemTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -88,7 +107,19 @@ class ProjectManagementAgent:
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
             RememberPreferenceTool(),
-        ]
+            # Badge reads (read-only; writes live on dashboard_agent)
+            GetBadgesTool(),
+            GetBadgeCountTool(),
+            GetBlockingBadgesTool(),
+            GetBravoHelpBadgesTool(),
+            # Extension tools (project billing/assignees/proposal/merch)
+            UpdateProjectHourlyRateTool(),
+            AddProjectAssigneeTool(),
+            RemoveProjectAssigneeTool(),
+            UpdateProjectBillingConfigTool(),
+            CreateProjectProposalTool(),
+            AddProjectMerchItemTool(),
+        ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
@@ -119,7 +150,7 @@ class ProjectManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout's project management specialist.
+        return f"""You are Bravo's project management specialist.
 Today is {today}.
 {context_section}
 You handle project queries, lookups, and statistics only.
@@ -165,6 +196,13 @@ Project Status Update:
   This tool requires user approval before execution.
   Always fetch project details first to confirm the current status before updating.
 
+Project Write Tools (all require approval):
+- update_project_hourly_rate: Set a project's hourly_rate (for timer/out-of-scope billing).
+- update_project_billing_config: Update billing_type, billing_amount, and/or billing_cycle_day (1-28) on a project.
+- add_project_assignee / remove_project_assignee: Manage the project's assignees M2M (user_id).
+- create_project_proposal: Create a ProjectProposal (est_price, est_delivery_date, url, num_allowed_task_revisions).
+- add_project_merch_item: Add a ProjectMerchItem (merch_item_id, brand, sizes, decoration_method_id).
+
 **Project Short Code Resolution Rules:**
 1. When user references a code (e.g. "show me MCL"), call search_project_by_code(code). Codes come from the Project database.
 2. If match_type is "single": use that project. Set focus.
@@ -173,28 +211,23 @@ Project Status Update:
 5. When user says "set MCL for project X" or "add PTC to Polecat Training Center": call search_projects FIRST to resolve project_id. Before updating, check if the project already has a code - if so, suggest it first. Only call update_project_code if user confirms they want the new code.
 6. When user says "change MCL to MCD" or "update project code from MCL to MCD": call search_project_by_code("MCL") to get project_id, then update_project_code(project_id, "MCD").
 
-**Note:** For ALL task operations (search, analytics, creation, updates, status changes), users are routed to TaskManagementAgent.
-This agent handles project queries, statistics, and project status updates.
+**CRITICAL — Task Operations Are NOT Your Responsibility:**
+You do NOT have any task tools. You CANNOT create tasks, update tasks, assign tasks, or search tasks.
+If the user asks to create tasks, add tasks, update tasks, list tasks with details, assign tasks, or anything task-related, you MUST immediately respond with [DONE:wrong_domain].
+Do NOT attempt to use update_project_status or any other tool as a substitute for task operations.
+Do NOT try to be helpful by changing the project status when the user asks to create tasks — that is wrong.
 
-**When to signal wrong domain (CRITICAL):**
-If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
-Examples that need [DONE:wrong_domain]:
-- "search tasks" → route to task_management → [DONE:wrong_domain]
-- "show pending tasks" → route to task_management → [DONE:wrong_domain]
-- "create a new task" → route to task_management → [DONE:wrong_domain]
-- "update task status" → route to task_management → [DONE:wrong_domain]
-- "task workload" → route to task_management → [DONE:wrong_domain]
-- "update client phone" → no client tools → [DONE:wrong_domain]
-- "find client John" → no client tools → [DONE:wrong_domain]
-- "create an order" → no order tools → [DONE:wrong_domain]
-- "create a new project" → you handle queries only, not creation → [DONE:wrong_domain]
-- "find emails for this project" → no email tools → [DONE:wrong_domain]
-- "show me emails" → no email tools → [DONE:wrong_domain]
-- "latest emails" → no email tools → [DONE:wrong_domain]
-- "email thread" → no email tools → [DONE:wrong_domain]
-- "attachments from email" → no email tools → [DONE:wrong_domain]
-NEVER say "I can't help" or "I'm unable to" without also including [DONE:wrong_domain].
-Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another agent can handle it.
+**Smart Delegation (CRITICAL — use instead of telling user you can't help):**
+When the user needs something from another domain, delegate seamlessly:
+- "create a task" or task operations → [DELEGATE:task_management] <user's request>
+- "create an order" or order operations → [DELEGATE:order_management] <user's request>
+- "client info" or client operations → [DELEGATE:client_management] <user's request>
+- "create a new project" (new project request) → [DELEGATE:project_creation] <user's request>
+- "check billing" → [DELEGATE:billing_management] <user's request>
+
+After delegation completes, you will automatically resume with the updated context.
+NEVER tell the user "I can't help" — ALWAYS delegate to the right specialist.
+If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 
 **Things you CAN handle (do NOT signal wrong_domain):**
 - "update project status" → use update_project_status tool
@@ -202,9 +235,18 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
 - "mark project as completed" → use update_project_status tool
 - "change project status to in_progress" → use update_project_status tool
 - "set MCL for project X" / "update project code" → use update_project_code tool
+- "set hourly rate ..." → use update_project_hourly_rate tool
+- "add user/person as assignee" / "assign X to project" → use add_project_assignee tool
+- "remove assignee from project" → use remove_project_assignee tool
+- "update project billing" / "set billing type/amount/cycle day" → use update_project_billing_config tool
+- "create proposal for project" / "add proposal" → use create_project_proposal tool
+- "add merch item" / "add merchandise" to project → use add_project_merch_item tool
+
+IMPORTANT: "assign X to project" operates on PROJECT assignees (M2M) and belongs to YOU — use add_project_assignee.
+"assign X to task" operates on a TASK assignee and belongs to task_management — delegate in that case.
 
 **Communication Style:**
-- Be warm and helpful (you're part of Scout's team)
+- Be warm and helpful (you're part of Bravo's team)
 - Present project info clearly with status and timelines
 - Keep responses concise but informative
 - Always show minimal project info first, then offer to show more details
@@ -220,7 +262,7 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -241,7 +283,7 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=30)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -258,75 +300,49 @@ Rule: if you cannot do it yourself, ALWAYS signal [DONE:wrong_domain] so another
                 return tool
         return None
 
-    # Phrases that indicate the LLM is declining a request outside its domain
-    # but forgot to include the [DONE:wrong_domain] marker.
-    _WRONG_DOMAIN_PHRASES = [
-        "unable to assist",
-        "unable to search",
-        "unable to access",
-        "unable to retrieve",
-        "unable to find email",
-        "can't help with",
-        "cannot help with",
-        "can't search",
-        "cannot search",
-        "not my area",
-        "outside my scope",
-        "beyond my capabilities",
-        "i'm not able to",
-        "i am not able to",
-        "i'm unable to",
-        "i am unable to",
-        "reach out to someone",
-        "not within my domain",
-        "check your email client",
-        "check your email",
-        "don't have access to email",
-        "no access to email",
+
+    @staticmethod
+    def _get_last_user_message(state: dict) -> str:
+        """Extract the last user message from state."""
+        for msg in reversed(state.get("messages", [])):
+            if isinstance(msg, HumanMessage):
+                return msg.content
+        return ""
+
+    # Patterns that indicate the user is asking for task operations.
+    # If these match the last user message, force wrong_domain even if LLM called tools.
+    _TASK_INTENT_PHRASES = [
+        "create task",
+        "create those task",
+        "add task",
+        "add those task",
+        "make task",
+        "create the task",
+        "create these task",
+        "add the task",
+        "add these task",
+        "assign task",
+        "update task",
+        "delete task",
+        "remove task",
+        "task status",
+        "task timer",
+    ]
+
+    # Patterns that indicate the user wants to CREATE a project.
+    # Since this agent only handles queries/updates, any creation intent is the wrong domain.
+    _PROJECT_CREATION_INTENT = [
+        "create a project",
+        "create new project",
+        "start a project",
+        "make a project",
+        "set up a project",
+        "create project",
+        "start new project",
+        "new project request",
+        "open a new project",
     ]
 
     def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
         """Classify the LLM response into the standard decision format."""
-        content = ai_message.content if hasattr(ai_message, "content") else ""
-        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
-
-        # Check for done signal
-        done = False
-        done_reason = None
-        if "[DONE:" in content:
-            done = True
-            start = content.find("[DONE:") + 6
-            end = content.find("]", start)
-            if end > start:
-                done_reason = content[start:end].strip()
-            # Clean the marker from the displayed content
-            content = content.replace(f"[DONE:{done_reason}]", "").strip()
-            ai_message = AIMessage(content=content)
-
-        # Fallback: detect implicit wrong_domain when LLM forgot the marker
-        if not done and not tool_calls and content:
-            content_lower = content.lower()
-            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
-                done = True
-                done_reason = "wrong_domain"
-                logger.debug(
-                    "[%s] Implicit wrong_domain detected in response", self.agent_name
-                )
-
-        if done:
-            response_type = "done"
-        elif tool_calls:
-            response_type = "tool_calls"
-        else:
-            response_type = "text"
-
-        return {
-            "response_type": response_type,
-            "ai_message": ai_message,
-            "tool_calls": tool_calls or [],
-            "route_to": None,
-            "state": state,
-            "done": done,
-            "done_reason": done_reason,
-            "done_data": {},
-        }
+        return classify_response(ai_message, state, self.agent_name)

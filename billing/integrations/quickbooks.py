@@ -32,6 +32,7 @@ from billing.models import (
     Invoice as InvoiceModel,
     InvoiceAdditionalFeeLine,
     InvoiceAsset,
+    InvoiceCOLine,
     InvoicePayment,
     InvoiceProductLineItem,
     InvoiceTaskLine,
@@ -307,18 +308,43 @@ def build_qbo_po_lines(qb_client, items: Iterator[InvoicePOLine]):
     lines = []
 
     for item in items:
-        #_entries = get_po_entries_for_invoice_po_line(item)
+        # _entries = get_po_entries_for_invoice_po_line(item)
         line = SalesItemLine()
         line.Amount = item.amount
-        line.Description = item.description or ''
+        line.Description = item.description or ""
         detail = SalesItemLineDetail()
         detail.ItemRef = get_item_ref(
-            qb_client, get_item_ref(qb_client=qb_client, name=item.name or '')
+            qb_client, get_item_ref(qb_client=qb_client, name=item.name or "")
         )
         detail.Qty = item.quantity
         detail.UnitPrice = item.unit_price
         line.SalesItemLineDetail = detail
         lines.append(line)
+    return lines
+
+
+def build_qbo_co_service_lines(qb_client, items: Iterator[InvoiceCOLine]):
+    lines = []
+
+    for item in items:
+        line = SalesItemLine()
+        line.Amount = item.amount
+        line.Description = item.description or item.name
+
+        detail = SalesItemLineDetail()
+        item_ref_name = item.name
+        if not item_ref_name:
+            first_service = item.services.first()
+            item_ref_name = first_service.name if first_service else None
+
+        if item_ref_name:
+            detail.ItemRef = get_item_ref(qb_client=qb_client, name=item_ref_name)
+
+        detail.Qty = item.quantity
+        detail.UnitPrice = item.unit_price
+        line.SalesItemLineDetail = detail
+        lines.append(line)
+
     return lines
 
 
@@ -398,29 +424,39 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
         )
         + build_qbo_vendor_service_lines(
             qb_client=qb_client,
-            items=invoice_instance.vendor_service_lines.select_related(
-                "vendor_service"
-            ).all(),
+            items=invoice_instance.vendor_service_lines.select_related("vendor_service")
+            .filter(is_active=True)
+            .all(),
         )
         + build_qbo_project_tracking_lines(
-            qb_client=qb_client, items=invoice_instance.project_tracker_lines.all()
+            qb_client=qb_client,
+            items=invoice_instance.project_tracker_lines.filter(is_active=True).all(),
         )
         + build_qbo_additional_service_lines(
-            qb_client=qb_client, items=invoice_instance.additional_fee_lines.all()
+            qb_client=qb_client,
+            items=invoice_instance.additional_fee_lines.filter(is_active=True).all(),
         )
         + build_qbo_task_lines(
             qb_client=qb_client,
-            items=invoice_instance.task_lines.select_related("task").all(),
+            items=invoice_instance.task_lines.select_related("task")
+            .filter(is_active=True)
+            .all(),
         )
         + build_qbo_po_lines(
             qb_client=qb_client,
-            items=invoice_instance.purchase_order_lines.select_related(
-                "purchase_order"
-            ).all(),
+            items=invoice_instance.purchase_order_lines.select_related("purchase_order")
+            .filter(is_active=True)
+            .all(),
+        )
+        + build_qbo_co_service_lines(
+            qb_client=qb_client,
+            items=invoice_instance.customer_order_lines.prefetch_related("services")
+            .filter(is_active=True)
+            .all(),
         )
         + build_qbo_shipment_lines(
             qb_client=qb_client,
-            items=invoice_instance.shipment_lines.all(),
+            items=invoice_instance.shipment_lines.filter(is_active=True).all(),
         )
     )
 

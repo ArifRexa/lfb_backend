@@ -1,0 +1,596 @@
+"""
+Workflow Registry — predefined workflow configs for guided workflows.
+
+Each workflow config defines:
+- Trigger phrases for intent matching
+- Required/optional entities
+- Steps (with types: deterministic, llm, hitl, conditional)
+- Role-based access control
+- Confirmation and write action requirements
+
+Step types:
+- "deterministic": plain Python function, no LLM call
+- "llm": requires LLM to process (collect info, disambiguate, summarize)
+- "hitl": requires human confirmation before proceeding
+- "conditional": branching step based on workflow state
+"""
+
+from user.constants import UserRoleChoices
+
+# Roles grouped for convenience
+_ADMIN_ROLES = [
+    UserRoleChoices.SUPER_ADMIN,
+    UserRoleChoices.ADMIN,
+    UserRoleChoices.OWNER,
+]
+
+_STAFF_ROLES = _ADMIN_ROLES + [
+    UserRoleChoices.PROJECT_MANAGER,
+]
+
+_ALL_INTERNAL_ROLES = _STAFF_ROLES + [
+    UserRoleChoices.DESIGN_LEAD,
+    UserRoleChoices.PRODUCTION_LEAD,
+]
+
+WORKFLOW_REGISTRY = {
+    "create_client": {
+        "id": "create_client",
+        "name": "Create Client",
+        "type": "guided_write",
+        "agent": "client_management",
+        "triggers": [
+            "create a new client",
+            "add client",
+            "set up a new account",
+            "new customer",
+            "add a company",
+        ],
+        "required_entities": ["client_name"],
+        "optional_entities": [
+            "parent_company",
+            "contact_email",
+            "phone",
+            "status",
+            "address",
+        ],
+        "steps": [
+            {
+                "name": "check_duplicate_clients",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_handlers.check_duplicate_clients",
+            },
+            {
+                "name": "collect_missing_fields",
+                "type": "llm",
+                "description": "Ask user for required/optional fields not yet provided",
+            },
+            {
+                "name": "build_client_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_handlers.build_client_preview",
+            },
+            {
+                "name": "confirm_creation",
+                "type": "hitl",
+                "description": "User confirms or edits the client record before saving",
+            },
+            {
+                "name": "execute_create_client",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_handlers.execute_create_client",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "create_task": {
+        "id": "create_task",
+        "name": "Create Task",
+        "type": "guided_write",
+        "agent": "task_management",
+        "triggers": [
+            "create a task",
+            "add a task",
+            "new task",
+            "create task for",
+        ],
+        "required_entities": ["project_id", "task_name"],
+        "optional_entities": [
+            "description",
+            "priority",
+            "due_date",
+            "assignee",
+        ],
+        "steps": [
+            {
+                "name": "resolve_project",
+                "type": "conditional",
+                "description": "Check if project_id is in focus context; if not, ask user",
+            },
+            {
+                "name": "collect_task_details",
+                "type": "llm",
+                "description": "Gather task name, description, priority, due date",
+            },
+            {
+                "name": "confirm_task",
+                "type": "hitl",
+                "description": "User confirms task details",
+            },
+            {
+                "name": "execute_create_task",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.task_handlers.execute_create_task",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "search_client": {
+        "id": "search_client",
+        "name": "Search Client",
+        "type": "retrieval",
+        "agent": "client_management",
+        "triggers": [
+            "find client",
+            "search client",
+            "look up client",
+            "client info",
+        ],
+        "required_entities": ["query"],
+        "optional_entities": [],
+        "steps": [
+            {
+                "name": "execute_search",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_handlers.execute_search_clients",
+            },
+            {
+                "name": "present_results",
+                "type": "llm",
+                "description": "Format and present search results to user",
+            },
+        ],
+        "confirm_required": False,
+        "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Opportunity Workflows
+    # -------------------------------------------------------------------------
+    "create_opportunity": {
+        "id": "create_opportunity",
+        "name": "Create Opportunity",
+        "type": "guided_write",
+        "agent": "opportunity_management",
+        "triggers": [
+            "create an opportunity",
+            "log a new lead",
+            "new opportunity",
+            "add an opportunity",
+            "intake for client",
+            "log opportunity",
+        ],
+        "required_entities": ["client_id", "title"],
+        "optional_entities": [
+            "opportunity_type",
+            "scope_summary",
+            "estimated_budget",
+            "target_date",
+            "urgency",
+            "source",
+        ],
+        "steps": [
+            {
+                "name": "resolve_client",
+                "type": "conditional",
+                "description": "Check focus context for client_id; if missing, ask user for client name/id",
+            },
+            {
+                "name": "collect_opportunity_fields",
+                "type": "llm",
+                "description": "Gather title, type, scope, budget estimate, target date, urgency, source",
+            },
+            {
+                "name": "build_opportunity_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.opportunity_handlers.build_opportunity_preview",
+            },
+            {
+                "name": "confirm_creation",
+                "type": "hitl",
+                "description": "User confirms opportunity details before saving",
+            },
+            {
+                "name": "execute_create_opportunity",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.opportunity_handlers.execute_create_opportunity",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "qualify_opportunity": {
+        "id": "qualify_opportunity",
+        "name": "Qualify Opportunity",
+        "type": "retrieval",
+        "agent": "opportunity_management",
+        "triggers": [
+            "qualify opportunity",
+            "is the opportunity ready",
+            "check opportunity readiness",
+            "qualify this lead",
+        ],
+        "required_entities": ["opportunity_id"],
+        "optional_entities": [],
+        "steps": [
+            {
+                "name": "run_qualification_check",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.opportunity_handlers.run_qualification_check",
+            },
+            {
+                "name": "present_results",
+                "type": "llm",
+                "description": "Present qualification checklist and recommend next steps",
+            },
+        ],
+        "confirm_required": False,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Proposal Workflows
+    # -------------------------------------------------------------------------
+    "prepare_proposal": {
+        "id": "prepare_proposal",
+        "name": "Prepare Proposal",
+        "type": "guided_write",
+        "agent": "proposal_management",
+        "triggers": [
+            "prepare a proposal",
+            "build a proposal",
+            "help me with a proposal",
+            "start a proposal",
+            "create proposal version",
+            "revise the proposal",
+            "create a new proposal version",
+        ],
+        "required_entities": ["proposal_id"],
+        "optional_entities": [
+            "est_price",
+            "est_delivery_date",
+            "scope_notes",
+            "change_summary",
+            "proposal_title",
+            "intro_letter",
+            "opportunity_summary",
+            "approach",
+            "objectives",
+            "phases",
+            "timeline_summary",
+            "timeline_weeks",
+            "revision_rounds",
+            "fee_schedule",
+            "terms",
+            "hourly_rate",
+        ],
+        "steps": [
+            {
+                "name": "load_proposal",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.load_proposal",
+            },
+            {
+                "name": "check_readiness",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.check_readiness",
+            },
+            {
+                "name": "collect_revision_details",
+                "type": "llm",
+                "description": "Gather what changed, new pricing, delivery date, scope notes",
+            },
+            {
+                "name": "build_version_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.build_version_preview",
+            },
+            {
+                "name": "confirm_version",
+                "type": "hitl",
+                "description": "User confirms new version details before saving",
+            },
+            {
+                "name": "execute_create_version",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.execute_create_version",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "check_proposal_readiness": {
+        "id": "check_proposal_readiness",
+        "name": "Check Proposal Readiness",
+        "type": "retrieval",
+        "agent": "proposal_management",
+        "triggers": [
+            "is the proposal ready",
+            "check proposal readiness",
+            "proposal checklist",
+            "can we send the proposal",
+        ],
+        "required_entities": ["proposal_id"],
+        "optional_entities": [],
+        "steps": [
+            {
+                "name": "run_readiness_check",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.check_readiness",
+            },
+            {
+                "name": "present_results",
+                "type": "llm",
+                "description": "Present readiness checklist and recommend next steps",
+            },
+        ],
+        "confirm_required": False,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Purchase Order Workflows
+    # -------------------------------------------------------------------------
+    "create_purchase_order": {
+        "id": "create_purchase_order",
+        "name": "Create Purchase Order",
+        "type": "guided_write",
+        "agent": "purchase_order_management",
+        "triggers": [
+            "create a purchase order",
+            "new purchase order",
+            "create a po",
+            "new po for",
+            "place an order with vendor",
+        ],
+        "required_entities": ["vendor_id", "items"],
+        "optional_entities": [
+            "project_id",
+            "client_id",
+            "due_date",
+            "notes",
+            "ship_via",
+        ],
+        "steps": [
+            {
+                "name": "resolve_vendor",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.resolve_vendor",
+            },
+            {
+                "name": "collect_po_details",
+                "type": "llm",
+                "description": "Gather vendor, items (product, quantity, unit cost), project link, due date",
+            },
+            {
+                "name": "build_po_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.build_po_preview",
+            },
+            {
+                "name": "confirm_po",
+                "type": "hitl",
+                "description": "User confirms PO details before placing the order",
+            },
+            {
+                "name": "execute_create_purchase_order",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.execute_create_purchase_order",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "receive_shipment": {
+        "id": "receive_shipment",
+        "name": "Receive Shipment",
+        "type": "guided_write",
+        "agent": "purchase_order_management",
+        "triggers": [
+            "receive shipment",
+            "receive against po",
+            "record receiving",
+            "shipment arrived",
+            "receive items for po",
+        ],
+        "required_entities": ["po_id", "received_items"],
+        "optional_entities": ["notes"],
+        "steps": [
+            {
+                "name": "resolve_po",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.resolve_po_for_receiving",
+            },
+            {
+                "name": "collect_received_quantities",
+                "type": "llm",
+                "description": "Show PO items and ask user which items and quantities were received",
+            },
+            {
+                "name": "build_receiving_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.build_receiving_preview",
+            },
+            {
+                "name": "confirm_receiving",
+                "type": "hitl",
+                "description": "User confirms received quantities before updating inventory",
+            },
+            {
+                "name": "execute_receive_shipment",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.purchase_order_handlers.execute_receive_shipment",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # CO Intake Workflows
+    # -------------------------------------------------------------------------
+    "create_sales_order": {
+        "id": "create_sales_order",
+        "name": "Create Sales Order (CO)",
+        "type": "guided_write",
+        "agent": "sales_order_management",
+        "triggers": [
+            "new order",
+            "new co",
+            "create co",
+            "client order",
+            "create a sales order",
+            "new sales order",
+            "create order from email",
+            "create order from transcript",
+        ],
+        "required_entities": [],
+        "optional_entities": [
+            "client_id",
+            "client_name",
+            "client_email",
+            "project_id",
+            "project_name",
+            "source_email_id",
+            "source_fireflies_id",
+        ],
+        "steps": [
+            {
+                "name": "resolve_source",
+                "type": "conditional",
+                "description": "Determine source: email, transcript, slack, or manual",
+            },
+            {
+                "name": "extract_order_data",
+                "type": "llm",
+                "description": "Extract products, quantities, client info from source content",
+            },
+            {
+                "name": "confirm_order",
+                "type": "hitl",
+                "description": "User confirms extracted order data before creating CO",
+            },
+            {
+                "name": "execute_create_order",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.co_handlers.execute_create_co",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "activate_sales_order": {
+        "id": "activate_sales_order",
+        "name": "Activate Sales Order",
+        "type": "guided_write",
+        "agent": "sales_order_management",
+        "triggers": [
+            "activate order",
+            "activate co",
+            "confirm order",
+            "approve order",
+        ],
+        "required_entities": ["order_id"],
+        "optional_entities": [],
+        "steps": [
+            {
+                "name": "check_badges",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.co_handlers.check_co_activation",
+            },
+            {
+                "name": "confirm_activation",
+                "type": "hitl",
+                "description": "User confirms CO activation (Draft → Active)",
+            },
+            {
+                "name": "execute_activate",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.co_handlers.execute_activate_co",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Billing Workflows
+    # -------------------------------------------------------------------------
+    "create_invoice": {
+        "id": "create_invoice",
+        "name": "Create Invoice",
+        "type": "guided_write",
+        "agent": "billing_management",
+        "triggers": [
+            "create an invoice",
+            "new invoice",
+            "invoice this project",
+            "bill the client",
+            "generate invoice",
+        ],
+        "required_entities": ["project_id"],
+        "optional_entities": [
+            "product_lines",
+            "vendor_service_lines",
+            "additional_fee_lines",
+            "task_lines",
+            "notes",
+            "due_date",
+            "tax_type",
+            "tax_value",
+            "discount_type",
+            "discount_value",
+        ],
+        "steps": [
+            {
+                "name": "resolve_project",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.billing_handlers.resolve_project_for_invoice",
+            },
+            {
+                "name": "get_billable_items",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.billing_handlers.get_billable_items",
+            },
+            {
+                "name": "collect_invoice_details",
+                "type": "llm",
+                "description": "Present billable items and gather line items, fees, terms, and due date",
+            },
+            {
+                "name": "build_invoice_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.billing_handlers.build_invoice_preview",
+            },
+            {
+                "name": "confirm_invoice",
+                "type": "hitl",
+                "description": "User confirms invoice details before creating",
+            },
+            {
+                "name": "execute_create_invoice",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.billing_handlers.execute_create_invoice",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+}
+
+
+def get_workflow_by_trigger(user_message: str) -> dict | None:
+    """Match a user message to a workflow config by trigger phrases."""
+    message_lower = user_message.lower().strip()
+    for workflow_id, config in WORKFLOW_REGISTRY.items():
+        for trigger in config["triggers"]:
+            if trigger in message_lower:
+                return config
+    return None

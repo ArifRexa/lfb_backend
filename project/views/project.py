@@ -616,7 +616,16 @@ class ArchivedProjectViewSet(ProjectViewSet):
         .prefetch_related("proposal", "tasks")
         .all()
     )
-    http_method_names = ["get"]
+    http_method_names = ["get", "patch"]
+
+
+    @decorators.action(methods=["patch"], detail=True, url_path="unarchive")
+    def unarchive(self, request, pk=None, *args, **kwargs):
+        project = self.get_object()
+        project.status = "pending"
+        project.archived_at = None
+        project.save(update_fields=["status", "archived_at"])
+        return response.Response({"id": project.id, "status": project.status})
 
 
 class MerchandiseOrderViewSet(ProjectViewSet):

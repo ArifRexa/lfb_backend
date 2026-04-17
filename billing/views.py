@@ -1,6 +1,7 @@
-import os
+import logging
 from datetime import timedelta
 from decimal import Decimal
+import os
 from urllib.parse import urljoin
 
 from django.core.cache import cache
@@ -25,20 +26,18 @@ from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from quickbooks.exceptions import QuickbooksException
 from rest_framework import decorators, generics, parsers, response, status, viewsets
-from rest_framework.exceptions import APIException, ValidationError
-from django.utils import timezone
-from quickbooks.objects.account import Account
 from rest_framework import decorators, status, viewsets
 from rest_framework import response
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
-
-from app.utils.parsers import CloudEventsJSONParser
-from app.utils.views import BaseModelViewSet
 from rest_framework.parsers import JSONParser
+from rest_framework.response import Response
+
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.pagination import DummyPagination
 from app.utils.parsers import CloudEventsJSONParser
+from app.utils.parsers import CloudEventsJSONParser
+from app.utils.views import BaseModelViewSet
 from app.utils.views import BaseListView, BaseModelViewSet
 from app.utils.mixins.idempotency import IdempotencyMixin, idempotent
 from rest_framework.response import Response
@@ -76,8 +75,8 @@ from billing.serializers import (
     InvoicePaymentSerializer,
     InvoiceSerializer,
     InvoiceStatusUpdateSerializer,
-    PayableBillSerializer,
     POItemServiceLinkSerializer,
+    PayableBillSerializer,
 )
 from client.models import OrderItem
 from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
@@ -85,12 +84,8 @@ from project.models import Project
 from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
 from purchase_order.models import OrderItem as POItem
-from purchase_order.models import (
-    OrderItem as PurchaseOrderItem,
-)
-from purchase_order.models import (
-    OrderVendorService,
-)
+from purchase_order.models import OrderItem as PurchaseOrderItem
+from purchase_order.models import OrderVendorService
 from purchase_order.views.order import OrderVendorServiceSerializer
 
 # Supported file extensions for invoice extraction
@@ -592,9 +587,10 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                         client_order_item__order=OuterRef("customer_order"),
                         order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
                     )
-                    .values("order")
+                    .order_by()
+                    .values("client_order_item__order")
                     .annotate(total=(Sum("amount", default=Decimal(0))))
-                    .values("total"),
+                    .values("total")[:1],
                 ),
                 co_services_total=Subquery(
                     OrderVendorService.objects.filter(
@@ -602,7 +598,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     )
                     .values("customer_order")
                     .annotate(total=Sum("amount", default=Decimal(0)))
-                    .values("total")
+                    .values("total")[:1]
                 ),
             )
             .annotate(
@@ -712,13 +708,17 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         items = OrderItem.objects.prefetch_related(
             Prefetch(
                 "purchase_order_items",
-                queryset=POItem.objects.prefetch_related("linked_services").filter(
+                queryset=POItem.objects.filter(
                     order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
                 ),
             ),
         ).filter(order_id=co_id)
 
-        services = OrderVendorService.objects.filter(customer_order_id=co_id)
+        services = OrderVendorService.objects.filter(
+            customer_order_id=co_id
+        ).exclude(
+            client_order_item__isnull=False
+        )  # only the services that don't belong to any COItem. Those services are calculated for that COItem
 
         items_serializer = AuditCOItemSerializer(items, many=True)
         services_serializer = POItemServiceLinkSerializer(services, many=True)
@@ -769,7 +769,7 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
 
     @decorators.action(methods=["post", "get"], detail=False, url_path="listen-webhook")
     def listen_qbo_webhook(self, request):
-        print(request.data)
+        logging.debug(f"QBO webhook received: {request.data}")
         qbLogInstance = QBOWebhookLog()
         qbLogInstance.data = request.data
         # Enable cloud event payload format on the webhooks

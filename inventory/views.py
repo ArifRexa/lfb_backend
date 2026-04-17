@@ -157,7 +157,7 @@ class ProductViewSet(BaseModelViewSet):
     def list_variants(self, request: Request, pk) -> Response:
         queryset = ProductVariantFilterSet(
             data=request.query_params,
-            queryset=(
+            queryset=self.filter_queryset(
                 Product.objects.with_mismatch_annotations()
                 .select_related("client")
                 .prefetch_related("variants", "inventory_locations")

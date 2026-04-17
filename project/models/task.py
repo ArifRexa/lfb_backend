@@ -15,6 +15,7 @@ from project.models import Project
 from user.models import ModelMixin
 from project.constants import (
     MAX_SUBTASK_DEPTH,
+    ProductionStageChoices,
     ProjectStatusChoices,
     TaskAssetEntryTypeChoices,
     TaskStatusChoices,
@@ -124,6 +125,7 @@ class Task(ModelMixin, Timer):
             self._old_status = self.status
             self._old_due_at = self.due_at
             self._old_parent_id = self.parent_id
+            self._old_production_stage = self.production_stage
 
     project = models.ForeignKey(
         Project,
@@ -295,6 +297,22 @@ class Task(ModelMixin, Timer):
         related_name="tasks",
     )
 
+    # Production pipeline stage — only populated on tasks linked to a PO (Jana's production tasks)
+    # Completely separate from `status`; does not affect clean_status or existing workflow.
+    production_stage = models.CharField(
+        max_length=32,
+        choices=ProductionStageChoices.choices,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Production pipeline stage (only set on tasks with a linked purchase order)",
+    )
+    production_stage_updated_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When production_stage was last changed",
+    )
+
     is_billable = models.BooleanField(
         default=False, help_text="if the task is ready for billing."
     )
@@ -442,6 +460,12 @@ class Task(ModelMixin, Timer):
         self.description_text = " ".join(
             BeautifulSoup(self.description, "html.parser").stripped_strings
         )
+        # Auto-timestamp production_stage changes
+        if self.pk and hasattr(self, "_old_production_stage"):
+            if self._old_production_stage != self.production_stage:
+                self.production_stage_updated_at = timezone.now()
+        elif not self.pk and self.production_stage:
+            self.production_stage_updated_at = timezone.now()
         return super().save(*args, **kwargs)
 
 

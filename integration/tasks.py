@@ -6,6 +6,7 @@ Handles periodic message fetching and other background tasks.
 from celery import shared_task
 import asyncio
 import logging
+from typing import Optional
 
 from project.constants import TaskStatusChoices
 
@@ -881,6 +882,174 @@ def process_service_account_pubsub_task(config_id: int, new_history_id: str):
         return {"status": "error", "error": str(e)}
 
 
+@shared_task(name="integration.retry_failed_attachments")
+def retry_failed_attachments_task(email_id: int):
+    """
+    Retry downloading and saving attachments for a single email where saving
+    previously failed (asset_id missing from attachments_metadata).
+
+    Skips attachments that already have a valid asset_id.
+    Updates attachments_metadata and re-indexes in Meilisearch on success.
+    """
+    from integration.models import GmailEmail
+    from integration.services import GmailAttachmentService
+    from integration.search import add_or_update_email_document
+    from integration.search.types import EmailDocument
+
+    logger.info(f"Retrying attachments for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.select_related(
+            "gmail_account", "client", "project"
+        ).get(id=email_id, is_active=True)
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email {email_id} not found for attachment retry")
+        return {"status": "error", "error": "Email not found"}
+
+    existing_meta = email.attachments_metadata or []
+
+    # Build set of attachment_ids already saved successfully
+    already_saved = {a["attachment_id"] for a in existing_meta if a.get("asset_id")}
+
+    # Find which attachments still need saving
+    needs_retry = [a for a in existing_meta if not a.get("asset_id")]
+
+    if not needs_retry and existing_meta:
+        logger.info(f"Email {email_id}: all attachments already saved, skipping")
+        return {"status": "skipped", "reason": "all attachments already saved"}
+
+    try:
+        email_context = {
+            "email_id": email.id,
+            "subject": email.subject or "",
+            "sender_email": email.sender_email or "",
+            "client_id": email.client_id,
+            "project_id": email.project_id,
+        }
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+
+        if needs_retry:
+            # Only re-download the ones that failed
+            saved = loop.run_until_complete(
+                GmailAttachmentService.download_and_save_all_attachments(
+                    email.gmail_account,
+                    email.message_id,
+                    attachments=needs_retry,
+                    email_context=email_context,
+                )
+            )
+        else:
+            # No metadata at all — re-fetch everything
+            saved = loop.run_until_complete(
+                GmailAttachmentService.download_and_save_all_attachments(
+                    email.gmail_account,
+                    email.message_id,
+                    email_context=email_context,
+                )
+            )
+
+        loop.close()
+
+        # Merge: keep already-saved entries, replace failed ones with new results
+        already_saved_entries = [a for a in existing_meta if a.get("asset_id")]
+        merged = already_saved_entries + saved
+        email.attachments_metadata = merged
+        email.save(update_fields=["attachments_metadata"])
+
+        newly_saved = [a for a in saved if a.get("asset_id")]
+        logger.info(
+            f"Email {email_id}: saved {len(newly_saved)}/{len(needs_retry or saved)} attachments"
+        )
+
+        # Re-index in Meilisearch with updated attachment data
+        try:
+            attachment_names = " ".join(
+                a.get("filename", "") for a in merged if a.get("filename")
+            )
+            attachment_types = [
+                a.get("mime_type", "") for a in merged if a.get("mime_type")
+            ]
+            attachment_asset_ids = [a["asset_id"] for a in merged if a.get("asset_id")]
+
+            doc = EmailDocument(
+                id=email.id,
+                message_id=email.message_id,
+                thread_id=email.thread_id,
+                subject=email.subject or "",
+                body_text=email.body_text or "",
+                sender_email=email.sender_email,
+                sender_name=email.sender_name or "",
+                client_id=email.client_id,
+                client_name=email.client.name if email.client else "",
+                project_id=email.project_id,
+                project_name=email.project.name if email.project else "",
+                received_at=email.received_at,
+                has_attachments=email.attachments_count > 0,
+                attachments_count=email.attachments_count,
+                attachment_names=attachment_names,
+                attachment_types=attachment_types,
+                attachment_asset_ids=attachment_asset_ids,
+                is_processed_by_ai=email.is_processed_by_ai,
+            )
+            add_or_update_email_document(doc)
+            email.is_indexed = True
+            email.save(update_fields=["is_indexed"])
+        except Exception as idx_err:
+            logger.warning(f"Email {email_id}: Meilisearch re-index failed: {idx_err}")
+
+        return {
+            "status": "success",
+            "email_id": email_id,
+            "newly_saved": len(newly_saved),
+            "total_attachments": len(merged),
+        }
+
+    except Exception as e:
+        logger.error(
+            f"Attachment retry failed for email {email_id}: {e}", exc_info=True
+        )
+        return {"status": "error", "error": str(e)}
+
+
+@shared_task(name="integration.retry_all_failed_attachments")
+def retry_all_failed_attachments_task(limit: int = 200):
+    """
+    Find all emails with missing attachment assets and queue retry tasks.
+    Safe to run multiple times — skips emails where all attachments are already saved.
+
+    Configure in CELERY_BEAT_SCHEDULE for periodic catch-up:
+    'retry-failed-attachments': {
+        'task': 'integration.retry_all_failed_attachments',
+        'schedule': crontab(hour=3, minute=0),  # Daily at 3 AM
+    }
+    """
+    from integration.models import GmailEmail
+
+    # Find emails that have attachments but at least one is missing asset_id
+    candidates = GmailEmail.objects.filter(
+        attachments_count__gt=0,
+        is_active=True,
+    ).only("id", "attachments_metadata")[: limit * 2]  # over-fetch to filter in Python
+
+    queued = 0
+    skipped = 0
+    for email in candidates:
+        meta = email.attachments_metadata or []
+        needs_retry = not meta or any(a for a in meta if not a.get("asset_id"))
+        if needs_retry:
+            retry_failed_attachments_task.delay(email.id)
+            queued += 1
+        else:
+            skipped += 1
+        if queued >= limit:
+            break
+
+    logger.info(f"retry_all_failed_attachments: queued={queued}, already_ok={skipped}")
+    return {"status": "success", "queued": queued, "already_ok": skipped}
+
+
 @shared_task(name="integration.renew_gmail_watches")
 def renew_gmail_watches_task():
     """
@@ -911,19 +1080,255 @@ def renew_gmail_watches_task():
         loop.close()
 
         logger.info(
-            f"Watch renewal completed: {result['renewed']} renewed, {result['failed']} failed"
+            f"Watch renewal completed: {result['renewed']} renewed "
+            f"(OAuth: {result.get('oauth_renewed', 0)}, "
+            f"SA: {result.get('service_account_renewed', 0)}), "
+            f"{result['failed']} failed"
         )
 
         return {
             "status": "success",
             "total": result["total"],
             "renewed": result["renewed"],
+            "oauth_renewed": result.get("oauth_renewed", 0),
+            "service_account_renewed": result.get("service_account_renewed", 0),
             "failed": result["failed"],
             "errors": result["errors"],
         }
 
     except Exception as e:
         logger.error(f"Watch renewal task failed: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+# ============================================================================
+# ORDER INTAKE TASKS
+# ============================================================================
+
+
+@shared_task(name="integration.process_order_intake")
+def process_order_intake_task(fireflies_meeting_id: int):
+    """
+    Process Fireflies meeting transcript for order intake.
+    This task analyzes the transcript and creates clients, projects, and orders.
+
+    Args:
+        fireflies_meeting_id: Database ID of the FirefliesMeeting to process
+    """
+    from integration.models import FirefliesMeeting
+    from ai_agents.agents.order_intake_agent import OrderIntakeAgent
+
+    logger.info(
+        f"Starting Celery task: process_order_intake for meeting_id={fireflies_meeting_id}"
+    )
+
+    try:
+        meeting = FirefliesMeeting.objects.get(id=fireflies_meeting_id)
+
+        if not meeting.transcript_text:
+            logger.warning(f"Meeting {fireflies_meeting_id} has no transcript text")
+            return {
+                "status": "skipped",
+                "message": "No transcript text available",
+            }
+
+        # Initialize AI agent
+        agent = OrderIntakeAgent()
+
+        # Process the transcript
+        result = agent.process_meeting_transcript(
+            meeting_title=meeting.title or "Untitled Meeting",
+            organizer_email=meeting.organizer_email,
+            transcript_text=meeting.transcript_text,
+            participants=meeting.participants or [],
+            meeting_date=meeting.meeting_date.isoformat()
+            if meeting.meeting_date
+            else None,
+        )
+
+        logger.info(
+            f"Order intake processing completed for meeting {fireflies_meeting_id}: "
+            f"status={result.get('status')}"
+        )
+
+        return result
+
+    except FirefliesMeeting.DoesNotExist:
+        logger.error(f"FirefliesMeeting {fireflies_meeting_id} not found")
+        return {
+            "status": "error",
+            "error": "Meeting not found",
+        }
+    except Exception as e:
+        logger.error(f"Failed to process order intake: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+# ============================================================================
+# Fireflies Tasks
+# ============================================================================
+
+
+@shared_task(name="integration.process_fireflies_webhook")
+def process_fireflies_webhook_task(
+    meeting_id: str, client_reference_id: Optional[str] = None
+):
+    """
+    Process Fireflies webhook and fetch meeting transcript.
+    This task is triggered when Fireflies sends a webhook notification.
+
+    Args:
+        meeting_id: Fireflies meeting/transcript ID
+        client_reference_id: Optional custom reference ID from upload
+    """
+    from integration.models import FirefliesMeeting
+    from integration.services import FirefliesService
+
+    logger.info(
+        f"Starting Celery task: process_fireflies_webhook for meeting_id={meeting_id}"
+    )
+
+    try:
+        meeting, created = FirefliesMeeting.objects.get_or_create(
+            fireflies_id=meeting_id,
+            defaults={
+                "event_type": "transcription_completed",
+                "client_reference_id": client_reference_id,
+                "processing_status": "pending",
+            },
+        )
+
+        if not created:
+            if meeting.is_processed:
+                logger.info(f"Meeting {meeting_id} already processed, skipping")
+                return {
+                    "status": "skipped",
+                    "message": "Meeting already processed",
+                }
+            if meeting.processing_status == "processing":
+                logger.info(
+                    f"Meeting {meeting_id} already being processed, skipping duplicate"
+                )
+                return {
+                    "status": "skipped",
+                    "message": "Meeting already being processed",
+                }
+
+        meeting.processing_status = "processing"
+        meeting.save(update_fields=["processing_status"])
+
+        logger.info(
+            f"Fetching transcript from Fireflies API for meeting_id={meeting_id}"
+        )
+
+        transcript_data = FirefliesService.fetch_transcript(meeting_id)
+
+        if not transcript_data:
+            meeting.processing_status = "failed"
+            meeting.save(update_fields=["processing_status"])
+            logger.error(f"Failed to fetch transcript for meeting {meeting_id}")
+            return {
+                "status": "error",
+                "error": "Failed to fetch transcript from Fireflies",
+            }
+
+        logger.info(
+            f"Transcript fetched successfully for meeting {meeting_id}, parsing data..."
+        )
+
+        parsed = FirefliesService.parse_transcript_data(transcript_data)
+
+        meeting.title = parsed.get("title")
+        meeting.meeting_date = parsed.get("meeting_date")
+        meeting.meeting_url = parsed.get("meeting_url")
+        meeting.duration_minutes = parsed.get("duration_minutes")
+        meeting.transcript_text = parsed.get("transcript_text")
+        meeting.transcript_json = parsed.get("transcript_json")
+        meeting.summary = parsed.get("summary")
+        meeting.action_items = parsed.get("action_items")
+        meeting.questions = parsed.get("questions")
+        meeting.topics = parsed.get("topics")
+        meeting.participants = parsed.get("participants")
+        meeting.organizer_email = parsed.get("organizer_email")
+        meeting.recording_url = parsed.get("recording_url")
+
+        meeting.save()
+
+        logger.info(
+            f"Meeting {meeting_id} saved to DB: title={meeting.title}, "
+            f"transcript_length={len(meeting.transcript_text or '')}, "
+            f"summary_length={len(meeting.summary or '')}"
+        )
+
+        process_fireflies_transcript_task.delay(meeting.id)
+
+        logger.info(f"Meeting {meeting_id} saved and queued for transcript processing")
+
+        return {
+            "status": "success",
+            "meeting_id": meeting.id,
+            "message": "Meeting saved and queued for processing",
+        }
+
+    except Exception as e:
+        logger.error(f"Failed to process Fireflies webhook: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+@shared_task(name="integration.process_fireflies_transcript")
+def process_fireflies_transcript_task(meeting_id: int):
+    """
+    Process Fireflies transcript with AI for order intake.
+    This task triggers the Order Intake Agent to analyze the transcript and create orders.
+
+    Args:
+        meeting_id: Database ID of the FirefliesMeeting to process
+    """
+    logger.info(
+        f"Starting Celery task: process_fireflies_transcript for meeting_id={meeting_id}"
+    )
+
+    try:
+        # Trigger the order intake processing
+        order_intake_result = process_order_intake_task.delay(meeting_id)
+
+        logger.info(
+            f"Order intake processing triggered for meeting {meeting_id}, "
+            f"task_id={order_intake_result.id}"
+        )
+
+        return {
+            "status": "success",
+            "meeting_id": meeting_id,
+            "order_intake_task_id": order_intake_result.id,
+            "message": "Order intake processing queued",
+        }
+
+    except FirefliesMeeting.DoesNotExist:
+        logger.error(f"Meeting {meeting_id} not found")
+        return {
+            "status": "error",
+            "error": "Meeting not found",
+        }
+    except Exception as e:
+        logger.error(f"Failed to process Fireflies transcript: {e}", exc_info=True)
+
+        try:
+            meeting = FirefliesMeeting.objects.get(id=meeting_id)
+            meeting.processing_status = "failed"
+            meeting.save(update_fields=["processing_status"])
+        except Exception:
+            pass
+
         return {
             "status": "error",
             "error": str(e),

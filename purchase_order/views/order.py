@@ -1,44 +1,74 @@
-from django.utils import timezone
 from django.db.models import (
     Case,
     Count,
     DecimalField,
     F,
     OuterRef,
+    Prefetch,
     Subquery,
     Sum,
     Value,
     When,
 )
 from django.db.models.functions import Coalesce
-
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, status
-from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
+from rest_framework import response
+from rest_framework.parsers import FormParser, MultiPartParser
+
 from app.utils.views import BaseModelViewSet
+from app.utils.views import ExportMixin
+from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
 from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
+    LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
     OrderReceiveShipmentSerializer,
     OrderVendorServiceSerializer,
 )
-from rest_framework import response
-from rest_framework.parsers import MultiPartParser, FormParser
-from drf_spectacular.utils import OpenApiParameter, extend_schema, OpenApiResponse
 from purchase_order.services.invoice_matching import InvoiceMatchingService
-from app.utils.views import ExportMixin
 
 class OrderViewSet(BaseModelViewSet):
     queryset = (
-        Order.objects.select_related("vendor")
+        Order.objects.select_related("vendor",)
         .prefetch_related(
-            "items",
-            "items__product__parent",
-            "items__product__inventory_locations__location",
-            "items__client",
-            "items__client_order_item",
-            "vendor_services",
-            "vendor_services__vendor_service",
+            Prefetch(
+                "items",
+                OrderItem.objects.select_related(
+                    "client_order_item",
+                    "client_order_item__order",
+                    "client_order_item__order__project",
+                    "client_order_item__order__project__client",
+                    "product",
+                    "product__parent",
+                    "client",
+                ),
+            ),
+            Prefetch(
+                "vendor_services",
+                queryset=OrderVendorService.objects.filter(
+                    client_order_item__isnull=True
+                ).select_related(
+                    "vendor_service",
+                    "vendor_service__vendor",
+                    "project",
+                    "project__client",
+                ),
+            ),
+            Prefetch(
+                "vendor_services",
+                queryset=OrderVendorService.objects.filter(
+                    client_order_item__isnull=False
+                ).select_related(
+                    "vendor_service",
+                    "vendor_service__vendor",
+                    "project",
+                    "project__client",
+                ),
+                to_attr=LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
+            ),
         )
         .all()
     )
@@ -144,6 +174,68 @@ class OrderViewSet(BaseModelViewSet):
         generate a PO tracking number
         """
         return response.Response({"code": Order.generate_code()})
+
+    @extend_schema(
+        operation_id="prepopulate_po_from_task",
+        summary="Pre-populate PO from a Task",
+        description=(
+            "Given a task_id, return pre-populated PO fields derived from the task's "
+            "linked customer order and project. Includes auto-calculated due date based on "
+            "vendor lead time (in_hands_date - lead_time_days - 2 buffer days)."
+        ),
+        parameters=[
+            OpenApiParameter("task_id", OpenApiTypes.INT, OpenApiParameter.QUERY, required=True),
+        ],
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "vendor_id": {"type": "integer"},
+                    "vendor_name": {"type": "string"},
+                    "vendor_lead_time_days": {"type": "integer"},
+                    "items": {"type": "array"},
+                    "in_hands_date": {"type": "string"},
+                    "due_date": {"type": "string"},
+                    "due_date_warning": {"type": "string"},
+                    "ship_via": {"type": "string"},
+                    "ship_to_address": {"type": "string"},
+                    "project_id": {"type": "integer"},
+                    "task_id": {"type": "integer"},
+                },
+            },
+            400: {"description": "task_id missing or task not found"},
+        },
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="prepopulate")
+    def prepopulate(self, request, *args, **kwargs):
+        """
+        GET /api/v1/purchase-orders/orders/prepopulate/?task_id=<id>
+
+        Returns pre-populated PO data from the task's linked CO and project.
+        Jana uses this to fill the PO form without manual data entry.
+        """
+        from project.models import Task
+        from purchase_order.services.po_prepopulation import POPrePopulator
+
+        task_id = request.query_params.get("task_id")
+        if not task_id:
+            return response.Response(
+                {"error": "task_id query parameter is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            task = Task.objects.select_related(
+                "project", "customer_order", "purchase_order__vendor"
+            ).get(id=task_id)
+        except Task.DoesNotExist:
+            return response.Response(
+                {"error": f"Task {task_id} not found."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        draft = POPrePopulator().build_po_draft(task)
+        return response.Response(draft)
 
     @extend_schema(
         operation_id="extract_and_match_invoice",

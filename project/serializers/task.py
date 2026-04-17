@@ -84,7 +84,6 @@ class TaskItemSerializer(BaseModelSerializer):
     # purchase_order_id = serializers.IntegerField(read_only=True)
     assignee_name = serializers.CharField(source="assignee.name", read_only=True)
 
-
     class Meta:
         model = Task
         fields = [
@@ -96,6 +95,28 @@ class TaskItemSerializer(BaseModelSerializer):
             "purchase_order_id",
             "status",
             "assignee_name",
+        ]
+
+
+class RunningTaskSerializer(serializers.ModelSerializer):
+    project_id = serializers.IntegerField(read_only=True)
+    project_name = serializers.CharField(source="project.name", read_only=True)
+    assignee_id = serializers.IntegerField(read_only=True)
+    assignee_name = serializers.CharField(source="assignee.name", read_only=True)
+
+    class Meta:
+        model = Task
+        fields = [
+            "id",
+            "name",
+            "status",
+            "project_id",
+            "project_name",
+            "assignee_id",
+            "assignee_name",
+            "timer_started_at",
+            "timer_elapsed",
+            "is_timer_running",
         ]
 
 
@@ -123,10 +144,7 @@ class ClientWiseTaskSerializer(BaseModelSerializer):
         for project in getattr(obj, "clientwise_projects", []):
             tasks.extend(getattr(project, "clientwise_tasks", []))
         tasks.sort(key=lambda task: task.id)
-        return TaskItemSerializer(
-            tasks, many=True, context=self.context
-        ).data
-
+        return TaskItemSerializer(tasks, many=True, context=self.context).data
 
 
 class TaskSerializer(BaseModelSerializer):
@@ -182,6 +200,7 @@ class TaskSerializer(BaseModelSerializer):
             "ai_suggested_priority",
             "ai_suggestion_created_at",
             "ai_suggestion_reason",
+            "production_stage_updated_at",
         ]
 
     def get_latest_revision(self, obj):
@@ -315,10 +334,7 @@ class ProjectWiseTaskSerializer(BaseModelSerializer):
     def get_tasks(self, obj):
         tasks = list(getattr(obj, "projectwise_tasks", []))
         tasks.sort(key=lambda task: task.id)
-        return TaskItemSerializer(
-            tasks, many=True, context=self.context
-        ).data
-
+        return TaskItemSerializer(tasks, many=True, context=self.context).data
 
 
 class TaskAssignmentSerializer(BaseModelSerializer):
@@ -431,3 +447,17 @@ class TimeTrackerSerializer(BaseModelSerializer):
 
     def get_total_minutes(self, obj):
         return obj.total_minutes()
+
+
+class TaskProjectUsersSerializer(BaseModelSerializer):
+    """serializer to represent the associated users of a task"""
+
+    representor_serializers = {
+        "assigned_by": UserBasicInfoSerializer,
+        "assignee": UserBasicInfoSerializer,
+        "project": ProjectMiniSerializer,
+    }
+
+    class Meta:
+        model = Task
+        fields = ["id", "name", "status", "assigned_by", "assignee", "project"]

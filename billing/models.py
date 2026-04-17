@@ -684,31 +684,17 @@ class InvoicePOLine(ModelMixin):
         db_persist=True,
     )
     amount = models.GeneratedField(
-        expression=(
-            F("unit_price") * F("quantity")
-            + Coalesce(F("cost_tax"), Value(0))
-            + Case(
-                When(
-                    markup_type=DiscountTypeChoices.PERCENTAGE,
-                    then=(
-                        F("unit_cost")
-                        * F("quantity")
-                        * Coalesce(F("markup"), Value(0))
-                        / Value(100)
-                    ),
-                ),
-                When(
-                    markup_type=DiscountTypeChoices.AMOUNT,
-                    then=Coalesce(F("markup"), Value(0)) * F("quantity"),
-                ),
-                default=Value(Decimal("0.00")),
-                output_field=MoneyField(),
-            )
+        expression=models.ExpressionWrapper(
+            F("unit_price") * F("quantity"),
+            output_field=MoneyField(),
         ),
         output_field=MoneyField(),
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
+    is_group = models.BooleanField(
+        default=False, help_text="whether this is a group line"
+    )
 
 
 class InvoicePOLineItem(ModelMixin):
@@ -820,31 +806,17 @@ class InvoiceCOLine(ModelMixin):
         db_persist=True,
     )
     amount = models.GeneratedField(
-        expression=(
-            F("unit_price") * F("quantity")
-            + Coalesce(F("cost_tax"), Value(0))
-            + Case(
-                When(
-                    markup_type=DiscountTypeChoices.PERCENTAGE,
-                    then=(
-                        F("unit_cost")
-                        * F("quantity")
-                        * Coalesce(F("markup"), Value(0))
-                        / Value(100)
-                    ),
-                ),
-                When(
-                    markup_type=DiscountTypeChoices.AMOUNT,
-                    then=Coalesce(F("markup"), Value(0)) * F("quantity"),
-                ),
-                default=Value(Decimal("0.00")),
-                output_field=MoneyField(),
-            )
+        expression=models.ExpressionWrapper(
+            F("unit_price") * F("quantity"),
+            output_field=MoneyField(),
         ),
         output_field=MoneyField(),
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
+    is_group = models.BooleanField(
+        default=False, help_text="whether this is a group line"
+    )
 
 
 class InvoiceCOLineItem(ModelMixin):

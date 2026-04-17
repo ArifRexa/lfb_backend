@@ -18,12 +18,51 @@ from client.serializers import (
     OrderItemSerializer as ClientOrderItemSerializer,
 )
 
+# Matches Prefetch(..., to_attr=...) on OrderViewSet for line-level vendor services.
+LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR = "_prefetched_line_vendor_services"
+
+
+class OrderVendorServiceSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
+
+    representor_serializers = {
+        "vendor_service": MiniVendorServiceSerializer,
+        "project": ProjectMiniSerializer,
+    }
+
+    class Meta:
+        model = OrderVendorService
+        fields = "__all__"
+        extra_kwargs = {
+            "order": {"required": False},
+            "ordering": {"required": False},
+        }
+        ref_name = "purchase_order_vendor_service"
+
 
 class OrderItemSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)   
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     project = ProjectMiniSerializer(
         source="client_order_item.order.project", read_only=True
     )
+    linked_services = serializers.SerializerMethodField()
+
+    def get_linked_services(self, obj):
+        order = obj.order
+        prefetched = getattr(order, LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR, None)
+        if prefetched is not None:
+            services = [
+                s
+                for s in prefetched
+                if s.client_order_item_id == obj.client_order_item_id
+            ]
+            services.sort(key=lambda s: (s.ordering, s.id))
+            return OrderVendorServiceSerializer(services, many=True).data
+        qs = obj.client_order_item.linked_services.filter(order_id=obj.order_id).order_by(
+            "ordering", "id"
+        )
+        return OrderVendorServiceSerializer(qs, many=True).data
 
     @property
     def representor_serializers(self):
@@ -43,22 +82,6 @@ class OrderItemSerializer(BaseModelSerializer):
         }
         validators = []
         ref_name = "purchase_order_item"
-
-
-class OrderVendorServiceSerializer(BaseModelSerializer):
-    representor_serializers = {
-        "vendor_service": MiniVendorServiceSerializer,
-        "project": ProjectMiniSerializer,
-    }
-
-    class Meta:
-        model = OrderVendorService
-        fields = "__all__"
-        extra_kwargs = {
-            "order": {"required": False},
-            "ordering": {"required": False},
-        }
-        ref_name = "purchase_order_vendor_service"
 
 
 class OrderSerializer(BaseModelSerializer):
@@ -167,70 +190,56 @@ class OrderSerializer(BaseModelSerializer):
     def _upsert_vendor_services(
         self, instance: Order, vendor_services_data: list[dict[str, Any]] | None
     ) -> None:
-
         if vendor_services_data is None:
             return
 
-        existing_services = {
-            service.id: service for service in instance.vendor_services.all()
-        }
+        if vendor_services_data == []:
+            instance.vendor_services.all().delete()
+            return
 
-        service_fields = (
+        existing_services = instance.vendor_services.in_bulk()
+        to_update_services: list[OrderVendorService] = []
+        to_create_services: list[OrderVendorService] = []
+
+        service_fields = [
             "vendor_service",
             "description",
             "rate",
             "quantity",
             "ordering",
-        )
-
-        to_update_services = []
-        to_create_services = []
-        processed_service_ids = set()
+            "client_order_item",
+            "customer_order",
+        ]
 
         for index, service_data in enumerate(vendor_services_data):
             service_data = dict(service_data)
+            service_data.pop("ordering", None)  # backend controlled ordering
+            service_id = service_data.pop("id", None)
 
-            service_id = service_data.get("id")
-
-            # ignore frontend ordering
-            service_data.pop("ordering", None)
-
-            if service_id and service_id in existing_services:
-                order_service = existing_services[service_id]
-
-                for field in ("vendor_service", "description", "rate", "quantity"):
-                    if field in service_data:
-                        setattr(order_service, field, service_data[field])
-
-                # backend controlled ordering
-                order_service.ordering = index
-
+            if service_id is not None and (
+                order_service := existing_services.pop(service_id, None)
+            ):
                 to_update_services.append(order_service)
-                processed_service_ids.add(service_id)
-                continue
+            else:
+                order_service = OrderVendorService(order=instance)
+                to_create_services.append(order_service)
 
-            service_data.pop("id", None)
-
-            to_create_services.append(
-                OrderVendorService(
-                    **service_data,
-                    order=instance,
-                    ordering=index,
-                )
-            )
+            order_service.order = instance
+            order_service.ordering = index
+            for attr, value in service_data.items():
+                setattr(order_service, attr, value)
 
         if to_update_services:
             OrderVendorService.objects.bulk_update(
                 to_update_services,
-                list(service_fields),
+                service_fields,
             )
 
         if to_create_services:
             OrderVendorService.objects.bulk_create(to_create_services)
 
-        stale_service_ids = set(existing_services) - processed_service_ids
-        if stale_service_ids:
-            OrderVendorService.objects.filter(id__in=stale_service_ids).delete()
+        if existing_services:
+            OrderVendorService.objects.filter(id__in=list(existing_services.keys())).delete()
 
     def _upsert_items(
         self, instance: Order, items_data: list[dict[str, Any]] | None
@@ -248,32 +257,33 @@ class OrderSerializer(BaseModelSerializer):
         to_create: list[OrderItem] = []
 
         for item in items_data:
-            if existing_item := next(
-                filter(
-                    lambda x: (
-                        (
-                            x.client_id == item.get("client_id")
-                            or x.client_order_item_id
-                            == item.get("client_order_item_id")
-                        )
-                        and x.product_id == item.get("product_id")
-                        and x.color == item.get("color")
-                    ),
-                    existing_items.values(),
-                ),
-                None,
-            ):
-                existing_item.unit_cost = item.get("unit_cost")
-                existing_item.quantity = item.get("quantity")
-
+            item_data = dict(item)
+            item_id = item_data.pop("id", None)
+            if item_id is not None and (existing_item := existing_items.pop(item_id, None)):
                 to_update.append(existing_item)
-                existing_items.pop(existing_item.id)
             else:
-                to_create.append(OrderItem(**item | {"order": instance}))
+                existing_item = OrderItem(order=instance)
+                to_create.append(existing_item)
+
+            existing_item.order = instance
+            for attr, value in item_data.items():
+                setattr(existing_item, attr, value)
 
         OrderItem.objects.bulk_create(to_create)
-        OrderItem.objects.bulk_update(to_update, fields=["unit_cost", "quantity"])
-        OrderItem.objects.filter(id__in=existing_items.keys()).delete()
+        OrderItem.objects.bulk_update(
+            to_update,
+            fields=[
+                "product",
+                "client",
+                "client_order_item",
+                "color",
+                "unit_cost",
+                "quantity",
+                "order",
+            ],
+        )
+        if existing_items:
+            OrderItem.objects.filter(id__in=list(existing_items.keys())).delete()
 
 
 class OrderReceiveShipmentSerializer(serializers.Serializer):

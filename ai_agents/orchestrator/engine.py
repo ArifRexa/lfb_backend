@@ -1,0 +1,1881 @@
+"""
+AgentOrchestrator — extracted business logic from BusinessAssistantConsumer.
+
+The orchestrator owns the tool loop, routing, approval handling, and agent
+lifecycle. It communicates with the transport layer (WebSocket consumer)
+exclusively through callbacks.
+
+Design:
+- Orchestrator: business logic (routing, tool loop, HITL, context)
+- Consumer: WebSocket I/O (connect, disconnect, send, receive, auth)
+"""
+
+import asyncio
+import json
+import logging
+from dataclasses import dataclass, field
+from typing import Any, Callable, Coroutine
+
+from asgiref.sync import sync_to_async
+from django.conf import settings
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+from ai_agents.agents.supervisor_agent import AGENT_REGISTRY, SupervisorAgent
+from ai_agents.hitl import HITLManager
+from ai_agents.models import BusinessMessage, BusinessOperation
+from ai_agents.orchestrator.delegation import (
+    is_delegation,
+    get_delegation_target,
+    push_delegation,
+    pop_delegation,
+    has_parent,
+    clear_delegation_stack,
+    delegation_depth,
+    MAX_DELEGATION_DEPTH,
+)
+from ai_agents.session.business_manager import BusinessSessionManager
+from ai_agents.tools.agent_handoff import is_handoff_tool
+
+logger = logging.getLogger(__name__)
+
+# Maximum iterations of the consumer tool loop to prevent infinite cycles
+MAX_TOOL_LOOP_ITERATIONS = 10
+TOOL_TIMEOUT_SECONDS = 30
+
+# Keywords that indicate user wants to create a new project (fast-path detection)
+PROJECT_CREATION_KEYWORDS = [
+    "create a new project",
+    "new project",
+    "create project",
+    "start a project",
+    "start new project",
+    "i want to create a project",
+    "i want to order",
+    "place an order",
+    "start a new order",
+    "new order",
+    "create an order",
+]
+
+USER_CONTEXT_TOOLS = {"remember_preference"}
+
+_EMAIL_LIST_TOOLS = frozenset(
+    {
+        "search_emails",
+        "get_emails_by_project",
+        "get_emails_by_client",
+        "get_recent_emails",
+    }
+)
+
+_EMAIL_TOOL_TITLES = {
+    "search_emails": "Email Search Results",
+    "get_emails_by_project": "Project Emails",
+    "get_emails_by_client": "Client Emails",
+    "get_recent_emails": "Recent Emails",
+}
+
+
+# ---------------------------------------------------------------------------
+# Data-table interactive UI configs (additive — read-only tools only)
+# ---------------------------------------------------------------------------
+# Each entry declares how to turn a tool's JSON result into a `data_table`
+# interactive_ui payload for the frontend. If a tool is NOT in this map, the
+# legacy markdown response flows through unchanged. If `_build_table_interactive`
+# raises on unexpected data, we silently skip the table and fall back to markdown.
+#
+# Shape:
+#   rows_key:      key in tool_result that contains the list of rows
+#   title:         display title
+#   empty_message: optional empty-state hint
+#   columns:       list of {key, label, kind?, truncate?}
+#   row_actions:   list of {label, value, icon?, variant?}
+#                  (value supports {id} placeholder substituted from row)
+# ---------------------------------------------------------------------------
+
+_TABLE_TOOL_CONFIGS: dict[str, dict] = {
+    "get_badges": {
+        "rows_key": "badges",
+        "title": "Badges",
+        "empty_message": "No open badges.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "badge_type", "label": "Type", "kind": "status"},
+            {"key": "rule_key", "label": "Rule", "kind": "badge"},
+            {"key": "description", "label": "Issue", "truncate": 60},
+            {"key": "owner", "label": "Owner"},
+            {"key": "hours_open", "label": "Hrs", "kind": "number"},
+        ],
+        "row_actions": [
+            {"label": "Resolve", "value": "resolve badge {id}", "icon": "resolve", "variant": "primary"},
+        ],
+    },
+    "get_blocking_badges": {
+        "rows_key": "badges",
+        "title": "Blocking badges",
+        "empty_message": "Nothing blocking — ready to advance.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "rule_key", "label": "Rule", "kind": "badge"},
+            {"key": "description", "label": "Issue", "truncate": 60},
+            {"key": "owner", "label": "Owner"},
+            {"key": "hours_open", "label": "Hrs", "kind": "number"},
+        ],
+        "row_actions": [
+            {"label": "Resolve", "value": "resolve badge {id}", "icon": "resolve", "variant": "primary"},
+        ],
+    },
+    "get_bravo_help_badges": {
+        "rows_key": "badges",
+        "title": "Bravo-Can-Help badges",
+        "empty_message": "No Bravo-help badges pending.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "rule_key", "label": "Rule", "kind": "badge"},
+            {"key": "description", "label": "Issue", "truncate": 60},
+            {"key": "suggested_action", "label": "Suggested action", "truncate": 60},
+            {"key": "hours_open", "label": "Hrs", "kind": "number"},
+        ],
+    },
+    "search_inventory_products": {
+        "rows_key": "products",
+        "title": "Products",
+        "empty_message": "No products matched.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "name", "label": "Name", "truncate": 50},
+            {"key": "sku", "label": "SKU", "kind": "badge"},
+            {"key": "brand", "label": "Brand"},
+            {"key": "total_quantity", "label": "Qty", "kind": "number"},
+            {"key": "unit_price", "label": "Price", "kind": "number"},
+        ],
+    },
+    "get_low_stock_products": {
+        "rows_key": "low_stock_products",
+        "title": "Low-stock products",
+        "empty_message": "No products below threshold.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "name", "label": "Name", "truncate": 50},
+            {"key": "sku", "label": "SKU", "kind": "badge"},
+            {"key": "current_quantity", "label": "On hand", "kind": "number"},
+            {"key": "alert_threshold", "label": "Alert at", "kind": "number"},
+        ],
+    },
+    "search_inventory_locations": {
+        "rows_key": "locations",
+        "title": "Locations",
+        "empty_message": "No locations found.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "name", "label": "Name"},
+            {"key": "ordering", "label": "Order", "kind": "number"},
+            {"key": "is_active", "label": "Active", "kind": "status"},
+        ],
+    },
+    "get_stock_movements": {
+        "rows_key": "movements",
+        "title": "Stock movements",
+        "empty_message": "No movements recorded.",
+        "columns": [
+            {"key": "id", "label": "ID", "kind": "id"},
+            {"key": "movement_type", "label": "Type", "kind": "status"},
+            {"key": "quantity_delta", "label": "Δ Qty", "kind": "number"},
+            {"key": "source", "label": "Source", "kind": "badge"},
+            {"key": "staff", "label": "By"},
+            {"key": "performed_at", "label": "When", "kind": "date"},
+        ],
+    },
+    "get_production_stage_by_purchase_order": {
+        "rows_key": "tasks",
+        "title": "Production stages for PO",
+        "empty_message": "No tasks linked to this PO.",
+        "columns": [
+            {"key": "id", "label": "Task ID", "kind": "id"},
+            {"key": "name", "label": "Task", "truncate": 50},
+            {"key": "status", "label": "Status", "kind": "status"},
+            {"key": "production_stage", "label": "Stage", "kind": "status"},
+            {"key": "production_stage_updated_at", "label": "Updated", "kind": "date"},
+        ],
+    },
+}
+
+
+@dataclass
+class OrchestratorCallbacks:
+    """
+    Callback interface between orchestrator and transport (WebSocket consumer).
+
+    All communication to the client goes through these callbacks.
+    """
+
+    on_status: Callable[..., Coroutine] = None
+    on_response: Callable[..., Coroutine] = None
+    on_error: Callable[..., Coroutine] = None
+    on_approval_request: Callable[..., Coroutine] = None
+    on_interactive: Callable[..., Coroutine] = None
+    on_project_created: Callable[..., Coroutine] = None
+    on_upload_prompt: Callable[..., Coroutine] = None
+    on_plan_event: Callable[..., Coroutine] = None
+
+
+class AgentOrchestrator:
+    """
+    Owns the business logic for multi-agent routing, tool execution,
+    HITL approval handling, and response finalization.
+
+    Transport-agnostic: communicates via OrchestratorCallbacks.
+    """
+
+    def __init__(
+        self,
+        session_manager: BusinessSessionManager,
+        user: Any,
+        callbacks: OrchestratorCallbacks,
+    ):
+        self.session_manager = session_manager
+        self.user = user
+        self.callbacks = callbacks
+
+        self.supervisor = SupervisorAgent()
+        self.hitl_manager = HITLManager()
+        self.active_agent = None
+
+        self._cancelled = False
+        self._processing = False
+        self._reroute_depth = 0
+        self._cached_user_context: list | None = None
+        self._pending_email_list: dict | None = None
+        # Additive: holds a data_table interactive payload to emit at finalize
+        # time. If None, the legacy markdown response flows through unchanged.
+        self._pending_table: dict | None = None
+        # Idempotency guard: recent (parent, child, reason_hash) handoffs
+        # completed in this session turn — blocks re-delegation loops.
+        self._recent_handoffs: set[tuple[str, str, str]] = set()
+
+    # -------------------------------------------------------------------------
+    # Public API
+    # -------------------------------------------------------------------------
+
+    async def process_message(self, user_message: str):
+        """
+        Process a user message through the tool loop.
+
+        Flow:
+        1. Check for pending approvals (block new messages if any)
+        2. If active domain agent -> delegate directly
+        3. If project creation intent -> fast-path route
+        4. Otherwise -> supervisor routes to correct agent
+        5. Enter unified tool loop
+        """
+        self._cancelled = False
+        self._processing = True
+        self._reroute_depth = 0
+        self._pending_email_list = None
+        self._pending_table = None
+        self._recent_handoffs = set()
+
+        try:
+            # Guard: block new messages while approvals are pending
+            pending = await sync_to_async(self.session_manager.get_pending_approvals)()
+            if pending:
+                await self.callbacks.on_response(
+                    "Please resolve the pending approval(s) before sending a new message.",
+                    "system",
+                )
+                return
+
+            await self.callbacks.on_status("thinking")
+
+            # Save user message
+            await sync_to_async(self.session_manager.save_message)(
+                role="user",
+                content=user_message,
+            )
+
+            if self._cancelled:
+                return
+
+            # Load current state
+            state = await self.load_state()
+
+            # Context resolution: resolve entity codes and pronouns before routing
+            if getattr(settings, "USE_WORKFLOW_ENGINE", False):
+                from ai_agents.orchestrator.context_resolver import resolve_context
+                state = await sync_to_async(resolve_context)(user_message, state)
+
+            current_agent_name = state.get("current_agent", "supervisor")
+
+            if self._cancelled:
+                return
+
+            # --- NEW UNIFIED ROUTER PATH ---
+            if getattr(settings, "BRAVO_NEW_ROUTER", False):
+                if await self._route_via_llm_router(user_message, state, current_agent_name):
+                    return
+                # Router declined / fell through → continue to legacy path below
+
+            # If a domain agent is active, delegate directly
+            if (
+                current_agent_name != "supervisor"
+                and current_agent_name in AGENT_REGISTRY
+            ):
+                logger.debug("Continuing with active agent: %s", current_agent_name)
+                self.active_agent = await sync_to_async(self.supervisor.get_agent)(
+                    current_agent_name
+                )
+                if self.active_agent:
+                    decision = await sync_to_async(self.active_agent.get_llm_decision)(
+                        user_message, state
+                    )
+                    await self._tool_loop(decision, current_agent_name)
+                    return
+                else:
+                    await sync_to_async(self.session_manager.update_current_agent)(
+                        "supervisor"
+                    )
+
+            # Fast-path: project creation intent
+            if self._is_project_creation_intent(user_message):
+                logger.debug(
+                    "Project creation intent detected - routing to project_creation"
+                )
+                await self._route_to_agent("project_creation", user_message, state)
+                return
+
+            # Shortcut routing: try regex shortcuts before supervisor
+            if getattr(settings, "USE_WORKFLOW_ENGINE", False):
+                from ai_agents.orchestrator.shortcuts import match_shortcut
+
+                shortcut = match_shortcut(user_message)
+                if shortcut:
+                    agent_name, _ = shortcut
+                    logger.debug("Shortcut routing to %s", agent_name)
+                    await self._route_to_agent(agent_name, user_message, state)
+                    return
+
+            # Planner path: multi-domain queries get a plan + executor
+            if getattr(settings, "BRAVO_USE_PLANNER", False):
+                from ai_agents.orchestrator.engine_planner import maybe_run_planner
+                if await maybe_run_planner(self, user_message, state):
+                    return
+
+            # Ask supervisor to route
+            logger.debug("Routing via supervisor: %s...", user_message[:50])
+            decision = await sync_to_async(self.supervisor.get_llm_decision)(
+                user_message, state
+            )
+
+            response_type = decision["response_type"]
+
+            if response_type == "route":
+                route_to = decision["route_to"]
+                await self._route_to_agent(route_to, user_message, state)
+            elif response_type == "text":
+                await self._finalize_response(decision, agent_name="supervisor")
+            else:
+                logger.warning("Unexpected supervisor response_type: %s", response_type)
+                await self._finalize_response(decision, agent_name="supervisor")
+
+        except Exception as e:
+            if not self._cancelled:
+                logger.error("Error processing message: %s", e, exc_info=True)
+                error_msg = str(e)
+                # Provide user-friendly messages for common API errors
+                if "429" in error_msg or "insufficient_quota" in error_msg or "rate_limit" in error_msg.lower():
+                    error_msg = "Bravo's AI service is temporarily unavailable due to rate limits. Please try again in a moment."
+                elif "401" in error_msg or "invalid_api_key" in error_msg:
+                    error_msg = "Bravo's AI service is not configured properly. Please contact an administrator."
+                elif "timeout" in error_msg.lower() or "timed out" in error_msg.lower():
+                    error_msg = "The request took too long. Please try again or simplify your request."
+                else:
+                    error_msg = f"Something went wrong while processing your request. Please try again."
+                await self.callbacks.on_error(error_msg)
+                await self.callbacks.on_status("error")
+        finally:
+            self._processing = False
+
+    async def process_approval(self, data: dict):
+        """Handle user's approval/rejection response."""
+        approval_id = data.get("approval_id")
+        approved = data.get("approved", False)
+        edited_args = data.get("edited_args")
+        reason = data.get("reason", "")
+
+        if not approval_id:
+            await self.callbacks.on_error("Missing approval_id")
+            return
+
+        try:
+            approval_id_int = int(approval_id)
+        except (ValueError, TypeError):
+            await self.callbacks.on_error("Invalid approval_id")
+            return
+
+        operation = await sync_to_async(self.session_manager.resolve_approval)(
+            operation_id=approval_id_int,
+            approved=approved,
+            user=self.user,
+            edited_args=edited_args,
+            reason=reason,
+        )
+
+        if not operation:
+            await self.callbacks.on_error(
+                "Approval request not found or already resolved"
+            )
+            return
+
+        if approved:
+            await self.callbacks.on_status("executing", tool=operation.tool_name)
+
+            final_args = dict(operation.tool_input)
+            tool_call_id = final_args.pop("_tool_call_id", "")
+
+            result = await self._execute_tool(operation.tool_name, final_args)
+
+            await sync_to_async(self.session_manager.complete_operation)(
+                operation=operation,
+                tool_output=result
+                if isinstance(result, dict)
+                else {"result": str(result)},
+                success=True,
+            )
+
+            tool_result_msg = ToolMessage(
+                content=json.dumps(result) if isinstance(result, dict) else str(result),
+                tool_call_id=tool_call_id,
+            )
+
+            await self._resume_after_approval(tool_result_msg)
+
+        else:
+            tool_input = dict(operation.tool_input)
+            tool_call_id = tool_input.pop("_tool_call_id", "")
+
+            rejection_msg = ToolMessage(
+                content=json.dumps({"rejected": True, "reason": reason}),
+                tool_call_id=tool_call_id,
+            )
+
+            await sync_to_async(self.session_manager.log_operation)(
+                operation_type=BusinessOperation.OperationType.APPROVAL_RESPONSE,
+                agent_name="user",
+                tool_name=operation.tool_name,
+                tool_input={"rejected": True, "reason": reason},
+                success=True,
+            )
+
+            await self._resume_after_approval(rejection_msg)
+
+    async def cancel(self, reason: str = "User requested stop"):
+        """Handle stop/cancel request."""
+        self._cancelled = True
+
+        # Reject all pending approvals
+        pending_ops = await sync_to_async(self.session_manager.get_pending_approvals)()
+        for op in pending_ops:
+            await sync_to_async(self.session_manager.resolve_approval)(
+                operation_id=op.id,
+                approved=False,
+                user=self.user,
+                reason="Cancelled by user",
+            )
+
+        # Clear pending context and delegation stack
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        agent_context = (metadata or {}).get("agent_context", {})
+        agent_context = clear_delegation_stack(agent_context)
+        await sync_to_async(self.session_manager.update_metadata)(
+            _pending_context={},
+            agent_context=agent_context,
+        )
+
+        # Reset to supervisor
+        await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+        self.active_agent = None
+
+        # Log (session property may trigger DB query, so wrap in sync_to_async)
+        session = await sync_to_async(lambda: self.session_manager.session)()
+        if session:
+            await sync_to_async(self.session_manager.log_operation)(
+                operation_type=BusinessOperation.OperationType.AGENT_HANDOFF,
+                agent_name="user",
+                tool_input={"action": "stop", "reason": reason},
+            )
+
+        await self.callbacks.on_status("cancelled", reason=reason)
+        await self.callbacks.on_response(
+            f"Stopped. {reason}\n\nWhat would you like to do instead?",
+            "supervisor",
+        )
+
+        self._processing = False
+
+    def generate_greeting(self) -> str:
+        """Generate initial greeting from the supervisor."""
+        return self.supervisor.generate_greeting()
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self._cancelled
+
+    @property
+    def is_processing(self) -> bool:
+        return self._processing
+
+    # -------------------------------------------------------------------------
+    # Internal: Routing & Tool Loop
+    # -------------------------------------------------------------------------
+
+    def _is_project_creation_intent(self, message: str) -> bool:
+        """Fast-path detection for project creation intent."""
+        message_lower = message.lower().strip()
+        return any(keyword in message_lower for keyword in PROJECT_CREATION_KEYWORDS)
+
+    def _parse_delegation_context(self, context_str: str, focus: dict) -> dict:
+        """
+        Parse a delegation context string and update focus with any entity IDs.
+
+        Handles patterns like:
+        - "client_id=123, meeting_id=456, items: [...]"
+        - "project_id=789, client_id=123"
+        - "client_id=5, order_id=10"
+        """
+        if not context_str:
+            return focus
+
+        focus = dict(focus)  # Copy to avoid mutating
+
+        import re
+
+        # Parse key=value pairs from the context string
+        patterns = {
+            "client": (r"client_id=(\d+)", r"client_name=([^,\n]+)", r"client=([^,\n]+)"),
+            "project": (r"project_id=(\d+)", r"project_name=([^,\n]+)", r"project=([^,\n]+)"),
+            "order": (r"order_id=(\d+)",),
+            "task": (r"task_id=(\d+)",),
+            "meeting": (r"meeting_id=(\d+)",),
+        }
+
+        for entity_type, regexes in patterns.items():
+            for regex in regexes:
+                match = re.search(regex, context_str, re.IGNORECASE)
+                if match:
+                    value = match.group(1).strip()
+                    if entity_type not in focus:
+                        focus[entity_type] = {}
+                    # Use "id" for numeric, "name" for string
+                    key = "id" if value.isdigit() else "name"
+                    if key == "id":
+                        focus[entity_type]["id"] = int(value)
+                    else:
+                        focus[entity_type]["name"] = value
+                    break
+
+        return focus
+
+    async def _route_to_agent(self, agent_name: str, user_message: str, state: dict):
+        """Route to a domain agent and enter its tool loop."""
+        await self.callbacks.on_status("routing", agent=agent_name)
+
+        self.active_agent = await sync_to_async(self.supervisor.get_agent)(agent_name)
+        if not self.active_agent:
+            await self.callbacks.on_error(f"Agent '{agent_name}' not available")
+            await self.callbacks.on_status("error")
+            return
+
+        await sync_to_async(self.session_manager.update_current_agent)(agent_name)
+
+        decision = await sync_to_async(self.active_agent.get_llm_decision)(
+            user_message, state
+        )
+
+        await self._tool_loop(decision, agent_name)
+
+    async def _tool_loop(self, decision: dict, agent_name: str):
+        """
+        Unified tool loop that works with any agent.
+
+        Handles:
+        - "done" -> return to supervisor (_handle_agent_done)
+        - "text" -> finalize response
+        - "route" -> re-route (shouldn't happen from domain agents)
+        - "tool_calls" -> classify read/write, execute, loop
+        """
+        for iteration in range(MAX_TOOL_LOOP_ITERATIONS):
+            if self._cancelled:
+                return
+
+            response_type = decision["response_type"]
+
+            # --- Agent done: return to supervisor ---
+            if response_type == "done" or decision.get("done"):
+                await self._handle_agent_done(decision, agent_name)
+                return
+
+            # --- Text response: done ---
+            if response_type == "text":
+                await self._finalize_response(decision, agent_name=agent_name)
+                return
+
+            # --- Route (from supervisor or domain agent signaling wrong domain) ---
+            if response_type == "route":
+                route_to = decision.get("route_to")
+                if route_to:
+                    user_message = self._get_last_user_message(
+                        decision.get("state", {})
+                    )
+                    await self._route_to_agent(
+                        route_to, user_message, decision.get("state", {})
+                    )
+                return
+
+            # --- Tool calls: classify and handle ---
+            if response_type == "tool_calls":
+                tool_calls = decision["tool_calls"]
+                state = decision["state"]
+
+                # Classify into read vs write
+                read_calls = []
+                write_calls = []
+                for tc in tool_calls:
+                    tool_name = tc["name"]
+                    tool_args = tc.get("args", {})
+                    if self.hitl_manager.needs_approval(tool_name, tool_args):
+                        write_calls.append(tc)
+                    else:
+                        read_calls.append(tc)
+
+                # --- Handoff tool interception ---
+                # If the LLM called a handoff_to_* tool, execute it and
+                # trigger delegation BEFORE processing other tools.
+                handoff_call = next(
+                    (tc for tc in read_calls if is_handoff_tool(tc["name"])),
+                    None,
+                )
+                if handoff_call:
+                    result = await self._execute_tool(
+                        handoff_call["name"], handoff_call["args"]
+                    )
+                    # --- Self-handoff guard ---
+                    # If the agent tried to route to itself, reject the handoff
+                    # and feed an instruction back via a ToolMessage so the LLM
+                    # retries using its OWN domain tools instead of looping.
+                    if (
+                        isinstance(result, dict)
+                        and result.get("_handoff")
+                        and result.get("target_agent") == agent_name
+                    ):
+                        logger.warning(
+                            "Self-handoff blocked: %s -> %s (LLM should use its own tools)",
+                            agent_name,
+                            result.get("target_agent"),
+                        )
+                        current_state = await self.load_state()
+                        current_state.setdefault("messages", []).append(
+                            ToolMessage(
+                                content=(
+                                    "Self-handoff rejected. You ARE the "
+                                    f"'{agent_name}' agent. Do not call "
+                                    "route_to_agent with your own name. "
+                                    "Call your own domain tools directly to "
+                                    "fulfill the user's request, or ask a "
+                                    "clarifying question if you lack info."
+                                ),
+                                tool_call_id=handoff_call["id"],
+                            )
+                        )
+                        # Remove handoff call so it isn't processed again
+                        read_calls = [
+                            tc for tc in read_calls if tc["id"] != handoff_call["id"]
+                        ]
+                        # Get a new decision from the agent with the corrective message
+                        decision = await sync_to_async(
+                            self.active_agent.get_llm_decision
+                        )("", current_state) if self.active_agent else decision
+                        continue
+
+                    if isinstance(result, dict) and result.get("_handoff"):
+                        target_agent = result["target_agent"]
+                        handoff_reason = result.get("reason", "")
+                        handoff_context = result.get("context", "")
+
+                        # --- Idempotency guard ---
+                        # If this exact handoff (parent -> target with the same
+                        # reason) already completed in this turn, reject it and
+                        # feed the result back to the LLM so it concludes or
+                        # moves on instead of looping.
+                        if self._was_handoff_completed(
+                            agent_name, target_agent, handoff_reason
+                        ):
+                            logger.warning(
+                                "Repeat handoff blocked: %s -> %s (reason already "
+                                "completed this turn: %s...)",
+                                agent_name,
+                                target_agent,
+                                handoff_reason[:80],
+                            )
+                            current_state = await self.load_state()
+                            current_state.setdefault("messages", []).append(
+                                ToolMessage(
+                                    content=(
+                                        f"Handoff rejected: this same sub-task "
+                                        f"('{handoff_reason[:120]}') was ALREADY "
+                                        f"delegated to '{target_agent}' and "
+                                        f"completed in this turn. Do NOT call "
+                                        f"route_to_agent again for the same "
+                                        f"request. Either move on to a distinct "
+                                        f"remaining sub-task, or finish with "
+                                        f"[DONE:completed]."
+                                    ),
+                                    tool_call_id=handoff_call["id"],
+                                )
+                            )
+                            read_calls = [
+                                tc for tc in read_calls
+                                if tc["id"] != handoff_call["id"]
+                            ]
+                            decision = await sync_to_async(
+                                self.active_agent.get_llm_decision
+                            )("", current_state) if self.active_agent else decision
+                            continue
+                        user_message_for_child = (
+                            handoff_reason
+                            + (f"\n{handoff_context}" if handoff_context else "")
+                        ).strip()
+
+                        current_state = await self.load_state()
+                        metadata = await sync_to_async(
+                            lambda: self.session_manager.session.metadata
+                        )()
+                        agent_context = (metadata or {}).get("agent_context", {})
+
+                        # Parse delegation context and update focus
+                        current_focus = agent_context.get("focus", {})
+                        updated_focus = self._parse_delegation_context(
+                            handoff_context, current_focus
+                        )
+                        if updated_focus != current_focus:
+                            agent_context["focus"] = updated_focus
+                            logger.info(
+                                "Updated focus from delegation context: %s",
+                                updated_focus,
+                            )
+
+                        current_depth = delegation_depth(agent_context)
+                        if (
+                            current_depth < MAX_DELEGATION_DEPTH
+                            and self._reroute_depth < 5
+                        ):
+                            self._reroute_depth += 1
+                            original_message = self._get_last_user_message(
+                                current_state
+                            )
+                            agent_context = push_delegation(
+                                agent_context,
+                                parent_agent=agent_name,
+                                original_user_message=original_message,
+                                task_description=handoff_reason,
+                            )
+                            await sync_to_async(
+                                self.session_manager.update_metadata
+                            )(agent_context=agent_context)
+
+                            # Send transitional message if the LLM included text
+                            ai_message = decision.get("ai_message")
+                            if ai_message and ai_message.content:
+                                await self.callbacks.on_response(
+                                    ai_message.content, agent_name
+                                )
+
+                            logger.info(
+                                "Handoff tool: %s -> %s (reason: %s)",
+                                agent_name,
+                                target_agent,
+                                handoff_reason[:80],
+                            )
+                            await self._route_to_agent(
+                                target_agent,
+                                user_message_for_child or original_message,
+                                current_state,
+                            )
+                            return
+
+                    # Handoff tool didn't produce valid result — remove from
+                    # read_calls so it isn't double-executed, fall through
+                    read_calls = [
+                        tc for tc in read_calls if tc["id"] != handoff_call["id"]
+                    ]
+
+                # Auto-execute read-only tools
+                read_results = []
+                for tc in read_calls:
+                    result = await self._execute_tool(tc["name"], tc["args"])
+                    read_results.append(
+                        ToolMessage(
+                            content=json.dumps(result)
+                            if isinstance(result, dict)
+                            else str(result),
+                            tool_call_id=tc["id"],
+                        )
+                    )
+                    if tc["name"] == "remember_preference":
+                        self._cached_user_context = None
+
+                    # Capture email list results for consumer-side interactive rendering
+                    if (
+                        tc["name"] in _EMAIL_LIST_TOOLS
+                        and isinstance(result, dict)
+                        and result.get("emails")
+                    ):
+                        self._pending_email_list = self._build_email_list_interactive(
+                            result, tc["name"]
+                        )
+
+                    # Capture data-table-friendly tool results. Any failure in
+                    # the builder falls back silently to the markdown reply.
+                    if (
+                        tc["name"] in _TABLE_TOOL_CONFIGS
+                        and isinstance(result, dict)
+                    ):
+                        try:
+                            table_payload = self._build_table_interactive(
+                                result, tc["name"]
+                            )
+                            if table_payload:
+                                self._pending_table = table_payload
+                        except Exception as table_err:
+                            logger.debug(
+                                "Table interactive build skipped for %s: %s",
+                                tc["name"],
+                                table_err,
+                            )
+
+                # Extract and persist focus context updates from tool results
+                if read_results:
+                    await self._process_context_updates(read_results, agent_name)
+
+                # If write tools exist: send approval forms and wait
+                if write_calls:
+                    await self._request_approvals(
+                        write_calls=write_calls,
+                        read_results=read_results,
+                        decision=decision,
+                        agent_name=agent_name,
+                    )
+                    return
+
+                # Only read tools: feed results back to the active agent and loop
+                if read_results:
+                    decision = await sync_to_async(
+                        self.active_agent.continue_with_tool_results
+                    )(read_results, state)
+                    continue
+
+            # Unexpected response type
+            logger.warning("Unexpected response_type: %s", response_type)
+            await self.callbacks.on_status("complete")
+            return
+
+        # Max iterations reached
+        logger.warning(
+            "Max tool loop iterations (%d) reached", MAX_TOOL_LOOP_ITERATIONS
+        )
+        ai_message = decision.get("ai_message")
+        if ai_message and ai_message.content:
+            await self._finalize_response(decision, agent_name=agent_name)
+        else:
+            await self.callbacks.on_response(
+                "I made several queries but couldn't complete the request. Could you try rephrasing?",
+                agent_name,
+            )
+            await self.callbacks.on_status("complete")
+
+    async def _handle_agent_done(self, decision: dict, agent_name: str):
+        """
+        Handle an agent signaling it's done.
+
+        Three possible outcomes:
+        1. Delegation: push parent onto stack, route to child agent
+        2. Return-to-parent: pop stack, resume parent agent with updated context
+        3. Normal done: reset to supervisor
+        """
+        done_data = decision.get("done_data", {})
+        done_reason = decision.get("done_reason", "completed")
+
+        logger.info("Agent '%s' done: %s", agent_name, done_reason)
+
+        # For project creation: create the project in the database
+        if agent_name == "project_creation" and done_reason == "conversation_complete":
+            project_result = await self._create_project_from_conversation(decision)
+            if project_result and "error" not in project_result:
+                done_data["project_id"] = project_result["project_id"]
+                done_data["project_code"] = project_result["project_code"]
+                done_data["project_name"] = project_result.get("project_name", "")
+                done_data["project_created"] = True
+                done_reason = "project_created"
+            else:
+                # Save failed — surface the error to the user and mark the
+                # conversation as incomplete so they know the project was NOT
+                # created (previously this was silently dropped).
+                error_msg = (
+                    project_result.get("error")
+                    if isinstance(project_result, dict)
+                    else "Unknown error while saving project."
+                )
+                done_data["project_created"] = False
+                done_data["project_save_error"] = error_msg
+                done_reason = "project_save_failed"
+                # Replace the agent's "all done!" message with the real error
+                decision["ai_message"] = AIMessage(
+                    content=(
+                        f"⚠️ {error_msg}\n\n"
+                        "I have all your project details — please let me know if "
+                        "you'd like me to retry, or adjust any information."
+                    )
+                )
+                logger.warning(
+                    "Project creation failed for session %s: %s",
+                    self.session_manager.session_id,
+                    error_msg,
+                )
+
+        # Save done_data to agent_context, preserving focus AND delegation stack
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        existing_context = metadata.get("agent_context", {}) if metadata else {}
+        agent_context = done_data.copy()
+        agent_context["last_agent"] = agent_name
+        agent_context["done_reason"] = done_reason
+        if "focus" in existing_context and "focus" not in agent_context:
+            agent_context["focus"] = existing_context["focus"]
+        # Preserve delegation stack across agent completions
+        if "delegation_stack" in existing_context and "delegation_stack" not in agent_context:
+            agent_context["delegation_stack"] = existing_context["delegation_stack"]
+
+        # When project_creation succeeds, publish the new project into
+        # focus.project so the parent agent (e.g. order_management waiting to
+        # create a sales order) sees it on resume via _build_resume_message.
+        if done_reason == "project_created" and done_data.get("project_id"):
+            focus = agent_context.get("focus") or {}
+            focus["project"] = {
+                "id": done_data["project_id"],
+                "code": done_data.get("project_code", ""),
+                "name": done_data.get("project_name", ""),
+                "updated_by": "project_creation",
+            }
+            agent_context["focus"] = focus
+        await sync_to_async(self.session_manager.update_metadata)(
+            agent_context=agent_context,
+        )
+
+        # --- Delegation: agent explicitly requests another agent handle a sub-task ---
+        if done_reason == "delegate" and is_delegation(decision):
+            current_depth = delegation_depth(agent_context)
+            if current_depth < MAX_DELEGATION_DEPTH and self._reroute_depth < 5:
+                delegate_to, context = get_delegation_target(decision)
+                self._reroute_depth += 1
+                state = await self.load_state()
+                user_message = context or self._get_last_user_message(state)
+
+                if delegate_to and user_message and not self._cancelled:
+                    # Push current agent onto stack so we can return after child completes
+                    original_message = self._get_last_user_message(state)
+                    agent_context = push_delegation(
+                        agent_context,
+                        parent_agent=agent_name,
+                        original_user_message=original_message,
+                        task_description=context or "",
+                    )
+                    await sync_to_async(self.session_manager.update_metadata)(
+                        agent_context=agent_context,
+                    )
+
+                    logger.info(
+                        "Delegation from '%s' to '%s' (stack depth=%d): %s...",
+                        agent_name,
+                        delegate_to,
+                        delegation_depth(agent_context),
+                        user_message[:80],
+                    )
+
+                    # Send the agent's transitional message (if any), then delegate
+                    ai_message = decision.get("ai_message")
+                    if ai_message and ai_message.content:
+                        await self.callbacks.on_response(ai_message.content, agent_name)
+
+                    await self._route_to_agent(delegate_to, user_message, state)
+                    return
+
+        # --- Auto-reroute: bulk task generation → task_generator agent ---
+        if done_reason == "needs_bulk_generation" and self._reroute_depth < 2:
+            self._reroute_depth += 1
+            await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+            self.active_agent = None
+            state = await self.load_state()
+            user_message = self._get_last_user_message(state)
+            if user_message and not self._cancelled:
+                logger.info("Routing to task_generator for bulk task creation")
+                await self._route_to_agent("task_generator", user_message, state)
+                return
+
+        # --- Return-to-parent: check delegation stack before resetting to supervisor ---
+        if done_reason not in ("delegate",) and has_parent(agent_context):
+            # A parent agent is waiting — pop and resume it
+            parent_frame, agent_context = pop_delegation(agent_context)
+            if parent_frame:
+                await sync_to_async(self.session_manager.update_metadata)(
+                    agent_context=agent_context,
+                )
+
+                parent_agent_name = parent_frame["agent_name"]
+                original_message = parent_frame.get("original_user_message", "")
+
+                logger.info(
+                    "Returning to parent agent '%s' after '%s' completed (stack depth=%d)",
+                    parent_agent_name,
+                    agent_name,
+                    delegation_depth(agent_context),
+                )
+
+                # Send the child agent's final message first
+                ai_message = decision.get("ai_message")
+                if ai_message and ai_message.content:
+                    await self.callbacks.on_response(ai_message.content, agent_name)
+
+                # Build a resume message for the parent that includes what happened
+                resume_message = self._build_resume_message(
+                    original_message=original_message,
+                    child_agent=agent_name,
+                    child_result=done_data,
+                    focus=agent_context.get("focus", {}),
+                    done_reason=done_reason,
+                )
+
+                # Mark this handoff as completed so the parent can't re-delegate
+                # the same sub-task in a loop (idempotency guard).
+                self._record_completed_handoff(
+                    parent_agent_name, agent_name, parent_frame.get("task_description", "")
+                )
+
+                state = await self.load_state()
+                await self._route_to_agent(parent_agent_name, resume_message, state)
+                return
+
+        # --- Auto-reroute on wrong_domain ---
+        if done_reason == "wrong_domain" and self._reroute_depth < 2:
+            self._reroute_depth += 1
+            # Reset to supervisor for re-routing
+            await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+            self.active_agent = None
+            state = await self.load_state()
+            user_message = self._get_last_user_message(state)
+
+            if user_message and not self._cancelled:
+                logger.debug(
+                    "Auto-rerouting after wrong_domain (depth=%d): %s...",
+                    self._reroute_depth,
+                    user_message[:50],
+                )
+                await self.callbacks.on_status("routing")
+
+                # Inject session focus into the message so supervisor can route
+                # context-bound follow-ups like "give me details of the task"
+                # when the active project/client is already known.
+                focus = (existing_context or {}).get("focus", {}) or {}
+                focus_hint = self._format_focus_hint(focus)
+                routing_msg = (
+                    f"{user_message}\n\n[active context: {focus_hint}]"
+                    if focus_hint
+                    else user_message
+                )
+
+                supervisor_decision = await sync_to_async(
+                    self.supervisor.get_llm_decision
+                )(routing_msg, state)
+
+                if supervisor_decision["response_type"] == "route":
+                    route_to = supervisor_decision["route_to"]
+                    # Pass the enriched message so the next agent inherits focus
+                    await self._route_to_agent(route_to, routing_msg, state)
+                    return
+                elif supervisor_decision["response_type"] == "text":
+                    # Suppress: we don't want the user to see "I'll route you"
+                    # AND the previous agent's "I can't help" text. Better to
+                    # silently fall through to the default supervisor path with
+                    # the original message and focus context.
+                    logger.debug(
+                        "[wrong_domain] supervisor returned text; finalizing with focus-enriched message"
+                    )
+                    await self._finalize_response(
+                        supervisor_decision, agent_name="supervisor"
+                    )
+                    return
+
+        # --- Normal done: no parent, no delegation, no reroute ---
+        # Reset to supervisor
+        await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+        self.active_agent = None
+
+        await self._finalize_response(decision, agent_name=agent_name)
+
+        # After project creation, send project_created event and upload prompt
+        if done_reason == "project_created" and done_data.get("project_id"):
+            await self.callbacks.on_project_created(
+                {
+                    "project_id": done_data["project_id"],
+                    "project_code": done_data.get("project_code"),
+                }
+            )
+            await self.callbacks.on_upload_prompt(
+                {
+                    "project_id": done_data["project_id"],
+                    "content_type": "project.project",
+                    "message": "Would you like to upload any reference files or images for this project?",
+                }
+            )
+
+    @staticmethod
+    def _handoff_key(parent: str, target: str, reason: str) -> tuple[str, str, str]:
+        """Normalized idempotency key for a parent→child handoff."""
+        normalized = " ".join((reason or "").lower().split())[:200]
+        return (parent or "", target or "", normalized)
+
+    def _record_completed_handoff(
+        self, parent: str, target: str, reason: str
+    ) -> None:
+        self._recent_handoffs.add(self._handoff_key(parent, target, reason))
+
+    def _was_handoff_completed(
+        self, parent: str, target: str, reason: str
+    ) -> bool:
+        return self._handoff_key(parent, target, reason) in self._recent_handoffs
+
+    def _build_resume_message(
+        self,
+        original_message: str,
+        child_agent: str,
+        child_result: dict,
+        focus: dict,
+        done_reason: str | None = None,
+    ) -> str:
+        """
+        Build a context-rich message for the parent agent when resuming
+        after a child delegation completes.
+
+        Surfaces the child's outcome (success / duplicate / failure) so the
+        parent doesn't re-delegate the same sub-task in a loop.
+        """
+        parts = []
+        child_result = child_result or {}
+
+        # Summarize what the child did
+        parts.append(f"[SYSTEM: The {child_agent} agent just completed a sub-task.]")
+
+        # --- Outcome signal: critical so parent doesn't re-delegate -------
+        outcome_lines: list[str] = []
+        if done_reason == "duplicate_order_detected" or child_result.get("is_duplicate"):
+            existing_id = (
+                child_result.get("existing_order_id")
+                or child_result.get("order_id")
+                or "unknown"
+            )
+            outcome_lines.append(
+                f"⚠️ DUPLICATE DETECTED: Order #{existing_id} already exists for this "
+                "request. DO NOT call route_to_agent for order_management again with "
+                "the same items. Treat this sub-task as DONE."
+            )
+        elif done_reason == "order_created" and child_result.get("order_id"):
+            outcome_lines.append(
+                f"✅ Order #{child_result['order_id']} was created successfully. "
+                "DO NOT re-create the same order. Move on to the next distinct "
+                "sub-task or complete."
+            )
+        elif done_reason == "project_created" and child_result.get("project_id"):
+            outcome_lines.append(
+                f"✅ Project (ID: {child_result['project_id']}) was created "
+                "successfully. Do not re-create it."
+            )
+        elif done_reason and done_reason not in ("conversation_complete",):
+            outcome_lines.append(f"Child agent completed with: {done_reason}")
+
+        if outcome_lines:
+            parts.extend(outcome_lines)
+
+        # Include focus context so parent knows what was created/found
+        if focus.get("client"):
+            c = focus["client"]
+            parts.append(
+                f"Client available: {c.get('name', '')} (ID: {c.get('id', '')})"
+            )
+        if focus.get("project"):
+            p = focus["project"]
+            parts.append(
+                f"Project available: {p.get('name', p.get('code', ''))} (ID: {p.get('id', '')})"
+            )
+        if focus.get("order"):
+            o = focus["order"]
+            parts.append(
+                f"Order available: {o.get('code', '')} (ID: {o.get('id', '')})"
+            )
+
+        # Include the original user intent
+        if original_message:
+            parts.append(f"Original request: {original_message}")
+            parts.append(
+                "Please continue with the original request using the context above. "
+                "If a sub-task already completed (see outcome above), skip it and "
+                "either move on to a distinct remaining sub-task or conclude with "
+                "[DONE:completed]. Do NOT re-issue the same route_to_agent call."
+            )
+
+        return "\n".join(parts)
+
+    async def _create_project_from_conversation(self, decision: dict) -> dict | None:
+        """Create a project in the database from the completed conversation.
+
+        Returns dict with project_id/project_code on success, or dict with
+        "error" key on failure (so the caller can surface the failure to the
+        user instead of silently dropping it).
+        """
+        try:
+            await self.callbacks.on_status("creating_project")
+
+            # Get the LLM from the active agent
+            llm = None
+            if self.active_agent and hasattr(self.active_agent, "_inner"):
+                llm = self.active_agent._inner.llm
+            elif self.active_agent and hasattr(self.active_agent, "llm"):
+                llm = self.active_agent.llm
+
+            if not llm:
+                from django.conf import settings as django_settings
+                from langchain_openai import ChatOpenAI
+
+                llm = ChatOpenAI(
+                    model="gpt-4o-mini",
+                    temperature=0.1,
+                    max_tokens=4000,
+                    api_key=django_settings.OPENAI_API_KEY,
+                )
+
+            state = decision.get("state", {})
+            messages = state.get("messages", [])
+
+            if not messages:
+                loaded_state = await self.load_state()
+                messages = loaded_state.get("messages", [])
+
+            if not messages:
+                logger.warning("No messages found for project creation")
+                return {"error": "No conversation messages found to extract project data from."}
+
+            # Resolve client_id from focus context (set by parent agent before
+            # delegation, e.g. order_management setting focus.client.id). The
+            # service will fall back to extracting from conversation if this
+            # is None.
+            client_id = None
+            try:
+                metadata = await sync_to_async(
+                    lambda: self.session_manager.session.metadata
+                )()
+                focus = (metadata or {}).get("agent_context", {}).get("focus", {})
+                client_focus = focus.get("client") or {}
+                client_id = client_focus.get("id")
+                if client_id:
+                    logger.info(
+                        "Project creation using client_id=%s from focus context",
+                        client_id,
+                    )
+            except Exception as focus_err:
+                logger.warning(
+                    "Could not read focus.client.id from metadata: %s", focus_err
+                )
+
+            from ai_agents.services.project_creator import ProjectCreationService
+
+            service = ProjectCreationService(llm)
+            result = await sync_to_async(service.create_from_conversation)(
+                messages=messages,
+                user=self.user,
+                client_id=client_id,
+            )
+
+            logger.info(
+                "Project created: %s (ID: %s)",
+                result["project_code"],
+                result["project_id"],
+            )
+            return result
+
+        except Exception as e:
+            logger.error("Error creating project: %s", e, exc_info=True)
+            err_msg = (
+                f"I gathered all the project details, but saving the project "
+                f"to the database failed: {type(e).__name__}: {str(e)}"
+            )
+            await self.callbacks.on_error(err_msg)
+            return {"error": err_msg}
+
+    # -------------------------------------------------------------------------
+    # Tool Execution
+    # -------------------------------------------------------------------------
+
+    async def _execute_tool(self, name: str, args: dict):
+        """Execute a tool by name via the active agent's tool registry, with shared fallback."""
+        tool = None
+        if self.active_agent:
+            tool = self.active_agent.get_tool_by_name(name)
+
+        # Fallback: check shared tool registry for cross-domain read tools
+        if not tool:
+            from ai_agents.tools.shared_registry import get_shared_tool
+
+            tool = get_shared_tool(name)
+            if tool:
+                logger.debug("Using shared tool '%s' (not on active agent)", name)
+
+        if not tool:
+            return {"error": f"Tool '{name}' not found"}
+
+        if name in USER_CONTEXT_TOOLS and self.user:
+            args = {**args, "user_id": self.user.id}
+
+        try:
+            result = await asyncio.wait_for(
+                sync_to_async(tool._run)(**args),
+                timeout=TOOL_TIMEOUT_SECONDS,
+            )
+            return result
+        except asyncio.TimeoutError:
+            logger.error("Tool '%s' timed out after %ds", name, TOOL_TIMEOUT_SECONDS)
+            return {"error": f"Tool '{name}' timed out"}
+        except Exception as e:
+            return {"error": str(e)}
+
+    # -------------------------------------------------------------------------
+    # HITL Approval
+    # -------------------------------------------------------------------------
+
+    async def _request_approvals(
+        self,
+        write_calls: list[dict],
+        read_results: list[ToolMessage],
+        decision: dict,
+        agent_name: str = "supervisor",
+    ):
+        """Create DB-backed pending approvals and send editable forms to frontend."""
+        session = await sync_to_async(lambda: self.session_manager.session)()
+
+        serialized_read_results = []
+        for rm in read_results:
+            serialized_read_results.append(
+                {
+                    "content": rm.content,
+                    "tool_call_id": rm.tool_call_id,
+                }
+            )
+
+        pending_ids = []
+
+        for tc in write_calls:
+            tool_name = tc["name"]
+            tool_args = tc["args"]
+            tool_call_id = tc["id"]
+
+            operation = await sync_to_async(self.hitl_manager.create_pending_db)(
+                session=session,
+                tool_name=tool_name,
+                tool_args=tool_args,
+                tool_call_id=tool_call_id,
+                agent_name=agent_name,
+            )
+            pending_ids.append(operation.id)
+
+            editable_fields, read_only_fields = (
+                self.hitl_manager.generate_editable_fields(tool_name, tool_args)
+            )
+            summary = self.hitl_manager.generate_summary(tool_name, tool_args)
+
+            await self.callbacks.on_approval_request(
+                {
+                    "approval_id": str(operation.id),
+                    "tool_name": tool_name,
+                    "tool_call_id": tool_call_id,
+                    "summary": summary,
+                    "editable_fields": editable_fields,
+                    "read_only_fields": read_only_fields,
+                    "agent": agent_name,
+                }
+            )
+
+        # Serialize the AIMessage's tool_calls for resumption
+        ai_message = decision.get("ai_message")
+        serialized_ai_tool_calls = []
+        if ai_message and hasattr(ai_message, "tool_calls") and ai_message.tool_calls:
+            for tc in ai_message.tool_calls:
+                serialized_ai_tool_calls.append(
+                    {
+                        "name": tc["name"],
+                        "args": tc["args"],
+                        "id": tc["id"],
+                    }
+                )
+
+        await sync_to_async(self.session_manager.update_metadata)(
+            _pending_context={
+                "read_results": serialized_read_results,
+                "pending_ids": pending_ids,
+                "has_pending_tools": True,
+                "agent_name": agent_name,
+                "ai_tool_calls": serialized_ai_tool_calls,
+                "ai_content": ai_message.content if ai_message else "",
+            }
+        )
+
+        await self.callbacks.on_status("awaiting_approval")
+
+    async def _resume_after_approval(self, new_tool_result: ToolMessage):
+        """Check if all approvals are resolved. If so, resume the tool loop."""
+        remaining = await sync_to_async(self.session_manager.get_pending_approvals)()
+        if remaining:
+            # Send feedback so user knows their approval was processed
+            count = len(remaining)
+            await self.callbacks.on_response(
+                f"Approved! {count} more approval{'s' if count > 1 else ''} remaining.",
+                "system",
+            )
+            await self.callbacks.on_status("awaiting_approval")
+            return
+
+        self._processing = True
+        try:
+            await self.callbacks.on_status("thinking")
+
+            session = await sync_to_async(lambda: self.session_manager.session)()
+            metadata = await sync_to_async(lambda: session.metadata)()
+            pending_context = metadata.get("_pending_context", {})
+
+            agent_name = pending_context.get("agent_name", "supervisor")
+
+            if agent_name != "supervisor" and agent_name in AGENT_REGISTRY:
+                self.active_agent = await sync_to_async(self.supervisor.get_agent)(
+                    agent_name
+                )
+            else:
+                self.active_agent = None
+
+            # Rebuild read results
+            all_tool_results = []
+            for sr in pending_context.get("read_results", []):
+                all_tool_results.append(
+                    ToolMessage(
+                        content=sr["content"],
+                        tool_call_id=sr["tool_call_id"],
+                    )
+                )
+
+            # Collect results from resolved operations
+            resolved_ops = await sync_to_async(list)(
+                BusinessOperation.objects.filter(
+                    session=session,
+                    operation_type=BusinessOperation.OperationType.APPROVAL_REQUEST,
+                    approval_status__in=[
+                        BusinessOperation.ApprovalStatus.APPROVED,
+                        BusinessOperation.ApprovalStatus.REJECTED,
+                    ],
+                    id__in=pending_context.get("pending_ids", []),
+                )
+            )
+
+            for op in resolved_ops:
+                tool_input = dict(op.tool_input)
+                tool_call_id = tool_input.pop("_tool_call_id", "")
+
+                if op.approval_status == BusinessOperation.ApprovalStatus.APPROVED:
+                    content = json.dumps(op.tool_output) if op.tool_output else "{}"
+                else:
+                    content = json.dumps({"rejected": True, "reason": op.error_message})
+
+                all_tool_results.append(
+                    ToolMessage(content=content, tool_call_id=tool_call_id)
+                )
+
+            if all_tool_results:
+                await self._process_context_updates(all_tool_results, agent_name)
+
+            # Clear pending context
+            await sync_to_async(self.session_manager.update_metadata)(
+                _pending_context={},
+            )
+
+            state = await self.load_state()
+
+            # Reconstruct the AIMessage with tool_calls from pending context
+            ai_tool_calls = pending_context.get("ai_tool_calls", [])
+            ai_content = pending_context.get("ai_content", "")
+            if ai_tool_calls:
+                reconstructed_ai_msg = AIMessage(
+                    content=ai_content,
+                    tool_calls=ai_tool_calls,
+                )
+                state["messages"].append(reconstructed_ai_msg)
+
+            if self.active_agent:
+                decision = await sync_to_async(
+                    self.active_agent.continue_with_tool_results
+                )(all_tool_results, state)
+                await self._tool_loop(decision, agent_name)
+            else:
+                await self.callbacks.on_response(
+                    "Operation completed. How can I help you next?",
+                    "supervisor",
+                )
+                await self.callbacks.on_status("complete")
+
+        except Exception as e:
+            logger.error("Error resuming after approval: %s", e, exc_info=True)
+            error_msg = str(e)
+            if "429" in error_msg or "insufficient_quota" in error_msg or "rate_limit" in error_msg.lower():
+                error_msg = "Bravo's AI service is temporarily unavailable due to rate limits. Please try again in a moment."
+            else:
+                error_msg = "Something went wrong while processing the approved action. Please try again."
+            await self.callbacks.on_error(error_msg)
+            await self.callbacks.on_status("error")
+        finally:
+            self._processing = False
+
+    # -------------------------------------------------------------------------
+    # Context & State
+    # -------------------------------------------------------------------------
+
+    async def _process_context_updates(
+        self, tool_results: list[ToolMessage], agent_name: str
+    ):
+        """Scan tool results for _context_update keys and persist to focus."""
+        from ai_agents.context.focus import merge_context_update
+
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        agent_context = (metadata or {}).get("agent_context", {})
+        current_focus = agent_context.get("focus", {})
+        any_update = False
+
+        for result in tool_results:
+            try:
+                content = result.content
+                if isinstance(content, str):
+                    data = json.loads(content)
+                elif isinstance(content, dict):
+                    data = content
+                else:
+                    continue
+
+                update = data.get("_context_update") if isinstance(data, dict) else None
+                if update and isinstance(update, dict):
+                    current_focus = merge_context_update(
+                        current_focus, update, updated_by=agent_name
+                    )
+                    any_update = True
+            except (json.JSONDecodeError, AttributeError):
+                continue
+
+        if any_update:
+            agent_context["focus"] = current_focus
+            await sync_to_async(self.session_manager.update_metadata)(
+                agent_context=agent_context,
+            )
+            # Persist confirmed entities to user-level last_active (no HITL needed)
+            if self.user:
+                await self._persist_last_active(current_focus)
+
+    async def _persist_last_active(self, focus: dict) -> None:
+        """Persist confirmed (non-seeded) focus entities to UserContext.last_active."""
+        from ai_agents.services.user_context_service import UserContextService
+
+        try:
+            service = UserContextService(self.user.id)
+            for entity_type, data in focus.items():
+                if not isinstance(data, dict):
+                    continue
+                if data.get("seeded"):
+                    continue  # Skip entries that were seeded but never confirmed
+                await sync_to_async(service.update_last_active)(entity_type, data)
+        except Exception as e:
+            logger.warning("Failed to persist last_active context: %s", e)
+
+    async def load_state(self) -> dict:
+        """Load state from database."""
+        state = await sync_to_async(self.session_manager.load_state)(self.user)
+
+        session = await sync_to_async(lambda: self.session_manager.session)()
+        if session:
+            metadata = await sync_to_async(
+                lambda: self.session_manager.session.metadata
+            )()
+            if metadata and "agent_context" in metadata:
+                state["agent_context"] = metadata["agent_context"]
+
+        if self._cached_user_context is None and self.user:
+            from ai_agents.services.user_context_service import UserContextService
+
+            context_service = UserContextService(self.user.id)
+            self._cached_user_context = await sync_to_async(
+                context_service.get_context_for_ai
+            )()
+
+            # Seed session focus with last-active entities for cross-session continuity
+            last_active = await sync_to_async(context_service.get_last_active)()
+            if last_active:
+                from ai_agents.context.focus import seed_focus_from_last_active
+
+                agent_context = state.setdefault("agent_context", {})
+                current_focus = agent_context.get("focus", {})
+                seeded_focus = seed_focus_from_last_active(current_focus, last_active)
+                if seeded_focus != current_focus:
+                    agent_context["focus"] = seeded_focus
+
+        state["user_context"] = self._cached_user_context or []
+        return state
+
+    # -------------------------------------------------------------------------
+    # Response Finalization
+    # -------------------------------------------------------------------------
+
+    async def _finalize_response(self, decision: dict, agent_name: str = "supervisor"):
+        """Save assistant text response and send to user."""
+        ai_message = decision["ai_message"]
+        content = ai_message.content if hasattr(ai_message, "content") else ""
+
+        if not content:
+            content = "I'm not sure how to respond to that."
+
+        await sync_to_async(self.session_manager.save_message)(
+            role="assistant",
+            content=content,
+            agent_name=agent_name,
+        )
+
+        # Consumer-side email list rendering
+        if self._pending_email_list:
+            interactive_data = self._pending_email_list
+            self._pending_email_list = None
+            first_line = content.split("\n")[0].strip() if content else ""
+            if (
+                first_line
+                and len(first_line) < 200
+                and not any(c in first_line for c in ["**Subject:**", "1.", "- "])
+            ):
+                interactive_data["text_before"] = first_line
+            await self.callbacks.on_interactive(interactive_data)
+            await self.callbacks.on_status("complete")
+            return
+
+        # Consumer-side data-table rendering (additive; wrapped so any failure
+        # falls back to the legacy markdown response below).
+        if self._pending_table:
+            table_payload = self._pending_table
+            self._pending_table = None
+            try:
+                first_line = content.split("\n")[0].strip() if content else ""
+                if first_line and len(first_line) < 200 and "|" not in first_line:
+                    table_payload["text_before"] = first_line
+                await self.callbacks.on_interactive(table_payload)
+                await self.callbacks.on_status("complete")
+                return
+            except Exception as emit_err:
+                logger.warning(
+                    "Data-table interactive emit failed; falling back to text: %s",
+                    emit_err,
+                )
+                # Fall through to regular on_response below.
+
+        # Parse for interactive UI elements
+        cleaned_text, interactive_data = self._parse_interactive_message(content)
+
+        if interactive_data:
+            if cleaned_text:
+                interactive_data["text_before"] = cleaned_text
+            await self.callbacks.on_interactive(interactive_data)
+        else:
+            await self.callbacks.on_response(content, agent_name)
+
+        await self.callbacks.on_status("complete")
+
+    # -------------------------------------------------------------------------
+    # Helpers
+    # -------------------------------------------------------------------------
+
+    def _get_last_user_message(self, state: dict) -> str:
+        """Extract last user message from state."""
+        for msg in reversed(state.get("messages", [])):
+            if isinstance(msg, HumanMessage):
+                return msg.content
+        return ""
+
+    async def _route_via_llm_router(
+        self, user_message: str, state: dict, current_agent_name: str
+    ) -> bool:
+        """Unified LLM router path. Returns True if handled, False to fall through.
+
+        Always calls the LLM router (with caching). The router sees the active
+        agent as context and decides to stay or switch — no deterministic
+        stickiness that would trap the user with a stale agent.
+        """
+        from ai_agents.orchestrator.llm_router import LLMRouter
+
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        agent_context = (metadata or {}).get("agent_context", {}) if metadata else {}
+        focus = agent_context.get("focus", {}) or {}
+
+        if not getattr(self, "_router", None):
+            self._router = LLMRouter()
+
+        decision = await sync_to_async(self._router.route)(
+            user_message,
+            agent_registry=AGENT_REGISTRY,
+            focus=focus,
+            active_agent=current_agent_name,
+            history=state.get("messages", []),
+        )
+
+        if decision.action == "answer":
+            # When router chooses to answer directly, reset active agent so
+            # the next turn starts fresh (no sticky state trapping the user).
+            if current_agent_name and current_agent_name != "supervisor":
+                await sync_to_async(self.session_manager.update_current_agent)("supervisor")
+                self.active_agent = None
+            await self.callbacks.on_response(
+                decision.answer or "How can I help?", agent="supervisor"
+            )
+            await self.callbacks.on_status("complete")
+            return True
+
+        if decision.action == "plan":
+            if getattr(settings, "BRAVO_USE_PLANNER", False):
+                from ai_agents.orchestrator.engine_planner import maybe_run_planner
+                if await maybe_run_planner(self, user_message, state):
+                    return True
+            logger.debug("[router] action=plan but planner unavailable — falling through")
+            return False
+
+        if decision.action == "route" and decision.target:
+            # Router may choose the same agent (sticky) or a different one —
+            # _route_to_agent handles both paths identically.
+            await self._route_to_agent(decision.target, user_message, state)
+            return True
+
+        return False
+
+    @staticmethod
+    def _format_focus_hint(focus: dict) -> str:
+        """Render session focus into a compact hint string for routing prompts."""
+        if not focus:
+            return ""
+        bits = []
+        proj = focus.get("project") or {}
+        if proj.get("id"):
+            label = proj.get("name") or proj.get("code") or proj.get("id")
+            bits.append(f"project={label} (id={proj['id']})")
+        client = focus.get("client") or {}
+        if client.get("id"):
+            label = client.get("name") or client.get("id")
+            bits.append(f"client={label} (id={client['id']})")
+        task = focus.get("task") or {}
+        if task.get("id"):
+            bits.append(f"task=id={task['id']}")
+        return ", ".join(bits)
+
+    @staticmethod
+    def _parse_interactive_message(content: str) -> tuple[str, dict | None]:
+        """Parse agent response for interactive UI structures."""
+        import re
+
+        json_block_pattern = r"```json\s*\n(.*?)\n\s*```"
+        matches = re.findall(json_block_pattern, content, re.DOTALL)
+
+        if matches:
+            try:
+                interactive_data = json.loads(matches[0])
+
+                if interactive_data.get("type") in [
+                    "choice",
+                    "multi_select",
+                    "form",
+                    "confirmation",
+                    "email_list",
+                ]:
+                    cleaned_content = re.sub(
+                        json_block_pattern, "", content, count=1, flags=re.DOTALL
+                    )
+                    cleaned_content = re.sub(
+                        r"\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$",
+                        "",
+                        cleaned_content,
+                        flags=re.IGNORECASE,
+                    )
+                    cleaned_content = cleaned_content.strip()
+                    return cleaned_content, interactive_data
+
+            except Exception as e:
+                logger.debug("Failed to parse interactive message JSON: %s", e)
+
+        return content, None
+
+    @staticmethod
+    def _build_email_list_interactive(tool_result: dict, tool_name: str) -> dict:
+        """Build an email_list interactive payload from a raw tool result dict."""
+        emails = tool_result.get("emails", [])
+        total = tool_result.get("total", len(emails))
+        title = tool_result.get("title") or _EMAIL_TOOL_TITLES.get(tool_name, "Emails")
+
+        return {
+            "type": "email_list",
+            "title": title,
+            "total": total,
+            "showing": len(emails),
+            "emails": emails,
+        }
+
+    @staticmethod
+    def _build_table_interactive(
+        tool_result: dict, tool_name: str
+    ) -> dict | None:
+        """
+        Build a data_table interactive payload from a tool result dict.
+
+        Returns None (instead of raising) when the result shape doesn't match
+        what the config expects, so the caller falls back to markdown.
+        """
+        config = _TABLE_TOOL_CONFIGS.get(tool_name)
+        if not config:
+            return None
+
+        rows_raw = tool_result.get(config["rows_key"])
+        if not isinstance(rows_raw, list):
+            return None
+
+        # Normalize rows: each row must be a dict and carry an `id` for
+        # row_action {id} substitution. Skip rows that aren't dicts.
+        rows: list[dict] = []
+        for r in rows_raw:
+            if not isinstance(r, dict):
+                continue
+            if "id" not in r:
+                # Try common id keys so row_actions can still reference {id}.
+                for k in ("badge_id", "product_id", "task_id", "movement_id"):
+                    if k in r:
+                        r = {**r, "id": r[k]}
+                        break
+            rows.append(r)
+
+        total = tool_result.get("total") or tool_result.get("count") or len(rows)
+        return {
+            "type": "data_table",
+            "title": config.get("title"),
+            "empty_message": config.get("empty_message"),
+            "columns": config["columns"],
+            "rows": rows,
+            "row_actions": config.get("row_actions"),
+            "total": total,
+            "showing": len(rows),
+        }

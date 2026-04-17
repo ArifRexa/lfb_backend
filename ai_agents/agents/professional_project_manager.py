@@ -11,20 +11,29 @@ A comprehensive, production-ready AI agent that:
 - Uses current date/time context
 """
 
+import logging
 from typing import Literal
 from datetime import date
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, AIMessage
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain.tools import BaseTool
-from langgraph.graph import StateGraph, END, START, MessagesState
+from langgraph.graph import StateGraph, END, MessagesState
 from langgraph.prebuilt import ToolNode
 
 from ai_agents.agents.base import BaseAgent
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.tools import (
     GetWorkTypesTool,
     GetMerchItemsTool,
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ProfessionalChatState(MessagesState):
@@ -992,10 +1001,30 @@ I see you need branded t-shirts! For 100 shirts, I'd recommend Screen Printing -
 ```
 ```
 
-**OPTIONAL**: You can use interactive UI to make the experience smoother, but plain text conversation works too. Use your judgment!"""
+**OPTIONAL**: You can use interactive UI to make the experience smoother, but plain text conversation works too. Use your judgment!
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+🚨 **SCOPE RULE — AFTER PROJECT CREATION** 🚨
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+After you output READY_TO_CREATE_PROJECT, your job is DONE.
+If the user asks follow-up questions about orders, tasks, invoices,
+emails, or anything else, simply tell them:
+"Your project has been created! For follow-up requests like orders or
+tasks, just type your request and I'll connect you with the right
+specialist."
+
+Do NOT attempt to handle those requests yourself."""
 
     def get_tools(self) -> list[BaseTool]:
-        """Return all catalog tools."""
+        """Return catalog tools only.
+
+        Handoff tools (route_to_agent) are NOT included here — they
+        belong on the outer ProjectCreationAgent wrapper which the
+        orchestrator calls.  Including them in the inner LangGraph
+        causes the LLM to call route_to_agent instead of emitting
+        READY_TO_CREATE_PROJECT on user confirmation.
+        """
         return [
             GetWorkTypesTool(),
             GetMerchItemsTool(),
@@ -1042,6 +1071,10 @@ I see you need branded t-shirts! For 100 shirts, I'd recommend Screen Printing -
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self.get_system_prompt()))
 
+        # Truncate to prevent token overflow (matches other agents' pattern)
+        messages = sanitize_messages(messages)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
+
         # Bind tools to model
         model_with_tools = self.llm.bind_tools(self.get_tools())
 
@@ -1049,10 +1082,23 @@ I see you need branded t-shirts! For 100 shirts, I'd recommend Screen Printing -
         response = model_with_tools.invoke(messages)
 
         # Check if conversation is complete
+        # The LLM sometimes drops underscores (READYTOCREATE_PROJECT vs
+        # READY_TO_CREATE_PROJECT), so normalise before matching.
         conversation_complete = False
+        response_text = ""
         if hasattr(response, "content") and isinstance(response.content, str):
-            if "READY_TO_CREATE_PROJECT" in response.content:
+            response_text = response.content
+            normalised = response_text.upper().replace(" ", "").replace("_", "")
+            if "READYTOCREATEPROJECT" in normalised:
                 conversation_complete = True
+
+        tool_calls = response.tool_calls if hasattr(response, "tool_calls") else []
+        logger.debug(
+            "LLM response (first 300 chars): %s | tool_calls=%d | conversation_complete=%s",
+            response_text[:300],
+            len(tool_calls),
+            conversation_complete,
+        )
 
         return {
             "messages": [response],

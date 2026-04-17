@@ -28,19 +28,21 @@ def example_decoration_choice():
     # Build options
     options = []
     for method in methods:
-        options.append({
-            "label": method.name,
-            "value": str(method.id),
-            "description": method.description or method.best_for,
-            # Recommend screen printing for common use
-            "recommended": "screen" in method.name.lower()
-        })
+        options.append(
+            {
+                "label": method.name,
+                "value": str(method.id),
+                "description": method.description or method.best_for,
+                # Recommend screen printing for common use
+                "recommended": "screen" in method.name.lower(),
+            }
+        )
 
     # Create choice message
     choice_msg = create_choice_message(
         message="How would you like the logo applied to the merchandise?",
         options=options,
-        allow_custom=False
+        allow_custom=False,
     )
 
     # This returns a dict that can be sent to frontend
@@ -60,23 +62,24 @@ def example_merch_items_multiselect(work_type_id: int):
     from project.models import MerchItem
 
     items = MerchItem.objects.filter(
-        work_type_id=work_type_id,
-        is_active=True
+        work_type_id=work_type_id, is_active=True
     ).order_by("order", "name")
 
     options = []
     for item in items:
-        options.append({
-            "label": item.name,
-            "value": str(item.id),
-            "description": item.sizing_notes if item.sizing_notes else None,
-        })
+        options.append(
+            {
+                "label": item.name,
+                "value": str(item.id),
+                "description": item.sizing_notes if item.sizing_notes else None,
+            }
+        )
 
     multi_select_msg = create_multi_select_message(
         message="Which merchandise items would you like? (Select all that apply)",
         options=options,
         min_selections=1,
-        max_selections=None  # No limit
+        max_selections=None,  # No limit
     )
 
     return multi_select_msg
@@ -102,38 +105,38 @@ def example_shipping_address_form():
                 "label": "Full Name",
                 "type": "text",
                 "required": True,
-                "placeholder": "John Smith"
+                "placeholder": "John Smith",
             },
             {
                 "name": "address",
                 "label": "Street Address",
                 "type": "textarea",
                 "required": True,
-                "placeholder": "123 Main Street, Apt 4B"
+                "placeholder": "123 Main Street, Apt 4B",
             },
             {
                 "name": "city",
                 "label": "City",
                 "type": "text",
                 "required": True,
-                "placeholder": "Chicago"
+                "placeholder": "Chicago",
             },
             {
                 "name": "state",
                 "label": "State",
                 "type": "text",
                 "required": True,
-                "placeholder": "IL"
+                "placeholder": "IL",
             },
             {
                 "name": "zip",
                 "label": "ZIP Code",
                 "type": "text",
                 "required": True,
-                "placeholder": "60601"
+                "placeholder": "60601",
             },
         ],
-        submit_label="Continue to Summary"
+        submit_label="Continue to Summary",
     )
 
     return form_msg
@@ -156,7 +159,7 @@ def example_project_confirmation(project_summary: str):
         message="Does this project summary look correct?",
         details=project_summary,
         yes_label="Yes, create this project",
-        no_label="No, let me make changes"
+        no_label="No, let me make changes",
     )
 
     return confirmation_msg
@@ -190,11 +193,13 @@ def custom_agent_node(state: dict) -> dict:
         interactive_msg = example_decoration_choice()
 
         return {
-            "messages": [{
-                "role": "assistant",
-                "content": "Let me show you the available decoration methods.",
-                "interactive_ui": interactive_msg  # Special field for UI
-            }]
+            "messages": [
+                {
+                    "role": "assistant",
+                    "content": "Let me show you the available decoration methods.",
+                    "interactive_ui": interactive_msg,  # Special field for UI
+                }
+            ]
         }
 
     # Continue conversation...
@@ -214,10 +219,7 @@ def consumer_example():
     """
 
     # When agent returns this:
-    agent_response = {
-        "type": "text",
-        "content": "I see you need branded apparel."
-    }
+    agent_response = {"type": "text", "content": "I see you need branded apparel."}
 
     # Or this (with interactive UI):
     agent_response_with_ui = {
@@ -227,9 +229,9 @@ def consumer_example():
             "message": "Which decoration method?",
             "options": [
                 {"label": "Screen Printing", "value": "screen_printing"},
-                {"label": "Embroidery", "value": "embroidery"}
-            ]
-        }
+                {"label": "Embroidery", "value": "embroidery"},
+            ],
+        },
     }
 
     # Consumer sends to frontend:
@@ -239,7 +241,7 @@ def consumer_example():
     user_selection = {
         "type": "choice",
         "value": "screen_printing",
-        "label": "Screen Printing"
+        "label": "Screen Printing",
     }
 
     # Consumer receives and converts to text message:
@@ -255,6 +257,7 @@ if __name__ == "__main__":
     print("EXAMPLE 1: Decoration Method Choice")
     print("=" * 60)
     import json
+
     print(json.dumps(example_decoration_choice(), indent=2))
 
     print("\n" + "=" * 60)

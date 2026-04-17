@@ -6,19 +6,50 @@ from natural language conversations.
 """
 
 from typing import Optional, List
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from datetime import date
+
+
+def _coerce_optional_int(value):
+    """Convert LLM-emitted placeholders ('<UNKNOWN>', '', 'null', 'N/A') to None.
+
+    Without this, Pydantic raises a ValidationError when the LLM can't determine
+    a numeric ID and emits a string placeholder, which crashes project creation.
+    """
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        cleaned = value.strip().strip("<>").lower()
+        if cleaned in ("", "unknown", "n/a", "none", "null", "tbd", "?"):
+            return None
+        try:
+            return int(cleaned)
+        except (TypeError, ValueError):
+            return None
+    return None
 
 
 class MerchItemDetails(BaseModel):
     """Details for a single merchandise item."""
     item_name: str = Field(description="Name of merchandise item (e.g., 'T-Shirt', 'Mug', 'Hat')")
-    item_id: Optional[int] = Field(None, description="Database ID of the merch item if selected from catalog")
+    item_id: Optional[int] = Field(None, description="Database ID of the merch item if selected from catalog. Use null if unknown.")
     quantity: Optional[int] = Field(None, description="Total number of items requested")
+
+    @field_validator("item_id", "quantity", mode="before")
+    @classmethod
+    def _coerce_merch_ints(cls, v):
+        return _coerce_optional_int(v)
     sizes: Optional[str] = Field(None, description="Size breakdown (e.g., '10 Small, 20 Medium, 15 Large, 5 XL')")
     brand_preference: Optional[str] = Field(None, description="Brand preference if mentioned (e.g., 'Gildan', 'Nike')")
     decoration_method: Optional[str] = Field(None, description="Decoration method (e.g., 'Screen Printing', 'Embroidery')")
-    decoration_method_id: Optional[int] = Field(None, description="Database ID of decoration method if selected")
+    decoration_method_id: Optional[int] = Field(None, description="Database ID of decoration method if selected. Use null if unknown.")
+
+    @field_validator("decoration_method_id", mode="before")
+    @classmethod
+    def _coerce_decoration_method_id(cls, v):
+        return _coerce_optional_int(v)
     design_details: Optional[str] = Field(None, description="What will be printed/applied (logo, text, graphic, etc.)")
     additional_notes: Optional[str] = Field(None, description="Any additional notes about this item")
 
@@ -46,8 +77,13 @@ class ComprehensiveProjectExtraction(BaseModel):
 
     work_type_id: Optional[int] = Field(
         None,
-        description="Database ID of the selected work type from get_work_types tool"
+        description="Database ID of the selected work type from get_work_types tool. Use null if unknown."
     )
+
+    @field_validator("work_type_id", mode="before")
+    @classmethod
+    def _coerce_work_type_id(cls, v):
+        return _coerce_optional_int(v)
 
     work_type_category: Optional[str] = Field(
         None,
@@ -108,8 +144,13 @@ class ComprehensiveProjectExtraction(BaseModel):
 
     delivery_method_id: Optional[int] = Field(
         None,
-        description="Database ID of the selected delivery method from get_delivery_methods tool"
+        description="Database ID of the selected delivery method from get_delivery_methods tool. Use null if unknown."
     )
+
+    @field_validator("delivery_method_id", mode="before")
+    @classmethod
+    def _coerce_delivery_method_id(cls, v):
+        return _coerce_optional_int(v)
 
     delivery_date_mentioned: Optional[str] = Field(
         None,

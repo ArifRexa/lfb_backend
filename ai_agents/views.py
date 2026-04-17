@@ -10,8 +10,12 @@ from rest_framework.permissions import IsAuthenticated
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
 from app.utils.views import BaseModelViewSet
-from ai_agents.models import ChatSession, ChatMessage, BusinessSession, BusinessMessage
+from ai_agents.models import Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage
 from ai_agents.serializers import (
+    BadgeDetailSerializer,
+    BadgeEscalateSerializer,
+    BadgeListSerializer,
+    BadgeResolveSerializer,
     ChatSessionListSerializer,
     ChatSessionDetailSerializer,
     ChatMessageSerializer,
@@ -20,7 +24,7 @@ from ai_agents.serializers import (
     BusinessSessionUpdateSerializer,
     BusinessMessageSerializer,
 )
-from ai_agents.filters import ChatSessionFilterSet, BusinessSessionFilterSet
+from ai_agents.filters import BadgeFilterSet, ChatSessionFilterSet, BusinessSessionFilterSet
 from user.constants import UserRoleChoices
 
 
@@ -419,3 +423,210 @@ class BusinessSessionViewSet(BaseModelViewSet):
                 {"error": "Session not found"},
                 status=status.HTTP_404_NOT_FOUND
             )
+
+
+# ---------------------------------------------------------------------------
+# Badge ViewSet
+# ---------------------------------------------------------------------------
+
+
+class BadgeViewSet(BaseModelViewSet):
+    """
+    Badge CRUD + custom actions.
+
+    Endpoints:
+      GET    /badges/              — List badges (filtered by current user by default)
+      GET    /badges/{id}/         — Badge detail
+      POST   /badges/{id}/resolve/  — Manually resolve a badge
+      POST   /badges/{id}/escalate/ — Escalate a blocking badge to another user
+      GET    /badges/count/         — Badge count summary for nav avatar
+      GET    /badges/digest/        — Grouped badge digest (3 sections)
+      GET    /badges/for-object/    — All badges for a specific object
+    """
+
+    serializer_class = BadgeListSerializer
+    filterset_class = BadgeFilterSet
+    permission_classes = [IsAuthenticated]
+    http_method_names = ["get", "post", "head", "options"]
+
+    action_serializers = {
+        "retrieve": BadgeDetailSerializer,
+    }
+
+    def get_queryset(self):
+        qs = Badge.objects.select_related(
+            "owner", "content_type", "escalated_to",
+        ).order_by("-created_at")
+
+        user = self.request.user
+        # Managers see all badges; others see only their own
+        if user.role in [
+            UserRoleChoices.SUPER_ADMIN,
+            UserRoleChoices.ADMIN,
+            UserRoleChoices.OWNER,
+            UserRoleChoices.PROJECT_MANAGER,
+        ]:
+            return qs
+        return qs.filter(Q(owner=user) | Q(escalated_to=user))
+
+    @extend_schema(
+        description="Get badge count summary for the current user's nav avatar.",
+        responses={200: dict},
+    )
+    @decorators.action(detail=False, methods=["get"], url_path="count")
+    def count(self, request):
+        """Badge count for nav avatar."""
+        from django.db.models import Count, Case, When, IntegerField
+
+        user_badges = Badge.objects.filter(
+            owner=request.user,
+            resolved_at__isnull=True,
+        )
+        counts = user_badges.aggregate(
+            blocking=Count(Case(When(badge_type="blocking", then=1), output_field=IntegerField())),
+            warning=Count(Case(When(badge_type="warning", then=1), output_field=IntegerField())),
+            info=Count(Case(When(badge_type="info", then=1), output_field=IntegerField())),
+            bravo_can_help=Count(Case(When(badge_type="bravo", then=1), output_field=IntegerField())),
+            total=Count("id"),
+        )
+        counts["needs_attention"] = counts["blocking"] + counts["warning"]
+        return response.Response(counts)
+
+    @extend_schema(
+        description="Manually resolve a badge.",
+        request=BadgeResolveSerializer,
+        responses={200: BadgeDetailSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="resolve")
+    def resolve(self, request, pk=None):
+        """Resolve a badge manually."""
+        badge = self.get_object()
+        if badge.is_resolved:
+            return response.Response(
+                {"error": "Badge is already resolved"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ser = BadgeResolveSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        badge.resolve(
+            method=ser.validated_data["resolution_method"],
+            note=ser.validated_data.get("resolution_note", ""),
+        )
+        return response.Response(BadgeDetailSerializer(badge).data)
+
+    @extend_schema(
+        description="Escalate a blocking badge to another user.",
+        request=BadgeEscalateSerializer,
+        responses={200: BadgeDetailSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="escalate")
+    def escalate(self, request, pk=None):
+        """Escalate a badge to another user."""
+        badge = self.get_object()
+        if badge.is_resolved:
+            return response.Response(
+                {"error": "Badge is already resolved"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        ser = BadgeEscalateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+
+        from user.models import User
+        try:
+            target = User.objects.get(id=ser.validated_data["escalate_to"])
+        except User.DoesNotExist:
+            return response.Response(
+                {"error": f"User {ser.validated_data['escalate_to']} not found"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        badge.escalate(target)
+        reason = ser.validated_data.get("reason", "")
+        if reason:
+            badge.resolution_note = (
+                (badge.resolution_note or "") + f"\n[escalation reason] {reason}"
+            )
+            badge.save(update_fields=["resolution_note", "updated_at"])
+
+        return response.Response(BadgeDetailSerializer(badge).data)
+
+    @extend_schema(
+        description="Get badge digest grouped into 3 sections.",
+        responses={200: dict},
+    )
+    @decorators.action(detail=False, methods=["get"], url_path="digest")
+    def digest(self, request):
+        """Current user's badge digest (same format as morning digest)."""
+        open_badges = list(Badge.objects.filter(
+            owner=request.user,
+            resolved_at__isnull=True,
+        ).select_related("content_type").order_by("-badge_type", "-created_at"))
+
+        # Also include escalated badges from others
+        escalated = list(Badge.objects.filter(
+            escalated_to=request.user,
+            resolved_at__isnull=True,
+        ).exclude(owner=request.user).select_related("content_type"))
+
+        needs_attention = [b for b in open_badges if b.badge_type in ("blocking", "warning")]
+        needs_attention.extend(escalated)
+        bravo_can_help = [b for b in open_badges if b.badge_type == "bravo"]
+        low_priority = [b for b in open_badges if b.badge_type == "info"]
+
+        serializer = BadgeListSerializer
+
+        return response.Response({
+            "needs_attention": serializer(needs_attention, many=True).data,
+            "bravo_can_help": serializer(bravo_can_help, many=True).data,
+            "low_priority": serializer(low_priority, many=True).data,
+            "summary": {
+                "needs_attention": len(needs_attention),
+                "bravo_can_help": len(bravo_can_help),
+                "low_priority": len(low_priority),
+                "total": len(needs_attention) + len(bravo_can_help) + len(low_priority),
+            },
+        })
+
+    @extend_schema(
+        description="Get all badges for a specific object.",
+        parameters=[
+            OpenApiParameter(name="content_type", description="Model name (e.g. 'project')", type=str),
+            OpenApiParameter(name="app_label", description="App label (e.g. 'project')", type=str),
+            OpenApiParameter(name="object_id", description="Object ID", type=int),
+        ],
+        responses={200: BadgeListSerializer(many=True)},
+    )
+    @decorators.action(detail=False, methods=["get"], url_path="for-object")
+    def for_object(self, request):
+        """All badges for a specific object."""
+        from django.contrib.contenttypes.models import ContentType
+
+        model_name = request.query_params.get("content_type")
+        app_label = request.query_params.get("app_label")
+        object_id = request.query_params.get("object_id")
+
+        if not model_name or not object_id:
+            return response.Response(
+                {"error": "content_type and object_id are required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            ct_kwargs = {"model": model_name}
+            if app_label:
+                ct_kwargs["app_label"] = app_label
+            ct = ContentType.objects.get(**ct_kwargs)
+        except ContentType.DoesNotExist:
+            return response.Response(
+                {"error": f"Unknown content type: {model_name}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        badges = Badge.objects.filter(
+            content_type=ct,
+            object_id=object_id,
+        ).select_related("owner", "escalated_to").order_by("-created_at")
+
+        return response.Response(BadgeListSerializer(badges, many=True).data)

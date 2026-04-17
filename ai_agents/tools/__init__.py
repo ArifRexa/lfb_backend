@@ -14,6 +14,7 @@ from .project_tools import (
     GetProjectDetailsTool,
     GetProjectTasksTool,
     UpdateProjectStatusTool,
+    CreateProjectTool,
 )
 from .task_tools import (
     CreateTaskTool,
@@ -47,8 +48,37 @@ from .catalog_tools import (
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
+from .fireflies_tools import (
+    SearchFirefliesMeetingsTool,
+    GetFirefliesMeetingDetailsTool,
+    GetFirefliesStatisticsTool,
+    FindMeetingsByParticipantTool,
+    GetTodaysFirefliesMeetingsTool,
+)
 from .inventory_tools import (
     SearchProductsTool,
+)
+from .badge_tools import (
+    GetBadgesTool,
+    GetBadgeCountTool,
+    CreateBadgeTool,
+    ResolveBadgeTool,
+)
+from .badge_extensions import (
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
+    EscalateBadgeTool,
+    ResolveBadgesBulkTool,
+    ReassignBadgeOwnerTool,
+)
+from .inventory_extensions import (
+    CreateInventoryProductTool,
+    UpdateProductPricingTool,
+    UpdateProductReorderThresholdTool,
+    UpdateProductIsActiveTool,
+    CreateInventoryLocationTool,
+    UpdateLocationIsActiveTool,
+    UpdateLocationOrderingTool,
 )
 from .order_tools import (
     CreateSalesOrderTool,
@@ -64,6 +94,7 @@ from .client_tools import (
     UpdateClientTool,
     GetClientOrdersTool,
     GetClientStatsTool,
+    CreateClientTool,
 )
 from .product_order_tools import (
     SearchProductTool,
@@ -88,6 +119,26 @@ from .memory_tools import (
     RememberPreferenceTool,
     GetRecentEmailsTool,
 )
+from .opportunity_tools import (
+    CreateOpportunityTool,
+    SearchOpportunitiesTool,
+    GetOpportunityDetailsTool,
+    QualifyOpportunityTool,
+    UpdateOpportunityTool,
+    ConvertToProposalTool,
+    ConvertToProjectTool,
+)
+from .proposal_tools import (
+    GetProposalDetailsTool,
+    CreateProposalVersionTool,
+    CompareVersionsTool,
+    DuplicateProposalTool,
+    CheckProposalReadinessTool,
+    RouteForReviewTool,
+    ApproveProposalTool,
+    RejectProposalTool,
+    GetPricingReferencesTool,
+)
 from .project_management_tools import (
     SearchProjectsTool,
     SearchProjectByCodeTool,
@@ -95,6 +146,21 @@ from .project_management_tools import (
     GetProjectStatsTool,
     GetClientProjectsTool,
     UpdateProjectCodeTool,
+)
+from .project_task_extensions import (
+    UpdateProjectHourlyRateTool,
+    AddProjectAssigneeTool,
+    RemoveProjectAssigneeTool,
+    UpdateProjectBillingConfigTool,
+    CreateProjectProposalTool,
+    AddProjectMerchItemTool,
+    UpdateTaskProductionStageTool,
+    GetProductionStageByPurchaseOrderTool,
+    UpdateTaskPurchaseOrderTool,
+    UpdateTaskShipmentTool,
+    UpdateTaskBillingTool,
+    UpdateTaskSectionTool,
+    UpdateTaskIsBillableTool,
 )
 
 
@@ -104,6 +170,7 @@ __all__ = [
     "GetProjectDetailsTool",
     "GetProjectTasksTool",
     "UpdateProjectStatusTool",
+    "CreateProjectTool",
     # Task tools
     "CreateTaskTool",
     "UpdateTaskTool",
@@ -134,6 +201,23 @@ __all__ = [
     "GetDeliveryMethodsTool",
     # Inventory tools
     "SearchProductsTool",
+    "CreateInventoryProductTool",
+    "UpdateProductPricingTool",
+    "UpdateProductReorderThresholdTool",
+    "UpdateProductIsActiveTool",
+    "CreateInventoryLocationTool",
+    "UpdateLocationIsActiveTool",
+    "UpdateLocationOrderingTool",
+    # Badge tools
+    "GetBadgesTool",
+    "GetBadgeCountTool",
+    "CreateBadgeTool",
+    "ResolveBadgeTool",
+    "GetBlockingBadgesTool",
+    "GetBravoHelpBadgesTool",
+    "EscalateBadgeTool",
+    "ResolveBadgesBulkTool",
+    "ReassignBadgeOwnerTool",
     # Order tools
     "CreateSalesOrderTool",
     "AddOrderItemTool",
@@ -147,6 +231,7 @@ __all__ = [
     "UpdateClientTool",
     "GetClientOrdersTool",
     "GetClientStatsTool",
+    "CreateClientTool",
     # Product Order tools (for project-to-order generation)
     "SearchProductTool",
     "CreateProductTool",
@@ -161,6 +246,20 @@ __all__ = [
     "GetProjectStatsTool",
     "GetClientProjectsTool",
     "UpdateProjectCodeTool",
+    # Project/Task extension tools
+    "UpdateProjectHourlyRateTool",
+    "AddProjectAssigneeTool",
+    "RemoveProjectAssigneeTool",
+    "UpdateProjectBillingConfigTool",
+    "CreateProjectProposalTool",
+    "AddProjectMerchItemTool",
+    "UpdateTaskProductionStageTool",
+    "GetProductionStageByPurchaseOrderTool",
+    "UpdateTaskPurchaseOrderTool",
+    "UpdateTaskShipmentTool",
+    "UpdateTaskBillingTool",
+    "UpdateTaskSectionTool",
+    "UpdateTaskIsBillableTool",
     # Email tools
     "SearchEmailsTool",
     "GetEmailDetailTool",
@@ -175,4 +274,28 @@ __all__ = [
     # Memory tools
     "RememberPreferenceTool",
     "GetRecentEmailsTool",
+    # Opportunity tools
+    "CreateOpportunityTool",
+    "SearchOpportunitiesTool",
+    "GetOpportunityDetailsTool",
+    "QualifyOpportunityTool",
+    "UpdateOpportunityTool",
+    "ConvertToProposalTool",
+    "ConvertToProjectTool",
+    # Proposal tools
+    "GetProposalDetailsTool",
+    "CreateProposalVersionTool",
+    "CompareVersionsTool",
+    "DuplicateProposalTool",
+    "CheckProposalReadinessTool",
+    "RouteForReviewTool",
+    "ApproveProposalTool",
+    "RejectProposalTool",
+    "GetPricingReferencesTool",
+    # Fireflies tools
+    "SearchFirefliesMeetingsTool",
+    "GetFirefliesMeetingDetailsTool",
+    "GetFirefliesStatisticsTool",
+    "FindMeetingsByParticipantTool",
+    "GetTodaysFirefliesMeetingsTool",
 ]

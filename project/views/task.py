@@ -34,6 +34,7 @@ from project.serializers import (
     AcceptAISuggestionSerializer,
     ClientWiseTaskSerializer,
     ProjectWiseTaskSerializer,
+    RunningTaskSerializer,
     TaskAssetSerializer,
     TaskAssignmentSerializer,
     TaskCommentSerializer,
@@ -42,7 +43,11 @@ from project.serializers import (
     TaskSerializer,
     TaskUpdateStatusSerializer,
 )
-from project.serializers.task import TaskStatusTrackingSerializer, TimeTrackerSerializer
+from project.serializers.task import (
+    TaskProjectUsersSerializer,
+    TaskStatusTrackingSerializer,
+    TimeTrackerSerializer,
+)
 from user.models import User
 from user.constants import UserRoleChoices
 
@@ -268,10 +273,12 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         "list_or_add_comment": TaskCommentSerializer,
         "list_or_add_revision": TaskRevisionSerializer,
         "get_or_set_status": TaskUpdateStatusSerializer,
+        "running_task_list": RunningTaskSerializer,
         "start_time_tracker": None,
         "stop_time_tracker": None,
         "update-user-tracker-timer": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
+        "list_mini": TaskProjectUsersSerializer,
     }
     # ordering = ["=due_at"]
     ordering_fields = [
@@ -310,6 +317,16 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         )
         return qs
 
+    @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
+    def running_task_list(self, request, pk=None):
+        qs = Task.objects.filter(
+            is_timer_running=True,
+            user_time_trackers__user=request.user,
+            user_time_trackers__is_active=True,
+        ).distinct()
+        serializer = self.get_serializer(qs, many=True)
+        return response.Response(serializer.data)
+
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
         return super().export_xlsx(
@@ -324,8 +341,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "project__name",
                 "assignee__name",
                 "assigned_by__name",
+                "parent__name",
                 "purchase_order__code",
                 "customer_order__code",
+                "timer_elapsed_total",
             ],
             rename_columns={
                 "id": "ID",
@@ -338,6 +357,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "assigned_by__name": "Assigned By",
                 "purchase_order__code": "Purchase Order",
                 "customer_order__code": "Customer Order",
+                "timer_elapsed_total": "Total Elapsed Time",
+                "parent__name": "Parent Task",
             },
             ordered_column=[
                 "id",
@@ -914,6 +935,22 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
             }
         )
 
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="list-mini",
+        pagination_class=StandardCursorPagination,
+    )
+    def list_mini(self, request, *args, **kwargs):
+        qs = self.filter_queryset(
+            Task.objects.all()
+            .select_related("assignee", "project", "project__client", "assigned_by")
+            .order_by("name")
+        )
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
+
 
 class ArchivedTaskViewSet(TaskViewSet):
     queryset = queryset = (
@@ -935,7 +972,15 @@ class ArchivedTaskViewSet(TaskViewSet):
             count_revisions=Count("revisions"),
         )
     )
-    http_method_names = ["get"]
+    http_method_names = ["get", "patch"]
+
+    @decorators.action(methods=["patch"], detail=True, url_path="unarchive")
+    def unarchive(self, request, pk=None, *args, **kwargs):
+        task = self.get_object()
+        task.status = TaskStatusChoices.PENDING
+        task.archived_at = None
+        task.save(update_fields=["status", "archived_at"])
+        return response.Response({"id": task.id, "status": task.status})
 
 
 class ProductionTaskPipeline(BaseModelViewSet):

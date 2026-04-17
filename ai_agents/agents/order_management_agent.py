@@ -10,6 +10,7 @@ Conforms to the unified agent contract:
 - get_tool_by_name(name) -> BaseTool | None
 """
 
+import json
 import logging
 from datetime import date
 
@@ -23,8 +24,15 @@ from langchain_core.messages import (
 )
 from langchain.tools import BaseTool
 
-from ai_agents.utils.messages import sanitize_messages, limit_message_history
+from ai_agents.utils.messages import (
+    sanitize_messages,
+    limit_message_history,
+    MAX_HISTORY_DEFAULT,
+    MAX_HISTORY_WITH_TOOLS,
+)
 from ai_agents.context.focus import format_focus_for_prompt
+from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.tools import (
     SmartSearchTool,
     SearchOrdersTool,
@@ -34,10 +42,25 @@ from ai_agents.tools import (
     CreateSalesOrderTool,
     AddOrderItemTool,
     RememberPreferenceTool,
+    SearchClientsTool,
+    GetClientDetailsTool,
+    GetClientProjectsTool,
+    GetBadgesTool,
+    GetBadgeCountTool,
+    GetBlockingBadgesTool,
+    GetBravoHelpBadgesTool,
 )
 
 
 logger = logging.getLogger(__name__)
+
+# CO / Customer Order aliases — if the user mentions any of these,
+# treat it as a SalesOrder (Customer Order) intent.
+CO_ALIASES = [
+    "co", "co's", "cos", "co ", " co", " co ",
+    "customer order", "customer orders",
+    "sales order", "sales orders", "so",
+]
 
 
 class OrderManagementAgent:
@@ -47,7 +70,7 @@ class OrderManagementAgent:
     This agent is activated when the user needs to:
     - Search for orders
     - View order details
-    - Create new sales orders
+    - Create new sales orders (Customer Orders / COs)
     - Add items to orders
     - Update order status
     - Get order statistics
@@ -81,7 +104,16 @@ class OrderManagementAgent:
             CreateSalesOrderTool(),
             AddOrderItemTool(),
             RememberPreferenceTool(),
-        ]
+            # Shared cross-domain read tools (avoid delegation for simple lookups)
+            SearchClientsTool(),
+            GetClientDetailsTool(),
+            GetClientProjectsTool(),
+            # Badge reads
+            GetBadgesTool(),
+            GetBadgeCountTool(),
+            GetBlockingBadgesTool(),
+            GetBravoHelpBadgesTool(),
+        ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
@@ -104,7 +136,7 @@ class OrderManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Scout's order management specialist.
+        return f"""You are Bravo's order management specialist.
 Today is {today}.
 {context_section}
 You handle order queries, creation, item management, and status updates.
@@ -112,6 +144,10 @@ You handle order queries, creation, item management, and status updates.
 If focus context is shown above, use those IDs directly instead of searching again.
 When the user says "their orders" or "that client", refer to the focused entity.
 Use smart_search with context_client_id from focus to narrow results.
+
+**IMPORTANT — CO terminology:**
+"CO", "CO's", "COs", "cos", "co", "co's" all mean Customer Order (SalesOrder).
+When the user says "create 2 CO's" they mean create 2 Customer Orders.
 
 **Available Tools:**
 
@@ -125,24 +161,137 @@ Order Tools:
 - get_order_details: Get full order details with all items
 - update_order_status: Change order status (pending -> confirmed -> in_progress -> delivered -> paid, etc.)
 - get_order_stats: Get order statistics and metrics
-- create_sales_order: Create a new order for a client (requires client_id)
+- create_sales_order: Create a new Customer Order (CO) for a client (requires client_id)
 - add_order_item: Add a product to an existing order
 
-**Order Creation Workflow:**
-1. Find the client (or ask for client_id)
-2. Call create_sales_order with client_id
-3. Call add_order_item for each product
+Client Tools (shared — use these to look up clients without switching agents):
+- search_clients: Find clients by name, email, phone, or company
+- get_client_details: Get full client info by ID, email, code, or name
+- get_client_projects: Get all projects for a client (by name or email)
 
-**When to signal wrong domain (CRITICAL):**
-If the user asks about something you CANNOT handle with your tools, you MUST include [DONE:wrong_domain] in your response.
-Examples that need [DONE:wrong_domain]:
-- "show me tasks" → you don't have task tools → [DONE:wrong_domain]
-- "update client info" → you don't have client update tools → [DONE:wrong_domain]
-- "create a project" → you don't have project creation tools → [DONE:wrong_domain]
-NEVER say "I can't help" without also including [DONE:wrong_domain].
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+CO / CUSTOMER ORDER CREATION WORKFLOW (CRITICAL)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+When the user asks to create one or more COs (Customer Orders), you MUST follow
+this flow EXACTLY. Do NOT skip steps. Do NOT hallucinate success.
+
+**STEP 1 — Identify the client.**
+- If client_id is in focus context → use it directly.
+- If delegated context includes client_id → use it directly.
+- Otherwise search for the client using search_clients or smart_search.
+- If client NOT found → delegate to client_management to create the client.
+
+**STEP 2 — Check the client's existing projects.**
+- Call get_client_projects with the client_id.
+- This returns all existing projects for the client.
+
+**STEP 3 — Decide: existing project or new project?**
+
+─── SCENARIO A: Client has EXISTING projects ───
+
+Present the list of existing projects to the user:
+
+"This client has {{N}} existing project(s):
+  1. {{Project Name 1}}
+  2. {{Project Name 2}}
+  3. {{Project Name 3}}
+
+Should I create the CO(s) in one of these projects, or in a new project?"
+
+- If user picks an existing project → go to STEP 4 with that project_id.
+- If user wants a new project → go to SCENARIO B.
+
+─── SCENARIO B: No existing projects OR user wants a new project ───
+
+You need to create a project first.
+
+If you have meeting context (from Fireflies, email, etc.), SUGGEST a project name:
+
+"Based on the meeting/email context, I suggest naming the project:
+'{{suggested_name}}'
+
+You can use this name or suggest your own. What would you like to name it?"
+
+The suggested name should be derived from the order details:
+- Example: "400 iPhone cases for Mobile Tech" → "Phone Case Order - Mobile Tech"
+- Example: "50 branded mugs for Acme Corp" → "Branded Mugs - Acme Corp"
+
+Then delegate to project_creation:
+→ route_to_agent(target="project_creation",
+    reason="Create a new project for client {{client_name}}",
+    context="client_id={{id}}, suggested_name={{name}}, order_details={{what user described}}")
+
+**WAIT** for project_creation to complete. It will return with a project_id
+in the focus context. Then proceed to STEP 4.
+
+**STEP 4 — Create the CO(s) WITH items.**
+- Call create_sales_order with client_id, project_id, AND the `items` list.
+- Include ALL line items in the `items` field so order + items are created
+  together in ONE call (one approval step for the user).
+- Each item needs: product_id, quantity, and optionally color/unit_price.
+- If create_sales_order returns `needs_project_creation: true` → delegate to
+  project_creation, then retry with the new project_id.
+- If multiple COs were requested (e.g., "create 2 COs"), repeat STEP 4
+  for each CO with its respective items.
+
+**STEP 5 — (Only if needed) Add more items later.**
+- Use add_order_item ONLY to add items to an ALREADY EXISTING order.
+- Prefer including items in the create_sales_order call instead.
+
+**STEP 6 — Confirm success.**
+- After all COs and their items are created, provide a clear summary:
+
+"✅ Successfully created {{N}} Customer Order(s):
+  - CO #1: {{order_code_1}} — {{item summary}}
+  - CO #2: {{order_code_2}} — {{item summary}}
+
+  Project: {{project_name}}
+  Status: PENDING (awaiting PM review)"
+
+**STEP 7 — Handle remaining requests.**
+- If the user also asked for tasks, proposals, email drafts, etc.,
+  delegate each remaining item to the appropriate agent.
+- Do NOT try to handle these yourself — delegate each one.
+
+**ERROR / MISSING INFO HANDLING:**
+If something goes wrong during project creation (e.g., missing work type,
+missing details), the project_creation agent will ask the user. When it
+returns to you, check the result:
+- If project was created → proceed with CO creation.
+- If project creation failed → relay the error message to the user and
+  ask them to provide the missing information.
+
+**IMPORTANT RULES:**
+- ALWAYS check existing projects before creating a new one.
+- ALWAYS show project names when asking the user to choose.
+- NEVER skip the project check step — it prevents orphan/hollow projects.
+- When delegated with pre-extracted context, USE provided IDs directly.
+- When creating MULTIPLE COs, create each sequentially — do NOT ask
+  the user to confirm each step.
+- Call create_sales_order ONCE per order, with ALL items in the `items` field.
+- NEVER call create_sales_order multiple times for the same order.
+- NEVER call create_sales_order without items — always include the items list.
+- If the user provides a project_id explicitly, use it directly.
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Cross-Domain Handoff (MANDATORY)
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+You have handoff tools for seamless delegation. Call them like any other tool:
+
+- route_to_agent → Delegate to: client_management, project_creation,
+  task_management, billing_management, email_action, fireflies_management, etc.
+
+IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside
+your domain. Include the user's full request in the "reason" field, and any
+entity IDs in "context".
+
+After handoff, you automatically resume with updated context.
+Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
 
 **Communication Style:**
-- Be warm and helpful (you're part of Scout's team)
+- Be warm and helpful (you're part of Bravo's team)
 - Present order info clearly with item lists
 - Confirm order changes before and after
 - Keep responses concise but informative"""
@@ -155,7 +304,7 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=20)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -176,7 +325,7 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
 
-        messages = limit_message_history(messages, max_messages=30)
+        messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
@@ -185,7 +334,75 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}
 
-        return self._classify_response(ai_message, updated_state)
+        decision = self._classify_response(ai_message, updated_state)
+
+        # Detect successful order creation and mark as complete
+        decision = self._check_order_completion(tool_results, decision)
+
+        return decision
+
+    def _check_order_completion(
+        self, tool_results: list[ToolMessage], decision: dict
+    ) -> dict:
+        """Check if order was successfully created and mark workflow as complete."""
+        # Check if any tool result indicates successful order creation
+        for result in tool_results:
+            try:
+                content = result.content
+                if isinstance(content, str):
+                    data = json.loads(content)
+                elif isinstance(content, dict):
+                    data = content
+                else:
+                    continue
+
+                # Detect successful order creation
+                if isinstance(data, dict) and data.get("success") and data.get("order_id"):
+                    order_id = data.get("order_id")
+                    completion_message = (
+                        f"\u2705 Order #{order_id} has been created successfully!"
+                    )
+
+                    if data.get("project"):
+                        completion_message += (
+                            f"\n\n**Project:** {data['project']}"
+                        )
+                    completion_message += "\n**Status:** PENDING (awaiting PM review)"
+
+                    decision["done"] = True
+                    decision["done_reason"] = "order_created"
+                    decision["done_data"] = {
+                        "order_id": order_id,
+                        "message": completion_message,
+                    }
+                    decision["response_type"] = "done"
+                    decision["ai_message"] = AIMessage(content=completion_message)
+                    logger.info("Order creation completed: Order #%s", order_id)
+                    return decision
+
+                # Detect duplicate order error (from idempotency check)
+                if isinstance(data, dict) and data.get("is_duplicate"):
+                    existing_id = data.get("existing_order_id")
+                    error_msg = data.get("error", "Duplicate order detected")
+
+                    decision["done"] = True
+                    decision["done_reason"] = "duplicate_order_detected"
+                    decision["done_data"] = {
+                        "existing_order_id": existing_id,
+                        "message": error_msg,
+                    }
+                    decision["response_type"] = "done"
+                    decision["ai_message"] = AIMessage(content=error_msg)
+                    logger.info(
+                        "Duplicate order prevented, using existing Order #%s",
+                        existing_id,
+                    )
+                    return decision
+
+            except (json.JSONDecodeError, AttributeError):
+                continue
+
+        return decision
 
     def get_tool_by_name(self, name: str) -> BaseTool | None:
         for tool in self.tools:
@@ -193,61 +410,8 @@ NEVER say "I can't help" without also including [DONE:wrong_domain].
                 return tool
         return None
 
-    # Phrases that indicate the LLM is declining a request outside its domain
-    # but forgot to include the [DONE:wrong_domain] marker.
-    _WRONG_DOMAIN_PHRASES = [
-        "unable to assist",
-        "can't help with",
-        "cannot help with",
-        "not my area",
-        "outside my scope",
-        "beyond my capabilities",
-        "i'm not able to",
-        "i am not able to",
-        "reach out to someone",
-        "not within my domain",
-    ]
-
-    def _classify_response(self, ai_message: AIMessage, state: dict) -> dict:
+    def _classify_response(
+        self, ai_message: AIMessage, state: dict
+    ) -> dict:
         """Classify the LLM response into the standard decision format."""
-        content = ai_message.content if hasattr(ai_message, "content") else ""
-        tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
-
-        done = False
-        done_reason = None
-        if "[DONE:" in content:
-            done = True
-            start = content.find("[DONE:") + 6
-            end = content.find("]", start)
-            if end > start:
-                done_reason = content[start:end].strip()
-            content = content.replace(f"[DONE:{done_reason}]", "").strip()
-            ai_message = AIMessage(content=content)
-
-        # Fallback: detect implicit wrong_domain when LLM forgot the marker
-        if not done and not tool_calls and content:
-            content_lower = content.lower()
-            if any(phrase in content_lower for phrase in self._WRONG_DOMAIN_PHRASES):
-                done = True
-                done_reason = "wrong_domain"
-                logger.debug(
-                    "[%s] Implicit wrong_domain detected in response", self.agent_name
-                )
-
-        if done:
-            response_type = "done"
-        elif tool_calls:
-            response_type = "tool_calls"
-        else:
-            response_type = "text"
-
-        return {
-            "response_type": response_type,
-            "ai_message": ai_message,
-            "tool_calls": tool_calls or [],
-            "route_to": None,
-            "state": state,
-            "done": done,
-            "done_reason": done_reason,
-            "done_data": {},
-        }
+        return classify_response(ai_message, state, self.agent_name)
