@@ -356,17 +356,17 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
     )
     def active_timetracker_users(self, request, *args, **kwargs):
         qs = (
-            User.objects.filter(timetracker__is_active=True)
+            User.objects.filter(time_trackers__is_active=True)
             .annotate(
                 tasks=ArrayAgg(
                     JSONObject(
-                        task_id=F("timetracker__task_id"),
-                        task_name=F("timetracker__task__name"),
-                        task_total_duration=F("timetracker__task__timer_elapsed"),
-                        tracker_total_duration=F("timetracker__total_duration"),
+                        task_id=F("time_trackers__task_id"),
+                        task_name=F("time_trackers__task__name"),
+                        task_total_duration=F("time_trackers__task__timer_elapsed"),
+                        tracker_total_duration=F("time_trackers__total_duration"),
                     ),
-                    filter=Q(timetracker__is_active=True),
-                    ordering=("timetracker__task_id",),
+                    filter=Q(time_trackers__is_active=True),
+                    ordering=("time_trackers__task_id",),
                 )
             )
             .values("id", "name", "tasks")
