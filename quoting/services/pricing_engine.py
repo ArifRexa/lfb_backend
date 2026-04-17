@@ -27,7 +27,7 @@ import logging
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
-from django.db import transaction
+from django.db import transaction, models
 
 from inventory.models import Product
 from purchase_order.models import Vendor, VendorService, VendorServicePricing
@@ -497,13 +497,14 @@ class QuoteConverter:
         # Create client order items from quote line items
         co_items = []
         for line in quote.line_items.select_related("product", "vendor").all():
+            unit_cost = line.assembled_cost or Decimal("0.00")
             co_item = ClientOrderItem.objects.create(
                 order=client_order,
                 product=line.product,
                 unit_price=line.client_unit_price,
                 quantity=line.quantity,
                 color=line.color,
-                unit_cost=line.vendor_unit_cost,
+                unit_cost=unit_cost,
             )
             co_items.append((co_item, line))
 
@@ -529,7 +530,7 @@ class QuoteConverter:
                 POItem.objects.create(
                     order=po,
                     product=line.product,
-                    unit_cost=line.vendor_unit_cost,
+                    unit_cost=line.assembled_cost or Decimal("0.00"),
                     quantity=line.quantity,
                     client=quote.client,
                     client_order_item=co_item,
