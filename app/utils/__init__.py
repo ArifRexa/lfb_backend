@@ -4,6 +4,7 @@ import io
 import os
 from PIL import Image
 from django.core.files.base import ContentFile
+from django.utils.dateparse import parse_duration
 from decimal import ROUND_HALF_UP, Decimal
 
 
@@ -69,3 +70,19 @@ def convert_to_webp(value, quality=80) -> ContentFile | None:
 
 def as_money(v: Decimal):
     return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def format_duration_hhmmss(value):
+    if value in (None, ""):
+        return value
+
+    duration = value if isinstance(value, timedelta) else parse_duration(str(value))
+    if duration is None:
+        return value
+
+    total_seconds = int(duration.total_seconds())
+    sign = "-" if total_seconds < 0 else ""
+    total_seconds = abs(total_seconds)
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{sign}{hours:02}:{minutes:02}:{seconds:02}"

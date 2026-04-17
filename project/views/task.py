@@ -1,7 +1,8 @@
+from datetime import timedelta
+
 from django.db.models import Count, F, Q, Sum, Value
 from django.utils.dateparse import parse_duration
 from django.utils import timezone
-from django.utils.timezone import timedelta
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -13,6 +14,7 @@ from app.utils.filters import (
     ProximityOrderingFilter,
 )
 from app.utils.pagination import DummyPagination, StandardCursorPagination
+from app.utils import format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
@@ -329,6 +331,11 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
+        def format_elapsed_time(col, value):
+            if col != "timer_elapsed_total" or value in (None, ""):
+                return value
+            return format_duration_hhmmss(value)
+
         return super().export_xlsx(
             request,
             queryset=self.filter_queryset(self.get_queryset()),
@@ -368,6 +375,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "priority",
                 "due_at",
             ],
+            format_types=[format_elapsed_time],
             filename=f"Tasks {timezone.now()}",
         )
 
