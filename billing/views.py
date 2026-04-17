@@ -40,7 +40,7 @@ from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractio
 from app.utils.pagination import DummyPagination
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.views import BaseListView, BaseModelViewSet
-from app.utils.mixins.ideompotency import IdempotencyMixin
+from app.utils.mixins.idempotency import IdempotencyMixin, idempotent
 from rest_framework.response import Response
 from billing.constants import BillStatusChoices
 from billing.filters import (
@@ -281,6 +281,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         "update_status": InvoiceStatusUpdateSerializer,
     }
     serializer_class = InvoiceSerializer
+    idempotent_actions = ["create"] # only create action is idempotent.
 
     def get_queryset(self):
         if not self.action == "list":
