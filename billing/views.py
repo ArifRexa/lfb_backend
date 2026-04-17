@@ -280,7 +280,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         "update_status": InvoiceStatusUpdateSerializer,
     }
     serializer_class = InvoiceSerializer
-    idempotent_actions = ["create"] # only create action is idempotent.
+    idempotent_actions = ["create"]  # only create action is idempotent.
 
     def get_queryset(self):
         if not self.action == "list":
@@ -699,7 +699,11 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         # )
 
         queryset = (
-            Task.objects.filter()
+            Task.objects.filter(
+                # purchase_order__isnull=False,
+                is_billable=True,
+                invoice_task_line__isnull=True,
+            )
             .alias(
                 total_elapsed_time=Sum(
                     "timer_elapsed",
