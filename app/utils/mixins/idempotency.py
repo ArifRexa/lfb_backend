@@ -2,11 +2,15 @@ import json
 import hashlib
 
 from django.core.cache import cache
-
 from rest_framework.response import Response
 from rest_framework.exceptions import ValidationError
 
 from app.utils.exceptions import ConflictException
+
+
+def idempotent(func):
+    func._idempotent_enabled = True
+    return func
 
 
 class IdempotencyMixin:
@@ -14,21 +18,23 @@ class IdempotencyMixin:
     Reusable Idempotency Mixin for DRF views
 
     Features:
+    - idempotent_actions = ["create", ...]
+    - @idempotent decorator
     - Prevent duplicate requests
     - Cache success + error responses
     - Request body validation via hashing
     - Locking to prevent race conditions
     """
-    idempotency_header = "HTTP_X_IDEMPOTENCY_KEY"
-    CACHE_TTL = 60 * 60 * 24 # 24 hours
-    LOCK_TTL = 60 # 1 minute
-    IDEMPOTENT_METHODS = ["POST"] # Only POST by default, can be extended to PUT/PATCH if needed
 
+    idempotency_header = "HTTP_X_IDEMPOTENCY_KEY"
+    CACHE_TTL = 60 * 60 * 24
+    LOCK_TTL = 60
+
+    UNSAFE_METHODS = ["POST", "PUT", "PATCH", "DELETE"]
 
     def get_idempotency_key(self, request):
-        return (
-            request.META.get(self.idempotency_header)
-            or request.headers.get("Idempotency-Key")
+        return request.META.get(self.idempotency_header) or request.headers.get(
+            "Idempotency-Key"
         )
 
     def get_namespace(self):
@@ -50,10 +56,27 @@ class IdempotencyMixin:
             json.dumps(data, sort_keys=True, default=str).encode()
         ).hexdigest()
 
+    def is_idempotent_enabled(self, request):
+        action_name = getattr(self, "action", None)
+
+        if action_name:
+            action = getattr(self, action_name, None)
+            if getattr(action, "_idempotent_enabled", False):
+                return True
+
+        actions = getattr(self, "idempotent_actions", None)
+
+        if actions is not None:
+            if len(actions) == 0:
+                return request.method in self.UNSAFE_METHODS
+            return action_name in actions
+
+        return False
+
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
 
-        if request.method not in self.IDEMPOTENT_METHODS:
+        if not self.is_idempotent_enabled(request):
             return
 
         idem_key = self.get_idempotency_key(request)
@@ -69,34 +92,23 @@ class IdempotencyMixin:
 
         if cached:
             if cached["request_hash"] != self._request_hash:
-                raise ValidationError({
-                    "detail": "Request body mismatch for this idempotency key"
-                })
+                raise ValidationError(
+                    {"detail": "Request body mismatch for this idempotency key"}
+                )
 
-            # store payload only
             self._cached_payload = cached
-            self._skip_view = True
             return
 
-        self._skip_view = False
-
         if not cache.add(self._lock_key, "locked", timeout=self.LOCK_TTL):
-            raise ConflictException()
+            raise ConflictException("Request already in progress")
 
-    # DISPATCH (skip view execution)
     def dispatch(self, request, *args, **kwargs):
         self._cached_payload = None
-        self._skip_view = False
+        return super().dispatch(request, *args, **kwargs)
 
-        response = super().dispatch(request, *args, **kwargs)
-
-        return response
-
-    # FINALIZE (store response if not cached)
     def finalize_response(self, request, response, *args, **kwargs):
 
-        # If cached override BEFORE DRF finalizes
-        if hasattr(self, "_cached_payload") and self._cached_payload:
+        if getattr(self, "_cached_payload", None):
             response = Response(
                 self._cached_payload["data"],
                 status=self._cached_payload["status"],
@@ -104,9 +116,8 @@ class IdempotencyMixin:
 
         response = super().finalize_response(request, response, *args, **kwargs)
 
-        # Store response (only if not cached)
         if (
-            request.method in self.IDEMPOTENT_METHODS
+            self.is_idempotent_enabled(request)
             and hasattr(self, "_cache_key")
             and not getattr(self, "_cached_payload", None)
         ):
@@ -121,7 +132,6 @@ class IdempotencyMixin:
                     timeout=self.CACHE_TTL,
                 )
             finally:
-                # Always release lock
                 cache.delete(self._lock_key)
 
         return response

@@ -4,6 +4,13 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
+from rest_framework import serializers
+from drf_spectacular.utils import (
+    extend_schema,
+    extend_schema_view,
+    inline_serializer,
+    OpenApiResponse,
+)
 
 from quoting.models import (
     Quote, QuoteLineItem, QuoteServiceLine,
@@ -18,6 +25,50 @@ from quoting.serializers import (
 from quoting.services.pricing_engine import QuoteConverter
 
 
+@extend_schema_view(
+    send_to_client=extend_schema(
+        request=None,
+        responses={
+            200: QuoteSerializer,
+            400: OpenApiResponse(description="Cannot send quote in current status"),
+        },
+    ),
+    approve=extend_schema(
+        request=None,
+        responses={
+            200: QuoteSerializer,
+            400: OpenApiResponse(description="Cannot approve quote in current status"),
+        },
+    ),
+    reject=extend_schema(
+        request=None,
+        responses={200: QuoteSerializer},
+    ),
+    request_revision=extend_schema(
+        request=None,
+        responses={200: QuoteSerializer},
+    ),
+    convert_to_order=extend_schema(
+        request=None,
+        responses={
+            200: inline_serializer(
+                name="QuoteConvertToOrderResponse",
+                fields={
+                    "quote_code": serializers.CharField(),
+                    "client_order_id": serializers.IntegerField(),
+                    "purchase_order_ids": serializers.ListField(
+                        child=serializers.IntegerField()
+                    ),
+                },
+            ),
+            400: OpenApiResponse(description="Conversion failed"),
+        },
+    ),
+    create_revision=extend_schema(
+        request=None,
+        responses={201: QuoteSerializer},
+    ),
+)
 class QuoteViewSet(viewsets.ModelViewSet):
     queryset = Quote.objects.select_related("client", "prepared_by", "project").prefetch_related(
         "line_items", "line_items__pricing_rule", "service_lines"
@@ -102,6 +153,30 @@ class QuoteViewSet(viewsets.ModelViewSet):
         new_quote.recalculate_totals()
         return Response(QuoteSerializer(new_quote).data, status=status.HTTP_201_CREATED)
 
+    @extend_schema(
+        operation_id="quote_calculate_price",
+        summary="Preview quote line pricing",
+        description="Calculates client pricing for a line item without saving anything.",
+        request=PriceCalcRequestSerializer,
+        responses={
+            200: inline_serializer(
+                name="QuotePriceCalcResponse",
+                fields={
+                    "category": serializers.CharField(),
+                    "rule_name": serializers.CharField(),
+                    "formula": serializers.CharField(),
+                    "assembled_cost": serializers.CharField(),
+                    "client_unit_price": serializers.CharField(),
+                    "quantity": serializers.IntegerField(),
+                    "line_subtotal": serializers.CharField(),
+                    "one_time_fees": serializers.CharField(),
+                    "line_total": serializers.CharField(),
+                    "margin_per_unit": serializers.CharField(),
+                },
+            ),
+            400: OpenApiResponse(description="No active pricing rule found for category"),
+        },
+    )
     @action(detail=False, methods=["post"])
     def calculate_price(self, request):
         """Preview price calculation without saving."""
@@ -131,6 +206,22 @@ class QuoteViewSet(viewsets.ModelViewSet):
             "margin_per_unit": str(unit_price - assembled),
         })
 
+    @extend_schema(
+        operation_id="quote_calculate_shipping",
+        summary="Preview shipping markup",
+        description="Calculates client facing shipping cost from actual shipping cost.",
+        request=ShippingCalcRequestSerializer,
+        responses={
+            200: inline_serializer(
+                name="QuoteShippingCalcResponse",
+                fields={
+                    "actual_cost": serializers.CharField(),
+                    "client_cost": serializers.CharField(),
+                    "markup_amount": serializers.CharField(),
+                },
+            ),
+        },
+    )
     @action(detail=False, methods=["post"])
     def calculate_shipping(self, request):
         ser = ShippingCalcRequestSerializer(data=request.data)
