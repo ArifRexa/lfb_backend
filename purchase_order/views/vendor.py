@@ -19,9 +19,9 @@ class VendorViewSet(BaseModelViewSet):
     filterset_class = VendorFilterSet
     ordering = ["name"]
 
-    @method_decorator(cache_page(60 * 5))
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
+    # @method_decorator(cache_page(60 * 5))
+    # def list(self, request, *args, **kwargs):
+    #     return super().list(request, *args, **kwargs)
 
 
 class VendorServiceViewSet(BaseModelViewSet):
