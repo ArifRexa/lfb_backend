@@ -555,7 +555,9 @@ class TaskRevision(Task):
 
 class TimeTracker(ModelMixin):
     date = models.DateField()
-    user = models.ForeignKey("user.User", on_delete=models.CASCADE)
+    user = models.ForeignKey(
+        "user.User", on_delete=models.CASCADE, related_name="time_trackers"
+    )
     task = models.ForeignKey(
         Task, on_delete=models.CASCADE, related_name="user_time_trackers"
     )
