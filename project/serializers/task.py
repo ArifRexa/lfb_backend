@@ -18,11 +18,7 @@ from project.serializers.section import SectionSerializer
 from user.serializers import UserBasicInfoSerializer
 from user.models import User
 from user.constants import UserRoleChoices
-from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
-from client.serializers import (
-    OrderMiniSerializer as COMiniSerializer,
-    ShipmentMiniSerializer,
-)
+from client.serializers import ShipmentMiniSerializer
 
 
 class TaskTaggedObjectSerializer(BaseModelSerializer):
@@ -151,6 +147,8 @@ class TaskSerializer(BaseModelSerializer):
     @property
     def representor_serializers(self):
         from billing.serializers import BillMiniSerializer
+        from client.serializers import OrderMiniSerializer as COMiniSerializer
+        from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
 
         return {
             "assignee": UserBasicInfoSerializer,

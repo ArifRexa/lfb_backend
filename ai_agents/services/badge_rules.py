@@ -30,6 +30,7 @@ OWNER_ROLE_MAP = {
     "warehouse": UserRoleChoices.WAREHOUSE,
 }
 
+
 def _is_po(obj):
     """Check if obj is a purchase_order.Order (not client.Order)."""
     return obj._meta.app_label == "purchase_order"
@@ -56,7 +57,9 @@ BADGE_RULES = {
             "rule_key": "co_no_in_hands_date",
             "badge_type": "blocking",
             "description": "In-hands date not set — cannot plan production timeline",
-            "check": lambda obj: obj.desired_due_date is None and obj.est_end_date is None,
+            "check": lambda obj: (
+                obj.desired_due_date is None and obj.est_end_date is None
+            ),
             "owner_role": "owner",
         },
         {
@@ -89,7 +92,7 @@ BADGE_RULES = {
             "rule_key": "po_no_line_items",
             "badge_type": "blocking",
             "description": "Purchase order has no line items",
-            "check": lambda obj: _is_po(obj) and not obj.order_items.exists(),
+            "check": lambda obj: _is_po(obj) and not obj.items.exists(),
             "owner_role": "production_manager",
         },
         # --- Client Order (CO) rules (client app) ---
@@ -104,7 +107,10 @@ BADGE_RULES = {
             "rule_key": "co_low_confidence",
             "badge_type": "warning",
             "description": "AI extraction confidence is low — review required",
-            "check": lambda obj: _is_co(obj) and (obj.ai_processing_notes or {}).get("confidence") == "low",
+            "check": lambda obj: (
+                _is_co(obj)
+                and (obj.ai_processing_notes or {}).get("confidence") == "low"
+            ),
             "owner_role": "owner",
         },
     ],
@@ -187,7 +193,9 @@ class BadgeRulesEngine:
             except Exception:
                 logger.exception(
                     "Badge rule %s check failed for %s pk=%s",
-                    rule["rule_key"], obj_type, obj.pk,
+                    rule["rule_key"],
+                    obj_type,
+                    obj.pk,
                 )
                 continue
 
@@ -204,7 +212,8 @@ class BadgeRulesEngine:
                 if owner is None:
                     logger.warning(
                         "No owner found for badge rule %s (role=%s), skipping",
-                        rule["rule_key"], rule["owner_role"],
+                        rule["rule_key"],
+                        rule["owner_role"],
                     )
                     continue
                 with transaction.atomic():
@@ -227,8 +236,11 @@ class BadgeRulesEngine:
                         created.append(badge)
                         logger.info(
                             "Badge created: [%s] %s on %s pk=%s → owner=%s",
-                            rule["badge_type"], rule["rule_key"],
-                            obj_type, obj.pk, owner,
+                            rule["badge_type"],
+                            rule["rule_key"],
+                            obj_type,
+                            obj.pk,
+                            owner,
                         )
 
             elif not condition_failed and existing:
@@ -237,7 +249,9 @@ class BadgeRulesEngine:
                 resolved.append(existing)
                 logger.info(
                     "Badge auto-resolved: %s on %s pk=%s",
-                    rule["rule_key"], obj_type, obj.pk,
+                    rule["rule_key"],
+                    obj_type,
+                    obj.pk,
                 )
 
         return created, resolved
@@ -263,7 +277,8 @@ class BadgeRulesEngine:
         project = self._get_related_project(obj)
         if project:
             assignee = project.assignees.filter(
-                role=target_role, is_active=True,
+                role=target_role,
+                is_active=True,
             ).first()
             if assignee:
                 return assignee
@@ -317,9 +332,11 @@ class BadgeRulesEngine:
         from ai_agents.models import Badge
 
         ct = ContentType.objects.get_for_model(obj)
-        return list(Badge.objects.filter(
-            content_type=ct,
-            object_id=obj.pk,
-            badge_type="blocking",
-            resolved_at__isnull=True,
-        ))
+        return list(
+            Badge.objects.filter(
+                content_type=ct,
+                object_id=obj.pk,
+                badge_type="blocking",
+                resolved_at__isnull=True,
+            )
+        )
