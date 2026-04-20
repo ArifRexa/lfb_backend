@@ -13,6 +13,7 @@ Design Principles:
 
 import logging
 from typing import Any
+from ai_agents.prompts.voice import get_voice_prompt
 from datetime import date
 
 from django.conf import settings
@@ -284,7 +285,7 @@ Rules:
 
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(
-                0, SystemMessage(content=self._get_system_prompt(current_state))
+                0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(current_state))
             )
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)

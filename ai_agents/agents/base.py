@@ -14,6 +14,7 @@ from langchain.agents import create_agent
 from langchain_core.tools import BaseTool
 
 from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+from ai_agents.prompts.voice import get_voice_prompt
 
 logger = logging.getLogger(__name__)
 
@@ -237,7 +238,7 @@ class BaseAgent(ABC):
             agent = create_agent(
                 model=model_with_tools,
                 tools=tools,
-                system_prompt=self.get_system_prompt() + VAULT_USAGE_PROMPT,
+                system_prompt=get_voice_prompt() + self.get_system_prompt() + VAULT_USAGE_PROMPT,
                 debug=True,
             )
             logger.debug("[%s] Agent graph created successfully", self.agent_name)

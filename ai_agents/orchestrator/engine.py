@@ -253,6 +253,11 @@ class AgentOrchestrator:
         # completed in this session turn — blocks re-delegation loops.
         self._recent_handoffs: set[tuple[str, str, str]] = set()
 
+        # Phase D circuit-breaker: hash of the last fallback message emitted
+        # in this session. If the same hash tries to emit twice in a row, the
+        # second is replaced with a specific-gap template.
+        self._last_fallback_hash: str | None = None
+
     # -------------------------------------------------------------------------
     # Public API
     # -------------------------------------------------------------------------
@@ -1641,13 +1646,82 @@ class AgentOrchestrator:
     # Response Finalization
     # -------------------------------------------------------------------------
 
+    def _build_context_summary(self) -> str:
+        """
+        Terse one-line summary of what Bravo currently has in focus, used by
+        the circuit-breaker's specific-gap replacement. Degrades gracefully
+        if metadata isn't loadable.
+        """
+        try:
+            meta = self.session_manager.session.metadata or {}
+            focus = (meta.get("agent_context") or {}).get("focus") or {}
+        except Exception:
+            return "the message you just sent"
+
+        bits: list[str] = []
+        proj = focus.get("project") or {}
+        if proj.get("id"):
+            label = proj.get("name") or proj.get("code") or proj["id"]
+            bits.append(f"project {label}")
+        client = focus.get("client") or {}
+        if client.get("id"):
+            bits.append(f"client {client.get('name') or client['id']}")
+        task = focus.get("task") or {}
+        if task.get("id"):
+            bits.append(f"task {task['id']}")
+        return ", ".join(bits) if bits else "the message you just sent"
+
     async def _finalize_response(self, decision: dict, agent_name: str = "supervisor"):
         """Save assistant text response and send to user."""
+        from ai_agents.orchestrator.response_guards import (
+            circuit_breaker_replacement,
+            fallback_hash,
+            find_matching_tool,
+            is_fallback_response,
+            tool_guard_replacement,
+        )
+
         ai_message = decision["ai_message"]
         content = ai_message.content if hasattr(ai_message, "content") else ""
 
         if not content:
             content = "I'm not sure how to respond to that."
+
+        # D.5 — Tool-inventory guard. If the draft claims no-access but a bound
+        # tool matches, replace with a corrected line instead of letting the
+        # user see a misleading refusal. (Full LLM retry is a follow-up.)
+        active_tools = self.active_agent.tools if self.active_agent and hasattr(self.active_agent, "tools") else []
+        matching_tool = find_matching_tool(content, active_tools)
+        if matching_tool:
+            logger.warning(
+                "[tool_guard] agent '%s' claimed no access but has tool '%s' — replacing draft",
+                agent_name,
+                matching_tool.name,
+            )
+            content = tool_guard_replacement(matching_tool)
+
+        # D.4 — Circuit-breaker. If same fallback hash fires twice in a row,
+        # replace the second with a specific gap-analysis template.
+        replacement = circuit_breaker_replacement(
+            self._last_fallback_hash,
+            content,
+            context_summary=self._build_context_summary(),
+        )
+        if replacement:
+            content = replacement
+            self._last_fallback_hash = None  # reset after replacement
+        elif is_fallback_response(content):
+            self._last_fallback_hash = fallback_hash(content)
+        else:
+            # Non-fallback response — clear the hash so next fallback starts fresh.
+            self._last_fallback_hash = None
+
+        # Write back so downstream save/history sees the guarded content.
+        if hasattr(ai_message, "content"):
+            try:
+                ai_message.content = content
+            except Exception:
+                pass  # some AIMessage subclasses may be frozen; guards still work via `content` var
 
         await sync_to_async(self.session_manager.save_message)(
             role="assistant",
