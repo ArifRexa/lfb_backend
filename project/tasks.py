@@ -2,6 +2,7 @@ from celery import shared_task
 from django.db.models import F
 from django.db.models.functions import Now
 from project.models import Task
+from project.models.task import TimeTracker
 
 
 @shared_task
@@ -17,5 +18,12 @@ def stop_all_running_timers():
         timer_started_at=None,
         is_timer_running=False,
     )
+    updated_tracker_count = TimeTracker.objects.filter(
+        is_active=True
+    ).update(
+        total_duration=F("total_duration") + (Now() - F("started_at")),
+        started_at=None,
+        is_active=False,
+    )
 
-    return f"Stopped {updated_count} running timers for tasks"
+    return f"Stopped {updated_count} running timers for tasks and {updated_tracker_count} for time trackers."
