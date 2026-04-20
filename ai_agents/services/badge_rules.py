@@ -139,6 +139,29 @@ BADGE_RULES = {
             "owner_role": "warehouse",
         },
     ],
+    "projectproposal": [
+        {
+            "rule_key": "proposal_aging_7d",
+            "badge_type": "info",
+            "description": "Proposal sent 7+ days ago with no response — consider a check-in",
+            "check": lambda obj: _proposal_age_days(obj) >= 7,
+            "owner_role": "owner",
+        },
+        {
+            "rule_key": "proposal_aging_14d",
+            "badge_type": "warning",
+            "description": "Proposal sent 14+ days ago with no response — follow up",
+            "check": lambda obj: _proposal_age_days(obj) >= 14,
+            "owner_role": "owner",
+        },
+        {
+            "rule_key": "proposal_aging_21d",
+            "badge_type": "blocking",
+            "description": "Proposal sent 21+ days ago with no response — follow up or archive",
+            "check": lambda obj: _proposal_age_days(obj) >= 21,
+            "owner_role": "owner",
+        },
+    ],
 }
 
 
@@ -164,6 +187,31 @@ def _is_invoice_outstanding(bill):
     if bill.due_date is None:
         return False
     return (timezone.now().date() - bill.due_date).days >= 14
+
+
+def _proposal_age_days(proposal) -> int:
+    """Days since the proposal was last sent/re-sent/followed-up, while it's
+    still awaiting a response. Returns 0 for terminal or pre-send statuses so
+    the badge check short-circuits.
+    """
+    from django.utils import timezone
+
+    # Statuses where aging matters (client owes us a response).
+    open_statuses = {"sent", "re_sent", "pending", "review", "revision_requested"}
+    if proposal.status not in open_statuses:
+        return 0
+
+    # The clock resets on each follow-up.
+    reference = (
+        proposal.last_followup_at
+        or proposal.re_sent_at
+        or proposal.sent_at
+        or proposal.pending_at
+    )
+    if reference is None:
+        return 0
+    delta = timezone.now() - reference
+    return max(0, delta.days)
 
 
 class BadgeRulesEngine:

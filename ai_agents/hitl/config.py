@@ -47,11 +47,17 @@ TOOLS_REQUIRE_APPROVAL = [
     "convert_opportunity_to_proposal",
     "convert_opportunity_to_project",
     # Proposal write operations
+    "create_standalone_proposal",
     "create_proposal_version",
     "duplicate_proposal",
     "route_proposal_for_review",
+    "advance_proposal_status",
     "approve_proposal",
     "reject_proposal",
+    "push_proposal_to_qwilr",
+    "repush_proposal_to_qwilr",
+    "link_fireflies_transcript_to_proposal",
+    "mark_proposal_followed_up",
     # Purchase Order write operations
     "create_purchase_order",
     "update_purchase_order_status",

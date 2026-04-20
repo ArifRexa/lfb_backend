@@ -277,6 +277,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "inventory.tasks.check_stock_levels_task",
         "schedule": crontab(hour=7, minute=0),  # Run daily at 7 AM
     },
+    # Proposals: scan open proposals for aging, fire 7/14/21-day badges
+    "scan-proposal-aging": {
+        "task": "ai_agents.scan_proposal_aging",
+        "schedule": crontab(hour=6, minute=30),  # Daily at 6:30 AM
+    },
     "expire-old-quotes": {
         "task": "quoting.tasks.expire_old_quotes",
         "schedule": crontab(hour=0, minute=0),  # Run at midnight
@@ -478,6 +483,18 @@ SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
 # ========================================
 FIREFLIES_API_KEY = env.str("FIREFLIES_API_KEY", "")
 FIREFLIES_WEBHOOK_SECRET = env.str("FIREFLIES_WEBHOOK_SECRET", "")
+
+# ========================================
+# Qwilr Integration Configuration
+# ========================================
+QWILR_API_TOKEN = env.str("QWILR_API_TOKEN", "")
+QWILR_API_BASE_URL = env.str("QWILR_API_BASE_URL", "https://api.qwilr.com/v1")
+# Fallback template if no type-specific id is configured.
+QWILR_DEFAULT_TEMPLATE_ID = env.str("QWILR_DEFAULT_TEMPLATE_ID", "")
+QWILR_TEMPLATE_MERCHANDISE_ID = env.str("QWILR_TEMPLATE_MERCHANDISE_ID", "")
+QWILR_TEMPLATE_DESIGN_DEV_ID = env.str("QWILR_TEMPLATE_DESIGN_DEV_ID", "")
+# Publish pages on create by default. Set to False for "private draft" testing.
+QWILR_PUBLISH_ON_CREATE = env.bool("QWILR_PUBLISH_ON_CREATE", True)
 
 # ========================================
 # Used to auto-append account reference to PO vendor messages.
