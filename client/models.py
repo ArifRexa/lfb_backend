@@ -346,7 +346,7 @@ class OrderItem(ModelMixin):
 
     order = models.ForeignKey(Order, on_delete=models.CASCADE, related_name="items")
     product = models.ForeignKey(
-        "inventory.Product", on_delete=models.CASCADE, related_name="so_items"
+        "inventory.Product", on_delete=models.CASCADE, related_name="co_items"
     )
     unit_price = models.DecimalField(
         max_digits=16,
