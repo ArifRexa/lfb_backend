@@ -11,6 +11,8 @@ Unified agent contract:
 
 import logging
 from datetime import date
+from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
 from langchain_openai import ChatOpenAI
@@ -59,7 +61,11 @@ class SlackAgent:
             api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
-
+        # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
+        self.tools = self.tools + [
+            t for t in get_shared_tools_for_agent(self.agent_name)
+            if t.name not in {tool.name for tool in self.tools}
+        ]
     def _get_tools(self) -> list[BaseTool]:
         return [
             GetSlackMessagesTool(),
@@ -108,7 +114,7 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=self._get_system_prompt(state) + VAULT_USAGE_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
@@ -125,7 +131,7 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         messages.extend(tool_results)
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=self._get_system_prompt(state) + VAULT_USAGE_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)

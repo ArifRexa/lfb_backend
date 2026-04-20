@@ -29,6 +29,10 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         GetProjectDetailsByIdTool,
         GetClientProjectsTool,
         SmartSearchTool,
+        VaultSearchTool,
+        VaultReadNoteTool,
+        VaultBacklinksTool,
+        VaultListByTagTool,
     )
 
     tools = [
@@ -40,8 +44,23 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         SearchProjectsTool(),
         GetProjectDetailsByIdTool(),
         GetClientProjectsTool(),
+        # Vault tools — universal, available to every agent.
+        VaultSearchTool(),
+        VaultReadNoteTool(),
+        VaultBacklinksTool(),
+        VaultListByTagTool(),
     ]
     return {t.name: t for t in tools}
+
+
+# Tools available to every agent regardless of domain — vault is universal
+# knowledge, unlike scoped client/project lookups.
+UNIVERSAL_SHARED_TOOLS: list[str] = [
+    "vault_search",
+    "vault_read_note",
+    "vault_backlinks",
+    "vault_list_by_tag",
+]
 
 
 def get_shared_tools() -> dict[str, BaseTool]:
@@ -140,5 +159,8 @@ def get_shared_tools_for_agent(agent_name: str) -> list[BaseTool]:
         ],
     }
 
-    tool_names = AGENT_SHARED_TOOLS.get(agent_name, [])
+    # Every agent gets the universal (vault) tools, plus its scoped read tools.
+    # Dedupe while preserving order in case a key is listed in both.
+    scoped = AGENT_SHARED_TOOLS.get(agent_name, [])
+    tool_names = list(dict.fromkeys(UNIVERSAL_SHARED_TOOLS + scoped))
     return [registry[name] for name in tool_names if name in registry]

@@ -147,6 +147,12 @@ from .project_management_tools import (
     GetClientProjectsTool,
     UpdateProjectCodeTool,
 )
+from ai_agents.vault.tools import (
+    VaultSearchTool,
+    VaultReadNoteTool,
+    VaultBacklinksTool,
+    VaultListByTagTool,
+)
 from .project_task_extensions import (
     UpdateProjectHourlyRateTool,
     AddProjectAssigneeTool,
@@ -298,4 +304,9 @@ __all__ = [
     "GetFirefliesStatisticsTool",
     "FindMeetingsByParticipantTool",
     "GetTodaysFirefliesMeetingsTool",
+    # Vault tools (universal — available to every agent)
+    "VaultSearchTool",
+    "VaultReadNoteTool",
+    "VaultBacklinksTool",
+    "VaultListByTagTool",
 ]

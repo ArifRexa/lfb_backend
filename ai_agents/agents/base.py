@@ -13,6 +13,8 @@ from langchain_openai import ChatOpenAI
 from langchain.agents import create_agent
 from langchain_core.tools import BaseTool
 
+from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+
 logger = logging.getLogger(__name__)
 
 
@@ -230,10 +232,12 @@ class BaseAgent(ABC):
 
             # Create agent using LangChain 1.0 API
             # The new create_agent replaces create_openai_tools_agent + AgentExecutor
+            # VAULT_USAGE_PROMPT teaches every agent to consult the LFB vault
+            # before punting on questions about LFB's people, vendors, or SOPs.
             agent = create_agent(
                 model=model_with_tools,
                 tools=tools,
-                system_prompt=self.get_system_prompt(),
+                system_prompt=self.get_system_prompt() + VAULT_USAGE_PROMPT,
                 debug=True,
             )
             logger.debug("[%s] Agent graph created successfully", self.agent_name)

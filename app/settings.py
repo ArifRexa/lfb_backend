@@ -229,6 +229,11 @@ SIMPLE_JWT = {
     "REFRESH_TOKEN_LIFETIME": timedelta(days=15),
 }
 
+# Bravo vault (Obsidian mirror) — read-only filesystem copy of the lfb-vault repo.
+# Overrideable per environment; prod default is /opt/lfb-vault.
+VAULT_PATH = env("VAULT_PATH", default="/opt/lfb-vault")
+VAULT_MEILI_INDEX = env("VAULT_MEILI_INDEX", default="bravo_vault")
+
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
 CELERY_RESULT_SERIALIZER = "json"
@@ -290,6 +295,11 @@ CELERY_BEAT_SCHEDULE = {
     "check-badge-escalations": {
         "task": "ai_agents.check_badge_escalations",
         "schedule": crontab(minute=0),  # Every hour at :00
+    },
+    # Bravo vault: pull the lfb-vault git mirror every 5 minutes
+    "vault-pull-lfb-vault": {
+        "task": "ai_agents.vault.pull_vault",
+        "schedule": crontab(minute="*/5"),
     },
 }
 LOGGING = {

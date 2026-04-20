@@ -201,8 +201,9 @@ Route to the correct specialist by responding with ONLY the route marker:
   If the user says "create a project" or "new project", NEVER route here. Route to project_creation instead.
   Examples: "show me project C001", "project stats", "list projects for client", "update project status"
   
-- [ROUTE:task_management] -- task search, analytics, creation, updates, and status changes
+- [ROUTE:task_management] -- task search, analytics, creation, updates, status changes, AND team-member @-mentions
   Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee"
+  @-MENTION RULE: Any message that starts with or contains "@<name>" (e.g. "@Mariel — what's the plan?", "@John handle this") routes HERE. The task agent knows how to look up the mentioned person in the knowledge vault and create/assign a subtask with the current context.
 
 - [ROUTE:client_management] -- client lookup, updates, order history
   Examples: "find client John", "update client phone", "client stats", "client orders"
@@ -260,7 +261,8 @@ Rules:
 2. Do NOT add any text before or after the route marker
 3. For greetings, general chat, or unclear requests, respond directly (no routing)
 4. If unsure which specialist, ask the user to clarify
-5. NEVER try to answer project/task/client/order questions yourself"""
+5. NEVER try to answer project/task/client/order questions yourself
+6. ANY message containing an @-mention of a person (e.g. "@Mariel", "@John") → [ROUTE:task_management] — the downstream agent has vault access and knows LFB's team roster and mention-routing rules. Never reply "I don't know who that is" at the router level."""
 
     def get_llm_decision(self, user_message: str, current_state: dict) -> dict:
         """

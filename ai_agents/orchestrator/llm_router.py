@@ -54,6 +54,25 @@ Routing rules (apply in order):
 5. Greetings ("hi", "hello", "thanks") → action="answer" with a short reply.
 6. Ambiguous wording that could mean 2 things → action="answer" with ONE
    clarifying question. Never guess.
+7. @-MENTIONS: ANY message containing "@<name>" (e.g. "@Mariel",
+   "@John — handle this") → action="route", target="task_management".
+   The task_management agent has vault access and LFB's team roster — it
+   knows how mentions should route. Do NOT action="answer" with "I don't
+   know who that is" — that is always wrong. Route it.
+
+8. KNOWLEDGE / IDENTITY QUESTIONS about unknown proper nouns (vendors,
+   team members, workflows, internal concepts):
+   Patterns like "who is <X>", "what is <X>", "what does <X> do", "tell me
+   about <X>", "info on <X>" — where <X> is NOT an obvious generic term —
+   → action="route", target="client_management". That agent has vault
+   access and will search LFB's internal knowledge vault (vendors, team,
+   SOPs, business rules). NEVER action="answer" with "could you clarify"
+   for these. The vault is the clarification — let the agent search it.
+   Examples:
+     "who is blankstyle" → route to client_management
+     "what does ThinkThreads do" → route to client_management
+     "tell me about the pricing rule" → route to client_management
+     "what is the markup on blanks" → route to client_management
 
 Never emit an agent name not in the registry. Never output `target` for
 action=answer or action=plan. Reasoning must be one sentence."""
