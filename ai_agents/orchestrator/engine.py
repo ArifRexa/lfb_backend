@@ -1793,6 +1793,47 @@ class AgentOrchestrator:
             # Non-fallback response — clear the hash so next fallback starts fresh.
             self._last_fallback_hash = None
 
+        # Proactive badge nudge — append "by the way, N open items on this
+        # <project>" when the turn is naturally wrapping up. Skipped on
+        # interactive payloads (email list, data table, JSON forms) since
+        # those already have their own next-step UX. Any failure is
+        # swallowed — nudges are additive, never break the primary reply.
+        has_pending_interactive = bool(
+            self._pending_email_list or self._pending_table
+        ) or "```json" in content
+        try:
+            from ai_agents.services.badge_suggestions import (
+                build_nudge,
+                record_nudge,
+                should_attempt_nudge,
+            )
+
+            if should_attempt_nudge(
+                content, has_pending_interactive=has_pending_interactive
+            ):
+                metadata = await sync_to_async(
+                    lambda: self.session_manager.session.metadata
+                )()
+                agent_context = (metadata or {}).get("agent_context", {}) or {}
+                focus = agent_context.get("focus") or {}
+
+                nudge = await sync_to_async(build_nudge)(
+                    self.user, focus, agent_context
+                )
+                if nudge:
+                    content = f"{content}\n{nudge.text}"
+                    updated_context = record_nudge(agent_context, nudge)
+                    await sync_to_async(self.session_manager.update_metadata)(
+                        agent_context=updated_context,
+                    )
+                    logger.info(
+                        "[badge_nudge] appended %d badge(s) on %s",
+                        len(nudge.badge_ids),
+                        nudge.focus_key,
+                    )
+        except Exception as nudge_exc:
+            logger.debug("badge nudge skipped: %s", nudge_exc)
+
         # Write back so downstream save/history sees the guarded content.
         if hasattr(ai_message, "content"):
             try:
