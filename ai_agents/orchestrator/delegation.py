@@ -36,40 +36,7 @@ DELEGATION_PATTERN = re.compile(r"\[DELEGATE:(\w+)\]\s*(.*)", re.DOTALL)
 MAX_DELEGATION_DEPTH = 4
 
 
-def _coerce_to_text(content) -> str:
-    """Normalize LLM content to a plain string.
-
-    Anthropic returns multi-part content as a list of blocks like
-    ``[{"type": "text", "text": "..."}, {"type": "tool_use", ...}]`` while
-    OpenAI usually returns a plain string. Callers that want to regex the
-    body need a single string regardless of provider.
-
-    Returns the concatenated text of all text blocks, or "" if nothing
-    textual is present. Never raises.
-    """
-    if content is None:
-        return ""
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
-        parts: list[str] = []
-        for block in content:
-            if isinstance(block, str):
-                parts.append(block)
-            elif isinstance(block, dict):
-                # Anthropic: {"type": "text", "text": "..."}
-                text = block.get("text")
-                if isinstance(text, str):
-                    parts.append(text)
-            else:
-                # Unknown block type (tool_use, image, etc.) — skip
-                continue
-        return "".join(parts)
-    # Fallback: stringify so the regex below has SOMETHING to work with
-    try:
-        return str(content)
-    except Exception:
-        return ""
+from ai_agents.utils.llm_content import coerce_to_text as _coerce_to_text  # re-export
 
 
 def parse_delegation(content) -> tuple[str | None, str | None, str]:

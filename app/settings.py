@@ -308,23 +308,9 @@ CELERY_BEAT_SCHEDULE = {
     },
 }
 
-# ---------------------------------------------------------------------------
-# Badge system — isolation controls
-# ---------------------------------------------------------------------------
-# Evaluation mode controls how post_save signals dispatch badge evaluation:
-#   "async" (default) — queue a Celery task AFTER the user's transaction
-#                       commits. User-facing requests never wait on badges
-#                       and badge errors can never hammer a user action.
-#   "sync"            — run the engine inside transaction.on_commit in the
-#                       request thread. Useful in tests / shells / when
-#                       Celery is unavailable. Still post-commit, so errors
-#                       can't corrupt the user's transaction.
-#   "off"             — signals fire but do nothing. Emergency kill switch.
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
-
-# Per-rule kill switch. Comma-separated list of rule_keys to skip entirely.
-# Example: BADGE_RULES_DISABLED=proposal_aging_7d,task_no_co
 BADGE_RULES_DISABLED = env.list("BADGE_RULES_DISABLED", default=[])
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -556,14 +542,10 @@ GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 # AI Agents Configuration
 # ========================================
 
-# OpenAI API key for AI agents
-# Get from https://platform.openai.com/api-keys
 OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
 OPENAI_MODEL = env.str("OPENAI_MODEL", "gpt-4o-mini")
 OPENAI_MODEL_FAST = env.str("OPENAI_MODEL_FAST", "gpt-4o-mini")
 
-# Anthropic configuration (optional alternative provider)
-# Get key from https://console.anthropic.com/
 ANTHROPIC_API_KEY = env.str("ANTHROPIC_API_KEY", "")
 ANTHROPIC_MODEL = env.str("ANTHROPIC_MODEL", "claude-sonnet-4-5")
 ANTHROPIC_MODEL_FAST = env.str("ANTHROPIC_MODEL_FAST", "claude-haiku-4-5")
@@ -572,17 +554,17 @@ ANTHROPIC_MODEL_FAST = env.str("ANTHROPIC_MODEL_FAST", "claude-haiku-4-5")
 LLM_PROVIDER = env.str("LLM_PROVIDER", "openai").lower()
 LLM_ENABLE_CACHE = env.bool("LLM_ENABLE_CACHE", True)
 
+ANTHROPIC_MAX_RETRIES = env.int("ANTHROPIC_MAX_RETRIES", 8)
+ANTHROPIC_REQUEST_TIMEOUT = env.float("ANTHROPIC_REQUEST_TIMEOUT", 60.0)
+
 # Bravo planner/executor feature flags
 BRAVO_USE_PLANNER = env.bool("BRAVO_USE_PLANNER", False)
 BRAVO_PARALLEL_TOOL_CALLS = env.bool("BRAVO_PARALLEL_TOOL_CALLS", True)
-# Unified LLM router — replaces shortcuts/regex/supervisor layers when True
 BRAVO_NEW_ROUTER = env.bool("BRAVO_NEW_ROUTER", False)
 
 # ========================================
 # Bravo Workflow Engine Configuration
 # ========================================
-
-# Feature flags for Bravo workflow system (Phase 1)
 USE_WORKFLOW_ENGINE = env.bool("USE_WORKFLOW_ENGINE", False)
 USE_HIERARCHICAL_ROUTING = env.bool("USE_HIERARCHICAL_ROUTING", False)
 

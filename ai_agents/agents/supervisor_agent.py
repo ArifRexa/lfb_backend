@@ -17,7 +17,6 @@ from ai_agents.prompts.voice import get_voice_prompt
 from datetime import date
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     HumanMessage,
     AIMessage,
@@ -31,6 +30,8 @@ from ai_agents.utils.messages import (
     MAX_HISTORY_WITH_TOOLS,
 )
 from ai_agents.context.focus import format_focus_for_prompt
+from ai_agents.agents.base import get_llm
+from ai_agents.utils.llm_content import coerce_to_text
 
 logger = logging.getLogger(__name__)
 
@@ -144,11 +145,10 @@ class SupervisorAgent:
         model_name: str = "gpt-4o-mini",
         temperature: float = 0.3,
     ):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=True,
             temperature=temperature,
             max_tokens=500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self._agents: dict[str, Any] = {}
 
@@ -294,7 +294,7 @@ Rules:
         # No tools bound - pure text response
         ai_message = self.llm.invoke(messages)
 
-        content = ai_message.content if hasattr(ai_message, "content") else ""
+        content = coerce_to_text(ai_message.content if hasattr(ai_message, "content") else "")
         route_to = self._extract_route(content)
 
         response_type = "route" if route_to else "text"

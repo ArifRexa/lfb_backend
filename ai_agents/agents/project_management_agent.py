@@ -15,7 +15,6 @@ from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -33,6 +32,7 @@ from ai_agents.utils.messages import (
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
@@ -90,11 +90,10 @@ class ProjectManagementAgent:
         model_name: str = "gpt-4o-mini",
         temperature: float = 0.3,
     ):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=False,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
         # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.

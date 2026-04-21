@@ -35,6 +35,7 @@ from ai_agents.orchestrator.delegation import (
 )
 from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.tools.agent_handoff import is_handoff_tool
+from ai_agents.utils.llm_content import coerce_to_text
 
 logger = logging.getLogger(__name__)
 
@@ -810,7 +811,7 @@ class AgentOrchestrator:
                             ai_message = decision.get("ai_message")
                             if ai_message and ai_message.content:
                                 await self.callbacks.on_response(
-                                    ai_message.content, agent_name
+                                    coerce_to_text(ai_message.content), agent_name
                                 )
 
                             logger.info(
@@ -1026,7 +1027,7 @@ class AgentOrchestrator:
                     # Send the agent's transitional message (if any), then delegate
                     ai_message = decision.get("ai_message")
                     if ai_message and ai_message.content:
-                        await self.callbacks.on_response(ai_message.content, agent_name)
+                        await self.callbacks.on_response(coerce_to_text(ai_message.content), agent_name)
 
                     await self._route_to_agent(delegate_to, user_message, state)
                     return
@@ -1065,7 +1066,7 @@ class AgentOrchestrator:
                 # Send the child agent's final message first
                 ai_message = decision.get("ai_message")
                 if ai_message and ai_message.content:
-                    await self.callbacks.on_response(ai_message.content, agent_name)
+                    await self.callbacks.on_response(coerce_to_text(ai_message.content), agent_name)
 
                 # Build a resume message for the parent that includes what happened
                 resume_message = self._build_resume_message(
@@ -1273,14 +1274,12 @@ class AgentOrchestrator:
                 llm = self.active_agent.llm
 
             if not llm:
-                from django.conf import settings as django_settings
-                from langchain_openai import ChatOpenAI
+                from ai_agents.agents.base import get_llm
 
-                llm = ChatOpenAI(
-                    model="gpt-4o-mini",
+                llm = get_llm(
+                    fast=False,
                     temperature=0.1,
                     max_tokens=4000,
-                    api_key=django_settings.OPENAI_API_KEY,
                 )
 
             state = decision.get("state", {})
@@ -1512,7 +1511,7 @@ class AgentOrchestrator:
                 "has_pending_tools": True,
                 "agent_name": agent_name,
                 "ai_tool_calls": serialized_ai_tool_calls,
-                "ai_content": ai_message.content if ai_message else "",
+                "ai_content": coerce_to_text(ai_message.content) if ai_message else "",
             }
         )
 
@@ -1760,7 +1759,7 @@ class AgentOrchestrator:
         )
 
         ai_message = decision["ai_message"]
-        content = ai_message.content if hasattr(ai_message, "content") else ""
+        content = coerce_to_text(ai_message.content if hasattr(ai_message, "content") else "")
 
         if not content:
             content = "I'm not sure how to respond to that."
