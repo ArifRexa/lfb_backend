@@ -745,7 +745,14 @@ class InvoiceSerializer(BaseModelSerializer):
         InvoiceTaskLine.objects.bulk_create(to_create, batch_size=1500)
         InvoiceTaskLine.objects.bulk_update(
             to_update,
-            fields=["task", "description", "elapsed_hour", "hourly_rate", "is_taxable"],
+            fields=[
+                "name",
+                "task",
+                "description",
+                "elapsed_hour",
+                "hourly_rate",
+                "is_taxable",
+            ],
         )
         if existing_task_lines:
             InvoiceTaskLine.objects.filter(

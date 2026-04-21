@@ -350,7 +350,7 @@ def build_qbo_task_lines(qb_client, items: Iterator[InvoiceTaskLine]):
         line.Amount = item.amount
         line.Description = item.description
         detail = SalesItemLineDetail()
-        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.task.name)
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.name)
         detail.Qty = 1
         detail.UnitPrice = item.amount
         line.SalesItemLineDetail = detail
