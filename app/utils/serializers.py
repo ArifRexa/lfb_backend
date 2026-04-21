@@ -12,8 +12,8 @@ from app.utils.mixins.models import CodeModelMixin, ModelMixin
 
 class BaseModelSerializer(ModelSerializer):
     always_exclude_fields = (
-        "created_at",
-        "updated_at",
+        # "created_at",
+        # "updated_at",
         "created_by",
         "updated_by",
         "deleted_at",
