@@ -992,6 +992,7 @@ class InvoiceListSerializer(BaseModelSerializer):
             "total_amount",
             "due_date",
             "client",
+            "bill_date",
             "created_at",
             "updated_at",
         ]
