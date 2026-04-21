@@ -63,7 +63,6 @@ class BaseModelSerializer(ModelSerializer):
                 if field_name in serializer_fields:
                     getter = getattr(instance, f"get_{field_name}_display")
                     data[f"{field_name}_display"] = getter()
-
         for field_name, serializer_cls in self.representor_serializers.items():
             if field_name not in self.fields:
                 continue
