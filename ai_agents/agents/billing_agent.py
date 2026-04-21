@@ -41,7 +41,11 @@ from ai_agents.tools.billing_tools import (
 )
 from ai_agents.tools.client_tools import SearchClientsTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
-from ai_agents.tools.badge_tools import GetBadgesTool, GetBadgeCountTool
+from ai_agents.tools.badge_tools import (
+    GetBadgesTool,
+    GetBadgeCountTool,
+    GetBadgeOptionsTool,
+)
 from ai_agents.tools.badge_extensions import (
     GetBlockingBadgesTool,
     GetBravoHelpBadgesTool,
@@ -94,6 +98,7 @@ class BillingAgent:
             # Badge reads
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)

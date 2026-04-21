@@ -4,8 +4,10 @@ Badge Tools for AI Agents.
 Provides tools for agents to interact with the Badge system:
 - GetBadgesTool        — query badges by user/object/type (read-only)
 - GetBadgeCountTool    — badge count summary (read-only)
+- GetBadgeOptionsTool  — list the interactive resolution options on a badge (read-only)
 - CreateBadgeTool      — create a badge (requires HITL approval)
 - ResolveBadgeTool     — resolve a badge (requires HITL approval)
+- ApplyBadgeOptionTool — run one of a badge's resolution options (requires HITL approval)
 """
 
 from typing import Any, Dict, List, Optional, Type
@@ -290,4 +292,185 @@ class ResolveBadgeTool(BaseTool):
             "badge_id": badge.id,
             "description": badge.description,
             "resolution_method": "bravo",
+        }
+
+
+# =============================================================================
+# GET BADGE OPTIONS (read-only)
+# =============================================================================
+
+
+class GetBadgeOptionsInput(BaseModel):
+    badge_id: int = Field(description="ID of the badge whose options you want to list")
+
+
+class GetBadgeOptionsTool(BaseTool):
+    """List the interactive resolution options on a badge. Read-only.
+
+    This is the agent-side equivalent of reading the
+    ``resolution_options`` field on the badge REST payload. Call it
+    BEFORE apply_badge_option so you know which option keys are valid
+    and which arguments each one needs.
+    """
+
+    name: str = "get_badge_options"
+    description: str = (
+        "List the resolution options available on a badge. Each option is a "
+        "pre-defined multiple-choice action the user can pick to close the gap "
+        "(e.g. 'link_existing_co' with arg 'co_id', or 'defer_for_review'). "
+        "Returns option key + human-readable label + args_schema describing the "
+        "inputs each option needs. Read-only. Call this BEFORE apply_badge_option."
+    )
+    args_schema: Type[BaseModel] = GetBadgeOptionsInput
+
+    def _run(self, badge_id: int) -> Dict[str, Any]:
+        return self._get_sync(badge_id)
+
+    async def _arun(self, badge_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._get_sync)(badge_id)
+
+    def _get_sync(self, badge_id: int) -> Dict[str, Any]:
+        from ai_agents.models import Badge
+        from ai_agents.services.badge_rules import get_options_for_rule
+
+        try:
+            badge = Badge.objects.get(id=badge_id)
+        except Badge.DoesNotExist:
+            return {"success": False, "error": f"Badge {badge_id} not found"}
+
+        if badge.is_resolved:
+            return {
+                "success": True,
+                "badge_id": badge.id,
+                "resolved": True,
+                "options": [],
+                "message": "Badge is already resolved — no options available",
+            }
+
+        options = get_options_for_rule(badge.rule_key)
+        return {
+            "success": True,
+            "badge_id": badge.id,
+            "rule_key": badge.rule_key,
+            "description": badge.description,
+            "resolved": False,
+            "count": len(options),
+            "options": [
+                {
+                    "key": opt["key"],
+                    "label": opt["label"],
+                    "args_schema": opt.get("args_schema", []),
+                }
+                for opt in options
+            ],
+        }
+
+
+# =============================================================================
+# APPLY BADGE OPTION (requires HITL approval)
+# =============================================================================
+
+
+class ApplyBadgeOptionInput(BaseModel):
+    badge_id: int = Field(description="ID of the badge to resolve via an option")
+    option_key: str = Field(
+        description=(
+            "Option key from get_badge_options, e.g. 'link_existing_co', "
+            "'set_in_hands_date', 'defer_for_review', 'snooze_7d'"
+        )
+    )
+    args: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Key/value map of arguments the option needs, e.g. "
+            "{'co_id': 42} for link_existing_co, {'date': '2026-05-15'} for "
+            "set_in_hands_date. Match the args_schema returned by "
+            "get_badge_options. Pass null or omit if the option needs no args."
+        ),
+    )
+
+
+class ApplyBadgeOptionTool(BaseTool):
+    """Apply a resolution option to a badge. Requires human approval.
+
+    Completes the interactive-badge loop: detect gap → present options →
+    user picks one → this tool executes the option atomically and
+    resolves the badge. The option handler performs the real-world
+    mutation (link FKs, set dates, cancel orders, etc.).
+    """
+
+    name: str = "apply_badge_option"
+    description: str = (
+        "Apply one of a badge's resolution options to close the underlying "
+        "gap and resolve the badge in a single atomic step. Examples: pick "
+        "'link_existing_co' with {'co_id': 42} to link a Task to a Client "
+        "Order; pick 'set_in_hands_date' with {'date': '2026-05-15'}; pick "
+        "'defer_for_review' to flag-and-dismiss. Always call get_badge_options "
+        "first to discover the valid option keys and their required args. "
+        "Requires human approval."
+    )
+    args_schema: Type[BaseModel] = ApplyBadgeOptionInput
+
+    def _run(
+        self,
+        badge_id: int,
+        option_key: str,
+        args: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return self._apply_sync(badge_id, option_key, args or {})
+
+    async def _arun(
+        self,
+        badge_id: int,
+        option_key: str,
+        args: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._apply_sync)(
+            badge_id, option_key, args or {}
+        )
+
+    def _apply_sync(
+        self,
+        badge_id: int,
+        option_key: str,
+        args: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        from ai_agents.models import Badge
+        from ai_agents.services.badge_actions import apply_option
+        from ai_agents.services.badge_rules import get_options_for_rule
+
+        try:
+            badge = Badge.objects.get(id=badge_id)
+        except Badge.DoesNotExist:
+            return {"success": False, "error": f"Badge {badge_id} not found"}
+
+        success, result, error = apply_option(badge, option_key, args or {})
+        if not success:
+            # Surface the valid option keys + args schema so the LLM can
+            # self-correct without another round-trip to get_badge_options.
+            # (Prevents the "agent keeps guessing option_keys" failure mode.)
+            valid_options = [
+                {
+                    "key": o["key"],
+                    "label": o["label"],
+                    "args_schema": o.get("args_schema", []),
+                }
+                for o in get_options_for_rule(badge.rule_key)
+            ]
+            return {
+                "success": False,
+                "badge_id": badge_id,
+                "rule_key": badge.rule_key,
+                "option_key_attempted": option_key,
+                "error": error,
+                "valid_options": valid_options,
+            }
+
+        badge.refresh_from_db()
+        return {
+            "success": True,
+            "badge_id": badge.id,
+            "option_key": option_key,
+            "resolved": badge.is_resolved,
+            "result": result,
         }

@@ -397,6 +397,18 @@ class UpdateProjectStatusTool(BaseTool):
         self, project_id: int, new_status: str, reason: Optional[str] = None
     ) -> Dict[str, Any]:
         """Execute the status update."""
+        # Forward stages require no blocking badges — same gate the DRF
+        # serializer enforces. Mirrored here so agents calling the tool
+        # directly get the SAME rejection instead of looping on retries.
+        _FORWARD_STAGES = {
+            ProjectStatusChoices.IN_PROGRESS,
+            ProjectStatusChoices.REVIEW,
+            ProjectStatusChoices.APPROVED,
+            ProjectStatusChoices.COMPLETED,
+            ProjectStatusChoices.BILLABLE,
+            ProjectStatusChoices.BILLED,
+        }
+
         # Validate the new_status value
         valid_statuses = [choice[0] for choice in ProjectStatusChoices.choices]
         if new_status not in valid_statuses:
@@ -413,11 +425,41 @@ class UpdateProjectStatusTool(BaseTool):
 
         if old_status == new_status:
             return {
-                "message": f"Project '{project.name}' is already in '{new_status}' status.",
+                "success": True,
+                "already_in_status": True,
+                "message": (
+                    f"Project '{project.name}' is already in '{new_status}' "
+                    f"status. No change made. Do NOT retry this call."
+                ),
                 "id": project.id,
                 "name": project.name,
                 "status": project.status,
             }
+
+        # Blocking-badge gate for forward stages. Explicit so agents
+        # trying to transition a project that has an unresolved blocking
+        # badge get a clear next-step instead of silently failing.
+        if new_status in _FORWARD_STAGES:
+            from ai_agents.services.badge_rules import BadgeRulesEngine
+            engine = BadgeRulesEngine()
+            blocking = engine.get_blocking_badges(project)
+            if blocking:
+                return {
+                    "error": (
+                        f"Cannot advance project '{project.name}' to "
+                        f"'{new_status}' — {len(blocking)} blocking badge(s) "
+                        f"must be resolved first. Do NOT retry update_project_status. "
+                        f"Instead, call apply_badge_option on each blocking badge "
+                        f"(use get_badge_options to see valid option keys)."
+                    ),
+                    "blocked_by_badges": True,
+                    "blocking_badge_ids": [b.id for b in blocking],
+                    "blocking_badge_descriptions": [
+                        {"id": b.id, "rule_key": b.rule_key, "description": b.description}
+                        for b in blocking
+                    ],
+                    "next_action": "apply_badge_option",
+                }
 
         # Validate status prerequisites
         status_prerequisites = {

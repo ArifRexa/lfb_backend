@@ -73,6 +73,7 @@ from ai_agents.tools.memory_tools import RememberPreferenceTool
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 logger = logging.getLogger(__name__)
 
 
@@ -97,7 +98,6 @@ class ProposalAgent:
             api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
-        # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
         self.tools = self.tools + [
             t for t in get_shared_tools_for_agent(self.agent_name)
             if t.name not in {tool.name for tool in self.tools}
@@ -160,6 +160,9 @@ You own the full proposal lifecycle — from drafting a new proposal (no project
 - Driving the lifecycle: draft → in_progress → ready → sent → revision_requested → revised → re_sent → won/lost
 - On Won: the project + initial tasks are auto-created from the proposal content
 - Looking up historical pricing from past proposals
+Note: **Critical** never ask all the question at once. What you need ask one by one and gather those information and 
+what is missing ask only those question. If the information given on previous or any other use them. After getting all
+information take review from the client and ask for any missing information.
 
 **Smart Delegation (CRITICAL — use instead of telling user you can't help):**
 When the user needs something from another domain, delegate seamlessly:

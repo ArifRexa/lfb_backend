@@ -60,8 +60,10 @@ from ai_agents.tools import (
     UpdateTaskIsBillableTool,
     GetBadgesTool,
     GetBadgeCountTool,
+    GetBadgeOptionsTool,
     GetBlockingBadgesTool,
     GetBravoHelpBadgesTool,
+    ApplyBadgeOptionTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -131,8 +133,11 @@ class TaskManagementAgent:
             # Badge reads (read-only; writes on dashboard_agent)
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
+            # Badge interactive resolution (HITL-gated)
+            ApplyBadgeOptionTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -272,6 +277,14 @@ IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside you
 Include the user's full request in the "reason" field, and any entity IDs in "context".
 After handoff, you automatically resume with updated context.
 Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
+
+**Badge resolution workflow (MANDATORY ORDER):**
+When the user asks to resolve a badge on a task:
+1. Call `get_badge_options(badge_id=X)` FIRST — returns the valid `option_key` values and each one's `args_schema`.
+2. If the user hasn't picked yet, show the options and let them choose.
+3. Then call `apply_badge_option(badge_id=X, option_key="...", args={...})` using a key from step 1.
+NEVER use `update_task_status` or `update_project_status` to resolve a badge — those are different tools.
+If `apply_badge_option` returns `valid_options` in its error, show those to the user — do NOT retry with a guessed key.
 
 **Communication Style:**
 - Be warm and helpful (you're part of Bravo's team)

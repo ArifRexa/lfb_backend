@@ -307,6 +307,24 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(minute="*/5"),
     },
 }
+
+# ---------------------------------------------------------------------------
+# Badge system — isolation controls
+# ---------------------------------------------------------------------------
+# Evaluation mode controls how post_save signals dispatch badge evaluation:
+#   "async" (default) — queue a Celery task AFTER the user's transaction
+#                       commits. User-facing requests never wait on badges
+#                       and badge errors can never hammer a user action.
+#   "sync"            — run the engine inside transaction.on_commit in the
+#                       request thread. Useful in tests / shells / when
+#                       Celery is unavailable. Still post-commit, so errors
+#                       can't corrupt the user's transaction.
+#   "off"             — signals fire but do nothing. Emergency kill switch.
+BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
+
+# Per-rule kill switch. Comma-separated list of rule_keys to skip entirely.
+# Example: BADGE_RULES_DISABLED=proposal_aging_7d,task_no_co
+BADGE_RULES_DISABLED = env.list("BADGE_RULES_DISABLED", default=[])
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,

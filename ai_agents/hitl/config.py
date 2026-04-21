@@ -75,6 +75,7 @@ TOOLS_REQUIRE_APPROVAL = [
     # Badge write operations
     "create_badge",
     "resolve_badge",
+    "apply_badge_option",
     # Project/Task extension write operations
     "update_project_hourly_rate",
     "add_project_assignee",
@@ -621,6 +622,24 @@ TOOL_FIELD_SCHEMAS = {
     "resolve_badge": {
         "editable": {
             "resolution_note": {"type": "textarea", "required": False, "label": "Resolution Note"},
+        },
+        "read_only": ["badge_id"],
+    },
+    "apply_badge_option": {
+        # The args dict is option-specific (co_id, po_id, date, reason, days,
+        # etc.) so it's shown as a raw JSON editor. The real schema lives on
+        # the badge itself under resolution_options.args_schema.
+        "editable": {
+            "option_key": {
+                "type": "text",
+                "required": True,
+                "label": "Option Key",
+            },
+            "args": {
+                "type": "json",
+                "required": False,
+                "label": "Option Arguments",
+            },
         },
         "read_only": ["badge_id"],
     },

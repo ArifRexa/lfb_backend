@@ -518,6 +518,56 @@ def cleanup_abandoned_workflow_drafts(self):
 
 
 @shared_task(
+    name="ai_agents.evaluate_badges_for_object",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=30,
+    autoretry_for=(),  # never auto-retry — badge work is best-effort
+)
+def evaluate_badges_for_object(self, app_label: str, model_name: str, pk: int):
+    """
+    Evaluate badge rules for a single object.
+
+    Dispatched from post_save signals via transaction.on_commit so the
+    user's request transaction has already committed by the time we run.
+    Errors here CANNOT affect the user's action.
+
+    Args:
+        app_label: Django app label, e.g. "project"
+        model_name: Lowercased model name, e.g. "task"
+        pk: Primary key of the saved instance
+    """
+    from django.apps import apps
+
+    try:
+        model_cls = apps.get_model(app_label, model_name)
+    except LookupError:
+        logger.warning(
+            "evaluate_badges_for_object: unknown model %s.%s",
+            app_label, model_name,
+        )
+        return {"status": "skipped", "reason": "unknown_model"}
+
+    try:
+        obj = model_cls.objects.get(pk=pk)
+    except model_cls.DoesNotExist:
+        # Object deleted between save and task pickup — totally fine.
+        return {"status": "skipped", "reason": "object_gone"}
+
+    from ai_agents.services.badge_rules import BadgeRulesEngine
+
+    engine = BadgeRulesEngine()
+    created, resolved = engine.evaluate_object(obj)
+    return {
+        "status": "ok",
+        "model": f"{app_label}.{model_name}",
+        "pk": pk,
+        "created": len(created),
+        "resolved": len(resolved),
+    }
+
+
+@shared_task(
     name="ai_agents.generate_daily_badge_digests",
     bind=True,
     max_retries=1,

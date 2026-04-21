@@ -33,6 +33,7 @@ from ai_agents.utils.messages import (
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SearchEmailsTool,
     GetEmailDetailTool,

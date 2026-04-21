@@ -36,25 +36,67 @@ DELEGATION_PATTERN = re.compile(r"\[DELEGATE:(\w+)\]\s*(.*)", re.DOTALL)
 MAX_DELEGATION_DEPTH = 4
 
 
-def parse_delegation(content: str) -> tuple[str | None, str | None, str]:
+def _coerce_to_text(content) -> str:
+    """Normalize LLM content to a plain string.
+
+    Anthropic returns multi-part content as a list of blocks like
+    ``[{"type": "text", "text": "..."}, {"type": "tool_use", ...}]`` while
+    OpenAI usually returns a plain string. Callers that want to regex the
+    body need a single string regardless of provider.
+
+    Returns the concatenated text of all text blocks, or "" if nothing
+    textual is present. Never raises.
+    """
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for block in content:
+            if isinstance(block, str):
+                parts.append(block)
+            elif isinstance(block, dict):
+                # Anthropic: {"type": "text", "text": "..."}
+                text = block.get("text")
+                if isinstance(text, str):
+                    parts.append(text)
+            else:
+                # Unknown block type (tool_use, image, etc.) — skip
+                continue
+        return "".join(parts)
+    # Fallback: stringify so the regex below has SOMETHING to work with
+    try:
+        return str(content)
+    except Exception:
+        return ""
+
+
+def parse_delegation(content) -> tuple[str | None, str | None, str]:
     """
     Parse delegation markers from agent response content.
+
+    Accepts either a plain string (OpenAI-style) or a list of content
+    blocks (Anthropic-style multi-part messages). Callers do not need to
+    normalize first.
 
     Returns:
         (delegate_to, context, cleaned_content)
         - delegate_to: agent name to delegate to, or None
         - context: the message/context to pass, or None
-        - cleaned_content: content with delegation marker removed
+        - cleaned_content: content with delegation marker removed (always
+          a string)
     """
-    match = DELEGATION_PATTERN.search(content)
+    text = _coerce_to_text(content)
+    match = DELEGATION_PATTERN.search(text)
     if not match:
-        return None, None, content
+        return None, None, text
 
     agent_name = match.group(1).strip()
     context = match.group(2).strip() or None
 
     # Remove the delegation marker from content
-    cleaned = content[:match.start()].strip()
+    cleaned = text[:match.start()].strip()
 
     return agent_name, context, cleaned
 
