@@ -993,6 +993,7 @@ class InvoiceListSerializer(BaseModelSerializer):
         model = Invoice
         fields = [
             "id",
+            "name",
             "code",
             "amount_paid",
             "status",
