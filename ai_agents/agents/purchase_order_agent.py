@@ -17,7 +17,6 @@ from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain.tools import BaseTool
 
@@ -41,7 +40,12 @@ from ai_agents.tools.purchase_order_tools import (
 )
 from ai_agents.tools.client_tools import SearchClientsTool, GetClientDetailsTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
-from ai_agents.tools.badge_tools import GetBadgesTool, GetBadgeCountTool
+from ai_agents.tools.badge_tools import (
+    GetBadgesTool,
+    GetBadgeCountTool,
+    GetBadgeOptionsTool,
+    ApplyBadgeOptionTool,
+)
 from ai_agents.tools.badge_extensions import (
     GetBlockingBadgesTool,
     GetBravoHelpBadgesTool,
@@ -49,6 +53,7 @@ from ai_agents.tools.badge_extensions import (
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 logger = logging.getLogger(__name__)
 
 
@@ -67,11 +72,10 @@ class PurchaseOrderAgent:
     agent_name = "purchase_order_management"
 
     def __init__(self, model_name: str = "gpt-4o-mini", temperature: float = 0.3):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=True,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
         # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
@@ -96,8 +100,11 @@ class PurchaseOrderAgent:
             # Badge reads
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
+            # Badge writes (HITL-gated)
+            ApplyBadgeOptionTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -156,6 +163,14 @@ When the user needs something from another domain, delegate seamlessly:
 After delegation completes, you will automatically resume with the updated context.
 NEVER tell the user "I can't help" — ALWAYS delegate to the right specialist.
 If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
+
+**Badge resolution workflow (MANDATORY ORDER):**
+When the user asks to resolve a badge on a purchase order:
+1. Call `get_badge_options(badge_id=X)` FIRST — returns the valid `option_key` values and each one's `args_schema`.
+2. If the user hasn't picked yet, show the options and let them choose.
+3. Then call `apply_badge_option(badge_id=X, option_key="...", args={...})` using a key from step 1.
+NEVER use `update_purchase_order_status` to resolve a badge — wrong tool.
+If `apply_badge_option` returns `valid_options` in its error, show those to the user — do NOT retry with a guessed key.
 
 **Communication Style:**
 - Be structured — use bullet points for PO details

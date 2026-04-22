@@ -20,7 +20,7 @@ import re
 from django.conf import settings
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ai_agents.orchestrator.delegation import parse_delegation
+from ai_agents.orchestrator.delegation import _coerce_to_text, parse_delegation
 
 logger = logging.getLogger(__name__)
 
@@ -167,7 +167,11 @@ def classify_response(
     Returns:
         Standard decision dict compatible with the orchestrator.
     """
-    content = ai_message.content if hasattr(ai_message, "content") else ""
+    raw_content = ai_message.content if hasattr(ai_message, "content") else ""
+    # Anthropic returns content as a list of blocks; OpenAI returns a
+    # string. Every downstream check (regex, substring "in", WRONG_DOMAIN
+    # scan) needs a plain string, so normalize once up front.
+    content = _coerce_to_text(raw_content)
     tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
 
     done = False

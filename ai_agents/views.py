@@ -12,6 +12,7 @@ from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiRespon
 from app.utils.views import BaseModelViewSet
 from ai_agents.models import Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage
 from ai_agents.serializers import (
+    BadgeApplyOptionSerializer,
     BadgeDetailSerializer,
     BadgeEscalateSerializer,
     BadgeListSerializer,
@@ -588,6 +589,44 @@ class BadgeViewSet(BaseModelViewSet):
                 "total": len(needs_attention) + len(bravo_can_help) + len(low_priority),
             },
         })
+
+    @extend_schema(
+        description=(
+            "Apply one of the badge's resolution_options. The interactive "
+            "badge pattern: detect a gap, present 2-3 options, the user "
+            "picks one, the system handles the work atomically."
+        ),
+        request=BadgeApplyOptionSerializer,
+        responses={
+            200: BadgeDetailSerializer,
+            400: OpenApiResponse(description="Invalid option_key or args, or handler error"),
+        },
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="apply-option")
+    def apply_option(self, request, pk=None):
+        """Pick one of the multiple-choice options on this badge."""
+        from ai_agents.services.badge_actions import apply_option as dispatch
+
+        badge = self.get_object()
+        ser = BadgeApplyOptionSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+
+        success, result, error = dispatch(
+            badge,
+            ser.validated_data["option_key"],
+            ser.validated_data.get("args") or {},
+        )
+        if not success:
+            return response.Response(
+                {"error": error},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Refresh in case the handler resolved or mutated badge state.
+        badge.refresh_from_db()
+        data = BadgeDetailSerializer(badge).data
+        data["result"] = result
+        return response.Response(data)
 
     @extend_schema(
         description="Get all badges for a specific object.",

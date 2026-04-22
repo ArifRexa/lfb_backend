@@ -61,8 +61,10 @@ from .inventory_tools import (
 from .badge_tools import (
     GetBadgesTool,
     GetBadgeCountTool,
+    GetBadgeOptionsTool,
     CreateBadgeTool,
     ResolveBadgeTool,
+    ApplyBadgeOptionTool,
 )
 from .badge_extensions import (
     GetBlockingBadgesTool,
@@ -217,8 +219,10 @@ __all__ = [
     # Badge tools
     "GetBadgesTool",
     "GetBadgeCountTool",
+    "GetBadgeOptionsTool",
     "CreateBadgeTool",
     "ResolveBadgeTool",
+    "ApplyBadgeOptionTool",
     "GetBlockingBadgesTool",
     "GetBravoHelpBadgesTool",
     "EscalateBadgeTool",

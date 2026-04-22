@@ -324,6 +324,71 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "dashboard",
         None,
     ),
+    # Badges — all badge intents route to dashboard, which owns the full
+    # badge toolset (read, get_badge_options, apply_badge_option, create,
+    # resolve, escalate). Keeps routing simple: ONE agent owns badges so
+    # users don't bounce between project/task/order agents with empty
+    # lists when the intent is "what do I need to work on".
+    (
+        re.compile(r"\b(my|pending|open)\s+badges?\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\bbadges?\s+(i|that\s+i)\s+(need|have|should)\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\b(show|list|get|see|view)\b.+\bbadges?\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\b(blocking|warning|info)\s+badges?\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\bbadges?\s+(on|for)\s+(project|task|order|bill)\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\b(resolve|fix|close|apply|handle)\b.+\bbadges?\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\bhow\s+many\s+badges?\b", re.I),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(r"\bbadge\s+(count|summary|status|list)\b", re.I),
+        "dashboard",
+        None,
+    ),
+    # "what's my work" / "what's left on my plate" / "what do I need to do"
+    # — classic badge/attention questions. Route to dashboard which
+    # combines badges + attention items + overdue tasks.
+    (
+        re.compile(
+            r"\bwhat.+(my\s+work|my\s+plate|i\s+(need|have)\s+to\s+do|"
+            r"left\s+(for\s+me|on\s+my\s+plate|to\s+do))\b",
+            re.I,
+        ),
+        "dashboard",
+        None,
+    ),
+    (
+        re.compile(
+            r"\bwhat('s|\s+is)\s+(pending|left|outstanding)\b.+\b(me|my)\b",
+            re.I,
+        ),
+        "dashboard",
+        None,
+    ),
     # Data Hygiene
     (
         re.compile(r"\b(find|detect|check)\b.+\bduplicates?\b", re.I),

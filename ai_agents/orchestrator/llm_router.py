@@ -60,7 +60,18 @@ Routing rules (apply in order):
    knows how mentions should route. Do NOT action="answer" with "I don't
    know who that is" — that is always wrong. Route it.
 
-8. KNOWLEDGE / IDENTITY QUESTIONS about unknown proper nouns (vendors,
+8. BADGES — "my badges", "pending badges", "resolve badge", "what's on my
+   plate", "what do I need to work on", "blocking badges", "badges on
+   project X" → action="route", target="dashboard". Dashboard owns the
+   complete badge toolset (list, count, get_options, apply_option, create,
+   resolve, escalate). Do NOT route badge queries to project_management,
+   task_management, or order_management — those agents can read badges
+   but dashboard is the single source of truth for "what work is left".
+   Only route a badge query elsewhere if the user is already mid-workflow
+   on a specific project/task and asks a natural follow-up about its
+   badges (in which case rule #1 keeps continuity with the active agent).
+
+9. KNOWLEDGE / IDENTITY QUESTIONS about unknown proper nouns (vendors,
    team members, workflows, internal concepts):
    Patterns like "who is <X>", "what is <X>", "what does <X> do", "tell me
    about <X>", "info on <X>" — where <X> is NOT an obvious generic term —

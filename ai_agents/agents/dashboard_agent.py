@@ -16,7 +16,6 @@ from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain.tools import BaseTool
 
@@ -29,6 +28,7 @@ from ai_agents.utils.messages import (
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 from ai_agents.tools.dashboard_tools import (
     GetAttentionItemsTool,
     GetWeeklyRiskTool,
@@ -54,11 +54,10 @@ class DashboardAgent:
     agent_name = "dashboard"
 
     def __init__(self, model_name: str = "gpt-4o-mini", temperature: float = 0.3):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=True,
             temperature=temperature,
             max_tokens=2000,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
         # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
@@ -70,8 +69,10 @@ class DashboardAgent:
         from ai_agents.tools.badge_tools import (
             GetBadgeCountTool,
             GetBadgesTool,
+            GetBadgeOptionsTool,
             CreateBadgeTool,
             ResolveBadgeTool,
+            ApplyBadgeOptionTool,
         )
         from ai_agents.tools.badge_extensions import (
             GetBlockingBadgesTool,
@@ -90,11 +91,13 @@ class DashboardAgent:
             # Badge reads
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
             # Badge writes (HITL-gated)
             CreateBadgeTool(),
             ResolveBadgeTool(),
+            ApplyBadgeOptionTool(),
             EscalateBadgeTool(),
             ResolveBadgesBulkTool(),
             ReassignBadgeOwnerTool(),
@@ -122,12 +125,21 @@ You provide executive summaries, daily reviews, and operational overviews.
 Badge management:
 - get_badges: List badges by owner/object/type with full resolution + escalation metadata
 - get_badge_count: Summary counts (blocking, warning, info, bravo)
+- get_badge_options: **Call this FIRST to see the valid option keys + args for a badge**
 - get_blocking_badges: Blocking badges gating a specific object — use before stage transitions
 - get_bravo_help_badges: Badges flagged 'bravo' with suggested_action Bravo can auto-resolve
+- apply_badge_option (HITL): Resolve a badge by applying one of its interactive options
 - create_badge / resolve_badge (HITL): Manual badge lifecycle
 - escalate_badge (HITL): Escalate a stuck blocking badge to a specific user
 - resolve_badges_bulk (HITL): Close multiple badges in one call (e.g., project cleanup)
 - reassign_badge_owner (HITL): Change the responsible owner on an open badge
+
+**Badge resolution workflow (MANDATORY ORDER):**
+1. Call `get_badge_options(badge_id=X)` to see the valid `option_key` values + their required args.
+2. Ask the user to pick one of those keys (never guess).
+3. Call `apply_badge_option(badge_id=X, option_key="...", args={...})` with a key from step 1.
+NEVER use `update_project_status` to resolve a badge — it's a different tool for stage transitions.
+If `apply_badge_option` returns an error with `valid_options`, show the user those options and ask them to pick; do NOT guess another key.
 
 **Response Style:**
 - Lead with the most critical items (overdue, blocked, at-risk)

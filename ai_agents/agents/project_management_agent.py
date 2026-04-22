@@ -15,7 +15,6 @@ from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -33,6 +32,7 @@ from ai_agents.utils.messages import (
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
@@ -50,8 +50,11 @@ from ai_agents.tools import (
     # Badge reads
     GetBadgesTool,
     GetBadgeCountTool,
+    GetBadgeOptionsTool,
     GetBlockingBadgesTool,
     GetBravoHelpBadgesTool,
+    # Badge writes (HITL-gated)
+    ApplyBadgeOptionTool,
     # Extension tools
     UpdateProjectHourlyRateTool,
     AddProjectAssigneeTool,
@@ -87,11 +90,10 @@ class ProjectManagementAgent:
         model_name: str = "gpt-4o-mini",
         temperature: float = 0.3,
     ):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=False,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
         # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
@@ -117,8 +119,11 @@ class ProjectManagementAgent:
             # Badge reads (read-only; writes live on dashboard_agent)
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
+            # Badge interactive resolution (HITL-gated)
+            ApplyBadgeOptionTool(),
             # Extension tools (project billing/assignees/proposal/merch)
             UpdateProjectHourlyRateTool(),
             AddProjectAssigneeTool(),
@@ -217,6 +222,15 @@ Project Write Tools (all require approval):
 4. If match_type is "none": ask for the project name so you can look it up. When user provides the project name, call search_projects to find it. CRITICAL: Once you find the project, check if it already has a code (project["code"] in the search result). If the project has an existing code (e.g. "MDS") and the user queried something similar (e.g. "MCL" - possible typo), ALWAYS suggest the existing code first: "This project already has code 'MDS'. Would you like to use that for future reference?" If user says yes or agrees, you are done - no update needed. Only if the user explicitly wants to update to a new code (e.g. "no, I want it to be MCL"), then call update_project_code(project_id, code). Give the user control - never update without their explicit confirmation when an existing code is present.
 5. When user says "set MCL for project X" or "add PTC to Polecat Training Center": call search_projects FIRST to resolve project_id. Before updating, check if the project already has a code - if so, suggest it first. Only call update_project_code if user confirms they want the new code.
 6. When user says "change MCL to MCD" or "update project code from MCL to MCD": call search_project_by_code("MCL") to get project_id, then update_project_code(project_id, "MCD").
+
+**Badge resolution workflow (MANDATORY ORDER):**
+When the user asks to resolve badges on a project:
+1. Call `get_badge_options(badge_id=X)` FIRST to get valid `option_key` values + args_schema.
+2. If the user hasn't chosen yet, present the options and ask them to pick one.
+3. Then call `apply_badge_option(badge_id=X, option_key="...", args={...})` using a key from step 1.
+NEVER use `update_project_status` to resolve a badge — wrong tool. `update_project_status` changes
+the project's stage; `apply_badge_option` fixes the underlying data gap the badge detected.
+If `apply_badge_option` returns `valid_options` in its error, show them to the user — do NOT guess another key.
 
 **CRITICAL — Task Operations Are NOT Your Responsibility:**
 You do NOT have any task tools. You CANNOT create tasks, update tasks, assign tasks, or search tasks.

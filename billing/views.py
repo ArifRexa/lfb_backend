@@ -57,6 +57,7 @@ from billing.integrations.quickbooks import (
     get_authorization_url,
     get_qbo_client,
     get_qbo_invoice,
+    handle_qbo_auth_failure,
 )
 from billing.models import (
     Invoice,
@@ -217,6 +218,15 @@ class PayableBillViewSet(BaseModelViewSet):
                 status=status.HTTP_200_OK,
             )
         except QuickbooksException as exc:
+            if handle_qbo_auth_failure(exc):
+                next_url = get_next_page_url(self.request)
+                return response.Response(
+                    {
+                        "url": get_authorization_url(next_url=next_url),
+                        "message": "QBO session expired. Please re-authorize.",
+                    },
+                    status=status.HTTP_307_TEMPORARY_REDIRECT,
+                )
             raise ValidationError(f"QuickBooks sync failed for payables : {str(exc)}")
 
     @decorators.action(
@@ -265,6 +275,15 @@ class PayableBillViewSet(BaseModelViewSet):
             )
             return response.Response(serialized_accounts, status=status.HTTP_200_OK)
         except QuickbooksException as exc:
+            if handle_qbo_auth_failure(exc):
+                next_url = get_next_page_url(self.request)
+                return response.Response(
+                    {
+                        "url": get_authorization_url(next_url=next_url),
+                        "message": "QBO session expired. Please re-authorize.",
+                    },
+                    status=status.HTTP_307_TEMPORARY_REDIRECT,
+                )
             raise ValidationError(
                 f"QuickBooks sync failed while fetching accounts : {str(exc)}"
             )
@@ -434,6 +453,15 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             invoice.save()
 
         except QuickbooksException as exc:
+            if handle_qbo_auth_failure(exc):
+                next_url = get_next_page_url(request)
+                return response.Response(
+                    {
+                        "url": get_authorization_url(next_url=next_url),
+                        "message": "QBO session expired. Please re-authorize.",
+                    },
+                    status=status.HTTP_307_TEMPORARY_REDIRECT,
+                )
             raise ValidationError(f"QuickBooks sync failed: {str(exc)}")
         except Exception:
             raise
@@ -481,6 +509,15 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             invoice.save()
 
         except QuickbooksException as exc:
+            if handle_qbo_auth_failure(exc):
+                next_url = get_next_page_url(request)
+                return response.Response(
+                    {
+                        "url": get_authorization_url(next_url=next_url),
+                        "message": "QBO session expired. Please re-authorize.",
+                    },
+                    status=status.HTTP_307_TEMPORARY_REDIRECT,
+                )
             raise ValidationError(f"QuickBooks sync failed: {str(exc)}")
 
         return response.Response(

@@ -17,7 +17,6 @@ from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -35,6 +34,7 @@ from ai_agents.utils.messages import (
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SmartSearchTool,
     SearchTasksTool,
@@ -60,8 +60,10 @@ from ai_agents.tools import (
     UpdateTaskIsBillableTool,
     GetBadgesTool,
     GetBadgeCountTool,
+    GetBadgeOptionsTool,
     GetBlockingBadgesTool,
     GetBravoHelpBadgesTool,
+    ApplyBadgeOptionTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -91,11 +93,10 @@ class TaskManagementAgent:
         model_name: str = "gpt-4o-mini",
         temperature: float = 0.3,
     ):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=True,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
         # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
@@ -131,8 +132,11 @@ class TaskManagementAgent:
             # Badge reads (read-only; writes on dashboard_agent)
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
+            # Badge interactive resolution (HITL-gated)
+            ApplyBadgeOptionTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -272,6 +276,14 @@ IMPORTANT: Call the handoff tool INSTEAD of trying to answer queries outside you
 Include the user's full request in the "reason" field, and any entity IDs in "context".
 After handoff, you automatically resume with updated context.
 Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
+
+**Badge resolution workflow (MANDATORY ORDER):**
+When the user asks to resolve a badge on a task:
+1. Call `get_badge_options(badge_id=X)` FIRST — returns the valid `option_key` values and each one's `args_schema`.
+2. If the user hasn't picked yet, show the options and let them choose.
+3. Then call `apply_badge_option(badge_id=X, option_key="...", args={...})` using a key from step 1.
+NEVER use `update_task_status` or `update_project_status` to resolve a badge — those are different tools.
+If `apply_badge_option` returns `valid_options` in its error, show those to the user — do NOT retry with a guessed key.
 
 **Communication Style:**
 - Be warm and helpful (you're part of Bravo's team)

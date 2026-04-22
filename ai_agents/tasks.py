@@ -518,6 +518,56 @@ def cleanup_abandoned_workflow_drafts(self):
 
 
 @shared_task(
+    name="ai_agents.evaluate_badges_for_object",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=30,
+    autoretry_for=(),  # never auto-retry — badge work is best-effort
+)
+def evaluate_badges_for_object(self, app_label: str, model_name: str, pk: int):
+    """
+    Evaluate badge rules for a single object.
+
+    Dispatched from post_save signals via transaction.on_commit so the
+    user's request transaction has already committed by the time we run.
+    Errors here CANNOT affect the user's action.
+
+    Args:
+        app_label: Django app label, e.g. "project"
+        model_name: Lowercased model name, e.g. "task"
+        pk: Primary key of the saved instance
+    """
+    from django.apps import apps
+
+    try:
+        model_cls = apps.get_model(app_label, model_name)
+    except LookupError:
+        logger.warning(
+            "evaluate_badges_for_object: unknown model %s.%s",
+            app_label, model_name,
+        )
+        return {"status": "skipped", "reason": "unknown_model"}
+
+    try:
+        obj = model_cls.objects.get(pk=pk)
+    except model_cls.DoesNotExist:
+        # Object deleted between save and task pickup — totally fine.
+        return {"status": "skipped", "reason": "object_gone"}
+
+    from ai_agents.services.badge_rules import BadgeRulesEngine
+
+    engine = BadgeRulesEngine()
+    created, resolved = engine.evaluate_object(obj)
+    return {
+        "status": "ok",
+        "model": f"{app_label}.{model_name}",
+        "pk": pk,
+        "created": len(created),
+        "resolved": len(resolved),
+    }
+
+
+@shared_task(
     name="ai_agents.generate_daily_badge_digests",
     bind=True,
     max_retries=1,
@@ -650,3 +700,50 @@ def check_badge_escalations(self):
     if escalated_count > 0:
         logger.info("Escalated %d blocking badges", escalated_count)
     return {"escalated": escalated_count}
+
+
+@shared_task(
+    name="ai_agents.scan_proposal_aging",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=600,
+)
+def scan_proposal_aging_task(self):
+    """
+    Daily sweep of open proposals to fire aging badges (7 / 14 / 21 days).
+
+    Open = status in {sent, re_sent, revision_requested, pending, review}.
+    Delegates to BadgeRulesEngine — it auto-resolves badges if the condition
+    later clears (e.g. the proposal moves to Won / Lost / Archived).
+
+    Scheduled via CELERY_BEAT_SCHEDULE as `scan-proposal-aging`.
+    """
+    from ai_agents.services.badge_rules import BadgeRulesEngine
+    from project.models import ProjectProposal
+
+    open_statuses = ["sent", "re_sent", "revision_requested", "pending", "review"]
+    engine = BadgeRulesEngine()
+    evaluated = 0
+    created_total = 0
+    resolved_total = 0
+
+    qs = ProjectProposal.objects.filter(status__in=open_statuses)
+    for proposal in qs.iterator():
+        try:
+            created, resolved = engine.evaluate_object(proposal)
+        except Exception:
+            logger.exception("Aging scan failed for proposal pk=%s", proposal.pk)
+            continue
+        evaluated += 1
+        created_total += len(created)
+        resolved_total += len(resolved)
+
+    logger.info(
+        "Proposal aging scan complete — evaluated=%d, created=%d, resolved=%d",
+        evaluated, created_total, resolved_total,
+    )
+    return {
+        "evaluated": evaluated,
+        "badges_created": created_total,
+        "badges_resolved": resolved_total,
+    }

@@ -35,12 +35,19 @@ from ai_agents.orchestrator.delegation import (
 )
 from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.tools.agent_handoff import is_handoff_tool
+from ai_agents.utils.llm_content import coerce_to_text
 
 logger = logging.getLogger(__name__)
 
 # Maximum iterations of the consumer tool loop to prevent infinite cycles
 MAX_TOOL_LOOP_ITERATIONS = 10
 TOOL_TIMEOUT_SECONDS = 30
+
+# Tool-loop guard: after this many identical failed (tool_name, args) calls
+# in the same user turn, the orchestrator short-circuits with an explicit
+# "stop retrying" error so the LLM can't keep producing the same HITL.
+# 2 = one free retry, then guard.
+FAILED_TOOL_CALL_THRESHOLD = 2
 
 # Keywords that indicate user wants to create a new project (fast-path detection)
 PROJECT_CREATION_KEYWORDS = [
@@ -58,6 +65,12 @@ PROJECT_CREATION_KEYWORDS = [
 ]
 
 USER_CONTEXT_TOOLS = {"remember_preference"}
+
+# Tools where user_id should DEFAULT to the current user if the LLM didn't
+# pass one, but should be kept as-is if the LLM explicitly provided a
+# user_id (enables cross-user queries like "show me Kate's badges").
+# Separate from USER_CONTEXT_TOOLS, which always overwrites.
+USER_DEFAULT_TOOLS = {"get_badges", "get_badge_count"}
 
 _EMAIL_LIST_TOOLS = frozenset(
     {
@@ -258,6 +271,12 @@ class AgentOrchestrator:
         # second is replaced with a specific-gap template.
         self._last_fallback_hash: str | None = None
 
+        # Tool-loop guard: tracks (tool_name, args_hash) -> count of failed
+        # attempts within the current user turn. After the threshold, we
+        # short-circuit with a guard-rail error so the LLM can't loop
+        # forever retrying the same failing call. Cleared per user message.
+        self._failed_tool_calls: dict[tuple[str, str], int] = {}
+
     # -------------------------------------------------------------------------
     # Public API
     # -------------------------------------------------------------------------
@@ -279,6 +298,7 @@ class AgentOrchestrator:
         self._pending_email_list = None
         self._pending_table = None
         self._recent_handoffs = set()
+        self._failed_tool_calls = {}
 
         try:
             # Guard: block new messages while approvals are pending
@@ -448,7 +468,7 @@ class AgentOrchestrator:
             )
 
             tool_result_msg = ToolMessage(
-                content=json.dumps(result) if isinstance(result, dict) else str(result),
+                content=json.dumps(result, default=str) if isinstance(result, dict) else str(result),
                 tool_call_id=tool_call_id,
             )
 
@@ -791,7 +811,7 @@ class AgentOrchestrator:
                             ai_message = decision.get("ai_message")
                             if ai_message and ai_message.content:
                                 await self.callbacks.on_response(
-                                    ai_message.content, agent_name
+                                    coerce_to_text(ai_message.content), agent_name
                                 )
 
                             logger.info(
@@ -819,7 +839,7 @@ class AgentOrchestrator:
                     result = await self._execute_tool(tc["name"], tc["args"])
                     read_results.append(
                         ToolMessage(
-                            content=json.dumps(result)
+                            content=json.dumps(result, default=str)
                             if isinstance(result, dict)
                             else str(result),
                             tool_call_id=tc["id"],
@@ -1007,7 +1027,7 @@ class AgentOrchestrator:
                     # Send the agent's transitional message (if any), then delegate
                     ai_message = decision.get("ai_message")
                     if ai_message and ai_message.content:
-                        await self.callbacks.on_response(ai_message.content, agent_name)
+                        await self.callbacks.on_response(coerce_to_text(ai_message.content), agent_name)
 
                     await self._route_to_agent(delegate_to, user_message, state)
                     return
@@ -1046,7 +1066,7 @@ class AgentOrchestrator:
                 # Send the child agent's final message first
                 ai_message = decision.get("ai_message")
                 if ai_message and ai_message.content:
-                    await self.callbacks.on_response(ai_message.content, agent_name)
+                    await self.callbacks.on_response(coerce_to_text(ai_message.content), agent_name)
 
                 # Build a resume message for the parent that includes what happened
                 resume_message = self._build_resume_message(
@@ -1254,14 +1274,12 @@ class AgentOrchestrator:
                 llm = self.active_agent.llm
 
             if not llm:
-                from django.conf import settings as django_settings
-                from langchain_openai import ChatOpenAI
+                from ai_agents.agents.base import get_llm
 
-                llm = ChatOpenAI(
-                    model="gpt-4o-mini",
+                llm = get_llm(
+                    fast=False,
                     temperature=0.1,
                     max_tokens=4000,
-                    api_key=django_settings.OPENAI_API_KEY,
                 )
 
             state = decision.get("state", {})
@@ -1345,18 +1363,77 @@ class AgentOrchestrator:
 
         if name in USER_CONTEXT_TOOLS and self.user:
             args = {**args, "user_id": self.user.id}
+        elif (
+            name in USER_DEFAULT_TOOLS
+            and self.user
+            and not args.get("user_id")
+        ):
+            # Scope badge reads to the current user by default. LLM can
+            # still override by explicitly passing user_id for cross-user
+            # queries (dashboard, manager views).
+            args = {**args, "user_id": self.user.id}
+
+        # Loop guard: if the agent has already failed this exact call
+        # FAILED_TOOL_CALL_THRESHOLD times in this turn, short-circuit
+        # instead of letting it retry yet again. Protects against the
+        # "same HITL approval every time" failure mode.
+        call_sig = self._tool_call_signature(name, args)
+        prior_failures = self._failed_tool_calls.get(call_sig, 0)
+        if prior_failures >= FAILED_TOOL_CALL_THRESHOLD:
+            logger.warning(
+                "Tool-loop guard tripped for '%s' (%d prior failures)",
+                name, prior_failures,
+            )
+            return {
+                "error": (
+                    f"Tool '{name}' has failed {prior_failures} times with the "
+                    f"same arguments in this turn. Stop retrying this call. "
+                    f"Ask the user for guidance or call a different tool."
+                ),
+                "_loop_guard_tripped": True,
+                "tool_name": name,
+            }
 
         try:
             result = await asyncio.wait_for(
                 sync_to_async(tool._run)(**args),
                 timeout=TOOL_TIMEOUT_SECONDS,
             )
-            return result
         except asyncio.TimeoutError:
             logger.error("Tool '%s' timed out after %ds", name, TOOL_TIMEOUT_SECONDS)
-            return {"error": f"Tool '{name}' timed out"}
+            result = {"error": f"Tool '{name}' timed out"}
         except Exception as e:
-            return {"error": str(e)}
+            result = {"error": str(e)}
+
+        # Track failures for the loop guard. Any dict result with an
+        # "error" key or explicit {"success": False} counts as a failure.
+        if self._tool_result_is_failure(result):
+            self._failed_tool_calls[call_sig] = prior_failures + 1
+        else:
+            # Successful call clears the counter so a later unrelated
+            # failure can legitimately retry once.
+            self._failed_tool_calls.pop(call_sig, None)
+
+        return result
+
+    @staticmethod
+    def _tool_call_signature(name: str, args: dict) -> tuple[str, str]:
+        """Stable (tool_name, args_hash) key for loop-guard tracking."""
+        try:
+            args_json = json.dumps(args, sort_keys=True, default=str)
+        except Exception:
+            args_json = repr(sorted(args.items())) if isinstance(args, dict) else repr(args)
+        return (name, args_json)
+
+    @staticmethod
+    def _tool_result_is_failure(result) -> bool:
+        if not isinstance(result, dict):
+            return False
+        if "error" in result and result["error"]:
+            return True
+        if result.get("success") is False:
+            return True
+        return False
 
     # -------------------------------------------------------------------------
     # HITL Approval
@@ -1434,7 +1511,7 @@ class AgentOrchestrator:
                 "has_pending_tools": True,
                 "agent_name": agent_name,
                 "ai_tool_calls": serialized_ai_tool_calls,
-                "ai_content": ai_message.content if ai_message else "",
+                "ai_content": coerce_to_text(ai_message.content) if ai_message else "",
             }
         )
 
@@ -1682,7 +1759,7 @@ class AgentOrchestrator:
         )
 
         ai_message = decision["ai_message"]
-        content = ai_message.content if hasattr(ai_message, "content") else ""
+        content = coerce_to_text(ai_message.content if hasattr(ai_message, "content") else "")
 
         if not content:
             content = "I'm not sure how to respond to that."
@@ -1715,6 +1792,47 @@ class AgentOrchestrator:
         else:
             # Non-fallback response — clear the hash so next fallback starts fresh.
             self._last_fallback_hash = None
+
+        # Proactive badge nudge — append "by the way, N open items on this
+        # <project>" when the turn is naturally wrapping up. Skipped on
+        # interactive payloads (email list, data table, JSON forms) since
+        # those already have their own next-step UX. Any failure is
+        # swallowed — nudges are additive, never break the primary reply.
+        has_pending_interactive = bool(
+            self._pending_email_list or self._pending_table
+        ) or "```json" in content
+        try:
+            from ai_agents.services.badge_suggestions import (
+                build_nudge,
+                record_nudge,
+                should_attempt_nudge,
+            )
+
+            if should_attempt_nudge(
+                content, has_pending_interactive=has_pending_interactive
+            ):
+                metadata = await sync_to_async(
+                    lambda: self.session_manager.session.metadata
+                )()
+                agent_context = (metadata or {}).get("agent_context", {}) or {}
+                focus = agent_context.get("focus") or {}
+
+                nudge = await sync_to_async(build_nudge)(
+                    self.user, focus, agent_context
+                )
+                if nudge:
+                    content = f"{content}\n{nudge.text}"
+                    updated_context = record_nudge(agent_context, nudge)
+                    await sync_to_async(self.session_manager.update_metadata)(
+                        agent_context=updated_context,
+                    )
+                    logger.info(
+                        "[badge_nudge] appended %d badge(s) on %s",
+                        len(nudge.badge_ids),
+                        nudge.focus_key,
+                    )
+        except Exception as nudge_exc:
+            logger.debug("badge nudge skipped: %s", nudge_exc)
 
         # Write back so downstream save/history sees the guarded content.
         if hasattr(ai_message, "content"):
