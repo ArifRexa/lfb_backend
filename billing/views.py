@@ -600,6 +600,25 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                         output_field=CharField(),
                     ),
                 ),
+                status_weight=Case(
+                    When(
+                        status=BillStatusChoices.DRAFT,
+                        then=Value(1),
+                    ),
+                    When(
+                        status=BillStatusChoices.APPROVED,
+                        then=Value(2),
+                    ),
+                    When(
+                        status=BillStatusChoices.SENT,
+                        then=Value(3),
+                    ),
+                    When(
+                        status=BillStatusChoices.PAID,
+                        then=Value(4),
+                    ),
+                    default=Value(5),
+                ),  # to order by certain statuses first
             )
             .values(
                 "id",
@@ -634,6 +653,13 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 ),
                 default=None,
             ),
+            status_weight=Case(
+                When(
+                    status=ProjectStatusChoices.COMPLETED,
+                    then=Value(1),
+                ),
+                default=Value(2),
+            ),
         ).values(
             "id",
             "_name",
@@ -665,7 +691,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         elif status == "overdue":
             qs = invoices.filter(due_date__lt=timezone.now().date())
 
-        qs = qs.distinct().order_by("-created_at")
+        qs = qs.distinct().order_by("status_weight", "-created_at")
 
         for item in qs:
             item["name"] = item.pop("_name") or ""
