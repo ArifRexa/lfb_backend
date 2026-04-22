@@ -5,6 +5,7 @@ import os
 from urllib.parse import urljoin
 
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import (
     Case,
     DecimalField,
@@ -214,14 +215,16 @@ class PayableBillViewSet(BaseModelViewSet):
                 status=status.HTTP_307_TEMPORARY_REDIRECT,
             )
         try:
-            qbo_bill = create_qbo_bill(
-                qb_client=qb_client,
-                payable_bill=payable_bill,
-                expense_account_id=request.query_params.get("expense_account_id"),
-            )
-            payable_bill.qbo_id = qbo_bill.Id
-            payable_bill.status = BillStatusChoices.APPROVED
-            payable_bill.save()
+            with transaction.atomic():
+                qbo_bill = create_qbo_bill(
+                    qb_client=qb_client,
+                    payable_bill=payable_bill,
+                    expense_account_id=request.query_params.get("expense_account_id"),
+                )
+                payable_bill.qbo_id = qbo_bill.Id
+                payable_bill.status = BillStatusChoices.APPROVED
+                payable_bill.approved_at = timezone.now()
+                payable_bill.save()
             return response.Response(
                 {
                     "message": "Payable Bills approved and saved in quickbooks",
@@ -450,18 +453,20 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             )
 
         try:
-            qbo_invoice = create_qbo_invoice(
-                qb_client=qb_client, invoice_instance=invoice
-            )
-            attachment_stats = attach_invoice_assets_to_qbo(
-                qb_client=qb_client,
-                qbo_invoice=qbo_invoice,
-                invoice_instance=invoice,
-                attachment_scope="non_email_only",
-            )
-            invoice.qbo_id = qbo_invoice.Id
-            invoice.status = BillStatusChoices.APPROVED
-            invoice.save()
+            with transaction.atomic():
+                qbo_invoice = create_qbo_invoice(
+                    qb_client=qb_client, invoice_instance=invoice
+                )
+                attachment_stats = attach_invoice_assets_to_qbo(
+                    qb_client=qb_client,
+                    qbo_invoice=qbo_invoice,
+                    invoice_instance=invoice,
+                    attachment_scope="non_email_only",
+                )
+                invoice.qbo_id = qbo_invoice.Id
+                invoice.status = BillStatusChoices.APPROVED
+                invoice.approved_at = timezone.now()
+                invoice.save()
 
         except QuickbooksException as exc:
             if handle_qbo_auth_failure(exc):
@@ -506,18 +511,20 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             )
 
         try:
-            qbo_invoice = get_qbo_invoice(
-                qb_client=qb_client, qbo_invoice_id=invoice.qbo_id
-            )
-            attachment_stats = attach_invoice_assets_to_qbo(
-                qb_client=qb_client,
-                qbo_invoice=qbo_invoice,
-                invoice_instance=invoice,
-                attachment_scope="email_only",
-            )
-            qbo_invoice.send(qb=qb_client)
-            invoice.status = BillStatusChoices.SENT
-            invoice.save()
+            with transaction.atomic():
+                qbo_invoice = get_qbo_invoice(
+                    qb_client=qb_client, qbo_invoice_id=invoice.qbo_id
+                )
+                attachment_stats = attach_invoice_assets_to_qbo(
+                    qb_client=qb_client,
+                    qbo_invoice=qbo_invoice,
+                    invoice_instance=invoice,
+                    attachment_scope="email_only",
+                )
+                qbo_invoice.send(qb=qb_client)
+                invoice.status = BillStatusChoices.SENT
+                invoice.sent_at = timezone.now()
+                invoice.save()
 
         except QuickbooksException as exc:
             if handle_qbo_auth_failure(exc):
