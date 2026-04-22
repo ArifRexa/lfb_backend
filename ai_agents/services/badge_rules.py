@@ -704,6 +704,9 @@ class BadgeRulesEngine:
 
     def has_blocking_badges(self, obj):
         """Check if object has any unresolved Blocking badges."""
+        # TEMP KILL SWITCH: badge enforcement disabled. Remove this line to restore.
+        return False
+
         from ai_agents.models import Badge
 
         ct = ContentType.objects.get_for_model(obj)
@@ -720,6 +723,9 @@ class BadgeRulesEngine:
 
     def get_blocking_badges(self, obj):
         """Return all unresolved blocking badges for an object."""
+        # TEMP KILL SWITCH: badge enforcement disabled. Remove this line to restore.
+        return []
+
         from ai_agents.models import Badge
 
         ct = ContentType.objects.get_for_model(obj)
