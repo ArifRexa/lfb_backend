@@ -62,6 +62,8 @@ class Bill(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
+    name = models.CharField(max_length=255, blank=True, default="")
+
     # Reference fields
     client = models.ForeignKey(
         "user.User",

@@ -91,6 +91,7 @@ from purchase_order.models import (
     Order as POOrder,
 )
 from purchase_order.views.order import OrderVendorServiceSerializer
+from django.contrib.postgres.aggregates import ArrayAgg
 
 
 # Supported file extensions for invoice extraction
@@ -529,16 +530,72 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             status=status.HTTP_200_OK,
         )
 
-    @decorators.action(methods=["get"], detail=False, url_path="billable-projects")
-    def get_billable_projects(self, request, *args, **kwargs):
-        queryset = Project.objects.select_related(
-            "client",
-        ).filter(
-            ~Q(client__billing_type="")
-            | Q(status=ProjectStatusChoices.BILLABLE)
-            | Q(status=ProjectStatusChoices.BILLED)
-            | Q(status=ProjectStatusChoices.PAID)
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="status",
+                description="status of the receivables",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                enum=[
+                    "ready_to_bill",
+                    "draft",
+                    "sent",
+                    "paid",
+                    "overdue",
+                ],
+            )
+        ],
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="receivables")
+    def get_receivables(self, request, *args, **kwargs):
+        invoices = (
+            Invoice.objects.all()
+            .select_related("client")
+            .annotate(
+                type=Value("invoice"),
+                related_tasks=ArrayAgg(
+                    "task_lines__task__name",
+                    distinct=True,
+                    filter=Q(task_lines__task__isnull=False),
+                ),
+                amount=F("total_amount"),
+                client_info=Case(
+                    When(
+                        client__isnull=False,
+                        then=JSONObject(
+                            id=F("client__id"),
+                            name=F("client__name"),
+                            image=F("client__image"),
+                        ),
+                    ),
+                    default=None,
+                ),
+            )
+            .values("id", "name", "client_info", "related_tasks", "type", "amount")
         )
+        projects = Project.objects.annotate(
+            type=Value("project"),
+            related_tasks=ArrayAgg(
+                "tasks__name", distinct=True, filter=Q(tasks__is_billable=True)
+            ),
+            amount=F("billing_amount"),
+            client_info=Case(
+                When(
+                    client__isnull=False,
+                    then=JSONObject(
+                        id=F("client__id"),
+                        name=F("client__name"),
+                        image=F("client__image"),
+                    ),
+                ),
+                default=None,
+            ),
+        ).values("id", "name", "client_info", "related_tasks", "type", "amount")
+
+        qs = invoices.union(projects)
+        return self.get_paginated_response(self.paginate_queryset(qs))
 
     @decorators.action(methods=["get", "post"], detail=True, url_path="payments")
     def cl_payments(self, request, pk):
