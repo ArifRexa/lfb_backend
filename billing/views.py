@@ -556,6 +556,14 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             Invoice.objects.all()
             .select_related("client")
             .annotate(
+                _name=Case(
+                    When(
+                        Q(name="") | Q(name__isnull=True),
+                        then=F("project__name"),
+                    ),
+                    default=F("name"),
+                    output_field=CharField(),
+                ),
                 type=Value("invoice"),
                 related_tasks=ArrayAgg(
                     "task_lines__task__name",
@@ -577,7 +585,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             )
             .values(
                 "id",
-                "name",
+                "_name",
                 "client_info",
                 "related_tasks",
                 "type",
@@ -586,6 +594,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             )
         )
         projects = Project.objects.annotate(
+            _name=F("name"),
             type=Value("project"),
             related_tasks=ArrayAgg(
                 "tasks__name",
@@ -608,7 +617,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             ),
         ).values(
             "id",
-            "name",
+            "_name",
             "client_info",
             "related_tasks",
             "type",
@@ -639,6 +648,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         qs = qs.distinct().order_by("-created_at")
 
         for item in qs:
+            item["name"] = item.pop("_name") or ""
             if item["type"] == "invoice":
                 item["status_display"] = BillStatusChoices.get_display(item["status"])
             else:
