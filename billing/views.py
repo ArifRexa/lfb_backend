@@ -499,9 +499,6 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     )
     def send_to_client(self, request, pk):
         invoice: Invoice = self.get_object()
-        if not invoice.status == BillStatusChoices.APPROVED or not invoice.approved_at:
-            raise ValidationError("Please approve the invoice")
-
         qb_client = get_qbo_client()
 
         if not qb_client:
