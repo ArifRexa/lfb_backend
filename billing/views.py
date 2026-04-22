@@ -465,7 +465,6 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 )
                 invoice.qbo_id = qbo_invoice.Id
                 invoice.status = BillStatusChoices.APPROVED
-                invoice.approved_at = timezone.now()
                 invoice.save()
 
         except QuickbooksException as exc:
@@ -523,7 +522,6 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 )
                 qbo_invoice.send(qb=qb_client)
                 invoice.status = BillStatusChoices.SENT
-                invoice.sent_at = timezone.now()
                 invoice.save()
 
         except QuickbooksException as exc:
