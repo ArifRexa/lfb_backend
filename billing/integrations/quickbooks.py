@@ -466,9 +466,6 @@ def get_or_create_customer_ref(qb_client, user: User):
 def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     instance_billing_address = invoice_instance.billing_address
 
-    if not instance_billing_address:
-        raise ValidationError("Billing address not set")
-
     lines = (
         build_qbo_product_lines(
             qb_client=qb_client,
@@ -548,15 +545,14 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     invoice.AllowOnlineCreditCardPayment = True
     invoice.AllowOnlineACHPayment = True
 
-    billing_address = Address()
-
-    billing_address.Line1 = instance_billing_address.address_line1
-    billing_address.Line2 = instance_billing_address.address_line2
-    billing_address.City = instance_billing_address.city
-    billing_address.PostalCode = instance_billing_address.postal_code
-    billing_address.CountrySubDivisionCode = instance_billing_address.state
-
-    invoice.BillAddr = billing_address
+    if instance_billing_address:
+        billing_address = Address()
+        billing_address.Line1 = instance_billing_address.address_line1
+        billing_address.Line2 = instance_billing_address.address_line2
+        billing_address.City = instance_billing_address.city
+        billing_address.PostalCode = instance_billing_address.postal_code
+        billing_address.CountrySubDivisionCode = instance_billing_address.state
+        invoice.BillAddr = billing_address
     invoice.DocNumber = invoice_instance.code
 
     invoice.Line = lines
