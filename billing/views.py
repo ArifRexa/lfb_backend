@@ -430,14 +430,14 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         url_name="approve",
     )
     def approve(self, request, pk=None):
-        """Approve a draft bill."""
+        """Approve and save the invoice in quickbooks"""
         invoice: Invoice = self.get_object()
-        if invoice.status != BillStatusChoices.DRAFT:
-            raise ValidationError("Only draft bills can be approved")
-        if invoice.total_amount <= 0:
-            raise ValidationError(
-                "Cannot approve bill with zero or negative total amount"
-            )
+        # if invoice.status != BillStatusChoices.DRAFT:
+        #     raise ValidationError("Only draft bills can be approved")
+        # if invoice.total_amount <= 0:
+        #     raise ValidationError(
+        #         "Cannot approve bill with zero or negative total amount"
+        #     )
         # if not invoice.billing_address:
         #     raise ValidationError("Bill must have billing address to be approved")
 
