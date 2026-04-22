@@ -1,14 +1,14 @@
 from app.utils.views import BaseModelViewSet
 from preference.models import UserPreference
-from preference.serializers.menuPreferenceConfig import MenuPreferenceConfigSerializer
+from preference.serializers.userPreferenceConfig import UserPreferenceConfigSerializer
 
 from rest_framework import decorators, response, status
 from rest_framework.parsers import FormParser, JSONParser
 
 
-class MenuPreferenceViewSet(BaseModelViewSet):
+class UserPreferenceViewSet(BaseModelViewSet):
     queryset = UserPreference.objects.all()
-    serializer_class = MenuPreferenceConfigSerializer
+    serializer_class = UserPreferenceConfigSerializer
     parser_classes = [JSONParser, FormParser]
 
     @decorators.action(
