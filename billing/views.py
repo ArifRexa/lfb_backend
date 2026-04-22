@@ -18,6 +18,8 @@ from django.db.models import (
     Sum,
     Value,
     When,
+    QuerySet,
+    CharField,
 )
 from django.db.models.functions import Coalesce, Extract, JSONObject, Round
 from django.shortcuts import redirect
@@ -540,7 +542,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 location=OpenApiParameter.QUERY,
                 enum=[
                     "ready_to_bill",
-                    "draft",
+                    "generated",
                     "sent",
                     "paid",
                     "overdue",
@@ -573,13 +575,25 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     default=None,
                 ),
             )
-            .values("id", "name", "client_info", "related_tasks", "type", "amount")
+            .values(
+                "id",
+                "name",
+                "client_info",
+                "related_tasks",
+                "type",
+                "amount",
+                "status",
+            )
         )
         projects = Project.objects.annotate(
             type=Value("project"),
             related_tasks=ArrayAgg(
-                "tasks__name", distinct=True, filter=Q(tasks__is_billable=True)
-            ),
+                "tasks__name",
+                distinct=True,
+                filter=Q(
+                    tasks__is_billable=True, tasks__invoice_task_line__isnull=True
+                ),
+            ),  # the ready to bill tasks that are not yet billed
             amount=F("billing_amount"),
             client_info=Case(
                 When(
@@ -592,9 +606,46 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 ),
                 default=None,
             ),
-        ).values("id", "name", "client_info", "related_tasks", "type", "amount")
+        ).values(
+            "id",
+            "name",
+            "client_info",
+            "related_tasks",
+            "type",
+            "amount",
+            "status",
+        )
 
-        qs = invoices.union(projects)
+        qs = QuerySet()
+
+        status = request.query_params.get("status")
+        if status == "ready_to_bill":
+            qs = projects.filter(
+                related_tasks__isnull=False,
+            )
+        elif status == "generated":
+            qs = invoices.filter(
+                status__in=[BillStatusChoices.DRAFT, BillStatusChoices.APPROVED]
+            )
+        elif status == "sent":
+            qs = invoices.filter(status__in=[BillStatusChoices.SENT])
+        elif status == "paid":
+            qs = invoices.filter(
+                status__in=[BillStatusChoices.PAID, BillStatusChoices.DEPOSITED]
+            )
+        elif status == "overdue":
+            qs = invoices.filter(due_date__lt=timezone.now().date())
+
+        qs = qs.distinct().order_by("-created_at")
+
+        for item in qs:
+            if item["type"] == "invoice":
+                item["status_display"] = BillStatusChoices.get_display(item["status"])
+            else:
+                item["status_display"] = ProjectStatusChoices.get_display(
+                    item["status"]
+                )
+
         return self.get_paginated_response(self.paginate_queryset(qs))
 
     @decorators.action(methods=["get", "post"], detail=True, url_path="payments")
