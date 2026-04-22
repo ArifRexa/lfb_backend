@@ -34,7 +34,10 @@ from inventory.serializers import (
 )
 from library.serializers import AssetSerializer
 from project.models import Project
-from project.serializers.project import ProjectMiniSerializer
+from project.serializers.project import (
+    ProjectMiniSerializer,
+    OnlyProjectDetailsMiniSerializer,
+)
 from project.serializers.task import TaskMiniSerializer
 from purchase_order.models import OrderItem as POItem
 from purchase_order.serializers.order import (
@@ -985,7 +988,7 @@ class InvoiceListSerializer(BaseModelSerializer):
     code = serializers.CharField(read_only=True)
     amount_paid = serializers.ReadOnlyField()
     representor_serializers = {
-        "project": ProjectMiniSerializer,
+        "project": OnlyProjectDetailsMiniSerializer,
         "client": UserBasicInfoSerializer,
     }
 
@@ -1001,6 +1004,8 @@ class InvoiceListSerializer(BaseModelSerializer):
             "due_date",
             "client",
             "bill_date",
+            "project",
+            "client",
             "created_at",
             "updated_at",
         ]
