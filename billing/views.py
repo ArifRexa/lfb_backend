@@ -435,8 +435,8 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             raise ValidationError(
                 "Cannot approve bill with zero or negative total amount"
             )
-        if not invoice.billing_address:
-            raise ValidationError("Bill must have billing address to be approved")
+        # if not invoice.billing_address:
+        #     raise ValidationError("Bill must have billing address to be approved")
 
         qb_client = get_qbo_client()
         if not qb_client:
