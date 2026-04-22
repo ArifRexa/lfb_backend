@@ -306,18 +306,19 @@ class Bill(ModelMixin):
 
     def save(self, *args, **kwargs):
         """Save the bill instance."""
+        self.clean_status(self.status)
         super().save(*args, **kwargs)
 
-        if self.status in [BillStatusChoices.DRAFT]:
-            self.project.status = ProjectStatusChoices.BILLABLE
-        elif self.status in [BillStatusChoices.APPROVED, BillStatusChoices.SENT]:
-            self.project.status = ProjectStatusChoices.BILLED
-        elif self.status in [
-            BillStatusChoices.PAID,
-            BillStatusChoices.DEPOSITED,
-        ] and self.project.billing_type not in [ClientBillingTypeChoices.RETAINER]:
-            self.project.status = ProjectStatusChoices.PAID
-        self.project.save()
+        # if self.status in [BillStatusChoices.DRAFT]:
+        #     self.project.status = ProjectStatusChoices.BILLABLE
+        # elif self.status in [BillStatusChoices.APPROVED, BillStatusChoices.SENT]:
+        #     self.project.status = ProjectStatusChoices.BILLED
+        # elif self.status in [
+        #     BillStatusChoices.PAID,
+        #     BillStatusChoices.DEPOSITED,
+        # ] and self.project.billing_type not in [ClientBillingTypeChoices.RETAINER]:
+        #     self.project.status = ProjectStatusChoices.PAID
+        # self.project.save()
 
     def __str__(self):
         return f"{self.code} - {self.client.name} - {self.total_amount}"

@@ -978,7 +978,7 @@ class InvoiceAssetSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
-class InvoiceStatusUpdateSerializer(BaseModelSerializer):
+class InvoiceUpdateStatusSerializer(BaseModelSerializer):
     class Meta:
         model = Invoice
         fields = ["status"]

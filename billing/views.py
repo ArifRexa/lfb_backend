@@ -86,7 +86,7 @@ from billing.serializers import (
     InvoiceListSerializer,
     InvoicePaymentSerializer,
     InvoiceSerializer,
-    InvoiceStatusUpdateSerializer,
+    InvoiceUpdateStatusSerializer,
     POItemServiceLinkSerializer,
     PayableBillSerializer,
 )
@@ -310,7 +310,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         "list": InvoiceListSerializer,
         "get_project_co_items": BillableOrderItemSerializer,
         "cl_payments": InvoicePaymentSerializer,  # create/list payments
-        "update_status": InvoiceStatusUpdateSerializer,
+        "update_status": InvoiceUpdateStatusSerializer,
     }
     serializer_class = InvoiceSerializer
     idempotent_actions = ["create"]  # only create action is idempotent.
@@ -724,7 +724,16 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
 
     @decorators.action(methods=["patch"], detail=True, url_path="update-status")
     def update_status(self, request, pk):
-        return super().update(request)
+        invoice = self.get_object()
+        serializer = self.get_serializer(
+            invoice,
+            data={"status": request.data.get("status")},
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            serializer.save()
+        return response.Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         methods=["get"],
