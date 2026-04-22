@@ -553,7 +553,14 @@ class InvoiceVendorServiceLine(ModelMixin):
     description = models.TextField(default="", blank=True)
     rate = MoneyField()
     quantity = models.IntegerField(default=1)
-    amount = MoneyField(default=Decimal(0))
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("rate") * F("quantity"),
+            output_field=MoneyField(),
+        ),
+        output_field=MoneyField(),
+        db_persist=True,
+    )
 
     is_taxable = models.BooleanField(default=False)
 
