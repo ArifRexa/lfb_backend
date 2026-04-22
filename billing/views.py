@@ -464,7 +464,9 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     attachment_scope="non_email_only",
                 )
                 invoice.qbo_id = qbo_invoice.Id
-                invoice.status = BillStatusChoices.APPROVED
+                if invoice.status == BillStatusChoices.DRAFT:
+                    # only change the status to approved if it was draft, don't change it if it was already approved or sent or paid or deposited or cancelled
+                    invoice.status = BillStatusChoices.APPROVED
                 invoice.save()
 
         except QuickbooksException as exc:
@@ -521,7 +523,9 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     attachment_scope="email_only",
                 )
                 qbo_invoice.send(qb=qb_client)
-                invoice.status = BillStatusChoices.SENT
+                if invoice.status == BillStatusChoices.APPROVED:
+                    # only change the status to sent if it was approved, don't change it if it was already sent or paid or deposited or cancelled
+                    invoice.status = BillStatusChoices.SENT
                 invoice.save()
 
         except QuickbooksException as exc:
