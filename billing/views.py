@@ -11,6 +11,7 @@ from django.db.models import (
     ExpressionWrapper,
     F,
     FloatField,
+    Func,
     OuterRef,
     Prefetch,
     Q,
@@ -21,7 +22,14 @@ from django.db.models import (
     QuerySet,
     CharField,
 )
-from django.db.models.functions import Coalesce, Extract, JSONObject, Round
+from django.db.models.functions import (
+    Coalesce,
+    Extract,
+    JSONObject,
+    Round,
+    Concat,
+    Cast,
+)
 from django.shortcuts import redirect
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -582,10 +590,21 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     ),
                     default=None,
                 ),
+                code=Concat(
+                    Value("INV-"),
+                    Func(
+                        Cast(F("id"), output_field=CharField()),
+                        Value(5),
+                        Value("0"),
+                        function="LPAD",
+                        output_field=CharField(),
+                    ),
+                ),
             )
             .values(
                 "id",
                 "_name",
+                "code",
                 "client_info",
                 "related_tasks",
                 "type",
@@ -618,6 +637,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         ).values(
             "id",
             "_name",
+            "code",
             "client_info",
             "related_tasks",
             "type",
