@@ -265,7 +265,7 @@ class Bill(ModelMixin):
 
     @property
     def code(self):
-        return f"INV-{self.pk:05d}"
+        return f"INV-{self.pk:05d}" if self.pk else ""
 
     def clean_status(self, value):
         """Set timestamp when status changes."""
