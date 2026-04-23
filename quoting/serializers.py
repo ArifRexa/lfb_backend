@@ -17,7 +17,7 @@ from quoting.models import (
 class UserMiniSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "name"]
+        fields = ["id", "name", "username", "email", "phone"]
 
 
 class ProjectMiniSerializer(serializers.ModelSerializer):
@@ -29,7 +29,7 @@ class ProjectMiniSerializer(serializers.ModelSerializer):
 class AddressMiniSerializer(serializers.ModelSerializer):
     class Meta:
         model = Address
-        fields = ["id", "name"]
+        fields = ["id", "name","email", "address_line1", "address_line2", "city", "state", "postal_code"]
 
 
 class ProductMiniSerializer(serializers.ModelSerializer):
