@@ -128,16 +128,22 @@ class PricingRule(ModelMixin):
 
     def calculate_unit_price(self, component_costs: dict, range_price=None) -> Decimal:
         if self.margin_type == MarginTypeChoices.FIXED_PRICE:
-            return self.margin_value
+            return self.margin_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
         if self.margin_type == MarginTypeChoices.PRICE_RANGE:
             price = range_price if range_price is not None else (self.price_min or Decimal("0"))
-            return max(self.price_min or Decimal("0"), min(self.price_max or Decimal("9999"), price))
+            clamped = max(self.price_min or Decimal("0"), min(self.price_max or Decimal("9999"), price))
+            return clamped.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
         assembled = sum(component_costs.get(c, Decimal("0")) for c in self.cost_components)
+
         if self.margin_type == MarginTypeChoices.FIXED_MARGIN:
             return (assembled + self.margin_value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
         if self.margin_type == MarginTypeChoices.PERCENT_MARGIN:
             return (assembled * (1 + self.margin_value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        return assembled
+
+        return assembled.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     def calculate_one_time_fees(self, fee_overrides=None) -> Decimal:
         total = Decimal("0")

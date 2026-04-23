@@ -1,6 +1,6 @@
 import django.db.transaction
 from inventory.constants import MovementTypeChoices
-from project.serializers import ProjectMiniSerializer
+from project.serializers.project import ProjectMiniSerializer
 from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
@@ -41,7 +41,7 @@ class OrderVendorServiceSerializer(BaseModelSerializer):
 
 
 class OrderItemSerializer(BaseModelSerializer):
-    id = serializers.IntegerField(required=False)   
+    id = serializers.IntegerField(required=False)
     amount = serializers.DecimalField(max_digits=10, decimal_places=2, read_only=True)
     project = ProjectMiniSerializer(
         source="client_order_item.order.project", read_only=True
@@ -59,9 +59,9 @@ class OrderItemSerializer(BaseModelSerializer):
             ]
             services.sort(key=lambda s: (s.ordering, s.id))
             return OrderVendorServiceSerializer(services, many=True).data
-        qs = obj.client_order_item.linked_services.filter(order_id=obj.order_id).order_by(
-            "ordering", "id"
-        )
+        qs = obj.client_order_item.linked_services.filter(
+            order_id=obj.order_id
+        ).order_by("ordering", "id")
         return OrderVendorServiceSerializer(qs, many=True).data
 
     @property
@@ -109,37 +109,65 @@ class OrderSerializer(BaseModelSerializer):
         fields = "__all__"
         ref_name = "purchase_order"
 
-    def validate_items(self, data: list):
-        grouped: dict[tuple, dict[str, Any]] = {}
-        for entry in data:
-            product = entry.get("product")
-            client = entry.get("client")
-            client_order_item = entry.get("client_order_item")
+    def _upsert_items(self, instance: Order, items_data: list[dict[str, Any]]) -> None:
+        existing_items = instance.items.in_bulk()
+        to_update_items = []
+        to_create_items = []
 
-            key = (
-                entry.get("id"),
-                getattr(product, "id", None),
-                getattr(client, "id", None),
-                entry.get("color"),
-                entry.get("unit_cost"),
-                getattr(client_order_item, "id", None),
-            )
+        for item in items_data:
+            if existing_item := existing_items.pop(item.get("id"), None):
+                for key, value in item.items():
+                    if key == "id":
+                        continue
+                    setattr(existing_item, key, value)
+                to_update_items.append(existing_item)
+            else:
+                to_create_items.append(OrderItem(**item | {"order": instance}))
+        OrderItem.objects.bulk_create(to_create_items)
+        OrderItem.objects.bulk_update(
+            to_update_items,
+            fields=[
+                "product",
+                "color",
+                "quantity",
+                "unit_cost",
+                "client_order_item",
+            ],
+        )
+        OrderItem.objects.filter(id__in=existing_items.keys()).delete()
 
-            if existing := grouped.get(key):
-                existing["quantity"] += entry["quantity"]
-                continue
+    def _upsert_vendor_services(
+        self, instance: Order, vendor_services_data: list[dict[str, Any]]
+    ) -> None:
+        existing_services = instance.vendor_services.in_bulk()
+        to_update_services = []
+        to_create_services = []
 
-            grouped[key] = {
-                "id": key[0],
-                "product_id": key[1],
-                "client_id": key[2],
-                "color": key[3],
-                "unit_cost": key[4],
-                "client_order_item_id": key[5],
-                "quantity": entry["quantity"],
-            }
-
-        return list(grouped.values())
+        for service in vendor_services_data:
+            if existing_service := existing_services.pop(service.get("id"), None):
+                for key, value in service.items():
+                    if key == "id":
+                        continue
+                    setattr(existing_service, key, value)
+                to_update_services.append(existing_service)
+            else:
+                to_create_services.append(
+                    OrderVendorService(**service | {"order": instance})
+                )
+        OrderVendorService.objects.bulk_create(to_create_services)
+        OrderVendorService.objects.bulk_update(
+            to_update_services,
+            fields=[
+                "vendor_service",
+                "description",
+                "rate",
+                "quantity",
+                "amount",
+                "customer_order",
+                "client_order_item",
+            ],
+        )
+        OrderVendorService.objects.filter(id__in=existing_services.keys()).delete()
 
     @django.db.transaction.atomic
     def create(self, validated_data: dict[str, Any]) -> Any:
@@ -147,143 +175,21 @@ class OrderSerializer(BaseModelSerializer):
         vendor_services_data = validated_data.pop("vendor_services", [])
 
         purchase_order = Order.objects.create(**validated_data)
-
-        # Vendor services with ordering support
-        to_create_vendor_services = []
-        for index, data in enumerate(vendor_services_data):
-            data = dict(data)
-
-            data.pop("id", None)
-            data.pop("ordering", None)  # ignore frontend ordering
-
-            to_create_vendor_services.append(
-                OrderVendorService(
-                    **data,
-                    order=purchase_order,
-                    ordering=index,  # backend controlled order
-                )
-            )
-
-        to_create_order_items = [
-            OrderItem(**data | {"order": purchase_order}) for data in items_data
-        ]
-
-        OrderVendorService.objects.bulk_create(to_create_vendor_services)
-        OrderItem.objects.bulk_create(to_create_order_items)
-
+        self._upsert_items(purchase_order, items_data)
+        self._upsert_vendor_services(purchase_order, vendor_services_data)
         return purchase_order
 
     @django.db.transaction.atomic
     def update(self, instance: Order, validated_data: dict[str, Any]) -> Any:
         vendor_services_data = validated_data.pop("vendor_services", None)
         items_data = validated_data.pop("items", None)
-
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-
         self._upsert_vendor_services(instance, vendor_services_data)
         self._upsert_items(instance, items_data)
 
         return instance
-
-    def _upsert_vendor_services(
-        self, instance: Order, vendor_services_data: list[dict[str, Any]] | None
-    ) -> None:
-        if vendor_services_data is None:
-            return
-
-        if vendor_services_data == []:
-            instance.vendor_services.all().delete()
-            return
-
-        existing_services = instance.vendor_services.in_bulk()
-        to_update_services: list[OrderVendorService] = []
-        to_create_services: list[OrderVendorService] = []
-
-        service_fields = [
-            "vendor_service",
-            "description",
-            "rate",
-            "quantity",
-            "ordering",
-            "client_order_item",
-            "customer_order",
-        ]
-
-        for index, service_data in enumerate(vendor_services_data):
-            service_data = dict(service_data)
-            service_data.pop("ordering", None)  # backend controlled ordering
-            service_id = service_data.pop("id", None)
-
-            if service_id is not None and (
-                order_service := existing_services.pop(service_id, None)
-            ):
-                to_update_services.append(order_service)
-            else:
-                order_service = OrderVendorService(order=instance)
-                to_create_services.append(order_service)
-
-            order_service.order = instance
-            order_service.ordering = index
-            for attr, value in service_data.items():
-                setattr(order_service, attr, value)
-
-        if to_update_services:
-            OrderVendorService.objects.bulk_update(
-                to_update_services,
-                service_fields,
-            )
-
-        if to_create_services:
-            OrderVendorService.objects.bulk_create(to_create_services)
-
-        if existing_services:
-            OrderVendorService.objects.filter(id__in=list(existing_services.keys())).delete()
-
-    def _upsert_items(
-        self, instance: Order, items_data: list[dict[str, Any]] | None
-    ) -> None:
-
-        if items_data is None:
-            return
-
-        if items_data == []:
-            OrderItem.objects.filter(order=instance).delete()
-            return
-
-        existing_items: dict[int, OrderItem] = instance.items.in_bulk()
-        to_update: list[OrderItem] = []
-        to_create: list[OrderItem] = []
-
-        for item in items_data:
-            item_data = dict(item)
-            item_id = item_data.pop("id", None)
-            if item_id is not None and (existing_item := existing_items.pop(item_id, None)):
-                to_update.append(existing_item)
-            else:
-                existing_item = OrderItem(order=instance)
-                to_create.append(existing_item)
-
-            existing_item.order = instance
-            for attr, value in item_data.items():
-                setattr(existing_item, attr, value)
-
-        OrderItem.objects.bulk_create(to_create)
-        OrderItem.objects.bulk_update(
-            to_update,
-            fields=[
-                "product",
-                "client",
-                "client_order_item",
-                "color",
-                "unit_cost",
-                "quantity",
-                "order",
-            ],
-        )
-        if existing_items:
-            OrderItem.objects.filter(id__in=list(existing_items.keys())).delete()
 
 
 class OrderReceiveShipmentSerializer(serializers.Serializer):

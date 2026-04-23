@@ -1,5 +1,10 @@
 from decimal import Decimal
+from django.db import transaction
 from rest_framework import serializers
+from user.models import User, Address
+from project.models import Project
+from inventory.models import Product
+from purchase_order.models import Vendor, VendorService
 from quoting.models import (
     Quote,
     QuoteLineItem,
@@ -7,6 +12,48 @@ from quoting.models import (
     PricingRule,
     ShippingMarkupRule,
 )
+
+
+class UserMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["id", "name"]
+
+
+class ProjectMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Project
+        fields = ["id", "name"]
+
+
+class AddressMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Address
+        fields = ["id", "name"]
+
+
+class ProductMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Product
+        fields = ["id", "name", "sku"]
+
+
+class VendorMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Vendor
+        fields = ["id", "name"]
+
+
+class PricingRuleMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PricingRule
+        fields = ["id", "name", "category"]
+
+
+class VendorServiceMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = VendorService
+        fields = ["id", "name"]
 
 
 class PricingRuleSerializer(serializers.ModelSerializer):
@@ -22,6 +69,33 @@ class ShippingMarkupRuleSerializer(serializers.ModelSerializer):
 
 
 class QuoteLineItemSerializer(serializers.ModelSerializer):
+    product = ProductMiniSerializer(read_only=True)
+    product_id = serializers.PrimaryKeyRelatedField(
+        source="product",
+        queryset=Product.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+
+    vendor = VendorMiniSerializer(read_only=True)
+    vendor_id = serializers.PrimaryKeyRelatedField(
+        source="vendor",
+        queryset=Vendor.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+
+    pricing_rule = PricingRuleMiniSerializer(read_only=True)
+    pricing_rule_id = serializers.PrimaryKeyRelatedField(
+        source="pricing_rule",
+        queryset=PricingRule.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+
     margin_amount = serializers.SerializerMethodField()
     margin_percent = serializers.SerializerMethodField()
     rule_formula = serializers.CharField(
@@ -35,10 +109,12 @@ class QuoteLineItemSerializer(serializers.ModelSerializer):
         model = QuoteLineItem
         fields = [
             "id",
-            "quote",
             "product",
+            "product_id",
             "vendor",
+            "vendor_id",
             "pricing_rule",
+            "pricing_rule_id",
             "description",
             "sku",
             "color",
@@ -119,8 +195,47 @@ class QuoteServiceLineSerializer(serializers.ModelSerializer):
 
 
 class QuoteSerializer(serializers.ModelSerializer):
+    client = UserMiniSerializer(read_only=True)
+    client_id = serializers.PrimaryKeyRelatedField(
+        source="client",
+        queryset=User.objects.all(),
+        write_only=True,
+    )
+
+    project = ProjectMiniSerializer(read_only=True, allow_null=True)
+    project_id = serializers.PrimaryKeyRelatedField(
+        source="project",
+        queryset=Project.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+
+    prepared_by = UserMiniSerializer(read_only=True)
+    prepared_by_id = serializers.PrimaryKeyRelatedField(
+        source="prepared_by",
+        queryset=User.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+
+    ship_to_address = AddressMiniSerializer(read_only=True, allow_null=True)
+    ship_to_address_id = serializers.PrimaryKeyRelatedField(
+        source="ship_to_address",
+        queryset=Address.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+
+    parent_quote = serializers.SerializerMethodField()
+
     line_items = QuoteLineItemSerializer(many=True, read_only=True)
-    service_lines = QuoteServiceLineSerializer(many=True, read_only=True)
+    line_items_data = QuoteLineItemSerializer(
+        many=True, write_only=True, required=True, source="line_items"
+    )
+
     client_name = serializers.CharField(source="client.name", read_only=True)
     prepared_by_name = serializers.CharField(
         source="prepared_by.name", read_only=True, default=""
@@ -134,10 +249,15 @@ class QuoteSerializer(serializers.ModelSerializer):
             "code",
             "title",
             "client",
+            "client_id",
             "client_name",
             "project",
+            "project_id",
             "prepared_by",
+            "prepared_by_id",
             "prepared_by_name",
+            "ship_to_address",
+            "ship_to_address_id",
             "notes",
             "client_message",
             "subtotal",
@@ -158,7 +278,7 @@ class QuoteSerializer(serializers.ModelSerializer):
             "parent_quote",
             "ship_to_address",
             "line_items",
-            "service_lines",
+            "line_items_data",
             "total_margin",
             "created_at",
             "updated_at",
@@ -177,6 +297,42 @@ class QuoteSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    @transaction.atomic
+    def create(self, validated_data):
+        self.line_items_data = validated_data.pop("line_items", [])
+
+        quote = Quote.objects.create(**validated_data)
+        for item in self.line_items_data:
+            QuoteLineItem.objects.create(quote=quote, **item)
+
+        quote.recalculate_totals()
+        return quote
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        line_items_data = validated_data.pop("line_items", None)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        if line_items_data is not None:
+            instance.line_items.all().delete()
+            for item in line_items_data:
+                QuoteLineItem.objects.create(quote=instance, **item)
+
+        instance.recalculate_totals()
+        return instance
+
+    def get_parent_quote(self, obj):
+        if not obj.parent_quote:
+            return None
+        return {
+            "id": obj.parent_quote.id,
+            "code": obj.parent_quote.code,
+            "title": obj.parent_quote.title,
+        }
 
     def get_total_margin(self, obj):
         revenue = obj.total
@@ -200,7 +356,13 @@ class QuoteSerializer(serializers.ModelSerializer):
 
 
 class QuoteListSerializer(serializers.ModelSerializer):
+    client = UserMiniSerializer(read_only=True)
+    project = ProjectMiniSerializer(read_only=True)
+    product = ProductMiniSerializer(read_only=True)
+    prepared_by = UserMiniSerializer(read_only=True)
+    ship_to_address = AddressMiniSerializer(read_only=True)
     client_name = serializers.CharField(source="client.name", read_only=True)
+    line_items = QuoteLineItemSerializer(many=True, read_only=True)
     item_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -210,9 +372,14 @@ class QuoteListSerializer(serializers.ModelSerializer):
             "code",
             "title",
             "client",
+            "project",
+            "prepared_by",
+            "ship_to_address",
+            "product",
             "client_name",
             "status",
             "total",
+            "line_items",
             "quote_date",
             "expiry_date",
             "item_count",

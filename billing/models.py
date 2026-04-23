@@ -588,6 +588,7 @@ class InvoiceAdditionalFeeLine(NameModelMixin):
 
 
 class InvoiceTaskLine(ModelMixin):
+    name = models.CharField(default="", blank=True, max_length=255)
     invoice = models.ForeignKey(
         Invoice, related_name="task_lines", on_delete=models.CASCADE
     )
@@ -609,6 +610,12 @@ class InvoiceTaskLine(ModelMixin):
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
+
+    def save(self, *args, **kwargs):
+        if not self.name:
+            # if not name, use task.name
+            self.name = self.task.name
+        super().save(*args, **kwargs)
 
 
 class ProjectTimeTrackerLine(ModelMixin):

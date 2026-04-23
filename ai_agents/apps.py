@@ -7,4 +7,5 @@ class AiAgentsConfig(AppConfig):
     verbose_name = "AI Agents"
 
     def ready(self):
-        import ai_agents.signals  # noqa: F401
+        pass
+        # import ai_agents.signals  # noqa: F401
