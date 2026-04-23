@@ -1,1 +1,1 @@
-from preference.serializers.menuPreferenceConfig import MenuPreferenceConfigSerializer
+from preference.serializers.userPreferenceConfig import UserPreferenceConfigSerializer

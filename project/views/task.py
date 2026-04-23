@@ -267,6 +267,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 & ~Q(subtasks__status=TaskStatusChoices.ARCHIVED),
             ),
             count_revisions=Count("revisions"),
+            count_files=Count("taskasset", distinct=True),
             timer_elapsed_total=(
                 F("total_elapsed_time")
                 + F("total_subtask_elapsed_time")
