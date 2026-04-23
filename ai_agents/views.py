@@ -7,6 +7,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework import decorators, response, status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
 from app.utils.views import BaseModelViewSet
@@ -669,3 +670,56 @@ class BadgeViewSet(BaseModelViewSet):
         ).select_related("owner", "escalated_to").order_by("-created_at")
 
         return response.Response(BadgeListSerializer(badges, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Client Portal — chip suggestions
+# ---------------------------------------------------------------------------
+
+
+class ClientChipsView(APIView):
+    """
+    `GET /api/v1/ai-agents/chips/`
+
+    Returns the persona-aware chip suggestions the CLIENT portal renders at
+    the top of the Bravo chat bar. CLIENT-only endpoint — staff receive 403
+    and should consume internal dashboards instead.
+
+    Response:
+        {
+          "persona": "large_structured" | "growing_brand" | "solo_operator" | "hands_off",
+          "persona_reason": "short heuristic explanation",
+          "chips": [
+            {"id": "...", "label": "...", "prompt": "...", "icon": "...", "priority": 1},
+            ...
+          ]
+        }
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Client portal chip suggestions",
+        description=(
+            "Return 3-4 persona-aware suggestion chips for the CLIENT's portal "
+            "chat bar. Dynamically includes chips for overdue invoices, new "
+            "proposals awaiting review, etc. CLIENT role only."
+        ),
+    )
+    def get(self, request):
+        user = request.user
+        if getattr(user, "role", None) != UserRoleChoices.CLIENT:
+            return response.Response(
+                {"error": "This endpoint is only available to client users."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        try:
+            limit = int(request.query_params.get("limit", 4))
+        except (TypeError, ValueError):
+            limit = 4
+
+        from ai_agents.services.client_chips import get_chips
+
+        payload = get_chips(user, limit=limit)
+        return response.Response(payload)

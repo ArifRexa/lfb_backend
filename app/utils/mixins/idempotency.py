@@ -14,6 +14,12 @@ def idempotent(func):
 
 
 class IdempotencyMixin:
+    idempotency_header = "HTTP_X_IDEMPOTENCY_KEY"
+    CACHE_TTL = 60 * 60 * 24
+    LOCK_TTL = 60
+
+    UNSAFE_METHODS = ["POST", "PUT", "PATCH", "DELETE"]
+
     """
     Reusable Idempotency Mixin for DRF views
 
@@ -25,12 +31,6 @@ class IdempotencyMixin:
     - Request body validation via hashing
     - Locking to prevent race conditions
     """
-
-    idempotency_header = "HTTP_X_IDEMPOTENCY_KEY"
-    CACHE_TTL = 60 * 60 * 24
-    LOCK_TTL = 60
-
-    UNSAFE_METHODS = ["POST", "PUT", "PATCH", "DELETE"]
 
     def get_idempotency_key(self, request):
         return request.META.get(self.idempotency_header) or request.headers.get(

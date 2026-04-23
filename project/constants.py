@@ -35,6 +35,10 @@ class ProjectStatusChoices(models.TextChoices):
     BILLED = "billed", "Billed"
     PAID = "paid", "Bill Paid"
 
+    @classmethod
+    def get_display(cls, value):
+        return dict(cls.choices).get(value, value)
+
 
 class TaskStatusChoices(models.TextChoices):
     """
@@ -288,14 +292,15 @@ class ProductionStageChoices(models.TextChoices):
     Separate from TaskStatusChoices — only set on production tasks.
     Jana advances these; Bravo prompts but never auto-advances.
     """
-    NOT_STARTED          = "not_started",          "Not Started"
-    OUT_FOR_VENDOR_QUOTE = "out_for_vendor_quote",  "Out for Vendor Quote"
-    IN_DESIGN            = "in_design",             "In Design"
+
+    NOT_STARTED = "not_started", "Not Started"
+    OUT_FOR_VENDOR_QUOTE = "out_for_vendor_quote", "Out for Vendor Quote"
+    IN_DESIGN = "in_design", "In Design"
     AWAITING_CLIENT_REVIEW = "awaiting_client_review", "Awaiting Client Review"
-    IN_PRODUCTION        = "in_production",         "In Progress Production"
-    COMPLETE_IN_HANDS    = "complete_in_hands",     "Complete / In Hands"
-    READY_TO_BILL        = "ready_to_bill",         "Ready to Bill"
-    BILLED               = "billed",               "Billed"
+    IN_PRODUCTION = "in_production", "In Progress Production"
+    COMPLETE_IN_HANDS = "complete_in_hands", "Complete / In Hands"
+    READY_TO_BILL = "ready_to_bill", "Ready to Bill"
+    BILLED = "billed", "Billed"
 
 
 class TaskAssetEntryTypeChoices(models.TextChoices):

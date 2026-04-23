@@ -15,6 +15,14 @@ from langchain_core.tools import BaseTool
 from asgiref.sync import sync_to_async
 from django.db.models import Q, Sum
 
+from ai_agents.tools._scope import (
+    client_must,
+    client_owns,
+    get_acting_user,
+    is_client,
+    scope_queryset_for_user,
+)
+
 
 # =============================================================================
 # SEARCH INVOICES
@@ -50,6 +58,9 @@ class SearchInvoicesTool(BaseTool):
         from billing.models import Invoice
 
         qs = Invoice.objects.select_related("client", "project").all()
+        # Bill.client is the owner FK; scoping here limits a CLIENT to their
+        # own invoices regardless of what client_id they try to pass in.
+        qs = scope_queryset_for_user(qs, client_path="client")
 
         if query:
             qs = qs.filter(
@@ -123,6 +134,10 @@ class GetInvoiceDetailsTool(BaseTool):
             # Try partial code match
             inv = Invoice.objects.filter(code__icontains=invoice_identifier).first()
         if not inv:
+            return {"error": f"Invoice not found: {invoice_identifier}"}
+        # Ownership gate: CLIENTs only see their own invoices. Mirror the
+        # "not found" message so they can't probe for invoice codes.
+        if client_owns(inv, client_path="client"):
             return {"error": f"Invoice not found: {invoice_identifier}"}
 
         product_lines = []
@@ -259,6 +274,7 @@ class GetBillableProjectsTool(BaseTool):
         qs = Project.objects.select_related("client", "proposal").filter(
             ~Q(client__isnull=True)
         )
+        qs = scope_queryset_for_user(qs, client_path="client")
         if client_id:
             qs = qs.filter(client_id=client_id)
 
@@ -319,6 +335,15 @@ class SearchPayableBillsTool(BaseTool):
     def _search_sync(self, status: Optional[str], limit: int) -> Dict[str, Any]:
         from billing.models import PayableBill
 
+        # Payable bills are vendor invoices (what LFB owes vendors) — never
+        # a CLIENT's concern. Block entirely.
+        acting = get_acting_user()
+        if is_client(acting):
+            return {
+                "message": "Vendor bills aren't available from your portal.",
+                "count": 0,
+            }
+
         qs = PayableBill.objects.all()
         if status:
             qs = qs.filter(status=status)
@@ -377,6 +402,8 @@ class GetInvoicePaymentsTool(BaseTool):
             invoice = Invoice.objects.get(id=invoice_id)
         except Invoice.DoesNotExist:
             return {"error": f"Invoice {invoice_id} not found"}
+        if client_owns(invoice, client_path="client"):
+            return {"error": f"Invoice {invoice_id} not found"}
 
         payments = []
         total_paid = 0
@@ -432,6 +459,7 @@ class GetBillingSummaryTool(BaseTool):
         from django.utils import timezone
 
         qs = Invoice.objects.all()
+        qs = scope_queryset_for_user(qs, client_path="client")
         if client_id:
             qs = qs.filter(client_id=client_id)
 

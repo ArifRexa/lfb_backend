@@ -36,12 +36,24 @@ from ai_agents.orchestrator.engine import AgentOrchestrator, OrchestratorCallbac
 
 logger = logging.getLogger(__name__)
 
-# Roles allowed to use the business assistant
+# Roles allowed to use the business assistant.
+#
+# CLIENT is included: CLIENT sessions are gated by:
+#   1. `get_registry_for_user(user)` (supervisor_agent) — only client-safe
+#      agents are reachable. Internal agents (inventory, PO, Slack, etc.)
+#      are physically filtered out of the router's candidate list.
+#   2. `scope_queryset_for_user()` (tools/_scope) — every DB read on a
+#      client-reachable tool filters by the caller's client FK.
+#   3. `client_must()` guards on every write tool, blocking CLIENT calls
+#      at the tool layer regardless of what the LLM tries.
+#   4. `_route_to_agent` refuses a route that isn't in the allowed
+#      registry, so hallucinated routes fall back to a polite refusal.
 ALLOWED_ROLES = [
     UserRoleChoices.SUPER_ADMIN,
     UserRoleChoices.ADMIN,
     UserRoleChoices.OWNER,
     UserRoleChoices.PROJECT_MANAGER,
+    UserRoleChoices.CLIENT,
 ]
 
 
@@ -163,7 +175,12 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 return None
 
             user_role = await sync_to_async(lambda: self.user.role)()
-            if session.user_id == self.user.id or user_role in [
+            # Owners/admins may attach to any session for support purposes.
+            # CLIENTs can only attach to their own sessions — never another
+            # client's, and never a staff session.
+            if session.user_id == self.user.id:
+                return session
+            if user_role in [
                 UserRoleChoices.SUPER_ADMIN,
                 UserRoleChoices.ADMIN,
                 UserRoleChoices.OWNER,
@@ -255,9 +272,6 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         try:
             data = json.loads(text_data)
             message_type = data.get("type", "message")
-
-            print("*"*100)
-            print("Received message:", data)
 
             if message_type == "stop":
                 reason = data.get("reason", "User requested stop")

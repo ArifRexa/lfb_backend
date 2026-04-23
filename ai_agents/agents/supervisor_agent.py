@@ -40,88 +40,152 @@ logger = logging.getLogger(__name__)
 # Agent Registry - Add new agents here
 # -----------------------------------------------------------------------------
 
+#
+# `allowed_for_clients`: if True, a CLIENT-role user can be routed to this
+# agent. Safe set = agents whose tools are scoped to the caller's own data
+# (Phase A4 audit). Everything else is internal-only. Adding an agent to
+# this allowlist is a security decision — do it only after all its tools
+# call `scope_queryset_for_user` / `client_must` / `client_owns`.
+#
 AGENT_REGISTRY = {
     "project_management": {
         "class": "ai_agents.agents.project_management_agent.ProjectManagementAgent",
         "description": "Project queries, lookups, and statistics",
+        "allowed_for_clients": True,
     },
     "task_management": {
         "class": "ai_agents.agents.task_management_agent.TaskManagementAgent",
         "description": "Task search, analytics, creation, updates, and status changes",
+        # Writes (create/assign/status-change) are not in scope for clients;
+        # read-only task queries happen through project_management.
+        "allowed_for_clients": False,
     },
     "client_management": {
         "class": "ai_agents.agents.client_management_agent.ClientManagementAgent",
         "description": "Client lookup, updates, order history",
+        # Cross-client lookup surface — internal only.
+        "allowed_for_clients": False,
     },
     "order_management": {
         "class": "ai_agents.agents.order_management_agent.OrderManagementAgent",
         "description": "Order queries, creation, status management",
+        "allowed_for_clients": False,
     },
     "project_creation": {
         "class": "ai_agents.agents.project_creation_agent.ProjectCreationAgent",
         "description": "Create new project requests via guided conversation",
+        # CLIENT users should land in `project_intake` (client-scoped wrapper).
+        "allowed_for_clients": False,
+    },
+    "project_intake": {
+        "class": "ai_agents.agents.project_intake_agent.ProjectIntakeAgent",
+        "description": "Client-facing new-project intake (guided conversation, scoped to the caller)",
+        "allowed_for_clients": True,
     },
     "task_generator": {
         "class": "ai_agents.agents.task_generator_wrapper.TaskGeneratorAgentWrapper",
         "description": "Generate bulk task breakdown for a project",
+        "allowed_for_clients": False,
     },
     "email_management": {
         "class": "ai_agents.agents.email_management_agent.EmailManagementAgent",
         "description": "Email search, thread viewing, attachment lookup, sender-client linking",
+        "allowed_for_clients": False,
     },
     "opportunity_management": {
         "class": "ai_agents.agents.opportunity_agent.OpportunityAgent",
         "description": "Pre-proposal intake: create, search, qualify, and convert opportunities",
+        "allowed_for_clients": False,
     },
     "proposal_management": {
         "class": "ai_agents.agents.proposal_agent.ProposalAgent",
         "description": "Proposal lifecycle: versions, readiness, review routing, approval/rejection",
+        # Read-only access for clients to their own proposals is safe (scoped
+        # by client FK). Any write is still HITL-gated and client_must()-blocked.
+        "allowed_for_clients": True,
     },
     "purchase_order_management": {
         "class": "ai_agents.agents.purchase_order_agent.PurchaseOrderAgent",
         "description": "Purchase order lifecycle, vendor management, shipment tracking",
+        "allowed_for_clients": False,
     },
     "inventory_management": {
         "class": "ai_agents.agents.inventory_agent.InventoryAgent",
         "description": "Product inventory, stock levels, low-stock alerts, stock movements",
+        "allowed_for_clients": False,
     },
     "billing_management": {
         "class": "ai_agents.agents.billing_agent.BillingAgent",
         "description": "Invoice lookup, billing summary, payable bills, payment tracking",
+        "allowed_for_clients": True,
     },
     "handoff_management": {
         "class": "ai_agents.agents.handoff_agent.HandoffAgent",
         "description": "Cross-functional handoff readiness checks between teams (sales, merch, production, shipping, billing)",
+        "allowed_for_clients": False,
     },
     "shipment_management": {
         "class": "ai_agents.agents.shipment_agent.ShipmentAgent",
         "description": "Shipment tracking, delivery status, delayed shipments, logistics",
+        "allowed_for_clients": False,
     },
     "dashboard": {
         "class": "ai_agents.agents.dashboard_agent.DashboardAgent",
         "description": "Daily attention items, weekly risk review, today's changes, personal work summary",
+        # Badges/ops surface is internal. A client-scoped dashboard will be
+        # served via the chips API; dashboard_agent itself stays internal.
+        "allowed_for_clients": False,
     },
     "data_hygiene": {
         "class": "ai_agents.agents.data_hygiene_agent.DataHygieneAgent",
         "description": "Duplicate detection, missing data audit, stale record review for data quality",
+        "allowed_for_clients": False,
     },
     "email_analysis": {
         "class": "ai_agents.agents.email_analysis_agent.EmailAnalysisAgent",
         "description": "Email intent classification, action item extraction, thread summarization, unprocessed email review",
+        "allowed_for_clients": False,
     },
     "email_action": {
         "class": "ai_agents.agents.email_action_agent.EmailActionAgent",
         "description": "Create tasks or projects from emails, draft email responses, link senders to clients/projects",
+        "allowed_for_clients": False,
     },
     "slack_management": {
         "class": "ai_agents.agents.slack_agent.SlackAgent",
         "description": "Slack message search, channel listing, project-channel linking, send Slack messages",
+        "allowed_for_clients": False,
     },
     "fireflies_management": {
         "class": "ai_agents.agents.fireflies_management_agent.FirefliesManagementAgent",
         "description": "Fireflies meeting queries, transcript search, participant lookup, meeting statistics",
+        "allowed_for_clients": False,
     },
 }
+
+
+def get_registry_for_user(user) -> dict:
+    """
+    Return the AGENT_REGISTRY filtered for the given user's role.
+
+    CLIENT users only see agents flagged `allowed_for_clients=True`.
+    Every other role sees the full registry.
+
+    This is the single gate the router + orchestrator use to enforce
+    "a CLIENT can never be routed to an internal agent" — if an agent
+    isn't in the returned dict, the router physically cannot pick it.
+    """
+    from user.constants import UserRoleChoices  # local import to avoid cycle
+
+    role = getattr(user, "role", None) if user is not None else None
+    if role != UserRoleChoices.CLIENT:
+        return AGENT_REGISTRY
+
+    return {
+        name: meta
+        for name, meta in AGENT_REGISTRY.items()
+        if meta.get("allowed_for_clients", False)
+    }
 
 
 # -----------------------------------------------------------------------------

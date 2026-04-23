@@ -21,6 +21,11 @@ from user.constants import UserRoleChoices
 from project.models import Project
 from integration.models import GmailEmail
 from inventory.models import Product
+from ai_agents.tools._scope import (
+    client_must,
+    client_owns,
+    scope_queryset_for_user,
+)
 
 
 class OrderItemInput(BaseModel):
@@ -252,6 +257,9 @@ class CreateSalesOrderTool(BaseTool):
         items: Optional[List[dict]] = None,
     ) -> Dict[str, Any]:
         """Execute order creation with auto find-or-create for client and project."""
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
         try:
             from notification.models import Notification
             from notification.constants import NotificationTypeChoices
@@ -546,6 +554,9 @@ class AddOrderItemTool(BaseTool):
         email_mention: Optional[str] = None
     ) -> Dict[str, Any]:
         """Execute item addition."""
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
         try:
             order = Order.objects.get(id=order_id)
             product = Product.objects.select_related('parent').get(id=product_id)
@@ -668,6 +679,7 @@ class SearchOrdersTool(BaseTool):
     ) -> Dict[str, Any]:
         """Execute order search."""
         queryset = Order.objects.select_related("client", "project")
+        queryset = scope_queryset_for_user(queryset, client_path="client")
 
         # Build search query
         search_q = Q(client__name__icontains=query) | Q(project__name__icontains=query)
@@ -765,6 +777,8 @@ class GetOrderDetailsTool(BaseTool):
             ).select_related("client", "project", "ship_to_address").first()
 
         if not order:
+            return {"error": f"Order not found with identifier: {order_identifier}"}
+        if client_owns(order, client_path="client"):
             return {"error": f"Order not found with identifier: {order_identifier}"}
 
         # Get order items
@@ -899,6 +913,9 @@ class UpdateOrderStatusTool(BaseTool):
         notes: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Execute status update."""
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
         # Validate status
         valid_statuses = [s[0] for s in OrderStatusChoices.choices]
         if new_status not in valid_statuses:

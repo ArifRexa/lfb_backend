@@ -17,6 +17,53 @@ from langchain_core.tools import BaseTool
 from asgiref.sync import sync_to_async
 from django.db.models import Q
 
+from ai_agents.tools._scope import (
+    client_must,
+    client_owns,
+    get_acting_user,
+    is_client,
+    scope_queryset_for_user,
+)
+
+
+def _deny_client_proposal_write() -> Optional[Dict[str, Any]]:
+    """Uniform 'no client writes' guard for every proposal write tool.
+
+    Proposal drafting/revision/approval stays with LFB's internal team in MVP.
+    The client-facing interaction surface for a proposal happens elsewhere
+    (HITL approval UI, Qwilr link).
+    """
+    denied = client_must()
+    if denied:
+        return {"success": False, "error": denied}
+    return None
+
+
+def _proposal_access_denied(proposal) -> Optional[Dict[str, Any]]:
+    """Check a proposal instance is visible to the acting user.
+
+    Proposal has two possible ownership paths:
+    - `client` (direct FK, falls back to project.client)
+    - `project.client` (when proposal is linked to a project)
+    We try both.
+    """
+    if proposal is None:
+        return None
+    acting = get_acting_user()
+    if not is_client(acting):
+        return None
+    try:
+        owner = getattr(proposal, "client", None) or (
+            getattr(proposal, "project", None).client
+            if getattr(proposal, "project", None) is not None
+            else None
+        )
+    except Exception:
+        owner = None
+    if owner is None or getattr(owner, "id", None) != getattr(acting, "id", None):
+        return {"error": "Proposal not found"}
+    return None
+
 
 # =============================================================================
 # GET PROPOSAL DETAILS
@@ -67,6 +114,10 @@ class GetProposalDetailsTool(BaseTool):
 
         if not proposal:
             return {"error": f"Proposal not found for identifier: {proposal_identifier}"}
+
+        # Ownership gate — CLIENT users only see their own proposals.
+        if (denied := _proposal_access_denied(proposal)):
+            return denied
 
         client = proposal.effective_client
         result = {
@@ -208,6 +259,9 @@ class CreateProposalVersionTool(BaseTool):
     ) -> Dict[str, Any]:
         from project.models import ProjectProposal, ProposalVersion
 
+        if (denied := _deny_client_proposal_write()):
+            return denied
+
         try:
             proposal = ProjectProposal.objects.get(id=proposal_id)
         except ProjectProposal.DoesNotExist:
@@ -297,7 +351,12 @@ class CompareVersionsTool(BaseTool):
         return await sync_to_async(self._compare_sync)(proposal_id, version_a, version_b)
 
     def _compare_sync(self, proposal_id: int, version_a: int, version_b: int) -> Dict[str, Any]:
-        from project.models import ProposalVersion
+        from project.models import ProjectProposal, ProposalVersion
+
+        # Confirm the CLIENT owns this proposal before showing version diffs.
+        proposal = ProjectProposal.objects.filter(id=proposal_id).first()
+        if (denied := _proposal_access_denied(proposal)):
+            return denied
 
         va = ProposalVersion.objects.filter(proposal_id=proposal_id, version_number=version_a).first()
         vb = ProposalVersion.objects.filter(proposal_id=proposal_id, version_number=version_b).first()
@@ -388,6 +447,8 @@ class CheckProposalReadinessTool(BaseTool):
             )
         except ProjectProposal.DoesNotExist:
             return {"error": f"Proposal {proposal_id} not found"}
+        if (denied := _proposal_access_denied(proposal)):
+            return denied
 
         latest_version = (
             ProposalVersion.objects.filter(proposal=proposal)
@@ -501,6 +562,9 @@ class DuplicateProposalTool(BaseTool):
     def _duplicate_sync(self, proposal_id: int, target_project_id: int, change_notes: str) -> Dict[str, Any]:
         from project.models import ProjectProposal, ProposalVersion
 
+        if (denied := _deny_client_proposal_write()):
+            return denied
+
         try:
             source = ProjectProposal.objects.get(id=proposal_id)
         except ProjectProposal.DoesNotExist:
@@ -593,6 +657,9 @@ class RouteForReviewTool(BaseTool):
     ) -> Dict[str, Any]:
         from project.models import ProjectProposal
 
+        if (denied := _deny_client_proposal_write()):
+            return denied
+
         try:
             proposal = ProjectProposal.objects.select_related("project").get(id=proposal_id)
         except ProjectProposal.DoesNotExist:
@@ -672,6 +739,9 @@ class ApproveProposalTool(BaseTool):
             IllegalTransitionError,
         )
 
+        if (denied := _deny_client_proposal_write()):
+            return denied
+
         try:
             proposal = ProjectProposal.objects.select_related("project").get(id=proposal_id)
         except ProjectProposal.DoesNotExist:
@@ -733,6 +803,9 @@ class RejectProposalTool(BaseTool):
             advance,
             IllegalTransitionError,
         )
+
+        if (denied := _deny_client_proposal_write()):
+            return denied
 
         try:
             proposal = ProjectProposal.objects.get(id=proposal_id)
@@ -801,6 +874,15 @@ class GetPricingReferencesTool(BaseTool):
     def _get_sync(self, client_id: Optional[int], opportunity_type: Optional[str], limit: int) -> Dict[str, Any]:
         from project.models import ProjectProposal
         from project.constants import ProjectProposalStatusChoices as S
+
+        # Cross-client pricing reference is an internal tool for proposal
+        # drafting. A CLIENT has no use for other clients' historic prices.
+        acting = get_acting_user()
+        if is_client(acting):
+            return {
+                "message": "Pricing references aren't available from your portal.",
+                "count": 0,
+            }
 
         # Include both legacy APPROVED and new WON so historical refs keep working.
         qs = ProjectProposal.objects.filter(
@@ -892,6 +974,9 @@ class CreateStandaloneProposalTool(BaseTool):
             ProjectProposalStatusChoices as S,
         )
 
+        if (denied := _deny_client_proposal_write()):
+            return denied
+
         valid_types = {c for c, _ in OpportunityTypeChoices.choices}
         if proposal_type not in valid_types:
             return {
@@ -980,6 +1065,9 @@ class AdvanceProposalStatusTool(BaseTool):
             IllegalTransitionError,
         )
 
+        if (denied := _deny_client_proposal_write()):
+            return denied
+
         try:
             proposal = ProjectProposal.objects.get(id=proposal_id)
         except ProjectProposal.DoesNotExist:
@@ -1065,6 +1153,9 @@ class PriceMerchandiseProposalTool(BaseTool):
     ) -> Dict[str, Any]:
         from project.services.proposal_pricing import price_merchandise
 
+        if (denied := _deny_client_proposal_write()):
+            return denied
+
         # Accept either dicts or pydantic models (LangChain usually passes dicts).
         normalized = [
             line.model_dump() if hasattr(line, "model_dump") else dict(line)
@@ -1140,6 +1231,9 @@ class PriceDesignDevProposalTool(BaseTool):
     ) -> Dict[str, Any]:
         from project.services.proposal_pricing import price_design_dev
 
+        if (denied := _deny_client_proposal_write()):
+            return denied
+
         normalized_phases = [
             p.model_dump() if hasattr(p, "model_dump") else dict(p) for p in phases
         ]
@@ -1212,6 +1306,11 @@ class ListProposalsTool(BaseTool):
         qs = ProjectProposal.objects.select_related("project", "client").order_by(
             "-updated_at"
         )
+        # CLIENT users: limit to proposals where they are the client (either
+        # directly on the proposal or through the linked project).
+        acting = get_acting_user()
+        if is_client(acting):
+            qs = qs.filter(Q(client_id=acting.id) | Q(project__client_id=acting.id))
         if status:
             qs = qs.filter(status__in=status)
         if client_id:
@@ -1307,6 +1406,8 @@ class GetProposalDocumentContentTool(BaseTool):
             )
         except ProjectProposal.DoesNotExist:
             return {"error": f"Proposal {proposal_id} not found"}
+        if (denied := _proposal_access_denied(proposal)):
+            return denied
 
         if version_number is not None:
             version = (

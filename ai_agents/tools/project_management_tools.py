@@ -18,6 +18,11 @@ from django.utils import timezone
 
 from project.models import Project
 from project.constants import ProjectStatusChoices, TaskStatusChoices
+from ai_agents.tools._scope import (
+    client_must,
+    client_owns,
+    scope_queryset_for_user,
+)
 
 # =============================================================================
 # UNIFIED PROJECT DETAILS FORMATTER
@@ -172,6 +177,7 @@ class SearchProjectsTool(BaseTool):
     ) -> Dict[str, Any]:
         """Execute search - concise results."""
         queryset = Project.objects.select_related("client", "work_type")
+        queryset = scope_queryset_for_user(queryset, client_path="client")
 
         # Build search query
         search_q = (
@@ -260,6 +266,7 @@ class SearchProjectByCodeTool(BaseTool):
         qs = Project.objects.select_related("client", "work_type").filter(
             code__iexact=normalized
         )
+        qs = scope_queryset_for_user(qs, client_path="client")
         count = qs.count()
 
         if count == 0:
@@ -360,6 +367,10 @@ class GetClientProjectsTool(BaseTool):
             Q(client__name__icontains=client_name)
             | Q(client__email__icontains=client_name)
         )
+        # CLIENT users: regardless of what name they typed, only their own
+        # projects come back. This also handles the case where a CLIENT tries
+        # to search another client by name — they get nothing.
+        queryset = scope_queryset_for_user(queryset, client_path="client")
 
         if status_filter:
             queryset = queryset.filter(status=status_filter)
@@ -446,6 +457,11 @@ class GetProjectDetailsByIdTool(BaseTool):
             project = Project.objects.select_related("client", "work_type").get(
                 id=project_id
             )
+            # Ownership gate — CLIENT users can only see their own projects.
+            # Message is intentionally identical to DoesNotExist so CLIENTs
+            # can't probe for projects they don't own.
+            if client_owns(project, client_path="client"):
+                return {"error": f"Project with ID '{project_id}' not found"}
             return format_project_details(
                 project, detail_level="full", include_context=True
             )
@@ -490,7 +506,9 @@ class GetProjectStatsTool(BaseTool):
         cutoff_date = timezone.now() - timedelta(days=days)
         today = timezone.now().date()
 
-        all_projects = Project.objects.all()
+        all_projects = scope_queryset_for_user(
+            Project.objects.all(), client_path="client"
+        )
 
         # Status counts (only non-zero)
         status_counts = {}
@@ -567,6 +585,10 @@ class UpdateProjectCodeTool(BaseTool):
     args_schema: Type[BaseModel] = UpdateProjectCodeInput
 
     def _run(self, project_id: int, code: str) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied, "success": False}
+
         normalized_code = (code or "").strip().upper()
         if not normalized_code:
             return {"error": "Code cannot be empty", "success": False}
