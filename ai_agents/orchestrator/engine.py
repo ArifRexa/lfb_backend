@@ -20,7 +20,11 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ai_agents.agents.supervisor_agent import AGENT_REGISTRY, SupervisorAgent
+from ai_agents.agents.supervisor_agent import (
+    AGENT_REGISTRY,
+    SupervisorAgent,
+    get_registry_for_user,
+)
 from ai_agents.hitl import HITLManager
 from ai_agents.models import BusinessMessage, BusinessOperation
 from ai_agents.orchestrator.delegation import (
@@ -34,6 +38,12 @@ from ai_agents.orchestrator.delegation import (
     MAX_DELEGATION_DEPTH,
 )
 from ai_agents.session.business_manager import BusinessSessionManager
+from ai_agents.tools._scope import (
+    reset_acting_persona,
+    reset_acting_user,
+    set_acting_persona,
+    set_acting_user,
+)
 from ai_agents.tools.agent_handoff import is_handoff_tool
 from ai_agents.utils.llm_content import coerce_to_text
 
@@ -300,6 +310,11 @@ class AgentOrchestrator:
         self._recent_handoffs = set()
         self._failed_tool_calls = {}
 
+        # Bind persona for the full turn so every agent's system prompt picks
+        # up the right tone via `get_voice_prompt()`. Staff sessions get None
+        # (base voice unchanged). Cached 1h per user inside detect_persona.
+        persona_token = set_acting_persona(self._resolve_persona())
+
         try:
             # Guard: block new messages while approvals are pending
             pending = await sync_to_async(self.session_manager.get_pending_approvals)()
@@ -360,12 +375,22 @@ class AgentOrchestrator:
                         "supervisor"
                     )
 
-            # Fast-path: project creation intent
+            # Fast-path: project creation intent. CLIENTs land in the
+            # client-scoped intake agent; staff use the internal creation
+            # agent. Both wrap the same underlying conversation; the intake
+            # variant just locks client_id to the caller.
             if self._is_project_creation_intent(user_message):
-                logger.debug(
-                    "Project creation intent detected - routing to project_creation"
+                from user.constants import UserRoleChoices
+
+                is_client_user = (
+                    self.user is not None
+                    and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
                 )
-                await self._route_to_agent("project_creation", user_message, state)
+                intake_agent = "project_intake" if is_client_user else "project_creation"
+                logger.debug(
+                    "Project creation intent detected - routing to %s", intake_agent
+                )
+                await self._route_to_agent(intake_agent, user_message, state)
                 return
 
             # Shortcut routing: try regex shortcuts before supervisor
@@ -419,6 +444,27 @@ class AgentOrchestrator:
                 await self.callbacks.on_status("error")
         finally:
             self._processing = False
+            reset_acting_persona(persona_token)
+
+    def _resolve_persona(self) -> str | None:
+        """Detect the persona for this turn.
+
+        Returns a persona string for CLIENT users, or None for staff (the
+        base voice prompt is unchanged for internal roles).
+        """
+        from user.constants import UserRoleChoices
+
+        if self.user is None:
+            return None
+        if getattr(self.user, "role", None) != UserRoleChoices.CLIENT:
+            return None
+        try:
+            from ai_agents.services.client_persona import detect_persona
+
+            return detect_persona(self.user).persona
+        except Exception as exc:
+            logger.warning("persona detection failed: %s", exc)
+            return None
 
     async def process_approval(self, data: dict):
         """Handle user's approval/rejection response."""
@@ -602,6 +648,26 @@ class AgentOrchestrator:
 
     async def _route_to_agent(self, agent_name: str, user_message: str, state: dict):
         """Route to a domain agent and enter its tool loop."""
+        # Role gate: CLIENT users can only be routed to client-allowlisted
+        # agents. Any other target (hallucinated by the LLM, or triggered
+        # by a deterministic path that ignored role) is refused here so
+        # the gate is closed even if upstream filtering is bypassed.
+        allowed_registry = get_registry_for_user(self.user)
+        if agent_name not in allowed_registry:
+            logger.warning(
+                "Blocked route to '%s' for user %s (role=%s) — not in allowed registry",
+                agent_name,
+                getattr(self.user, "id", "?"),
+                getattr(self.user, "role", "?"),
+            )
+            await self.callbacks.on_response(
+                "I can't help with that from your portal. If you need this, "
+                "please reach out to your LFB contact.",
+                "supervisor",
+            )
+            await self.callbacks.on_status("complete")
+            return
+
         await self.callbacks.on_status("routing", agent=agent_name)
 
         self.active_agent = await sync_to_async(self.supervisor.get_agent)(agent_name)
@@ -1394,6 +1460,10 @@ class AgentOrchestrator:
                 "tool_name": name,
             }
 
+        # Bind the acting user into the tool context so client-safe tools
+        # can call scope_queryset_for_user() without threading `user` through
+        # every signature. Token is reset in `finally` to leave no trace.
+        scope_token = set_acting_user(self.user)
         try:
             result = await asyncio.wait_for(
                 sync_to_async(tool._run)(**args),
@@ -1404,6 +1474,8 @@ class AgentOrchestrator:
             result = {"error": f"Tool '{name}' timed out"}
         except Exception as e:
             result = {"error": str(e)}
+        finally:
+            reset_acting_user(scope_token)
 
         # Track failures for the loop guard. Any dict result with an
         # "error" key or explicit {"success": False} counts as a failure.
@@ -1924,7 +1996,7 @@ class AgentOrchestrator:
 
         decision = await sync_to_async(self._router.route)(
             user_message,
-            agent_registry=AGENT_REGISTRY,
+            agent_registry=get_registry_for_user(self.user),
             focus=focus,
             active_agent=current_agent_name,
             history=state.get("messages", []),

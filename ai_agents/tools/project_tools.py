@@ -11,6 +11,11 @@ from project.constants import ProjectStatusChoices
 from user.models import User
 from user.constants import UserRoleChoices
 from ai_agents.utils import clean_html
+from ai_agents.tools._scope import (
+    client_must,
+    client_owns,
+    scope_queryset_for_user,
+)
 
 
 class GetActiveProjectsInput(BaseModel):
@@ -51,6 +56,7 @@ class GetActiveProjectsTool(BaseTool):
     ) -> List[Dict[str, Any]]:
         """Execute the tool."""
         queryset = Project.objects.all().select_related("client")
+        queryset = scope_queryset_for_user(queryset, client_path="client")
 
         if status_filter:
             queryset = queryset.filter(status=status_filter)
@@ -136,6 +142,9 @@ class GetProjectDetailsTool(BaseTool):
                 )
                 .get(id=project_id)
             )
+            denied = client_owns(project, client_path="client")
+            if denied:
+                return {"error": f"Project with ID {project_id} not found"}
 
             # Clean HTML from description and brief
             description_clean = clean_html(project.description)
@@ -397,6 +406,13 @@ class UpdateProjectStatusTool(BaseTool):
         self, project_id: int, new_status: str, reason: Optional[str] = None
     ) -> Dict[str, Any]:
         """Execute the status update."""
+        # CLIENTs cannot move their own project through staff stages — that's
+        # LFB's internal workflow. Approvals that genuinely need the client's
+        # sign-off flow through HITL approval forms, not this tool.
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         # Forward stages require no blocking badges — same gate the DRF
         # serializer enforces. Mirrored here so agents calling the tool
         # directly get the SAME rejection instead of looping on retries.
@@ -567,6 +583,8 @@ class GetProjectTasksTool(BaseTool):
                 project_id=project_id,
                 parent__isnull=True,  # Only get parent tasks, not subtasks
             ).select_related("assignee", "assigned_by")
+            # CLIENT users: the task's project must belong to them, else empty.
+            queryset = scope_queryset_for_user(queryset, client_path="project__client")
 
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
@@ -691,6 +709,12 @@ class CreateProjectTool(BaseTool):
         """Create a new project."""
         from django.db import transaction
         from datetime import datetime
+
+        # Direct project creation is internal-staff-only. CLIENT users create
+        # projects through the `project_intake` agent (ProjectCreationService).
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
 
         try:
             with transaction.atomic():

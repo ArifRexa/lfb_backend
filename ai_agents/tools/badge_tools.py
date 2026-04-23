@@ -16,6 +16,21 @@ from asgiref.sync import sync_to_async
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
+from ai_agents.tools._scope import client_must, get_acting_user, is_client
+
+
+def _deny_client_badge_access() -> Optional[Dict[str, Any]]:
+    """Badges are an internal operations signal, not a client surface.
+
+    The client-facing equivalent is the persona-aware chips + alert banners
+    in the portal UI (see `services/client_chips.py`). Tools return empty
+    results for CLIENTs rather than erroring, so the agent can keep talking.
+    """
+    acting = get_acting_user()
+    if is_client(acting):
+        return {"count": 0, "badges": []}
+    return None
+
 
 # =============================================================================
 # GET BADGES
@@ -66,6 +81,9 @@ class GetBadgesTool(BaseTool):
         from django.contrib.contenttypes.models import ContentType
 
         from ai_agents.models import Badge
+
+        if (blocked := _deny_client_badge_access()):
+            return blocked
 
         qs = Badge.objects.select_related("owner", "content_type", "escalated_to")
 
@@ -150,6 +168,12 @@ class GetBadgeCountTool(BaseTool):
 
         from ai_agents.models import Badge
 
+        if is_client(get_acting_user()):
+            return {
+                "blocking": 0, "warning": 0, "info": 0,
+                "bravo_can_help": 0, "total": 0, "needs_attention": 0,
+            }
+
         qs = Badge.objects.filter(resolved_at__isnull=True)
         if user_id:
             qs = qs.filter(owner_id=user_id)
@@ -212,6 +236,10 @@ class CreateBadgeTool(BaseTool):
         from django.contrib.contenttypes.models import ContentType
 
         from ai_agents.models import Badge
+
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
 
         try:
             ct = ContentType.objects.get(model=object_type)
@@ -278,6 +306,10 @@ class ResolveBadgeTool(BaseTool):
     def _resolve_sync(self, badge_id: int, resolution_note: str) -> Dict[str, Any]:
         from ai_agents.models import Badge
 
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
+
         try:
             badge = Badge.objects.get(id=badge_id)
         except Badge.DoesNotExist:
@@ -332,6 +364,14 @@ class GetBadgeOptionsTool(BaseTool):
     def _get_sync(self, badge_id: int) -> Dict[str, Any]:
         from ai_agents.models import Badge
         from ai_agents.services.badge_rules import get_options_for_rule
+
+        if is_client(get_acting_user()):
+            return {
+                "success": False,
+                "error": "Badge options aren't available from your portal.",
+                "count": 0,
+                "options": [],
+            }
 
         try:
             badge = Badge.objects.get(id=badge_id)
@@ -438,6 +478,10 @@ class ApplyBadgeOptionTool(BaseTool):
         from ai_agents.models import Badge
         from ai_agents.services.badge_actions import apply_option
         from ai_agents.services.badge_rules import get_options_for_rule
+
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
 
         try:
             badge = Badge.objects.get(id=badge_id)
