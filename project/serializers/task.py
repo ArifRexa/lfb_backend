@@ -170,6 +170,7 @@ class TaskSerializer(BaseModelSerializer):
     count_completed_subtasks = serializers.IntegerField(read_only=True)
     count_action_required = serializers.IntegerField(read_only=True)
     count_revisions = serializers.IntegerField(read_only=True)
+    count_files = serializers.IntegerField(read_only=True)
     tagged_objects = TaskTaggedObjectSerializer(
         many=True, required=False, allow_empty=True, allow_null=True
     )
@@ -493,4 +494,3 @@ class ActiveTaskTimeTrackerSerializer(serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     name = serializers.CharField(read_only=True)
     tasks = ActiveTaskTimeTrackerTaskSerializer(many=True, read_only=True)
-
