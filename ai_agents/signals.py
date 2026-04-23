@@ -150,3 +150,8 @@ def evaluate_product_badges(sender, instance, **kwargs):
 @receiver(post_save, sender="project.ProjectProposal")
 def evaluate_proposal_badges(sender, instance, **kwargs):
     _safe_signal_handler(instance)
+
+
+@receiver(post_save, sender="client.OnboardingChecklist")
+def evaluate_onboarding_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)

@@ -105,6 +105,10 @@ from .product_order_tools import (
     AddOrderItemTool as AddOrderItemToolV2,
 )
 from .smart_search_tool import SmartSearchTool
+from .onboarding_tools import (
+    GetOnboardingStatusTool,
+    CompleteOnboardingStepTool,
+)
 from .email_tools import (
     SearchEmailsTool,
     GetEmailDetailTool,
@@ -249,6 +253,9 @@ __all__ = [
     "AddOrderItemToolV2",
     # Smart search
     "SmartSearchTool",
+    # Onboarding (WF16)
+    "GetOnboardingStatusTool",
+    "CompleteOnboardingStepTool",
     # Project Management tools (search, stats, queries)
     "SearchProjectsTool",
     "SearchProjectByCodeTool",

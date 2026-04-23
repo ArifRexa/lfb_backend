@@ -101,6 +101,8 @@ TOOLS_REQUIRE_APPROVAL = [
     "escalate_badge",
     "resolve_badges_bulk",
     "reassign_badge_owner",
+    # Onboarding (WF16) write operations
+    "complete_onboarding_step",
 ]
 
 # Tools that NEVER require approval (read-only operations)

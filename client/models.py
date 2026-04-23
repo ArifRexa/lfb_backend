@@ -49,6 +49,81 @@ class ClientProfile(ModelMixin):
     website = models.URLField(blank=True, null=True)
     email = models.EmailField(unique=True, blank=True, null=True)
 
+    # WF16: one-off clients (single-project, no retainer) get a shorter
+    # checklist — skip portal activation and brand-kit steps.
+    is_one_off = models.BooleanField(default=False)
+
+
+# WF16 — Client onboarding checklist
+# Mirrors the HandoffChecklist JSONField shape (steps with name/completed/note)
+# so the frontend + agents can treat both uniformly. One row per ClientProfile;
+# seeded by post_save signal on creation.
+ONBOARDING_OWNER_ROLES = {
+    "sophia": "client_success",
+    "jana": "production_lead",
+    "michael": "creative_lead",
+    "system": "system",
+}
+
+
+def default_onboarding_steps(is_one_off: bool = False):
+    """Return the seed list of onboarding steps.
+
+    The first three are auto-completed on create (the record + a primary
+    contact + Net 30 default terms exist the moment the profile is saved).
+    The remaining five are owner-assigned tasks tracked until done.
+    """
+    steps = [
+        {"key": "client_record", "label": "Client record created", "owner": "system", "status": "done", "blocking": False},
+        {"key": "primary_contact", "label": "Primary contact added", "owner": "system", "status": "done", "blocking": False},
+        {"key": "billing_terms", "label": "Billing terms set (Net 30 default)", "owner": "system", "status": "done", "blocking": False},
+        {"key": "billing_address", "label": "Billing address collected", "owner": "sophia", "status": "pending", "blocking": True},
+        {"key": "preferred_vendor", "label": "Preferred vendor set", "owner": "jana", "status": "pending", "blocking": False},
+        {"key": "first_order", "label": "First order received", "owner": "system", "status": "pending", "blocking": False},
+    ]
+    if not is_one_off:
+        steps.insert(4, {"key": "brand_kit", "label": "Brand kit uploaded", "owner": "michael", "status": "pending", "blocking": False})
+        steps.insert(5, {"key": "portal_activated", "label": "Client portal activated", "owner": "sophia", "status": "pending", "blocking": False})
+    return steps
+
+
+class OnboardingChecklist(ModelMixin):
+    """Per-client onboarding progress. Additive; does not modify ClientProfile."""
+
+    client = models.OneToOneField(
+        "client.ClientProfile",
+        on_delete=models.CASCADE,
+        related_name="onboarding",
+    )
+    # Each step: {"key": "...", "label": "...", "owner": "sophia|jana|michael|system",
+    #             "status": "pending|done", "blocking": bool, "completed_at": iso|null}
+    steps = models.JSONField(default=list)
+    is_complete = models.BooleanField(default=False)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Onboarding: {self.client.company_name or self.client.user.name} ({'done' if self.is_complete else 'in progress'})"
+
+    def pending_steps(self):
+        return [s for s in (self.steps or []) if s.get("status") != "done"]
+
+    def mark_step_done(self, key: str) -> bool:
+        """Mark a step by key; return True if changed. Rolls is_complete when all non-blocking/blocking done."""
+        changed = False
+        for step in self.steps or []:
+            if step.get("key") == key and step.get("status") != "done":
+                step["status"] = "done"
+                step["completed_at"] = timezone.now().isoformat()
+                changed = True
+                break
+        if changed and not self.pending_steps():
+            self.is_complete = True
+            self.completed_at = timezone.now()
+        return changed
+
 
 class BrandKit(NameModelMixin):
     user = models.ForeignKey(
@@ -655,3 +730,47 @@ def add_task_on_order_update(
             instance, f"on_set_status_{instance.status}"
         ):
             getattr(instance, f"on_set_status_{instance.status}")()
+
+
+@receiver(post_save, sender=ClientProfile)
+def seed_onboarding_checklist(
+    sender: Any,
+    instance: ClientProfile,
+    created: bool,
+    *args: Any,
+    **kwargs: Any,
+):
+    """Seed one OnboardingChecklist row when a ClientProfile is first created."""
+    if not created:
+        return
+    try:
+        OnboardingChecklist.objects.get_or_create(
+            client=instance,
+            defaults={"steps": default_onboarding_steps(is_one_off=instance.is_one_off)},
+        )
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.error("Failed to seed OnboardingChecklist for client %s: %s", instance.pk, exc)
+
+
+@receiver(post_save, sender=Order)
+def auto_complete_first_order_step(
+    sender: Any,
+    instance: Order,
+    created: bool,
+    *args: Any,
+    **kwargs: Any,
+):
+    """Auto-mark 'first_order' step done when a client's first Order is created."""
+    if not created or not instance.client:
+        return
+    try:
+        profile = getattr(instance.client, "client_profile", None)
+        if not profile:
+            return
+        checklist = getattr(profile, "onboarding", None)
+        if not checklist or checklist.is_complete:
+            return
+        if checklist.mark_step_done("first_order"):
+            checklist.save(update_fields=["steps", "is_complete", "completed_at", "updated_at"])
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.error("Failed to auto-complete first_order step: %s", exc)
