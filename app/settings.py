@@ -403,9 +403,18 @@ STORAGES = {
     "default": {
         "BACKEND": "storages.backends.s3.S3Storage",
         "OPTIONS": {
+            "access_key": os.getenv("AWS_ACCESS_KEY_ID"),
+            "secret_key": os.getenv("AWS_SECRET_ACCESS_KEY"),
+            "bucket_name": os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage"),
+            "endpoint_url": os.getenv(
+                "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
+            ),
+            "region_name": os.getenv("AWS_S3_REGION_NAME", "us-east-005"),
+            "addressing_style": "path",
+            "signature_version": "s3v4",
             "file_overwrite": False,
-            # "querystring_auth": False,
-            "querystring_expire": 3600 * 10000,
+            "querystring_auth": False,
+            "querystring_expire": 3600,
         },
     },
     "staticfiles": {
@@ -422,6 +431,8 @@ AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
 AWS_S3_ENDPOINT_URL = os.getenv(
     "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
 )
+AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "us-east-005")
+AWS_S3_SIGNATURE_VERSION = "s3v4"
 # STATIC_URL = f"https://{AWS_S3_ENDPOINT_URL}/static/"
 STATIC_URL = "/static/"
 MEDIA_URL = "/media/"

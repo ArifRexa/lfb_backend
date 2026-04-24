@@ -252,9 +252,23 @@ class ExportMixin:
             for f in format_types:
                 if callable(f):
                     for col in df.columns:
-                        df = df.with_columns(
-                            df[col].map_elements(lambda v: f(col, v)).alias(col)
-                        )
+                        try:
+                            df = df.with_columns(
+                                df[col].map_elements(lambda v: f(col, v)).alias(col)
+                            )
+                        except pl.exceptions.ComputeError:
+                            # Polars cannot infer output dtype when a column is all-null
+                            # and skip_nulls=True prevents the callback from being called.
+                            # Retry with an explicit object dtype and include null values.
+                            df = df.with_columns(
+                                df[col]
+                                .map_elements(
+                                    lambda v: f(col, v),
+                                    return_dtype=pl.Object,
+                                    skip_nulls=False,
+                                )
+                                .alias(col)
+                            )
 
         df = df.rename(rename_columns)
         df = df.drop([c for c in exclude_columns if c in df.columns])

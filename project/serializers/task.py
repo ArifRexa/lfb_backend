@@ -18,11 +18,7 @@ from project.serializers.section import SectionSerializer
 from user.serializers import UserBasicInfoSerializer
 from user.models import User
 from user.constants import UserRoleChoices
-from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
-from client.serializers import (
-    OrderMiniSerializer as COMiniSerializer,
-    ShipmentMiniSerializer,
-)
+from client.serializers import ShipmentMiniSerializer
 
 
 class TaskTaggedObjectSerializer(BaseModelSerializer):
@@ -151,6 +147,8 @@ class TaskSerializer(BaseModelSerializer):
     @property
     def representor_serializers(self):
         from billing.serializers import BillMiniSerializer
+        from client.serializers import OrderMiniSerializer as COMiniSerializer
+        from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
 
         return {
             "assignee": UserBasicInfoSerializer,
@@ -170,6 +168,7 @@ class TaskSerializer(BaseModelSerializer):
     count_completed_subtasks = serializers.IntegerField(read_only=True)
     count_action_required = serializers.IntegerField(read_only=True)
     count_revisions = serializers.IntegerField(read_only=True)
+    count_files = serializers.IntegerField(read_only=True)
     tagged_objects = TaskTaggedObjectSerializer(
         many=True, required=False, allow_empty=True, allow_null=True
     )
@@ -449,6 +448,7 @@ class TimeTrackerSerializer(BaseModelSerializer):
         return obj.total_minutes()
 
 
+
 class TaskProjectUsersSerializer(BaseModelSerializer):
     """serializer to represent the associated users of a task"""
 
@@ -461,3 +461,34 @@ class TaskProjectUsersSerializer(BaseModelSerializer):
     class Meta:
         model = Task
         fields = ["id", "name", "status", "assigned_by", "assignee", "project"]
+
+class UserWiseTimerElapsedTotalBreakdownSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    total_duration = serializers.DurationField(read_only=True)
+    total_minutes = serializers.SerializerMethodField()
+
+    def get_total_minutes(self, obj):
+        total_duration = obj.get("total_duration") if isinstance(obj, dict) else None
+        if not total_duration:
+            return 0
+        return int(total_duration.total_seconds() // 60)
+
+
+class UserWiseRunningTimeTrackerSerializer(serializers.Serializer):
+    user_id = serializers.IntegerField(source="id", read_only=True)
+    user_name = serializers.CharField(source="name", read_only=True)
+    running_time_trackers = TimeTrackerSerializer(many=True, read_only=True)
+
+
+class ActiveTaskTimeTrackerTaskSerializer(serializers.Serializer):
+    task_name = serializers.CharField(read_only=True)
+    task_id = serializers.IntegerField(read_only=True)
+    task_total_duration = serializers.CharField(read_only=True)
+    tracker_total_duration = serializers.CharField(read_only=True)
+
+
+class ActiveTaskTimeTrackerSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    tasks = ActiveTaskTimeTrackerTaskSerializer(many=True, read_only=True)

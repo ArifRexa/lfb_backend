@@ -62,6 +62,8 @@ class Bill(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
+    name = models.CharField(max_length=255, blank=True, default="")
+
     # Reference fields
     client = models.ForeignKey(
         "user.User",
@@ -265,7 +267,7 @@ class Bill(ModelMixin):
 
     @property
     def code(self):
-        return f"INV-{self.pk:05d}"
+        return f"INV-{self.pk:05d}" if self.pk else ""
 
     def clean_status(self, value):
         """Set timestamp when status changes."""
@@ -304,18 +306,19 @@ class Bill(ModelMixin):
 
     def save(self, *args, **kwargs):
         """Save the bill instance."""
+        self.clean_status(self.status)
         super().save(*args, **kwargs)
 
-        if self.status in [BillStatusChoices.DRAFT]:
-            self.project.status = ProjectStatusChoices.BILLABLE
-        elif self.status in [BillStatusChoices.APPROVED, BillStatusChoices.SENT]:
-            self.project.status = ProjectStatusChoices.BILLED
-        elif self.status in [
-            BillStatusChoices.PAID,
-            BillStatusChoices.DEPOSITED,
-        ] and self.project.billing_type not in [ClientBillingTypeChoices.RETAINER]:
-            self.project.status = ProjectStatusChoices.PAID
-        self.project.save()
+        # if self.status in [BillStatusChoices.DRAFT]:
+        #     self.project.status = ProjectStatusChoices.BILLABLE
+        # elif self.status in [BillStatusChoices.APPROVED, BillStatusChoices.SENT]:
+        #     self.project.status = ProjectStatusChoices.BILLED
+        # elif self.status in [
+        #     BillStatusChoices.PAID,
+        #     BillStatusChoices.DEPOSITED,
+        # ] and self.project.billing_type not in [ClientBillingTypeChoices.RETAINER]:
+        #     self.project.status = ProjectStatusChoices.PAID
+        # self.project.save()
 
     def __str__(self):
         return f"{self.code} - {self.client.name} - {self.total_amount}"
@@ -550,7 +553,14 @@ class InvoiceVendorServiceLine(ModelMixin):
     description = models.TextField(default="", blank=True)
     rate = MoneyField()
     quantity = models.IntegerField(default=1)
-    amount = MoneyField(default=Decimal(0))
+    amount = models.GeneratedField(
+        expression=models.ExpressionWrapper(
+            F("rate") * F("quantity"),
+            output_field=MoneyField(),
+        ),
+        output_field=MoneyField(),
+        db_persist=True,
+    )
 
     is_taxable = models.BooleanField(default=False)
 
@@ -588,6 +598,7 @@ class InvoiceAdditionalFeeLine(NameModelMixin):
 
 
 class InvoiceTaskLine(ModelMixin):
+    name = models.CharField(default="", blank=True, max_length=255)
     invoice = models.ForeignKey(
         Invoice, related_name="task_lines", on_delete=models.CASCADE
     )
@@ -609,6 +620,12 @@ class InvoiceTaskLine(ModelMixin):
         db_persist=True,
     )
     is_taxable = models.BooleanField(default=False)
+
+    def save(self, *args, **kwargs):
+        if not self.name:
+            # if not name, use task.name
+            self.name = self.task.name
+        super().save(*args, **kwargs)
 
 
 class ProjectTimeTrackerLine(ModelMixin):
@@ -886,115 +903,105 @@ class QBOWebhookLog(ModelMixin):
 @dispatch.receiver(signal=signals.post_save, sender=Invoice)
 def post_save_invoice(sender, instance: Invoice, created=False, **kwargs):
     # if bill is linked to a project with adhoc or proposal billing, update project status
-    if instance.project:
-        if instance.project.billing_type in [
-            ClientBillingTypeChoices.ADHOC,
-            ClientBillingTypeChoices.PROPOSAL,
-        ]:
-            if created:
-                instance.project.status = ProjectStatusChoices.BILLED
-            else:
-                if instance.status == BillStatusChoices.PAID:
-                    instance.project.status = ProjectStatusChoices.PAID
-        instance.project.latest_invoice = instance
-        instance.project.save()
     if instance.status == BillStatusChoices.PAID:
-        from purchase_order.models import OrderItem, OrderVendorService
+        # TODO: genereate payable bill
+        pass
+        # from purchase_order.models import OrderItem, OrderVendorService
 
-        po_item_ids = set(
-            [
-                pid
-                for item in instance.line_items.get("products", [])
-                for pid in item.get("po_item_ids", [])
-            ]
-        )
-        vendor_service_ids = set(
-            [
-                item.get("order_service_id")
-                for item in instance.line_items.get("vendor_services", [])
-                if item.get("order_service_id") is not None
-            ]
-        )
-        vendors = {}
-        for i in OrderItem.objects.select_related(
-            "order", "order__vendor", "product", "product__parent"
-        ).filter(id__in=po_item_ids):
-            order = i.order
-            if order.vendor not in vendors:
-                vendors[order.vendor] = {
-                    "products": [],
-                    "services": [],
-                    "subtotal": Decimal(0),
-                    "tax_orders": set(),
-                    "shipping_orders": set(),
-                }
-            vendors[order.vendor]["products"].append(
-                {
-                    "product_id": i.product.parent_id,
-                    "product_name": i.product.parent.name,
-                    "variant_id": i.product_id,
-                    "variant_name": i.product.name,
-                    "color": i.color,
-                    "unit_cost": i.unit_cost,
-                    "quantity": i.quantity,
-                    "received_quantity": i.received_quantity,
-                    "total_cost": i.unit_cost * i.received_quantity,
-                }
-            )
-            if i.order not in vendors[order.vendor]["tax_orders"]:
-                vendors[order.vendor]["tax_orders"].add(i.order)
-            if i.order not in vendors[order.vendor]["shipping_orders"]:
-                vendors[order.vendor]["shipping_orders"].add(i.order)
-            vendors[order.vendor]["subtotal"] += i.unit_cost * i.received_quantity
-        for i in OrderVendorService.objects.select_related(
-            "order", "order__vendor"
-        ).filter(id__in=vendor_service_ids):
-            order = i.order
-            if order.vendor not in vendors:
-                vendors[order.vendor] = {
-                    "products": [],
-                    "services": [],
-                    "subtotal": Decimal(0),
-                    "tax_orders": set(),
-                    "shipping_orders": set(),
-                }
-            vendors[order.vendor]["services"].append(
-                {
-                    "name": i.vendor_service.name,
-                    "description": i.description,
-                    "amount": i.amount,
-                }
-            )
-            if i.order not in vendors[order.vendor]["tax_orders"]:
-                vendors[order.vendor]["tax_orders"].add(i.order)
-            if i.order not in vendors[order.vendor]["shipping_orders"]:
-                vendors[order.vendor]["shipping_orders"].add(i.order)
-            vendors[order.vendor]["subtotal"] += i.amount
+        # po_item_ids = set(
+        #     [
+        #         pid
+        #         for item in instance.line_items.get("products", [])
+        #         for pid in item.get("po_item_ids", [])
+        #     ]
+        # )
+        # vendor_service_ids = set(
+        #     [
+        #         item.get("order_service_id")
+        #         for item in instance.line_items.get("vendor_services", [])
+        #         if item.get("order_service_id") is not None
+        #     ]
+        # )
+        # vendors = {}
+        # for i in OrderItem.objects.select_related(
+        #     "order", "order__vendor", "product", "product__parent"
+        # ).filter(id__in=po_item_ids):
+        #     order = i.order
+        #     if order.vendor not in vendors:
+        #         vendors[order.vendor] = {
+        #             "products": [],
+        #             "services": [],
+        #             "subtotal": Decimal(0),
+        #             "tax_orders": set(),
+        #             "shipping_orders": set(),
+        #         }
+        #     vendors[order.vendor]["products"].append(
+        #         {
+        #             "product_id": i.product.parent_id,
+        #             "product_name": i.product.parent.name,
+        #             "variant_id": i.product_id,
+        #             "variant_name": i.product.name,
+        #             "color": i.color,
+        #             "unit_cost": i.unit_cost,
+        #             "quantity": i.quantity,
+        #             "received_quantity": i.received_quantity,
+        #             "total_cost": i.unit_cost * i.received_quantity,
+        #         }
+        #     )
+        #     if i.order not in vendors[order.vendor]["tax_orders"]:
+        #         vendors[order.vendor]["tax_orders"].add(i.order)
+        #     if i.order not in vendors[order.vendor]["shipping_orders"]:
+        #         vendors[order.vendor]["shipping_orders"].add(i.order)
+        #     vendors[order.vendor]["subtotal"] += i.unit_cost * i.received_quantity
+        # for i in OrderVendorService.objects.select_related(
+        #     "order", "order__vendor"
+        # ).filter(id__in=vendor_service_ids):
+        #     order = i.order
+        #     if order.vendor not in vendors:
+        #         vendors[order.vendor] = {
+        #             "products": [],
+        #             "services": [],
+        #             "subtotal": Decimal(0),
+        #             "tax_orders": set(),
+        #             "shipping_orders": set(),
+        #         }
+        #     vendors[order.vendor]["services"].append(
+        #         {
+        #             "name": i.vendor_service.name,
+        #             "description": i.description,
+        #             "amount": i.amount,
+        #         }
+        #     )
+        #     if i.order not in vendors[order.vendor]["tax_orders"]:
+        #         vendors[order.vendor]["tax_orders"].add(i.order)
+        #     if i.order not in vendors[order.vendor]["shipping_orders"]:
+        #         vendors[order.vendor]["shipping_orders"].add(i.order)
+        #     vendors[order.vendor]["subtotal"] += i.amount
 
-        from billing.constants import TaxTypeChoices
-        from billing.models import PayableBill
+        # from billing.constants import TaxTypeChoices
+        # from billing.models import PayableBill
 
-        for i, j in vendors.items():
-            subtotal = j["subtotal"] + sum(
-                [i.shipping_cost or 0 for i in j["shipping_orders"]]
-            )
-            tax_value = sum([i.tax_amount or 0 for i in j["tax_orders"]])
-            total = subtotal + tax_value
-            payable = PayableBill(
-                name=f"Bill for {i.name}",
-                payee=i,
-                subtotal=j["subtotal"],
-                tax_type=TaxTypeChoices.AMOUNT,
-                tax_value=tax_value,
-                line_items=json.loads(
-                    json.dumps(
-                        {
-                            "products": j.get("products", []),
-                            "services": j.get("services", []),
-                        },
-                        default=str,
-                    )
-                ),
-            )
+        # for i, j in vendors.items():
+        #     subtotal = j["subtotal"] + sum(
+        #         [i.shipping_cost or 0 for i in j["shipping_orders"]]
+        #     )
+        #     tax_value = sum([i.tax_amount or 0 for i in j["tax_orders"]])
+        #     total = subtotal + tax_value
+        #     payable = PayableBill(
+        #         name=f"Bill for {i.name}",
+        #         payee=i,
+        #         subtotal=j["subtotal"],
+        #         tax_type=TaxTypeChoices.AMOUNT,
+        #         tax_value=tax_value,
+        #         line_items=json.loads(
+        #             json.dumps(
+        #                 {
+        #                     "products": j.get("products", []),
+        #                     "services": j.get("services", []),
+        #                 },
+        #                 default=str,
+        #             )
+        #         ),
+        #     )
 
-            payable.save()
+        #     payable.save()

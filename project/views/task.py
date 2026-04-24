@@ -1,7 +1,15 @@
+
+from datetime import timedelta
+
 from django.db.models import Count, F, Q, Sum, Value
+
+from django.contrib.postgres.aggregates import ArrayAgg
+from django.contrib.postgres.expressions import ArraySubquery
+from django.db.models import Count, F, OuterRef, Q, Sum, Value
+from django.db.models.functions import JSONObject
+
 from django.utils.dateparse import parse_duration
 from django.utils import timezone
-from django.utils.timezone import timedelta
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -13,6 +21,7 @@ from app.utils.filters import (
     ProximityOrderingFilter,
 )
 from app.utils.pagination import DummyPagination, StandardCursorPagination
+from app.utils import format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
@@ -44,9 +53,16 @@ from project.serializers import (
     TaskUpdateStatusSerializer,
 )
 from project.serializers.task import (
+
     TaskProjectUsersSerializer,
     TaskStatusTrackingSerializer,
     TimeTrackerSerializer,
+
+    ActiveTaskTimeTrackerSerializer,
+    TaskStatusTrackingSerializer,
+    TimeTrackerSerializer,
+    UserWiseTimerElapsedTotalBreakdownSerializer,
+
 )
 from user.models import User
 from user.constants import UserRoleChoices
@@ -251,6 +267,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 & ~Q(subtasks__status=TaskStatusChoices.ARCHIVED),
             ),
             count_revisions=Count("revisions"),
+            count_files=Count("taskasset", distinct=True),
             timer_elapsed_total=(
                 F("total_elapsed_time")
                 + F("total_subtask_elapsed_time")
@@ -278,7 +295,12 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         "stop_time_tracker": None,
         "update-user-tracker-timer": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
+
         "list_mini": TaskProjectUsersSerializer,
+
+        "user_wise_timer_elapsed_total_breakdown": UserWiseTimerElapsedTotalBreakdownSerializer,
+        "active_timetracker_users": ActiveTaskTimeTrackerSerializer,
+
     }
     # ordering = ["=due_at"]
     ordering_fields = [
@@ -327,8 +349,49 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         serializer = self.get_serializer(qs, many=True)
         return response.Response(serializer.data)
 
+    @extend_schema(tags=["Task Timer"])
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="active-timetracker-users",
+    )
+    def active_timetracker_users(self, request, *args, **kwargs):
+        qs = (
+            User.objects.filter(time_trackers__is_active=True)
+            .annotate(
+                tasks=ArrayAgg(
+                    JSONObject(
+                        task_id=F("time_trackers__task_id"),
+                        task_name=F("time_trackers__task__name"),
+                        task_total_duration=F("time_trackers__task__timer_elapsed"),
+                        tracker_total_duration=F("time_trackers__total_duration"),
+                    ),
+                    filter=Q(time_trackers__is_active=True),
+                    ordering=("time_trackers__task_id",),
+                )
+            )
+            .values("id", "name", "tasks")
+            .order_by("name", "id")
+        )
+
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(
+            page if page is not None else qs,
+            many=True,
+        )
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return response.Response(serializer.data)
+      
+
+
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
+        def format_elapsed_time(col, value):
+            if col != "timer_elapsed_total" or value in (None, ""):
+                return value
+            return format_duration_hhmmss(value)
+
         return super().export_xlsx(
             request,
             queryset=self.filter_queryset(self.get_queryset()),
@@ -368,6 +431,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "priority",
                 "due_at",
             ],
+            format_types=[format_elapsed_time],
             filename=f"Tasks {timezone.now()}",
         )
 
@@ -876,6 +940,36 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 "user_current_duration": str(user_current_duration),
             }
         )
+
+    @extend_schema(tags=["Task Timer"])
+    @decorators.action(
+        methods=["get"],
+        detail=True,
+        url_path="user-wise-timer-elapsed-total-breakdown",
+    )
+    def user_wise_timer_elapsed_total_breakdown(self, request, pk, *args, **kwargs):
+        related_task_ids = Task.objects.filter(
+            Q(id=pk) | Q(parent_id=pk)
+        ).values_list("id", flat=True)
+
+        qs = (
+            User.objects.filter(time_trackers__task_id__in=related_task_ids)
+            .annotate(
+                total_duration=Sum(
+                    "time_trackers__total_duration",
+                    filter=Q(time_trackers__task_id__in=related_task_ids),
+                    default=timedelta(0),
+                ),
+            )
+            .values("id", "name", "total_duration")
+            .order_by("name", "id")
+        )
+
+        page = self.paginate_queryset(qs)
+        serializer = self.get_serializer(page if page is not None else qs, many=True)
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return response.Response(serializer.data)
 
     @decorators.action(methods=["get"], detail=True, url_path="status-tracking")
     def get_status_tracking(self, request, pk=None, *args, **kwargs):

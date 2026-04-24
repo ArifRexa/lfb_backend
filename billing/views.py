@@ -1,16 +1,18 @@
-import logging
 from datetime import timedelta
 from decimal import Decimal
+import logging
 import os
 from urllib.parse import urljoin
 
 from django.core.cache import cache
+from django.db import transaction
 from django.db.models import (
     Case,
     DecimalField,
     ExpressionWrapper,
     F,
     FloatField,
+    Func,
     OuterRef,
     Prefetch,
     Q,
@@ -18,8 +20,17 @@ from django.db.models import (
     Sum,
     Value,
     When,
+    QuerySet,
+    CharField,
 )
-from django.db.models.functions import Coalesce, Extract, JSONObject, Round
+from django.db.models.functions import (
+    Coalesce,
+    Extract,
+    JSONObject,
+    Round,
+    Concat,
+    Cast,
+)
 from django.shortcuts import redirect
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
@@ -57,6 +68,7 @@ from billing.integrations.quickbooks import (
     get_authorization_url,
     get_qbo_client,
     get_qbo_invoice,
+    handle_qbo_auth_failure,
 )
 from billing.models import (
     Invoice,
@@ -74,7 +86,7 @@ from billing.serializers import (
     InvoiceListSerializer,
     InvoicePaymentSerializer,
     InvoiceSerializer,
-    InvoiceStatusUpdateSerializer,
+    InvoiceUpdateStatusSerializer,
     POItemServiceLinkSerializer,
     PayableBillSerializer,
 )
@@ -83,10 +95,15 @@ from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
 from project.models import Project
 from project.models.task import Task
 from purchase_order.constants import VendorTypeChoices
-from purchase_order.models import OrderItem as POItem
-from purchase_order.models import OrderItem as PurchaseOrderItem
-from purchase_order.models import OrderVendorService
+from purchase_order.models import (
+    OrderItem as POItem,
+    OrderItem as PurchaseOrderItem,
+    OrderVendorService,
+    Order as POOrder,
+)
 from purchase_order.views.order import OrderVendorServiceSerializer
+from django.contrib.postgres.aggregates import ArrayAgg
+
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -198,14 +215,16 @@ class PayableBillViewSet(BaseModelViewSet):
                 status=status.HTTP_307_TEMPORARY_REDIRECT,
             )
         try:
-            qbo_bill = create_qbo_bill(
-                qb_client=qb_client,
-                payable_bill=payable_bill,
-                expense_account_id=request.query_params.get("expense_account_id"),
-            )
-            payable_bill.qbo_id = qbo_bill.Id
-            payable_bill.status = BillStatusChoices.APPROVED
-            payable_bill.save()
+            with transaction.atomic():
+                qbo_bill = create_qbo_bill(
+                    qb_client=qb_client,
+                    payable_bill=payable_bill,
+                    expense_account_id=request.query_params.get("expense_account_id"),
+                )
+                payable_bill.qbo_id = qbo_bill.Id
+                payable_bill.status = BillStatusChoices.APPROVED
+                payable_bill.approved_at = timezone.now()
+                payable_bill.save()
             return response.Response(
                 {
                     "message": "Payable Bills approved and saved in quickbooks",
@@ -213,6 +232,15 @@ class PayableBillViewSet(BaseModelViewSet):
                 status=status.HTTP_200_OK,
             )
         except QuickbooksException as exc:
+            if handle_qbo_auth_failure(exc):
+                next_url = get_next_page_url(self.request)
+                return response.Response(
+                    {
+                        "url": get_authorization_url(next_url=next_url),
+                        "message": "QBO session expired. Please re-authorize.",
+                    },
+                    status=status.HTTP_307_TEMPORARY_REDIRECT,
+                )
             raise ValidationError(f"QuickBooks sync failed for payables : {str(exc)}")
 
     @decorators.action(
@@ -261,6 +289,15 @@ class PayableBillViewSet(BaseModelViewSet):
             )
             return response.Response(serialized_accounts, status=status.HTTP_200_OK)
         except QuickbooksException as exc:
+            if handle_qbo_auth_failure(exc):
+                next_url = get_next_page_url(self.request)
+                return response.Response(
+                    {
+                        "url": get_authorization_url(next_url=next_url),
+                        "message": "QBO session expired. Please re-authorize.",
+                    },
+                    status=status.HTTP_307_TEMPORARY_REDIRECT,
+                )
             raise ValidationError(
                 f"QuickBooks sync failed while fetching accounts : {str(exc)}"
             )
@@ -273,10 +310,10 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         "list": InvoiceListSerializer,
         "get_project_co_items": BillableOrderItemSerializer,
         "cl_payments": InvoicePaymentSerializer,  # create/list payments
-        "update_status": InvoiceStatusUpdateSerializer,
+        "update_status": InvoiceUpdateStatusSerializer,
     }
     serializer_class = InvoiceSerializer
-    idempotent_actions = ["create"] # only create action is idempotent.
+    idempotent_actions = ["create"]  # only create action is idempotent.
 
     def get_queryset(self):
         if not self.action == "list":
@@ -393,16 +430,16 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         url_name="approve",
     )
     def approve(self, request, pk=None):
-        """Approve a draft bill."""
+        """Approve and save the invoice in quickbooks"""
         invoice: Invoice = self.get_object()
-        if invoice.status != BillStatusChoices.DRAFT:
-            raise ValidationError("Only draft bills can be approved")
-        if invoice.total_amount <= 0:
-            raise ValidationError(
-                "Cannot approve bill with zero or negative total amount"
-            )
-        if not invoice.billing_address:
-            raise ValidationError("Bill must have billing address to be approved")
+        # if invoice.status != BillStatusChoices.DRAFT:
+        #     raise ValidationError("Only draft bills can be approved")
+        # if invoice.total_amount <= 0:
+        #     raise ValidationError(
+        #         "Cannot approve bill with zero or negative total amount"
+        #     )
+        # if not invoice.billing_address:
+        #     raise ValidationError("Bill must have billing address to be approved")
 
         qb_client = get_qbo_client()
         if not qb_client:
@@ -416,20 +453,32 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             )
 
         try:
-            qbo_invoice = create_qbo_invoice(
-                qb_client=qb_client, invoice_instance=invoice
-            )
-            attachment_stats = attach_invoice_assets_to_qbo(
-                qb_client=qb_client,
-                qbo_invoice=qbo_invoice,
-                invoice_instance=invoice,
-                attachment_scope="non_email_only",
-            )
-            invoice.qbo_id = qbo_invoice.Id
-            invoice.status = BillStatusChoices.APPROVED
-            invoice.save()
+            with transaction.atomic():
+                qbo_invoice = create_qbo_invoice(
+                    qb_client=qb_client, invoice_instance=invoice
+                )
+                attachment_stats = attach_invoice_assets_to_qbo(
+                    qb_client=qb_client,
+                    qbo_invoice=qbo_invoice,
+                    invoice_instance=invoice,
+                    attachment_scope="non_email_only",
+                )
+                invoice.qbo_id = qbo_invoice.Id
+                if invoice.status == BillStatusChoices.DRAFT:
+                    # only change the status to approved if it was draft, don't change it if it was already approved or sent or paid or deposited or cancelled
+                    invoice.status = BillStatusChoices.APPROVED
+                invoice.save()
 
         except QuickbooksException as exc:
+            if handle_qbo_auth_failure(exc):
+                next_url = get_next_page_url(request)
+                return response.Response(
+                    {
+                        "url": get_authorization_url(next_url=next_url),
+                        "message": "QBO session expired. Please re-authorize.",
+                    },
+                    status=status.HTTP_307_TEMPORARY_REDIRECT,
+                )
             raise ValidationError(f"QuickBooks sync failed: {str(exc)}")
         except Exception:
             raise
@@ -450,9 +499,6 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     )
     def send_to_client(self, request, pk):
         invoice: Invoice = self.get_object()
-        if not invoice.status == BillStatusChoices.APPROVED or not invoice.approved_at:
-            raise ValidationError("Please approve the invoice")
-
         qb_client = get_qbo_client()
 
         if not qb_client:
@@ -463,20 +509,32 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             )
 
         try:
-            qbo_invoice = get_qbo_invoice(
-                qb_client=qb_client, qbo_invoice_id=invoice.qbo_id
-            )
-            attachment_stats = attach_invoice_assets_to_qbo(
-                qb_client=qb_client,
-                qbo_invoice=qbo_invoice,
-                invoice_instance=invoice,
-                attachment_scope="email_only",
-            )
-            qbo_invoice.send(qb=qb_client)
-            invoice.status = BillStatusChoices.SENT
-            invoice.save()
+            with transaction.atomic():
+                qbo_invoice = get_qbo_invoice(
+                    qb_client=qb_client, qbo_invoice_id=invoice.qbo_id
+                )
+                attachment_stats = attach_invoice_assets_to_qbo(
+                    qb_client=qb_client,
+                    qbo_invoice=qbo_invoice,
+                    invoice_instance=invoice,
+                    attachment_scope="email_only",
+                )
+                qbo_invoice.send(qb=qb_client)
+                if invoice.status == BillStatusChoices.APPROVED:
+                    # only change the status to sent if it was approved, don't change it if it was already sent or paid or deposited or cancelled
+                    invoice.status = BillStatusChoices.SENT
+                invoice.save()
 
         except QuickbooksException as exc:
+            if handle_qbo_auth_failure(exc):
+                next_url = get_next_page_url(request)
+                return response.Response(
+                    {
+                        "url": get_authorization_url(next_url=next_url),
+                        "message": "QBO session expired. Please re-authorize.",
+                    },
+                    status=status.HTTP_307_TEMPORARY_REDIRECT,
+                )
             raise ValidationError(f"QuickBooks sync failed: {str(exc)}")
 
         return response.Response(
@@ -488,16 +546,169 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             status=status.HTTP_200_OK,
         )
 
-    @decorators.action(methods=["get"], detail=False, url_path="billable-projects")
-    def get_billable_projects(self, request, *args, **kwargs):
-        queryset = Project.objects.select_related(
-            "client",
-        ).filter(
-            ~Q(client__billing_type="")
-            | Q(status=ProjectStatusChoices.BILLABLE)
-            | Q(status=ProjectStatusChoices.BILLED)
-            | Q(status=ProjectStatusChoices.PAID)
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="status",
+                description="status of the receivables",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                enum=[
+                    "ready_to_bill",
+                    "generated",
+                    "sent",
+                    "paid",
+                    "overdue",
+                ],
+            )
+        ],
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="receivables")
+    def get_receivables(self, request, *args, **kwargs):
+        invoices = (
+            Invoice.objects.all()
+            .select_related("client")
+            .annotate(
+                _name=Case(
+                    When(
+                        Q(name="") | Q(name__isnull=True),
+                        then=F("project__name"),
+                    ),
+                    default=F("name"),
+                    output_field=CharField(),
+                ),
+                type=Value("invoice"),
+                related_tasks=ArrayAgg(
+                    "task_lines__task__name",
+                    distinct=True,
+                    filter=Q(task_lines__task__isnull=False),
+                ),
+                amount=F("total_amount"),
+                client_info=Case(
+                    When(
+                        client__isnull=False,
+                        then=JSONObject(
+                            id=F("client__id"),
+                            name=F("client__name"),
+                            image=F("client__image"),
+                        ),
+                    ),
+                    default=None,
+                ),
+                code=Concat(
+                    Value("INV-"),
+                    Func(
+                        Cast(F("id"), output_field=CharField()),
+                        Value(5),
+                        Value("0"),
+                        function="LPAD",
+                        output_field=CharField(),
+                    ),
+                ),
+                status_weight=Case(
+                    When(
+                        status=BillStatusChoices.DRAFT,
+                        then=Value(1),
+                    ),
+                    When(
+                        status=BillStatusChoices.APPROVED,
+                        then=Value(2),
+                    ),
+                    When(
+                        status=BillStatusChoices.SENT,
+                        then=Value(3),
+                    ),
+                    When(
+                        status=BillStatusChoices.PAID,
+                        then=Value(4),
+                    ),
+                    default=Value(5),
+                ),  # to order by certain statuses first
+            )
+            .values(
+                "id",
+                "_name",
+                "code",
+                "client_info",
+                "related_tasks",
+                "type",
+                "amount",
+                "status",
+            )
         )
+        projects = Project.objects.annotate(
+            _name=F("name"),
+            type=Value("project"),
+            related_tasks=ArrayAgg(
+                "tasks__name",
+                distinct=True,
+                filter=Q(
+                    tasks__is_billable=True, tasks__invoice_task_line__isnull=True
+                ),
+            ),  # the ready to bill tasks that are not yet billed
+            amount=F("billing_amount"),
+            client_info=Case(
+                When(
+                    client__isnull=False,
+                    then=JSONObject(
+                        id=F("client__id"),
+                        name=F("client__name"),
+                        image=F("client__image"),
+                    ),
+                ),
+                default=None,
+            ),
+            status_weight=Case(
+                When(
+                    status=ProjectStatusChoices.COMPLETED,
+                    then=Value(1),
+                ),
+                default=Value(2),
+            ),
+        ).values(
+            "id",
+            "_name",
+            "code",
+            "client_info",
+            "related_tasks",
+            "type",
+            "amount",
+            "status",
+        )
+
+        qs = QuerySet()
+
+        status = request.query_params.get("status")
+        if status == "ready_to_bill":
+            qs = projects.filter(
+                related_tasks__isnull=False,
+            )
+        elif status == "generated":
+            qs = invoices.filter(
+                status__in=[BillStatusChoices.DRAFT, BillStatusChoices.APPROVED]
+            )
+        elif status == "sent":
+            qs = invoices.filter(status__in=[BillStatusChoices.SENT])
+        elif status == "paid":
+            qs = invoices.filter(
+                status__in=[BillStatusChoices.PAID, BillStatusChoices.DEPOSITED]
+            )
+        elif status == "overdue":
+            qs = invoices.filter(due_date__lt=timezone.now().date())
+
+        qs = qs.distinct().order_by("status_weight", "-created_at")
+
+        for item in qs:
+            item["name"] = item.pop("_name") or ""
+            if item["type"] == "invoice":
+                item["status_display"] = BillStatusChoices.get_display(item["status"])
+            else:
+                item["status_display"] = ProjectStatusChoices.get_display(
+                    item["status"]
+                )
+
+        return self.get_paginated_response(self.paginate_queryset(qs))
 
     @decorators.action(methods=["get", "post"], detail=True, url_path="payments")
     def cl_payments(self, request, pk):
@@ -512,7 +723,16 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
 
     @decorators.action(methods=["patch"], detail=True, url_path="update-status")
     def update_status(self, request, pk):
-        return super().update(request)
+        invoice = self.get_object()
+        serializer = self.get_serializer(
+            invoice,
+            data={"status": request.data.get("status")},
+            partial=True,
+        )
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            serializer.save()
+        return response.Response(serializer.data, status=status.HTTP_200_OK)
 
     @extend_schema(
         methods=["get"],
@@ -536,9 +756,163 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         detail=False,
         url_path="billable-tasks",
         filterset_class=BillableTaskFilterSet,
+        pagination_class=DummyPagination,
     )
     def get_billable_tasks(self, request):
         """Fetch billable tasks for a given project (is_billable=True and no existing invoice item)"""  # TODO: check for existing invoice items to avoid double billing
+
+        # queryset = (
+        #     Task.objects.filter(
+        #         # purchase_order__isnull=False,
+        #         is_billable=True,
+        #         invoice_task_line__isnull=True,
+        #     )
+        #     .alias(
+        #         total_elapsed_time=(
+        #             Sum(
+        #                 "timer_elapsed",
+        #                 filter=Q(is_timer_running=False) & Q(is_timer_billable=True),
+        #                 default=timedelta(0),
+        #             )
+        #         ),
+        #         total_subtask_elapsed_time=(
+        #             Sum(
+        #                 "subtasks__timer_elapsed",
+        #                 filter=Q(subtasks__is_timer_running=False)
+        #                 & Q(is_timer_billable=True),
+        #                 # & Q(subtasks__is_timer_billable=True),
+        #                 default=timedelta(0),
+        #             )
+        #         ),
+        #         total_revision_elapsed_time=(
+        #             Sum(
+        #                 "revisions__timer_elapsed",
+        #                 filter=Q(revisions__is_timer_running=False)
+        #                 & Q(is_timer_billable=True),
+        #                 # & Q(revisions__is_timer_billable=True),
+        #                 default=timedelta(0),
+        #             )
+        #         ),
+        #         total_duration=F("total_elapsed_time")
+        #         + F("total_subtask_elapsed_time")
+        #         + F("total_revision_elapsed_time"),
+        #         total_elapsed_hour=Round(
+        #             ExpressionWrapper(
+        #                 Extract("total_duration", "epoch") / (3600.0),
+        #                 output_field=FloatField(),
+        #             ),
+        #             2,
+        #         ),
+        #         co_items_total=Subquery(
+        #             PurchaseOrderItem.objects.filter(
+        #                 client_order_item__order=OuterRef("customer_order"),
+        #                 order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
+        #             )
+        #             .order_by()
+        #             .values("client_order_item__order")
+        #             .annotate(total=(Sum("amount", default=Decimal(0))))
+        #             .values("total")[:1],
+        #         ),
+        #         co_services_total=Subquery(
+        #             OrderVendorService.objects.filter(
+        #                 customer_order=OuterRef("customer_order"),
+        #             )
+        #             .values("customer_order")
+        #             .annotate(total=Sum("amount", default=Decimal(0)))
+        #             .values("total")[:1]
+        #         ),
+        #     )
+        #     .annotate(
+        #         amt_total_product=Coalesce(F("co_items_total"), Decimal(0)),
+        #         amt_total_service=Coalesce(F("co_services_total"), Decimal(0)),
+        #         amt_total_time=ExpressionWrapper(
+        #             F("total_elapsed_hour") * F("project__hourly_rate"),
+        #             output_field=DecimalField(),
+        #         ),
+        #         amt_total_shipping=Coalesce(F("shipment__amount"), Decimal(0))
+        #         + Coalesce(
+        #             F("purchase_order__shipping_cost"), Decimal(0)
+        #         ),  # total shipping from both purchase order and shipping as both can be billed to client
+        #         amt_total_tax=Coalesce(F("purchase_order__tax_amount"), Decimal(0))
+        #         + Coalesce(
+        #             F("shipment__tax_amount"), Decimal(0)
+        #         ),  # total tax from both purchase order and shipping as both can be billed to client
+        #         subtotal=Round(
+        #             F("amt_total_product")
+        #             + F("amt_total_service")
+        #             + F("amt_total_time")
+        #             + F("amt_total_shipping")
+        #             + F("amt_total_tax"),
+        #             2,
+        #         ),
+        #         time_tracking=JSONObject(
+        #             elapsed_hours=F("total_elapsed_hour"),
+        #             hourly_rate=F("project__hourly_rate"),
+        #         ),
+        #         _purchase_order=Case(
+        #             When(
+        #                 purchase_order__isnull=False,
+        #                 then=JSONObject(
+        #                     id=F("purchase_order__id"),
+        #                     code=F("purchase_order__code"),
+        #                     vendor_name=F("purchase_order__vendor__name"),
+        #                     vendor_type=F("purchase_order__vendor__vendor_type"),
+        #                     subtotal=Round(
+        #                         F("amt_total_product")
+        #                         + F("amt_total_service")
+        #                         + F("purchase_order__shipping_cost"),
+        #                         # + F("amt_total_tax"),
+        #                         2,
+        #                     ),
+        #                     shipping_cost=F("purchase_order__shipping_cost"),
+        #                     tax_amount=F("purchase_order__tax_amount"),
+        #                     amount=Round(
+        #                         F("amt_total_product")
+        #                         + F("amt_total_service")
+        #                         + F("purchase_order__shipping_cost")
+        #                         + F("amt_total_tax"),
+        #                         2,
+        #                     ),
+        #                 ),
+        #             ),
+        #         ),
+        #         _customer_order=Case(
+        #             When(
+        #                 customer_order__isnull=False,
+        #                 then=JSONObject(id=F("customer_order_id")),
+        #             )
+        #         ),
+        #         shipping=Case(
+        #             When(
+        #                 shipment__isnull=False,
+        #                 then=JSONObject(
+        #                     id=F("shipment_id"),
+        #                     ship_via=F("shipment__ship_via"),
+        #                     tracking_number=F("shipment__tracking_number"),
+        #                     subtotal=F("shipment__subtotal"),
+        #                     tax_amount=F("shipment__tax_amount"),
+        #                     amount=F("shipment__amount"),
+        #                 ),
+        #             ),
+        #             default=Value(None),
+        #         ),
+        #     )
+        #     .values(
+        #         "id",
+        #         "name",
+        #         "amt_total_product",
+        #         "amt_total_service",
+        #         "amt_total_time",
+        #         "amt_total_shipping",
+        #         "amt_total_tax",
+        #         "subtotal",
+        #         "time_tracking",
+        #         "project",
+        #         "shipping",
+        #         "_purchase_order",
+        #         "_customer_order",
+        #     )
+        # )
 
         queryset = (
             Task.objects.filter(
@@ -547,57 +921,78 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 invoice_task_line__isnull=True,
             )
             .alias(
-                total_elapsed_time=(
-                    Sum(
-                        "timer_elapsed",
-                        filter=Q(is_timer_running=False) & Q(is_timer_billable=True),
-                        default=timedelta(0),
-                    )
+                total_elapsed_time=Sum(
+                    "timer_elapsed",
+                    filter=Q(is_timer_running=False) & Q(is_timer_billable=True),
+                    default=timedelta(0),
                 ),
-                total_subtask_elapsed_time=(
-                    Sum(
-                        "subtasks__timer_elapsed",
-                        filter=Q(subtasks__is_timer_running=False)
-                        & Q(is_timer_billable=True),
-                        # & Q(subtasks__is_timer_billable=True),
-                        default=timedelta(0),
-                    )
+                total_subtask_elapsed_time=Sum(
+                    "subtasks__timer_elapsed",
+                    filter=Q(subtasks__is_timer_running=False)
+                    & Q(is_timer_billable=True),
+                    default=timedelta(0),
                 ),
-                total_revision_elapsed_time=(
-                    Sum(
-                        "revisions__timer_elapsed",
-                        filter=Q(revisions__is_timer_running=False)
-                        & Q(is_timer_billable=True),
-                        # & Q(revisions__is_timer_billable=True),
-                        default=timedelta(0),
-                    )
+                total_revision_elapsed_time=Sum(
+                    "revisions__timer_elapsed",
+                    filter=Q(revisions__is_timer_running=False)
+                    & Q(is_timer_billable=True),
+                    default=timedelta(0),
                 ),
                 total_duration=F("total_elapsed_time")
                 + F("total_subtask_elapsed_time")
                 + F("total_revision_elapsed_time"),
                 total_elapsed_hour=Round(
                     ExpressionWrapper(
-                        Extract("total_duration", "epoch") / (3600.0),
+                        Extract("total_duration", "epoch") / 3600.0,
                         output_field=FloatField(),
                     ),
                     2,
                 ),
                 co_items_total=Subquery(
-                    PurchaseOrderItem.objects.filter(
-                        client_order_item__order=OuterRef("customer_order"),
+                    POItem.objects.filter(
+                        client_order_item__order_id=OuterRef("customer_order_id"),
                         order__vendor__vendor_type=VendorTypeChoices.PRODUCT,
                     )
                     .order_by()
-                    .values("client_order_item__order")
-                    .annotate(total=(Sum("amount", default=Decimal(0))))
-                    .values("total")[:1],
+                    .values("client_order_item__order_id")
+                    .annotate(total=Sum("amount", default=Decimal(0)))
+                    .values("total")[:1]
                 ),
                 co_services_total=Subquery(
                     OrderVendorService.objects.filter(
-                        customer_order=OuterRef("customer_order"),
+                        customer_order_id=OuterRef("customer_order_id"),
                     )
-                    .values("customer_order")
+                    .values("customer_order_id")
                     .annotate(total=Sum("amount", default=Decimal(0)))
+                    .values("total")[:1]
+                ),
+                # CO-linked PO shipping/tax (not task.purchase_order tag)
+                co_po_shipping_total=Subquery(
+                    POOrder.objects.filter(
+                        vendor__vendor_type=VendorTypeChoices.PRODUCT,
+                        items__client_order_item__order_id=OuterRef(
+                            "customer_order_id"
+                        ),
+                    )
+                    .order_by()
+                    .values("items__client_order_item__order_id")
+                    .annotate(
+                        total=Coalesce(Sum("shipping_cost", distinct=True), Decimal(0))
+                    )
+                    .values("total")[:1]
+                ),
+                co_po_tax_total=Subquery(
+                    POOrder.objects.filter(
+                        vendor__vendor_type=VendorTypeChoices.PRODUCT,
+                        items__client_order_item__order_id=OuterRef(
+                            "customer_order_id"
+                        ),
+                    )
+                    .order_by()
+                    .values("items__client_order_item__order_id")
+                    .annotate(
+                        total=Coalesce(Sum("tax_amount", distinct=True), Decimal(0))
+                    )
                     .values("total")[:1]
                 ),
             )
@@ -606,16 +1001,12 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 amt_total_service=Coalesce(F("co_services_total"), Decimal(0)),
                 amt_total_time=ExpressionWrapper(
                     F("total_elapsed_hour") * F("project__hourly_rate"),
-                    output_field=DecimalField(),
+                    output_field=DecimalField(max_digits=16, decimal_places=2),
                 ),
                 amt_total_shipping=Coalesce(F("shipment__amount"), Decimal(0))
-                + Coalesce(
-                    F("purchase_order__shipping_cost"), Decimal(0)
-                ),  # total shipping from both purchase order and shipping as both can be billed to client
-                amt_total_tax=Coalesce(F("purchase_order__tax_amount"), Decimal(0))
-                + Coalesce(
-                    F("shipment__tax_amount"), Decimal(0)
-                ),  # total tax from both purchase order and shipping as both can be billed to client
+                + Coalesce(F("co_po_shipping_total"), Decimal(0)),
+                amt_total_tax=Coalesce(F("shipment__tax_amount"), Decimal(0))
+                + Coalesce(F("co_po_tax_total"), Decimal(0)),
                 subtotal=Round(
                     F("amt_total_product")
                     + F("amt_total_service")
@@ -625,41 +1016,22 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     2,
                 ),
                 time_tracking=JSONObject(
-                    elapsed_hours=F("total_elapsed_hour"),
                     hourly_rate=F("project__hourly_rate"),
+                    elapsed_hours=F("total_elapsed_hour"),
                 ),
                 _purchase_order=Case(
                     When(
                         purchase_order__isnull=False,
-                        then=JSONObject(
-                            id=F("purchase_order__id"),
-                            code=F("purchase_order__code"),
-                            vendor_name=F("purchase_order__vendor__name"),
-                            vendor_type=F("purchase_order__vendor__vendor_type"),
-                            subtotal=Round(
-                                F("amt_total_product")
-                                + F("amt_total_service")
-                                + F("purchase_order__shipping_cost"),
-                                # + F("amt_total_tax"),
-                                2,
-                            ),
-                            shipping_cost=F("purchase_order__shipping_cost"),
-                            tax_amount=F("purchase_order__tax_amount"),
-                            amount=Round(
-                                F("amt_total_product")
-                                + F("amt_total_service")
-                                + F("purchase_order__shipping_cost")
-                                + F("amt_total_tax"),
-                                2,
-                            ),
-                        ),
+                        then=JSONObject(id=F("purchase_order_id")),
                     ),
+                    default=Value(None),
                 ),
                 _customer_order=Case(
                     When(
                         customer_order__isnull=False,
                         then=JSONObject(id=F("customer_order_id")),
-                    )
+                    ),
+                    default=Value(None),
                 ),
                 shipping=Case(
                     When(

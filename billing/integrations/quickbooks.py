@@ -63,6 +63,34 @@ QBO_AUTH_CACHE_KEY = "billing:qbo:auth_tokens"
 QBO_AUTH_CACHE_TIMEOUT_SECONDS = 60 * 60 * 24 * 90
 
 
+def _clear_auth_tokens():
+    cache.delete(QBO_AUTH_CACHE_KEY)
+    qbo_auth_client.refresh_token = None
+    qbo_auth_client.access_token = None
+
+
+def handle_qbo_auth_failure(exc: Exception) -> bool:
+    error_message = str(exc).lower()
+    auth_failure_markers = (
+        "qb auth exception 401",
+        "authorization failure",
+        "authorizationfault",
+        "application authentication failed",
+        '"code":"120"',
+        "code: 120",
+    )
+    is_auth_failure = any(marker in error_message for marker in auth_failure_markers)
+    if not is_auth_failure:
+        return False
+
+    _clear_auth_tokens()
+    logger.warning(
+        "Detected QBO auth failure during API call; clearing tokens for re-login: %s",
+        exc,
+    )
+    return True
+
+
 def _get_access_token_expiry_ts() -> int | None:
     expiry = getattr(qbo_auth_client, "access_token_expires_at", None)
     if not expiry:
@@ -111,27 +139,47 @@ def _load_auth_tokens():
 
 
 def get_authorization_url(next_url: str | None = None):
-    return qbo_auth_client.get_authorization_url(
-        [
-            Scopes.ACCOUNTING,
-            Scopes.OPENID,
-            Scopes.PROFILE,
-            Scopes.PAYMENT,
-        ],
-        state_token=next_url,
-    )
+    if not os.getenv("QBO_APP_CLIENT_ID") or not os.getenv("QBO_APP_SECRET"):
+        logger.error("QBO auth URL requested with missing OAuth credentials.")
+        raise ValidationError("QuickBooks integration is not configured.")
+
+    try:
+        return qbo_auth_client.get_authorization_url(
+            [
+                Scopes.ACCOUNTING,
+                Scopes.OPENID,
+                Scopes.PROFILE,
+                Scopes.PAYMENT,
+            ],
+            state_token=next_url,
+        )
+    except Exception as exc:
+        logger.exception("Failed to generate QBO authorization URL: %s", exc)
+        raise ValidationError("Failed to initialize QuickBooks authorization.")
 
 
 def authorize_user(code):
-    qbo_auth_client.get_bearer_token(
-        auth_code=code, realm_id=os.getenv("QBO_APP_COMPANY_ID")
-    )
-    _store_auth_tokens()
+    if not code:
+        raise ValidationError("Authorization code is required")
+
+    company_id = os.getenv("QBO_APP_COMPANY_ID")
+    if not company_id:
+        logger.error("QBO authorize requested with missing company ID.")
+        raise ValidationError("QuickBooks company is not configured.")
+
+    try:
+        qbo_auth_client.get_bearer_token(auth_code=code, realm_id=company_id)
+        _store_auth_tokens()
+    except Exception as exc:
+        _clear_auth_tokens()
+        logger.exception("QBO authorization failed while exchanging code: %s", exc)
+        raise ValidationError("Failed to authorize QuickBooks account.")
 
 
 def get_qbo_client():
     company_id = os.getenv("QBO_APP_COMPANY_ID")
     if not company_id:
+        logger.warning("QBO client requested but company ID is not configured.")
         return None
 
     _load_auth_tokens()
@@ -154,20 +202,26 @@ def get_qbo_client():
             refresh_token = qbo_auth_client.refresh_token
             access_token = qbo_auth_client.access_token
             _store_auth_tokens()
-        except Exception:
-            # If refresh fails but we still have an access token, let QuickBooks SDK try it.
-            if not access_token:
-                return None
+        except Exception as exc:
+            logger.warning("QBO token refresh failed: %s", exc)
+            # When token refresh fails, force a clean re-login flow.
+            _clear_auth_tokens()
+            return None
 
     if access_token or refresh_token:
         _store_auth_tokens()
 
-    return QuickBooks(
-        auth_client=qbo_auth_client,
-        refresh_token=refresh_token,
-        company_id=company_id,
-        environment=os.getenv("QBO_APP_ENVIRONMENT"),
-    )
+    try:
+        return QuickBooks(
+            auth_client=qbo_auth_client,
+            refresh_token=refresh_token,
+            company_id=company_id,
+            environment=os.getenv("QBO_APP_ENVIRONMENT"),
+        )
+    except Exception as exc:
+        _clear_auth_tokens()
+        logger.exception("Failed to initialize QBO client: %s", exc)
+        return None
 
 
 def get_item_ref(
@@ -296,7 +350,7 @@ def build_qbo_task_lines(qb_client, items: Iterator[InvoiceTaskLine]):
         line.Amount = item.amount
         line.Description = item.description
         detail = SalesItemLineDetail()
-        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.task.name)
+        detail.ItemRef = get_item_ref(qb_client=qb_client, name=item.name)
         detail.Qty = 1
         detail.UnitPrice = item.amount
         line.SalesItemLineDetail = detail
@@ -412,9 +466,6 @@ def get_or_create_customer_ref(qb_client, user: User):
 def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     instance_billing_address = invoice_instance.billing_address
 
-    if not instance_billing_address:
-        raise ValidationError("Billing address not set")
-
     lines = (
         build_qbo_product_lines(
             qb_client=qb_client,
@@ -494,15 +545,14 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     invoice.AllowOnlineCreditCardPayment = True
     invoice.AllowOnlineACHPayment = True
 
-    billing_address = Address()
-
-    billing_address.Line1 = instance_billing_address.address_line1
-    billing_address.Line2 = instance_billing_address.address_line2
-    billing_address.City = instance_billing_address.city
-    billing_address.PostalCode = instance_billing_address.postal_code
-    billing_address.CountrySubDivisionCode = instance_billing_address.state
-
-    invoice.BillAddr = billing_address
+    if instance_billing_address:
+        billing_address = Address()
+        billing_address.Line1 = instance_billing_address.address_line1
+        billing_address.Line2 = instance_billing_address.address_line2
+        billing_address.City = instance_billing_address.city
+        billing_address.PostalCode = instance_billing_address.postal_code
+        billing_address.CountrySubDivisionCode = instance_billing_address.state
+        invoice.BillAddr = billing_address
     invoice.DocNumber = invoice_instance.code
 
     invoice.Line = lines
@@ -518,13 +568,29 @@ def create_qbo_invoice(qb_client, invoice_instance: InvoiceModel):
     invoice.TxnTaxDetail = txn_tax
     invoice.GlobalTaxCalculation = "TaxExcluded"
 
-    invoice.save(qb=qb_client)
+    try:
+        invoice.save(qb=qb_client)
+    except QuickbooksException as exc:
+        logger.exception(
+            "Failed to save QBO invoice for local invoice %s: %s",
+            getattr(invoice_instance, "id", None),
+            exc,
+        )
+        raise ValidationError("Failed to create invoice in QuickBooks.")
     # if invoice_instance.client and invoice_instance.client.email:
     #     invoice.send(qb=qb_client, send_to=invoice_instance.client.email)
 
-    attach_invoice_assets_to_qbo(
-        qb_client=qb_client, qbo_invoice=invoice, invoice_instance=invoice_instance
-    )
+    try:
+        attach_invoice_assets_to_qbo(
+            qb_client=qb_client, qbo_invoice=invoice, invoice_instance=invoice_instance
+        )
+    except Exception as exc:
+        logger.warning(
+            "QBO invoice %s was created but attachments failed for local invoice %s: %s",
+            getattr(invoice, "Id", ""),
+            getattr(invoice_instance, "id", None),
+            exc,
+        )
 
     return invoice
 

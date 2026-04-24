@@ -34,7 +34,10 @@ from inventory.serializers import (
 )
 from library.serializers import AssetSerializer
 from project.models import Project
-from project.serializers.project import ProjectMiniSerializer
+from project.serializers.project import (
+    ProjectMiniSerializer,
+    OnlyProjectDetailsMiniSerializer,
+)
 from project.serializers.task import TaskMiniSerializer
 from purchase_order.models import OrderItem as POItem
 from purchase_order.serializers.order import (
@@ -745,7 +748,14 @@ class InvoiceSerializer(BaseModelSerializer):
         InvoiceTaskLine.objects.bulk_create(to_create, batch_size=1500)
         InvoiceTaskLine.objects.bulk_update(
             to_update,
-            fields=["task", "description", "elapsed_hour", "hourly_rate", "is_taxable"],
+            fields=[
+                "name",
+                "task",
+                "description",
+                "elapsed_hour",
+                "hourly_rate",
+                "is_taxable",
+            ],
         )
         if existing_task_lines:
             InvoiceTaskLine.objects.filter(
@@ -968,7 +978,7 @@ class InvoiceAssetSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
-class InvoiceStatusUpdateSerializer(BaseModelSerializer):
+class InvoiceUpdateStatusSerializer(BaseModelSerializer):
     class Meta:
         model = Invoice
         fields = ["status"]
@@ -978,7 +988,7 @@ class InvoiceListSerializer(BaseModelSerializer):
     code = serializers.CharField(read_only=True)
     amount_paid = serializers.ReadOnlyField()
     representor_serializers = {
-        "project": ProjectMiniSerializer,
+        "project": OnlyProjectDetailsMiniSerializer,
         "client": UserBasicInfoSerializer,
     }
 
@@ -986,12 +996,18 @@ class InvoiceListSerializer(BaseModelSerializer):
         model = Invoice
         fields = [
             "id",
+            "name",
             "code",
             "amount_paid",
             "status",
             "total_amount",
             "due_date",
             "client",
+            "bill_date",
+            "project",
+            "client",
+            "created_at",
+            "updated_at",
         ]
 
 
