@@ -29,7 +29,16 @@ class ProjectMiniSerializer(serializers.ModelSerializer):
 class AddressMiniSerializer(serializers.ModelSerializer):
     class Meta:
         model = Address
-        fields = ["id", "name","email", "address_line1", "address_line2", "city", "state", "postal_code"]
+        fields = [
+            "id",
+            "name",
+            "email",
+            "address_line1",
+            "address_line2",
+            "city",
+            "state",
+            "postal_code",
+        ]
 
 
 class ProductMiniSerializer(serializers.ModelSerializer):
@@ -169,12 +178,21 @@ class QuoteLineItemSerializer(serializers.ModelSerializer):
 
 
 class QuoteServiceLineSerializer(serializers.ModelSerializer):
+    vendor_service = VendorServiceMiniSerializer(read_only=True)
+    vendor_service_id = serializers.PrimaryKeyRelatedField(
+        source="vendor_service",
+        queryset=VendorService.objects.all(),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
+
     class Meta:
         model = QuoteServiceLine
         fields = [
             "id",
-            "quote",
             "vendor_service",
+            "vendor_service_id",
             "description",
             "quantity",
             "vendor_rate",
@@ -233,7 +251,12 @@ class QuoteSerializer(serializers.ModelSerializer):
 
     line_items = QuoteLineItemSerializer(many=True, read_only=True)
     line_items_data = QuoteLineItemSerializer(
-        many=True, write_only=True, required=True, source="line_items"
+        many=True, write_only=True, required=False, source="line_items"
+    )
+
+    service_lines = QuoteServiceLineSerializer(many=True, read_only=True)
+    service_lines_data = QuoteServiceLineSerializer(
+        many=True, write_only=True, required=False, source="service_lines"
     )
 
     client_name = serializers.CharField(source="client.name", read_only=True)
@@ -276,9 +299,10 @@ class QuoteSerializer(serializers.ModelSerializer):
             "converted_order",
             "version",
             "parent_quote",
-            "ship_to_address",
             "line_items",
             "line_items_data",
+            "service_lines",
+            "service_lines_data",
             "total_margin",
             "created_at",
             "updated_at",
@@ -300,11 +324,16 @@ class QuoteSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def create(self, validated_data):
-        self.line_items_data = validated_data.pop("line_items", [])
+        line_items_data = validated_data.pop("line_items", [])
+        service_lines_data = validated_data.pop("service_lines", [])
 
         quote = Quote.objects.create(**validated_data)
-        for item in self.line_items_data:
+
+        for item in line_items_data:
             QuoteLineItem.objects.create(quote=quote, **item)
+
+        for service in service_lines_data:
+            QuoteServiceLine.objects.create(quote=quote, **service)
 
         quote.recalculate_totals()
         return quote
@@ -312,6 +341,7 @@ class QuoteSerializer(serializers.ModelSerializer):
     @transaction.atomic
     def update(self, instance, validated_data):
         line_items_data = validated_data.pop("line_items", None)
+        service_lines_data = validated_data.pop("service_lines", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
@@ -321,6 +351,11 @@ class QuoteSerializer(serializers.ModelSerializer):
             instance.line_items.all().delete()
             for item in line_items_data:
                 QuoteLineItem.objects.create(quote=instance, **item)
+
+        if service_lines_data is not None:
+            instance.service_lines.all().delete()
+            for service in service_lines_data:
+                QuoteServiceLine.objects.create(quote=instance, **service)
 
         instance.recalculate_totals()
         return instance
@@ -358,11 +393,11 @@ class QuoteSerializer(serializers.ModelSerializer):
 class QuoteListSerializer(serializers.ModelSerializer):
     client = UserMiniSerializer(read_only=True)
     project = ProjectMiniSerializer(read_only=True)
-    product = ProductMiniSerializer(read_only=True)
     prepared_by = UserMiniSerializer(read_only=True)
     ship_to_address = AddressMiniSerializer(read_only=True)
     client_name = serializers.CharField(source="client.name", read_only=True)
     line_items = QuoteLineItemSerializer(many=True, read_only=True)
+    service_lines = QuoteServiceLineSerializer(many=True, read_only=True)
     item_count = serializers.SerializerMethodField()
 
     class Meta:
@@ -375,11 +410,11 @@ class QuoteListSerializer(serializers.ModelSerializer):
             "project",
             "prepared_by",
             "ship_to_address",
-            "product",
             "client_name",
             "status",
             "total",
             "line_items",
+            "service_lines",
             "quote_date",
             "expiry_date",
             "item_count",
