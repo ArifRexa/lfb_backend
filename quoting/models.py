@@ -331,23 +331,38 @@ class QuoteLineItem(ModelMixin):
 
     def calculate_price(self):
         components = self.get_component_costs()
-        self.assembled_cost = sum(components.values()) if components else Decimal("0.00")
-
+        
+        # Ensure pricing rule is set
+        if not self.pricing_rule:
+            rule = PricingRule.objects.filter(category=self.category, is_active=True).first()
+            if rule:
+                self.pricing_rule = rule
+        
+        # Calculate assembled_cost using only components specified in the pricing rule
+        if self.pricing_rule and self.pricing_rule.cost_components:
+            self.assembled_cost = sum(
+                components.get(c, Decimal("0")) 
+                for c in self.pricing_rule.cost_components
+            )
+        else:
+            # Fallback: sum all available components (for fixed_price or price_range rules with no components)
+            self.assembled_cost = sum(components.values()) if components else Decimal("0.00")
+        
+        # Calculate client unit price
         if self.is_price_override and self.override_price is not None:
             self.client_unit_price = self.override_price
         elif self.pricing_rule:
             self.client_unit_price = self.pricing_rule.calculate_unit_price(components, self.range_price)
         else:
-            rule = PricingRule.objects.filter(category=self.category, is_active=True).first()
-            if rule:
-                self.pricing_rule = rule
-                self.client_unit_price = rule.calculate_unit_price(components, self.range_price)
-
+            self.client_unit_price = Decimal("0.00")
+        
+        # Calculate one-time fees
         if self.pricing_rule:
             self.one_time_fee_total = self.pricing_rule.calculate_one_time_fees(self.fee_overrides or {})
         else:
             self.one_time_fee_total = Decimal("0.00")
-
+        
+        # Calculate line total
         self.line_total = (self.client_unit_price * self.quantity + self.one_time_fee_total).quantize(
             Decimal("0.01"), rounding=ROUND_HALF_UP
         )
@@ -376,10 +391,18 @@ class QuoteServiceLine(ModelMixin):
         if self.markup_method == MarginTypeChoices.FIXED_MARGIN:
             self.client_rate = self.vendor_rate + self.markup_value
         elif self.markup_method == MarginTypeChoices.PERCENT_MARGIN:
-            self.client_rate = (self.vendor_rate * (1 + self.markup_value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            self.client_rate = self.vendor_rate * (Decimal("1") + self.markup_value)
         elif self.markup_method == MarginTypeChoices.FIXED_PRICE:
             self.client_rate = self.markup_value
-        self.line_total = (self.client_rate * self.quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            self.client_rate = self.vendor_rate
+
+        self.client_rate = Decimal(self.client_rate or Decimal("0.00")).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
+        self.line_total = (self.client_rate * self.quantity).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
         super().save(*args, **kwargs)
 
     class Meta:
