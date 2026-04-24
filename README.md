@@ -40,6 +40,20 @@ Notes:
 - Set `MEILI_MASTER_KEY` in `.env` to match the Meilisearch command.
 - If you use a non-default Postgres port or credentials, update `DEF_DB_*` in `.env`.
 
+## Package README upkeep
+Each domain package has its own `README.md` describing responsibilities and key modules.
+
+Run this at the end of each development day:
+```bash
+python .scripts/update_package_readmes.py
+```
+
+This refreshes:
+- `Last updated` date in each package README
+- A `Recent Changes (Last 24 Hours)` list for each package from git history
+
+After running, review and adjust package descriptions when ownership or behavior changes.
+
 ## Environment variables
 Start from `.env.example` and update as needed:
 - `DEBUG`: Django debug flag.

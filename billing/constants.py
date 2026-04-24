@@ -10,6 +10,10 @@ class BillStatusChoices(TextChoices):
     # OVERDUE = "overdue", "Overdue"
     DEPOSITED = "deposited", "Deposited"
 
+    @classmethod
+    def get_display(cls, value):
+        return dict(cls.choices).get(value, value)
+
 
 class TaxTypeChoices(TextChoices):
     PERCENTAGE = "percentage", "Percentage"
