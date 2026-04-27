@@ -160,6 +160,7 @@ class ClientReportsViewSetMixin(ExportMixin):
 
     def get_project_time_tracking_queryset(self, request):
         client_id = request.query_params.get("client")
+        project_id = request.query_params.get("project")
         from_date = parse_date(request.query_params.get("from_date", ""))
         to_date = parse_date(request.query_params.get("to_date", ""))
 
@@ -169,6 +170,8 @@ class ClientReportsViewSetMixin(ExportMixin):
         if client_id:
             q = Q(client_id=client_id)
 
+        if project_id:
+            q = Q(id=project_id)
         if from_date:
             q_timer_date_range &= Q(tasks__user_time_trackers__date__gte=from_date)
         if to_date:
