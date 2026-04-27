@@ -314,7 +314,7 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
 
         return Response(summary_data)
 
-    @decorators.action(detail=True, methods=["get"], url_path="reports/details")
+    @decorators.action(detail=True, methods=["get"], url_path="reports/timer_elapsed_for_project_wise_task")
     def timer_elapsed_for_project_wise_task(self, request, pk=None):
         client = self.get_object()
         project_id = request.query_params.get("project")
