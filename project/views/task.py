@@ -21,7 +21,7 @@ from app.utils.filters import (
     ProximityOrderingFilter,
 )
 from app.utils.pagination import DummyPagination, StandardCursorPagination
-from app.utils import format_duration_hhmmss
+from app.utils import format_duration_hhmmday, format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
@@ -160,17 +160,22 @@ class TaskReportViewSet(ExportMixin):
 
     @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
     def get_billable_tasks(self, request):
-        qs = self.get_billable_tasks_report_queryset(request).values(
-            "id",
-            "name",
-            "project_id",
-            "project__name",
-            "assignee__name",
-            "assigned_by__name",
-            "created_at",
-            "invoice_task_line__invoice_id",
-            "timer_elapsed",
+        qs = list(
+            self.get_billable_tasks_report_queryset(request).values(
+                "id",
+                "name",
+                "project_id",
+                "project__name",
+                "assignee__name",
+                "assigned_by__name",
+                "created_at",
+                "invoice_task_line__invoice_id",
+                "timer_elapsed",
+            )
         )
+
+        for item in qs:
+            item["timer_elapsed"] = format_duration_hhmmday(item.get("timer_elapsed"))
 
         return response.Response(qs)
 
@@ -180,6 +185,11 @@ class TaskReportViewSet(ExportMixin):
         url_path="reports/billable-tasks/export/xlsx",
     )
     def export_project_time_tracking(self, request):
+        def format_elapsed_time(col, value):
+            if col != "timer_elapsed" or value in (None, ""):
+                return value
+            return format_duration_hhmmday(value)
+
         qs = self.get_billable_tasks_report_queryset(request).values(
             "id",
             "name",
@@ -227,6 +237,7 @@ class TaskReportViewSet(ExportMixin):
                 "created_at",
                 "invoice_task_line__invoice_id",
             ],
+            format_types=[format_elapsed_time],
             filename=f"Billable Tasks Report {timezone.now()}",
         )
 
