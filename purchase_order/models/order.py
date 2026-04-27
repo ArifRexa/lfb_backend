@@ -109,7 +109,7 @@ class Order(ModelMixin):
         max_digits=16, decimal_places=2, default=Decimal(0)
     )
 
-    attn_to = models.CharField(max_length=100, blank=True, default="")
+    attn_to = models.CharField(max_length=255, blank=True, default="")
 
     assets = GenericRelation("library.Asset", related_query_name="purchase_order")
 
