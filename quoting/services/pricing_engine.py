@@ -486,6 +486,13 @@ class QuoteConverter:
             raise ValueError(
                 f"Cannot convert quote {quote.code}: status is '{quote.status}', must be 'approved'"
             )
+        
+        # ensure quote has a project, as orders require a project.
+        if not quote.project:
+            raise ValueError(
+                f"Cannot convert quote {quote.code} without a project. "
+                "Please assign a project to the quote before conversion."
+            )
 
         # Create client order
         client_order = ClientOrder.objects.create(
