@@ -8,7 +8,7 @@ from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import Count, F, OuterRef, Q, Sum, Value
 from django.db.models.functions import JSONObject
 
-from django.utils.dateparse import parse_duration
+from django.utils.dateparse import parse_date, parse_duration
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
@@ -53,16 +53,11 @@ from project.serializers import (
     TaskUpdateStatusSerializer,
 )
 from project.serializers.task import (
-
+    ActiveTaskTimeTrackerSerializer,
     TaskProjectUsersSerializer,
     TaskStatusTrackingSerializer,
     TimeTrackerSerializer,
-
-    ActiveTaskTimeTrackerSerializer,
-    TaskStatusTrackingSerializer,
-    TimeTrackerSerializer,
     UserWiseTimerElapsedTotalBreakdownSerializer,
-
 )
 from user.models import User
 from user.constants import UserRoleChoices
@@ -135,29 +130,46 @@ class TaskReportViewSet(ExportMixin):
         )
     }
 
-    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
-    def get_billable_tasks(self, request):
-        # returns total project hour per client
+    def get_billable_tasks_report_queryset(self, request):
         qs = Task.objects.filter(is_billable=True)
         search = request.query_params.get("search", "").strip()
+        from_date = parse_date(request.query_params.get("from_date", ""))
+        to_date = parse_date(request.query_params.get("to_date", ""))
 
         q = Q()
 
         if client_id := request.query_params.get("client"):
-            q = Q(project__client_id=client_id)
+            q &= Q(project__client_id=client_id)
+
+        if project_id := request.query_params.get("project"):
+            q &= Q(project_id=project_id)
+
+        if from_date:
+            q &= Q(created_at__date__gte=from_date)
+
+        if to_date:
+            q &= Q(created_at__date__lte=to_date)
 
         if search:
             qs = qs.filter(
                 Q(name__icontains=search) | Q(project__name__icontains=search)
+                | Q(assignee__name__icontains=search) | Q(assigned_by__name__icontains=search)
             )
 
-        qs = qs.filter(q).values(
+        return qs.filter(q)
+
+    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
+    def get_billable_tasks(self, request):
+        qs = self.get_billable_tasks_report_queryset(request).values(
             "id",
             "name",
             "project_id",
             "project__name",
             "assignee__name",
+            "assigned_by__name",
+            "created_at",
             "invoice_task_line__invoice_id",
+            "timer_elapsed",
         )
 
         return response.Response(qs)
@@ -168,21 +180,16 @@ class TaskReportViewSet(ExportMixin):
         url_path="reports/billable-tasks/export/xlsx",
     )
     def export_project_time_tracking(self, request):
-        qs = Task.objects.filter(is_billable=True)
-        search = request.query_params.get("search", "").strip()
-
-        if search:
-            qs = qs.filter(
-                Q(name__icontains=search) | Q(project__name__icontains=search)
-            )
-
-        qs = qs.values(
+        qs = self.get_billable_tasks_report_queryset(request).values(
             "id",
             "name",
             "project_id",
             "project__name",
             "assignee__name",
+            "assigned_by__name",
+            "created_at",
             "invoice_task_line__invoice_id",
+            "timer_elapsed",
         )
         return ExportMixin.export_xlsx(
             self,
@@ -194,7 +201,10 @@ class TaskReportViewSet(ExportMixin):
                 "project_id",
                 "project__name",
                 "assignee__name",
+                "assigned_by__name",
+                "created_at",
                 "invoice_task_line__invoice_id",
+                "timer_elapsed",
             ],
             rename_columns={
                 "id": "Task ID",
@@ -202,7 +212,10 @@ class TaskReportViewSet(ExportMixin):
                 "project_id": "Project ID",
                 "project__name": "Project Name",
                 "assignee__name": "Assignee",
+                "assigned_by__name": "Assigned By",
+                "created_at": "Created At",
                 "invoice_task_line__invoice_id": "Invoice Code",
+                "timer_elapsed": "Total Elapsed Time",
             },
             ordered_column=[
                 "id",
@@ -210,6 +223,8 @@ class TaskReportViewSet(ExportMixin):
                 "project_id",
                 "project__name",
                 "assignee__name",
+                "assigned_by__name",
+                "created_at",
                 "invoice_task_line__invoice_id",
             ],
             filename=f"Billable Tasks Report {timezone.now()}",
