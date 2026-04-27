@@ -24,7 +24,7 @@ class AddressViewSet(BaseModelViewSet):
         "created_at",
         "updated_at",
     ]
-    ordering = ["-created_at"]
+    ordering = ["name"]
     search_fields = [
         "name",
         "phone",
