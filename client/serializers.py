@@ -374,6 +374,12 @@ class ClientDetailsSerializer(serializers.Serializer):
             return {}
 
 
+class ClientProjectTaskTimerElapsedSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    name = serializers.CharField(read_only=True)
+    timer_elapsed = serializers.DurationField(read_only=True)
+
+
 class ShipmentItemSerializer(BaseModelSerializer):
     representor_serializers = {"product": MiniProductSerializer}
     amount = serializers.DecimalField(
