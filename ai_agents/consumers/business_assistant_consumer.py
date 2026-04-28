@@ -138,6 +138,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             on_project_created=self._send_project_created,
             on_upload_prompt=self._send_upload_prompt,
             on_plan_event=self._send_plan_event,
+            on_agent_reply=self._send_agent_reply,
         )
 
         self.orchestrator = AgentOrchestrator(
@@ -343,6 +344,24 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                     "role": "assistant",
                     "content": content,
                     "agent": agent,
+                }
+            )
+        )
+
+    async def _send_agent_reply(self, payload: dict, agent: str = "supervisor"):
+        """Send the CLIENT-portal structured reply envelope.
+
+        Fires alongside the legacy `message` frame when the agent emitted
+        a `bravo_reply` fence. Frontends that don't render v2 can safely
+        ignore this frame — the `message` frame still carries the prose.
+        """
+        await self.send(
+            json.dumps(
+                {
+                    "type": "agent_reply_v2",
+                    "role": "assistant",
+                    "agent": agent,
+                    **payload,
                 }
             )
         )

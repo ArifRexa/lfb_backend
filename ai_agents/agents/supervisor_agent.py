@@ -161,6 +161,15 @@ AGENT_REGISTRY = {
         "description": "Fireflies meeting queries, transcript search, participant lookup, meeting statistics",
         "allowed_for_clients": False,
     },
+    "client_team_onboarding": {
+        "class": "ai_agents.agents.client_team_onboarding_agent.ClientTeamOnboardingAgent",
+        "description": (
+            "CLIENT-facing team setup: scenario-based questions derive a role "
+            "for each teammate, then invite them with the right capabilities. "
+            "Only the Owner / Manager of a client account can effectively use this."
+        ),
+        "allowed_for_clients": True,
+    },
 }
 
 

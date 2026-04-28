@@ -174,6 +174,11 @@ from .project_task_extensions import (
     UpdateTaskSectionTool,
     UpdateTaskIsBillableTool,
 )
+# Client Portal Phase 3 — reorder, design feedback, timeline, export
+from .reorder_tools import ReorderPastOrderTool
+from .design_feedback_tools import SubmitDesignFeedbackTool
+from .timeline_tools import GetProjectTimelineTool
+from .export_tools import ExportProjectSummaryTool
 
 
 __all__ = [
@@ -320,4 +325,9 @@ __all__ = [
     "VaultReadNoteTool",
     "VaultBacklinksTool",
     "VaultListByTagTool",
+    # Client Portal Phase 3 — reorder / design feedback / timeline / export
+    "ReorderPastOrderTool",
+    "SubmitDesignFeedbackTool",
+    "GetProjectTimelineTool",
+    "ExportProjectSummaryTool",
 ]
