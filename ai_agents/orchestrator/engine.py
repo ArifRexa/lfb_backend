@@ -1017,8 +1017,14 @@ class AgentOrchestrator:
 
         logger.info("Agent '%s' done: %s", agent_name, done_reason)
 
-        # For project creation: create the project in the database
-        if agent_name == "project_creation" and done_reason == "conversation_complete":
+        # For project creation: create the project in the database.
+        # Both `project_creation` (staff) and `project_intake` (CLIENT-scoped
+        # subclass that locks client_id to the caller) wrap the same inner
+        # conversation graph and share the same completion contract.
+        if (
+            agent_name in ("project_creation", "project_intake")
+            and done_reason == "conversation_complete"
+        ):
             project_result = await self._create_project_from_conversation(decision)
             if project_result and "error" not in project_result:
                 done_data["project_id"] = project_result["project_id"]
@@ -1064,16 +1070,17 @@ class AgentOrchestrator:
         if "delegation_stack" in existing_context and "delegation_stack" not in agent_context:
             agent_context["delegation_stack"] = existing_context["delegation_stack"]
 
-        # When project_creation succeeds, publish the new project into
-        # focus.project so the parent agent (e.g. order_management waiting to
-        # create a sales order) sees it on resume via _build_resume_message.
+        # When project_creation/project_intake succeeds, publish the new
+        # project into focus.project so the parent agent (e.g. order_management
+        # waiting to create a sales order) sees it on resume via
+        # _build_resume_message.
         if done_reason == "project_created" and done_data.get("project_id"):
             focus = agent_context.get("focus") or {}
             focus["project"] = {
                 "id": done_data["project_id"],
                 "code": done_data.get("project_code", ""),
                 "name": done_data.get("project_name", ""),
-                "updated_by": "project_creation",
+                "updated_by": agent_name,
             }
             agent_context["focus"] = focus
         await sync_to_async(self.session_manager.update_metadata)(
@@ -1400,6 +1407,17 @@ class AgentOrchestrator:
                 logger.warning(
                     "Could not read focus.client.id from metadata: %s", focus_err
                 )
+
+            # CLIENT-role users: lock client_id to the acting user. They can
+            # only create projects for themselves — overrides anything the LLM
+            # extracted or anything in focus context.
+            from user.constants import UserRoleChoices
+
+            if (
+                self.user is not None
+                and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
+            ):
+                client_id = self.user.id
 
             from ai_agents.services.project_creator import ProjectCreationService
 
