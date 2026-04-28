@@ -473,17 +473,25 @@ class QuoteConverter:
     def convert_to_order(quote) -> dict:
         """
         Convert a quote to a client Order and corresponding PO(s).
+        Saves both product line items and vendor service lines.
 
         Returns dict with created order and PO references.
         """
         from client.models import Order as ClientOrder, OrderItem as ClientOrderItem
-        from purchase_order.models import Order as PurchaseOrder, OrderItem as POItem
+        from purchase_order.models import Order as PurchaseOrder, OrderItem as POItem, OrderVendorService
         from quoting.models import QuoteStatusChoices
         from django.utils import timezone
 
         if quote.status != QuoteStatusChoices.APPROVED:
             raise ValueError(
                 f"Cannot convert quote {quote.code}: status is '{quote.status}', must be 'approved'"
+            )
+        
+        # ensure quote has a project, as orders require a project.
+        if not quote.project:
+            raise ValueError(
+                f"Cannot convert quote {quote.code} without a project. "
+                "Please assign a project to the quote before conversion."
             )
 
         # Create client order
@@ -537,6 +545,49 @@ class QuoteConverter:
                     color=line.color,
                 )
             purchase_orders.append(po)
+
+        # Create OrderVendorService records from quote service lines
+        service_lines = quote.service_lines.select_related("vendor_service").all()
+        
+        if service_lines.exists():
+            # Group service lines by vendor
+            service_vendor_groups = {}
+            for service_line in service_lines:
+                vendor = service_line.vendor_service.vendor if service_line.vendor_service else None
+                if vendor is None:
+                    continue
+                if vendor not in service_vendor_groups:
+                    service_vendor_groups[vendor] = []
+                service_vendor_groups[vendor].append(service_line)
+            
+            # Create OrderVendorService records for each service line
+            for vendor, services in service_vendor_groups.items():
+                # Find matching PO for this vendor, or create new one if needed
+                po = next((p for p in purchase_orders if p.vendor_id == vendor.id), None)
+                if not po:
+                    # Create a new PO if one doesn't exist for this service only vendor
+                    po = PurchaseOrder.objects.create(
+                        vendor=vendor,
+                        sale_order=client_order,
+                        order_date=timezone.now().date(),
+                        status="pending",
+                    )
+                    purchase_orders.append(po)
+                
+                for service_line in services:
+                    service_amount = (service_line.client_rate * service_line.quantity).quantize(
+                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                    )
+                    OrderVendorService.objects.create(
+                        order=po,
+                        project=quote.project,
+                        vendor_service=service_line.vendor_service,
+                        description=service_line.description,
+                        rate=service_line.client_rate,
+                        quantity=service_line.quantity,
+                        amount=service_amount,
+                        customer_order=client_order,
+                    )
 
         # Update quote status
         quote.status = QuoteStatusChoices.CONVERTED
