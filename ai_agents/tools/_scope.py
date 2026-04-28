@@ -146,13 +146,20 @@ def scope_queryset_for_user(qs, *, client_path: Optional[str] = "client", user=N
         )
         return qs.none()
 
+    # Multi-user tenancy: for teammates (Manager/Coordinator/Viewer) the
+    # owning User on Project/Bill/etc. is the Owner, not the caller.
+    # Resolve to the tenant owner so they see the same data as the Owner.
+    from ai_agents.services.client_permissions import tenant_owner_for
+
+    effective_user = tenant_owner_for(user) or user
+
     try:
-        return qs.filter(**{client_path: user})
+        return qs.filter(**{client_path: effective_user})
     except Exception as exc:  # pragma: no cover — defensive
         logger.error(
             "scope_queryset_for_user: filter %s=%s failed on %s: %s",
             client_path,
-            getattr(user, "id", "?"),
+            getattr(effective_user, "id", "?"),
             qs.model.__name__ if hasattr(qs, "model") else "?",
             exc,
         )
@@ -169,6 +176,10 @@ def client_must(user=None) -> Optional[str]:
         denied = client_must()
         if denied:
             return {"error": denied}
+
+    Kept as a compat shim for tools that haven't been migrated to the
+    finer-grained `require_capability()`. Prefer the new gate for
+    anything client-addressable.
     """
     if is_client(user):
         return (
@@ -178,15 +189,85 @@ def client_must(user=None) -> Optional[str]:
     return None
 
 
+def require_capability(
+    capability: str,
+    *,
+    user=None,
+    friendly: Optional[str] = None,
+):
+    """Capability-aware gate for client-portal tools (Phase 2).
+
+    Returns `None` when the caller is allowed (non-CLIENT users, or a
+    CLIENT user with `capability=True` on their ClientMembership).
+
+    Returns a dict describing the denial and — if a teammate on the
+    same tenant *does* have the capability — a suggested redirect. The
+    orchestrator uses this to emit a "flag for Sarah" chip.
+
+        denied = require_capability("financials")
+        if denied:
+            return {"error": denied["error"], "redirect": denied.get("redirect")}
+
+    `capability` must be one of the keys in `client.models.CAPABILITY_KEYS`.
+
+    `friendly` overrides the denial message shown to the user. Use it when
+    a tool has a more natural phrasing than the generic default.
+    """
+    if user is None:
+        user = get_acting_user()
+
+    if not is_client(user):
+        return None
+
+    # Lazy import to keep _scope.py cheap at import time.
+    from ai_agents.services.client_permissions import (
+        has_capability,
+        teammate_for_capability,
+    )
+
+    if has_capability(user, capability):
+        return None
+
+    teammate = teammate_for_capability(user, capability)
+    teammate_name = getattr(teammate, "name", None) if teammate is not None else None
+
+    default_msg = (
+        f"{teammate_name} handles {capability} on your account. "
+        f"Want me to flag this question for them?"
+        if teammate_name
+        else
+        f"Your LFB account team handles {capability} on your account. "
+        "Want me to flag this for them?"
+    )
+
+    redirect = None
+    if teammate is not None:
+        redirect = {
+            "teammate_id": teammate.id,
+            "teammate_name": teammate_name,
+            "capability": capability,
+        }
+
+    return {
+        "error": friendly or default_msg,
+        "capability": capability,
+        "redirect": redirect,
+    }
+
+
 def client_owns(instance, *, client_path: str = "client", user=None) -> Optional[str]:
     """
-    Verify a specific model instance belongs to the CLIENT user.
+    Verify a specific model instance belongs to the CLIENT user's tenant.
 
     Returns an error string on denial, None on allow. For non-CLIENT users
     this is a no-op (returns None).
 
+    Multi-user tenancy: a Manager / Coordinator / Viewer checks against
+    the tenant owner, not themselves. So a Coordinator on Sarah's tenant
+    can see projects where `project.client == Sarah`.
+
     Use for tools that accept an object_id and must ensure the caller
-    actually owns that object:
+    actually has access to that object:
 
         denied = client_owns(project, client_path="client")
         if denied:
@@ -199,13 +280,18 @@ def client_owns(instance, *, client_path: str = "client", user=None) -> Optional
     if instance is None:
         return "Record not found or not accessible."
 
+    # Teammates (Manager/Coordinator/Viewer) check against the tenant owner
+    from ai_agents.services.client_permissions import tenant_owner_for
+
+    effective_user = tenant_owner_for(user) or user
+
     try:
         owner = instance
         for part in client_path.split("__"):
             owner = getattr(owner, part, None)
             if owner is None:
                 return "This record isn't linked to a client you can access."
-        if getattr(owner, "id", None) != getattr(user, "id", None):
+        if getattr(owner, "id", None) != getattr(effective_user, "id", None):
             return "This record isn't yours to view."
     except Exception as exc:  # pragma: no cover — defensive
         logger.error("client_owns check failed: %s", exc)

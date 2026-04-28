@@ -135,6 +135,58 @@ class Asset(ModelMixin):
         ]
         verbose_name_plural = "Assets"
 
+    # File-format governance (Client Portal Phase 3, spec §3.5).
+    # Source formats require a brand-identity contract; rendered formats
+    # are fine for any client. The check runs on the file extension —
+    # resilient to whatever upstream MIME sniffing decides `file_type`
+    # should be (that field is a coarse category, not a format).
+    _SOURCE_EXTENSIONS = {
+        ".ai", ".eps", ".psd", ".indd", ".sketch", ".fig", ".xd", ".afdesign",
+    }
+    _RENDERED_EXTENSIONS = {
+        ".jpg", ".jpeg", ".png", ".pdf", ".gif", ".webp", ".svg", ".tiff", ".tif",
+    }
+
+    def is_source_file(self) -> bool:
+        """True if the file extension is a designer source format."""
+        path = getattr(self.file, "name", "") or ""
+        import os
+
+        _, ext = os.path.splitext(path)
+        return ext.lower() in self._SOURCE_EXTENSIONS
+
+    def can_be_seen_by(self, user) -> bool:
+        """Contract-type-aware access check.
+
+        Staff (non-CLIENT) users always pass. CLIENT users pass on
+        rendered files. Source files only pass when the caller's tenant
+        holds a brand-identity contract.
+
+        A missing or unrecognized extension defaults to rendered — we'd
+        rather accidentally show a PDF than accidentally leak a PSD.
+        """
+        from user.constants import UserRoleChoices
+
+        if user is None:
+            return False
+        if getattr(user, "role", None) != UserRoleChoices.CLIENT:
+            return True
+
+        # Rendered files: always allowed for the tenant owner.
+        if not self.is_source_file():
+            return True
+
+        # Source files require brand_identity contract on the caller's tenant.
+        try:
+            from ai_agents.services.client_permissions import tenant_profile_for
+
+            profile = tenant_profile_for(user)
+            if profile is None:
+                return False
+            return "brand_identity" in (profile.contract_types or [])
+        except Exception:
+            return False
+
 
 class DesignAsset(Asset):
     objects = DesignAssetManager()

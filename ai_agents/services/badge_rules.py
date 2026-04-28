@@ -452,6 +452,16 @@ BADGE_RULES = {
             ],
         },
     ],
+    "onboardingchecklist": [
+        {
+            "rule_key": "onboarding_incomplete",
+            "badge_type": "info",
+            "description": "Client onboarding has open steps — collect what's missing so they're fully set up.",
+            "check": lambda obj: not obj.is_complete and bool(obj.pending_steps()),
+            "owner_role": "project_manager",
+            "options": [DEFER_OPTION],
+        },
+    ],
 }
 
 
@@ -752,6 +762,7 @@ _RULE_KEY_TO_MODEL = {
     "bill": "billing.Bill",
     "product": "inventory.Product",
     "projectproposal": "project.ProjectProposal",
+    "onboardingchecklist": "client.OnboardingChecklist",
 }
 
 

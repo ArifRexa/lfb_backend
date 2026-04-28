@@ -114,6 +114,8 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     service_markup_type = models.CharField(
         max_length=20, choices=ValueTypeChoices.choices, default=ValueTypeChoices.AMOUNT
     )
+    # WF16: invoice due-date window, in days. Default Net 30.
+    payment_terms_days = models.PositiveIntegerField(default=30)
     code = models.CharField(unique=True, max_length=10, null=True, blank=True)
 
     EMAIL_FIELD = "email"

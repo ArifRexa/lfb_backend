@@ -11,6 +11,7 @@ from ai_agents.views import (
     BusinessSessionViewSet,
     ChatSessionViewSet,
     ClientChipsView,
+    SessionSystemMessageView,
 )
 
 
@@ -30,4 +31,10 @@ router.register("badges", BadgeViewSet, basename="badge")
 urlpatterns = router.urls + [
     # Client portal Bravo chip suggestions
     path("chips/", ClientChipsView.as_view(), name="client-chips"),
+    # Drawer bridge — frontend posts drawer actions into the Bravo thread
+    path(
+        "sessions/<str:session_id>/system-message/",
+        SessionSystemMessageView.as_view(),
+        name="session-system-message",
+    ),
 ]

@@ -105,6 +105,10 @@ from .product_order_tools import (
     AddOrderItemTool as AddOrderItemToolV2,
 )
 from .smart_search_tool import SmartSearchTool
+from .onboarding_tools import (
+    GetOnboardingStatusTool,
+    CompleteOnboardingStepTool,
+)
 from .email_tools import (
     SearchEmailsTool,
     GetEmailDetailTool,
@@ -170,6 +174,11 @@ from .project_task_extensions import (
     UpdateTaskSectionTool,
     UpdateTaskIsBillableTool,
 )
+# Client Portal Phase 3 — reorder, design feedback, timeline, export
+from .reorder_tools import ReorderPastOrderTool
+from .design_feedback_tools import SubmitDesignFeedbackTool
+from .timeline_tools import GetProjectTimelineTool
+from .export_tools import ExportProjectSummaryTool
 
 
 __all__ = [
@@ -249,6 +258,9 @@ __all__ = [
     "AddOrderItemToolV2",
     # Smart search
     "SmartSearchTool",
+    # Onboarding (WF16)
+    "GetOnboardingStatusTool",
+    "CompleteOnboardingStepTool",
     # Project Management tools (search, stats, queries)
     "SearchProjectsTool",
     "SearchProjectByCodeTool",
@@ -313,4 +325,9 @@ __all__ = [
     "VaultReadNoteTool",
     "VaultBacklinksTool",
     "VaultListByTagTool",
+    # Client Portal Phase 3 — reorder / design feedback / timeline / export
+    "ReorderPastOrderTool",
+    "SubmitDesignFeedbackTool",
+    "GetProjectTimelineTool",
+    "ExportProjectSummaryTool",
 ]

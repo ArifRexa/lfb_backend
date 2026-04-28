@@ -62,6 +62,14 @@ from ai_agents.tools import (
     UpdateProjectBillingConfigTool,
     CreateProjectProposalTool,
     AddProjectMerchItemTool,
+    # Onboarding (WF16)
+    GetOnboardingStatusTool,
+    CompleteOnboardingStepTool,
+    # Client Portal Phase 3 — quick paths
+    ReorderPastOrderTool,
+    SubmitDesignFeedbackTool,
+    GetProjectTimelineTool,
+    ExportProjectSummaryTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -131,6 +139,14 @@ class ProjectManagementAgent:
             UpdateProjectBillingConfigTool(),
             CreateProjectProposalTool(),
             AddProjectMerchItemTool(),
+            # Onboarding (WF16)
+            GetOnboardingStatusTool(),
+            CompleteOnboardingStepTool(),
+            # Client Portal Phase 3 — quick paths (client-facing)
+            ReorderPastOrderTool(),
+            SubmitDesignFeedbackTool(),
+            GetProjectTimelineTool(),
+            ExportProjectSummaryTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:

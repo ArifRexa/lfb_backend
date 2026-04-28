@@ -723,3 +723,115 @@ class ClientChipsView(APIView):
 
         payload = get_chips(user, limit=limit)
         return response.Response(payload)
+
+
+# ---------------------------------------------------------------------------
+# Client Portal — drawer bridge (Phase 3)
+# ---------------------------------------------------------------------------
+
+
+class SessionSystemMessageView(APIView):
+    """
+    `POST /api/v1/ai-agents/sessions/{session_id}/system-message/`
+
+    Drawer bridge. When the CLIENT portal does something outside the chat
+    surface — approves a design in a drawer, pays an invoice, downloads a
+    brief — the frontend calls this endpoint so the action is appended to
+    the conversation history as a `role=system` message. The Bravo thread
+    becomes the activity log.
+
+    Request body:
+        {
+          "content": "You approved the V2 mockup.",   # prose shown in chat
+          "kind":    "approval_recorded",              # optional analytics tag
+          "metadata": {"project_id": 42, "drawer": "design"}  # optional
+        }
+
+    Guardrails:
+        - CLIENT callers can only post into sessions they own.
+        - Staff callers can post into any session (for back-office actions).
+        - `content` is required and length-capped to 500 chars.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    MAX_CONTENT_CHARS = 500
+    ALLOWED_KINDS = {
+        "approval_recorded",
+        "approval_rejected",
+        "invoice_paid",
+        "file_downloaded",
+        "feedback_submitted",
+        "reorder_submitted",
+        "export_generated",
+        "other",
+    }
+
+    @extend_schema(
+        summary="Post a drawer-action confirmation into the Bravo thread",
+        description=(
+            "Writes a role=system message into the given BusinessSession so "
+            "drawer actions (approve design, pay invoice, download brief) "
+            "appear in the conversation activity log."
+        ),
+    )
+    def post(self, request, session_id: str):
+        user = request.user
+        content = (request.data.get("content") or "").strip()
+        kind = (request.data.get("kind") or "other").strip()
+        metadata = request.data.get("metadata") or {}
+
+        if not content:
+            return response.Response(
+                {"error": "content is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(content) > self.MAX_CONTENT_CHARS:
+            return response.Response(
+                {"error": f"content exceeds {self.MAX_CONTENT_CHARS} chars"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if kind not in self.ALLOWED_KINDS:
+            kind = "other"
+        if not isinstance(metadata, dict):
+            return response.Response(
+                {"error": "metadata must be an object"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        session = BusinessSession.objects.filter(session_id=session_id).first()
+        if session is None:
+            return response.Response(
+                {"error": "Session not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # CLIENT users can only post into their own sessions; staff unconstrained.
+        if getattr(user, "role", None) == UserRoleChoices.CLIENT:
+            if session.user_id != user.id:
+                return response.Response(
+                    {"error": "Not your session."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        from ai_agents.session.business_manager import BusinessSessionManager
+
+        mgr = BusinessSessionManager(session_id=session.session_id)
+        mgr.get_or_create_session(user=user)
+
+        msg = mgr.save_message(
+            role=BusinessMessage.Role.SYSTEM,
+            content=content,
+            agent_name="drawer",
+            metadata={"kind": kind, **metadata},
+        )
+
+        return response.Response(
+            {
+                "success": True,
+                "message_id": msg.id,
+                "sequence_number": msg.sequence_number,
+                "kind": kind,
+            },
+            status=status.HTTP_201_CREATED,
+        )

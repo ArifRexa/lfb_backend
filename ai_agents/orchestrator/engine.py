@@ -37,6 +37,12 @@ from ai_agents.orchestrator.delegation import (
     delegation_depth,
     MAX_DELEGATION_DEPTH,
 )
+from ai_agents.orchestrator.redaction import redact_for_client
+from ai_agents.schemas.bravo_response import (
+    BravoReply,
+    parse_bravo_reply,
+    serialize_for_frame,
+)
 from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.tools._scope import (
     reset_acting_persona,
@@ -46,6 +52,7 @@ from ai_agents.tools._scope import (
 )
 from ai_agents.tools.agent_handoff import is_handoff_tool
 from ai_agents.utils.llm_content import coerce_to_text
+from user.constants import UserRoleChoices
 
 logger = logging.getLogger(__name__)
 
@@ -240,6 +247,10 @@ class OrchestratorCallbacks:
     on_project_created: Callable[..., Coroutine] = None
     on_upload_prompt: Callable[..., Coroutine] = None
     on_plan_event: Callable[..., Coroutine] = None
+    # New: structured envelope for CLIENT portal (Phase 1 of the client portal plan).
+    # Fires alongside on_response when the agent emitted a `bravo_reply` fence.
+    # Optional — transports that don't support it simply don't attach a handler.
+    on_agent_reply: Callable[..., Coroutine] = None
 
 
 class AgentOrchestrator:
@@ -314,6 +325,15 @@ class AgentOrchestrator:
         # up the right tone via `get_voice_prompt()`. Staff sessions get None
         # (base voice unchanged). Cached 1h per user inside detect_persona.
         persona_token = set_acting_persona(self._resolve_persona())
+
+        # Reset per-turn capability cache so stale permissions don't carry
+        # over if membership was changed since the last turn.
+        try:
+            from ai_agents.services.client_permissions import clear_capabilities_cache
+
+            clear_capabilities_cache()
+        except Exception:
+            pass
 
         try:
             # Guard: block new messages while approvals are pending
@@ -1906,7 +1926,23 @@ class AgentOrchestrator:
         except Exception as nudge_exc:
             logger.debug("badge nudge skipped: %s", nudge_exc)
 
-        # Write back so downstream save/history sees the guarded content.
+        # Vendor / cost / SKU redaction for CLIENT users (defense in depth,
+        # even though every agent prompt says not to mention these). No-op
+        # for non-CLIENT callers.
+        content = redact_for_client(content, self.user)
+
+        # Parse the BravoReply envelope BEFORE save/emit so the JSON fence
+        # is stripped from history and from every downstream interactive
+        # path (email list, data table, choice/form). The chip frame is
+        # emitted last, after whichever legacy frame fires for this turn.
+        bravo_reply: BravoReply | None = None
+        cleaned_envelope, parsed_reply = parse_bravo_reply(content)
+        if parsed_reply is not None:
+            bravo_reply = parsed_reply
+            content = cleaned_envelope or parsed_reply.text
+
+        # Write back so downstream save/history sees the guarded content
+        # (now also fence-stripped).
         if hasattr(ai_message, "content"):
             try:
                 ai_message.content = content
@@ -1918,6 +1954,17 @@ class AgentOrchestrator:
             content=content,
             agent_name=agent_name,
         )
+
+        async def _emit_chips_if_any() -> None:
+            """Emit `agent_reply_v2` after whichever legacy frame fired."""
+            if bravo_reply is None or self.callbacks.on_agent_reply is None:
+                return
+            try:
+                await self.callbacks.on_agent_reply(
+                    serialize_for_frame(bravo_reply), agent_name
+                )
+            except Exception as reply_exc:
+                logger.warning("on_agent_reply emit failed: %s", reply_exc)
 
         # Consumer-side email list rendering
         if self._pending_email_list:
@@ -1931,6 +1978,7 @@ class AgentOrchestrator:
             ):
                 interactive_data["text_before"] = first_line
             await self.callbacks.on_interactive(interactive_data)
+            await _emit_chips_if_any()
             await self.callbacks.on_status("complete")
             return
 
@@ -1944,6 +1992,7 @@ class AgentOrchestrator:
                 if first_line and len(first_line) < 200 and "|" not in first_line:
                     table_payload["text_before"] = first_line
                 await self.callbacks.on_interactive(table_payload)
+                await _emit_chips_if_any()
                 await self.callbacks.on_status("complete")
                 return
             except Exception as emit_err:
@@ -1963,6 +2012,7 @@ class AgentOrchestrator:
         else:
             await self.callbacks.on_response(content, agent_name)
 
+        await _emit_chips_if_any()
         await self.callbacks.on_status("complete")
 
     # -------------------------------------------------------------------------

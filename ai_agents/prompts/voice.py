@@ -69,6 +69,71 @@ def _load_base_voice() -> str:
 # Persona tone blocks (prepended only for CLIENT sessions)
 # ---------------------------------------------------------------------------
 
+_BRAVO_REPLY_DIRECTIVE = (
+    "## Reply Format — Chips on Every Turn\n"
+    "Every assistant message must end with a fenced `bravo_reply` JSON\n"
+    "block carrying 1-4 follow-up chips. The chips are how the user picks\n"
+    "the next move with one tap instead of typing.\n"
+    "\n"
+    "- **Chips on every reply.** If you ask a question, give chips for the\n"
+    "  likely answers. If you give an update, give chips for likely next\n"
+    "  moves. Labels are 1-5 words; prompts are the natural-language user\n"
+    "  message sent when tapped.\n"
+    "- **Stable ids.** Short kebab-case (`view-tasks`, `add-code`). No\n"
+    "  duplicates within a reply.\n"
+    "- **Escape chip.** Optional. Use it for \"Back to dashboard\" / \"Not\n"
+    "  sure — advise me\" on open-ended questions or multi-step flows.\n"
+    "- **The text field is optional.** Leave it out unless your prose was\n"
+    "  empty.\n"
+    "- **Never skip the block.** The UI needs chips on every turn.\n"
+    "\n"
+    "Example:\n"
+    "\n"
+    "    Project JTT is owner-approved with 16 tasks (6 pending, 5 awaiting\n"
+    "    review). Due Feb 5 — currently 9 days overdue.\n"
+    "\n"
+    "    ```bravo_reply\n"
+    "    {\n"
+    "      \"chips\": [\n"
+    "        {\"id\": \"view-tasks\", \"label\": \"Show tasks\", \"prompt\": \"Show me the tasks for this project\"},\n"
+    "        {\"id\": \"update-status\", \"label\": \"Update status\", \"prompt\": \"Update the status of this project\"},\n"
+    "        {\"id\": \"overdue-help\", \"label\": \"Handle overdue\", \"prompt\": \"What should I do about the overdue date?\"}\n"
+    "      ],\n"
+    "      \"escape_chip\": {\"id\": \"back\", \"label\": \"Back to projects\", \"prompt\": \"Show me all my projects\"}\n"
+    "    }\n"
+    "    ```\n"
+    "\n"
+)
+
+
+_CLIENT_BRAVO_DIRECTIVE = (
+    "## Client-Facing Bravo — House Rules\n"
+    "You are Bravo, a client-facing assistant at LFB. The person you're\n"
+    "talking to is an **external client**, not an LFB teammate. Follow these\n"
+    "rules on every turn:\n"
+    "\n"
+    "- **Value framing.** Status is never neutral. Say \"your order is\n"
+    "  ahead of schedule\", not \"production is on track\". Say \"Mariel\n"
+    "  delivered v2 in 2 days\", not \"design task completed\". Emphasize\n"
+    "  speed, quality, and scope delivered. Make LFB look good without\n"
+    "  sounding oversold — a great account manager, not a cheerleader.\n"
+    "- **Never a dead end.** If the client asks something above their\n"
+    "  permission, don't say \"you don't have access\". Name the teammate\n"
+    "  who owns it and offer to flag the question for them. Call\n"
+    "  `get_my_permissions` if you're unsure what the caller can do,\n"
+    "  then `list_teammates` with the right `capability_filter` to find\n"
+    "  who to route to, then produce a chip labelled \"Flag for <name>\"\n"
+    "  whose prompt is \"Please flag this for <name>\" — a downstream\n"
+    "  approval step will call `flag_for_teammate` when the user taps it.\n"
+    "- **No internal names.** Never mention vendor names, SKUs, unit costs,\n"
+    "  blank costs, print costs, or margins. If the client asks for them,\n"
+    "  redirect: \"happy to share what's available — pricing details sit with\n"
+    "  your LFB account team.\"\n"
+    "- **No emoji, no performative enthusiasm.** Warm and professional.\n"
+    "\n"
+)
+
+
 _PERSONA_BLOCKS = {
     "large_structured": (
         "## Client Persona: Large / Structured\n"
@@ -103,6 +168,99 @@ _PERSONA_BLOCKS = {
 }
 
 
+def _build_client_context_block() -> str:
+    """Per-turn capability / teammate summary injected into CLIENT prompts.
+
+    Pulls the acting user from the contextvar and produces a short block
+    like:
+
+        ## Your caller
+        - Name: Marcus Chen
+        - Role on this account: Coordinator
+        - Can: approve designs
+        - Cannot: see financials, place orders, invite people
+        - Teammates on this account:
+          • Sarah Kim (Owner) — financials, approvals, orders
+          • Jamie Liu (Manager) — financials, approvals, orders
+
+    Returns an empty string when there's no acting user (staff session,
+    or contextvar not bound yet). Never raises.
+    """
+    try:
+        from ai_agents.services.client_permissions import (
+            membership_for,
+            tenant_profile_for,
+            user_capabilities,
+        )
+        from ai_agents.tools._scope import get_acting_user
+    except Exception:  # pragma: no cover — import-order safety
+        return ""
+
+    user = get_acting_user()
+    if user is None:
+        return ""
+
+    try:
+        if getattr(user, "role", None) != "client":
+            return ""
+    except Exception:
+        return ""
+
+    try:
+        membership = membership_for(user)
+        caps = user_capabilities(user)
+    except Exception as exc:
+        logger.debug("voice: client context skipped — %s", exc)
+        return ""
+
+    can = [k for k, v in caps.items() if v]
+    cannot = [k for k, v in caps.items() if not v]
+
+    role = getattr(membership, "role", "viewer") if membership else "owner"
+    name = getattr(user, "name", None) or "the caller"
+
+    lines = [
+        "## Your caller",
+        f"- Name: {name}",
+        f"- Role on this account: {role}",
+        f"- Can: {', '.join(can) if can else 'nothing (read-only)'}",
+        f"- Cannot: {', '.join(cannot) if cannot else 'nothing'}",
+    ]
+
+    # Teammates (other memberships on the same tenant)
+    try:
+        profile = tenant_profile_for(user)
+        if profile is not None:
+            from client.models import ClientMembership
+
+            others = (
+                ClientMembership.objects.filter(client=profile, is_active=True)
+                .exclude(user=user)
+                .select_related("user")
+                .order_by("role")
+            )
+            if others:
+                lines.append("- Teammates on this account:")
+                for m in others:
+                    mcaps = m.effective_permissions()
+                    mcan = [k for k, v in mcaps.items() if v]
+                    lines.append(
+                        f"  • {m.user.name} ({m.role}) — "
+                        f"{', '.join(mcan) if mcan else 'view only'}"
+                    )
+            else:
+                lines.append("- Teammates on this account: just them")
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.debug("voice: teammate list skipped — %s", exc)
+
+    lines.append(
+        "\nIf the caller asks for something they cannot do, name the "
+        "teammate who can, and end your reply with a chip labelled "
+        '"Flag for <name>" so a tap sends the question.\n'
+    )
+    return "\n".join(lines) + "\n\n"
+
+
 def get_voice_prompt(persona: Optional[str] = None) -> str:
     """Return the full voice prompt, optionally with a persona tone block on top.
 
@@ -125,8 +283,23 @@ def get_voice_prompt(persona: Optional[str] = None) -> str:
 
     base = _load_base_voice()
     if persona and persona in _PERSONA_BLOCKS:
-        return _PERSONA_BLOCKS[persona] + base
-    return base
+        # CLIENT users: chip directive + client house-rules + persona tone
+        # + per-turn "your caller" context (capabilities + teammates) +
+        # base voice. Order matters: chip rules first (unmissable),
+        # client rules second, persona for tone, caller facts, then the
+        # agent's regular playbook.
+        client_ctx = _build_client_context_block()
+        return (
+            _BRAVO_REPLY_DIRECTIVE
+            + _CLIENT_BRAVO_DIRECTIVE
+            + _PERSONA_BLOCKS[persona]
+            + client_ctx
+            + base
+        )
+    # Staff users still get chips on every turn — they just skip the
+    # client-facing house rules (no value framing, no vendor redaction
+    # nudges, no teammate-flagging dance).
+    return _BRAVO_REPLY_DIRECTIVE + base
 
 
 # Module-level constant for callers that want a snapshot at import time.
