@@ -2071,6 +2071,29 @@ class AgentOrchestrator:
         )
 
         if decision.action == "answer":
+            # Guard: if a multi-turn creator workflow is active, the user is
+            # almost always asking for help WITHIN that flow ("suggest a
+            # name", "I'm not sure", "give me ideas"). The router sometimes
+            # mis-classifies these as clarifications and would dump a generic
+            # "could you tell me more" — which boots the user out of intake.
+            # Override: keep continuity by routing to the active agent so it
+            # can answer with its full conversation context.
+            _CREATOR_AGENTS = {
+                "project_intake",
+                "project_creation",
+                "order_management",
+                "opportunity_management",
+                "client_team_onboarding",
+            }
+            if current_agent_name in _CREATOR_AGENTS:
+                logger.info(
+                    "[router] action=answer overridden — keeping active "
+                    "creator agent '%s' for continuity",
+                    current_agent_name,
+                )
+                await self._route_to_agent(current_agent_name, user_message, state)
+                return True
+
             # When router chooses to answer directly, reset active agent so
             # the next turn starts fresh (no sticky state trapping the user).
             if current_agent_name and current_agent_name != "supervisor":

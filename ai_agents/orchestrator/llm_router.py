@@ -43,6 +43,16 @@ Actions:
 Routing rules (apply in order):
 1. If an ACTIVE AGENT is set and the query is a natural follow-up for that
    agent's domain, route to the active agent (keep continuity).
+   This includes the user asking for HELP, a SUGGESTION, "I'm not sure",
+   "give me ideas", "what should I pick" — those are clarifications WITHIN
+   the workflow, not topic switches. Always action="route" to the active
+   agent, never action="answer", because the active agent has the
+   conversation context to actually answer. Only switch to action="answer"
+   if the user clearly leaves the workflow (e.g. "nevermind", "cancel",
+   "what's the weather"). Active CREATOR agents (project_intake,
+   project_creation, order_management, opportunity_management,
+   client_team_onboarding) own multi-turn flows — never short-circuit them
+   with action="answer" unless the user explicitly bails.
 2. If the query mentions a known focus entity (project X, client Y, task Z)
    and asks about a DIFFERENT domain, route to that other domain — the agent
    will receive the focus context automatically.
