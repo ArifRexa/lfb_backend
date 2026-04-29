@@ -188,6 +188,8 @@ staticfiles/*
 *.db
 uv.lock
 *.md
+!README.md
+!*/README.md
 *.ipynb
 
 # MeiliSearch data
@@ -196,3 +198,7 @@ integration/management/commands/create_dummy_fireflies_meetings.py
 test_order_intake_ai.py
 
 .cursor/*
+cache
+
+graphify-out
+.kilo

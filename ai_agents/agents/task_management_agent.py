@@ -45,6 +45,7 @@ from ai_agents.tools import (
     GetTaskDetailsTool,
     CreateTaskTool,
     UpdateTaskTool,
+    DeleteTaskTool,
     UpdateTaskStatusTool,
     AssignTaskTool,
     ToggleTaskTimerTool,
@@ -115,6 +116,7 @@ class TaskManagementAgent:
             GetTaskStatsTool(),
             CreateTaskTool(),
             UpdateTaskTool(),
+            DeleteTaskTool(),
             UpdateTaskStatusTool(),
             AssignTaskTool(),
             ToggleTaskTimerTool(),
@@ -191,8 +193,10 @@ Task Management:
 - create_task: Create a new task with name, description, priority, due date, and optional role assignment
   REQUIRES: project_id (get from focus context, or ask user if not available)
   Note: All AI-generated tasks are marked as awaiting_approval (PM must review)
-- update_task: Update task details (name, description, priority, due date)
-- update_task_status: Change task status (awaiting_approval → pending → in_progress → completed)
+- update_task: Update task DETAILS (name, description, priority, due date) - stores as AI suggestions for PM approval
+- delete_task: Permanently delete a task (use when task is no longer needed, duplicate, or created in error)
+- update_task_status: Change task STATUS (awaiting_approval → pending → in_progress → completed) - use for status changes only
+  IMPORTANT: Use update_task for details changes, update_task_status for status changes
 - assign_task: Assign a task to a user by name, role, or user ID
   REQUIRES: task_id (use the ID returned from create_task!), and one of: user_name, role, or user_id
   IMPORTANT: This tool searches for the user FIRST and returns results immediately:
@@ -214,7 +218,7 @@ Production / Linking (production tasks are tasks tied to a purchase order):
 - update_task_section: Move a task to a Section (or clear)
 - update_task_is_billable: Toggle the is_billable flag on a task
 
-**Task Creation Workflow:**
+**Task Creation Workflow (create_task):**
 
 **MODE A: Delegated with pre-extracted context**
 When you're delegated to with context like "project_id=X, tasks: [task1, task2, ...]":
@@ -233,6 +237,23 @@ When you're delegated to with context like "project_id=X, tasks: [task1, task2, 
 5. After creation, ask: "Would you like to assign this task to someone?"
 6. If yes, use assign_task tool with the task_id (already have it!) and user name or role
 7. DO NOT ask for task confirmation again or create another task—use the task_id returned from step 2
+
+**Task Update Workflow (update_task):**
+When user wants to modify an existing task:
+1. If user specifies task by name/id: Use the task_id directly or search via get_task_details
+2. If user doesn't specify which task: Ask "Which task do you want to update?" and wait for task name or ID
+3. Ask user what fields they want to change: name, description, priority, or due date
+4. Collect all changes, then call update_task ONCE with all fields
+5. Confirm the update to the user
+Note: update_task stores suggestions in AI shadow fields—the PM must approve before changes are final.
+
+**Task Delete Workflow (delete_task):**
+When user wants to delete/remove a task:
+1. If user specifies task by name/id: Use the task_id directly
+2. If user doesn't specify which task: Ask "Which task do you want to delete?" and wait for response
+3. Confirm with user: "Are you sure you want to delete task '[task name]'? This cannot be undone."
+4. Only call delete_task AFTER user confirms
+5. Return confirmation of deletion
 
 **Critical Rules for Task Creation:**
 - Always check focus context for project_id FIRST — it is at `focus.project.id` (NOT `focus.client.id`)

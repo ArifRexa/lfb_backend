@@ -9,7 +9,7 @@ Provides tools for:
 - Vendor search and details
 """
 
-from typing import Any, Dict, List, Optional, Type
+from typing import Any, ClassVar, Dict, List, Optional, Type
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
 from asgiref.sync import sync_to_async
@@ -354,6 +354,116 @@ class UpdatePurchaseOrderStatusTool(BaseTool):
             "old_status": old_status,
             "new_status": new_status,
             "message": f"PO {po.code} status updated: {old_status} → {new_status}",
+        }
+
+
+# =============================================================================
+# SUGGEST VENDOR TYPE AND LIST VENDORS
+# =============================================================================
+
+
+class SuggestVendorTypeAndListInput(BaseModel):
+    purchase_description: str = Field(
+        description="What user wants to purchase (e.g., 't-shirts', 'embroidered hoodies', 'screen printing services')"
+    )
+    limit: int = Field(default=5, description="Max vendors to return")
+
+
+class SuggestVendorTypeAndListTool(BaseTool):
+    """
+    Analyze what user wants to purchase, suggest appropriate vendor type,
+    and return top vendors of that type.
+
+    Uses keyword matching to suggest:
+    - 'product' for: apparel, clothing, t-shirt, hoodie, pants, fabric, material, stock, merchandise
+    - 'service' for: printing, embroidery, decoration, screen print, dtg, sublimation, heat transfer, setup fee
+    - 'other' for: other, misc, various
+
+    Read-only.
+    """
+
+    name: str = "suggest_vendor_type_and_list"
+    description: str = """
+    Given a purchase description, suggest the appropriate vendor type (product/service/other)
+    and list top vendors of that type. Use this first when user wants to create a PO but
+    doesn't know what vendor type they need.
+    """
+    args_schema: Type[BaseModel] = SuggestVendorTypeAndListInput
+
+    # Keyword mappings for vendor type suggestion
+    PRODUCT_KEYWORDS: ClassVar[list[str]] = [
+        "apparel", "clothing", "t-shirt", "tshirt", "hoodie", "sweatshirt",
+        "pants", "shorts", "jacket", "coat", "fabric", "material",
+        "stock", "merchandise", "garment", "shirt", "polo", "cap", "hat",
+        "socks", "underwear", "uniform", "workwear", "activewear",
+        "sportswear", "casual", "fashion", "textile", "cotton", "polyester",
+    ]
+    SERVICE_KEYWORDS: ClassVar[list[str]] = [
+        "printing", "print", "embroidery", "embroider", "decoration",
+        "decorate", "screen print", "screenprint", "dtg", "direct to garment",
+        "sublimation", "heat transfer", "vinyl", "patch", "applique",
+        "monogram", "personalize", "customize", "setup fee", "setupfee",
+        "artwork", "graphic", "design", "digitizing", "vector",
+    ]
+
+    def _run(self, purchase_description: str = "", limit: int = 5) -> Dict[str, Any]:
+        return self._suggest_sync(purchase_description, min(limit, 10))
+
+    async def _arun(self, purchase_description: str = "", limit: int = 5) -> Dict[str, Any]:
+        return await sync_to_async(self._suggest_sync)(purchase_description, min(limit, 10))
+
+    def _suggest_sync(self, purchase_description: str, limit: int) -> Dict[str, Any]:
+        from purchase_order.models.vendor import Vendor
+
+        if not purchase_description:
+            return {"error": "Please provide a purchase description"}
+
+        desc_lower = purchase_description.lower()
+
+        # Analyze keywords to determine vendor type
+        matched_service = any(kw in desc_lower for kw in self.SERVICE_KEYWORDS)
+        matched_product = any(kw in desc_lower for kw in self.PRODUCT_KEYWORDS)
+
+        if matched_service and matched_product:
+            # Both matched - default to service as it's more specific
+            suggested_type = "service"
+            reasoning = "Found both product and service keywords. Defaulting to 'service' as decoration/customization is usually the primary need."
+        elif matched_service:
+            suggested_type = "service"
+            reasoning = f"Found service-related keywords: {[kw for kw in self.SERVICE_KEYWORDS if kw in desc_lower]}"
+        elif matched_product:
+            suggested_type = "product"
+            reasoning = f"Found product-related keywords: {[kw for kw in self.PRODUCT_KEYWORDS if kw in desc_lower]}"
+        else:
+            # No matches - default to product (most common)
+            suggested_type = "product"
+            reasoning = "No specific keywords found. Defaulting to 'product' vendor (most common). You can search for 'service' type if you need services."
+
+        # Search vendors of suggested type
+        qs = Vendor.objects.filter(vendor_type=suggested_type).order_by("name")[:limit]
+
+        vendors = []
+        for v in qs:
+            vendors.append({
+                "id": v.id,
+                "name": v.name,
+                "vendor_type": v.vendor_type,
+                "email": v.email or None,
+            })
+
+        if not vendors:
+            return {
+                "suggested_vendor_type": suggested_type,
+                "reasoning": reasoning,
+                "message": f"No {suggested_type} vendors found in system.",
+                "vendors": [],
+            }
+
+        return {
+            "suggested_vendor_type": suggested_type,
+            "reasoning": reasoning,
+            "showing": len(vendors),
+            "vendors": vendors,
         }
 
 

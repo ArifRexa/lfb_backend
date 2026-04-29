@@ -37,6 +37,7 @@ from ai_agents.tools.purchase_order_tools import (
     CreateVendorTool,
     GetVendorServicePricingTool,
     PrepopulatePurchaseOrderTool,
+    SuggestVendorTypeAndListTool,
 )
 from ai_agents.tools.client_tools import SearchClientsTool, GetClientDetailsTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
@@ -90,6 +91,7 @@ class PurchaseOrderAgent:
             PrepopulatePurchaseOrderTool(),
             CreatePurchaseOrderTool(),
             UpdatePurchaseOrderStatusTool(),
+            SuggestVendorTypeAndListTool(),
             SearchVendorsTool(),
             GetVendorDetailsTool(),
             CreateVendorTool(),
@@ -142,15 +144,55 @@ Vendor Management:
 - create_vendor: Create a new vendor record (HITL required)
 - get_vendor_service_pricing: View a vendor's services and pricing
 
-Client helpers:
+Client & Project helpers:
 - search_clients: Find a client by name/email to get their client_id
-- get_client_details: Full client details
+- get_client_details: Full client details, includes their projects
+- search_projects: Find a project by name or keyword
+- get_project_details_by_id: Get full project details by ID
 
-**Workflow for creating a PO:**
-1. If vendor not known, use search_vendors to find vendor_id
-2. Gather: items (product, quantity, unit price), order date, due date, message to vendor
-3. Call create_purchase_order with vendor_id + all gathered fields
-4. After creation, share the PO number with the user
+**STRICT Workflow for creating a PO (MUST follow exact order):**
+
+When user wants to create a PO or Purchase Order, follow these exact steps:
+
+**STEP 1: Ask about Project/Client**
+First ask: "Under which project or for which client would you like to create this Purchase Order?"
+- Wait for user to respond with: client email, client ID, client name, project name, or project ID
+
+**STEP 2: Identify the Project/Client**
+Once user provides this info:
+- If they give client info → use `search_clients` to find client, then `get_client_details` to get their projects
+- If they give project info → use `search_projects` or `get_project_details_by_id` to get project details
+- Note the project_id and client_id in your state for later use
+
+**STEP 3: Ask about Vendor Type**
+Then ask: "What type of vendor do you need?"
+Show these vendor types from the database:
+- **Product** — for physical goods (apparel, accessories, materials, etc.)
+- **Service** — for services like printing, embroidery, decoration, screen printing
+- **Other** — for miscellaneous vendors
+Wait for user to choose one.
+
+**STEP 4: Suggest Vendors**
+After user picks a vendor type:
+- Use `search_vendors` to find vendors of that type
+- Present them as a list with name and ID
+- Ask: "Would you like to use one of these, or would you prefer to search for a different vendor? If you have a specific vendor in mind, please tell me the vendor name or ID."
+
+**STEP 5: Get Vendor Details**
+When user responds with their vendor choice:
+- If they give a vendor name/ID → use `get_vendor_details` to fetch full details
+- Show the vendor details (name, contact info, services, pricing if available)
+- Ask: "Is this the vendor you want to use? Please confirm to proceed."
+
+**STEP 6: Confirmation**
+- Wait for user to confirm
+- If confirmed → proceed to create the PO (use `prepopulate_purchase_order` if there's a task, or `create_purchase_order` directly)
+- If not confirmed → go back to STEP 4 to show more vendor options
+
+**IMPORTANT:**
+- NEVER skip any step in this workflow
+- ALWAYS ask one question at a time and wait for the user's response
+- NEVER proceed to the next step until the user has answered the current question
 
 **Smart Delegation (CRITICAL — use instead of telling user you can't help):**
 When the user needs something from another domain, delegate seamlessly:

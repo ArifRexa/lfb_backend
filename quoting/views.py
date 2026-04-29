@@ -4,6 +4,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 from django_filters.rest_framework import DjangoFilterBackend
 from rest_framework.filters import SearchFilter, OrderingFilter
+from django.core.exceptions import ValidationError
 from rest_framework import serializers
 from drf_spectacular.utils import (
     extend_schema,
@@ -126,8 +127,12 @@ class QuoteViewSet(viewsets.ModelViewSet):
                 "client_order_id": result["client_order"].pk,
                 "purchase_order_ids": [po.pk for po in result["purchase_orders"]],
             })
-        except ValueError as e:
-            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except (ValueError, ValidationError) as e:
+            if isinstance(e, ValidationError):
+                detail = e.message_dict if hasattr(e, "message_dict") else e.messages
+            else:
+                detail = str(e)
+            return Response({"error": detail}, status=status.HTTP_400_BAD_REQUEST)
 
     @action(detail=True, methods=["post"])
     def create_revision(self, request, pk=None):

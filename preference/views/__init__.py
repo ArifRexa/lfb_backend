@@ -1,1 +1,1 @@
-from .menuPreference import MenuPreferenceViewSet
+from .userPreference import UserPreferenceViewSet

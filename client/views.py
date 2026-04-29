@@ -50,6 +50,7 @@ from client.serializers import (
     BrandKitSerializer,
     OrderSerializer,
     ClientDetailsSerializer,
+    ClientProjectTaskTimerElapsedSerializer,
     ShipmentSerializer,
 )
 from client.constants import ShipmentStatusChoices
@@ -159,6 +160,7 @@ class ClientReportsViewSetMixin(ExportMixin):
 
     def get_project_time_tracking_queryset(self, request):
         client_id = request.query_params.get("client")
+        project_id = request.query_params.get("project")
         from_date = parse_date(request.query_params.get("from_date", ""))
         to_date = parse_date(request.query_params.get("to_date", ""))
 
@@ -168,6 +170,8 @@ class ClientReportsViewSetMixin(ExportMixin):
         if client_id:
             q = Q(client_id=client_id)
 
+        if project_id:
+            q = Q(id=project_id)
         if from_date:
             q_timer_date_range &= Q(tasks__user_time_trackers__date__gte=from_date)
         if to_date:
@@ -239,6 +243,9 @@ class ClientReportsViewSetMixin(ExportMixin):
 
 class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
     queryset = User.objects.filter(role=UserRoleChoices.CLIENT)
+    action_serializers = {
+        "timer_elapsed_for_project_wise_task": ClientProjectTaskTimerElapsedSerializer,
+    }
 
     @decorators.action(detail=True, methods=["get"], url_path="summary")
     def summary(self, request, pk=None):
@@ -310,6 +317,34 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
 
         return Response(summary_data)
 
+    @decorators.action(detail=True, methods=["get"], url_path="reports/timer_elapsed_for_project_wise_task")
+    def timer_elapsed_for_project_wise_task(self, request, pk=None):
+        client = self.get_object()
+        project_id = request.query_params.get("project")
+
+        if not project_id:
+            raise ValidationError({"project_id": "This query parameter is required."})
+
+        project = Project.objects.filter(id=project_id, client=client).first()
+        if not project:
+            raise ValidationError(
+                {"project_id": "No project found for the provided client and project."}
+            )
+
+        queryset = Task.objects.filter(project=project).values(
+            "id",
+            "name",
+            "timer_elapsed",
+        ).order_by("id")
+
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(
+            page if page is not None else queryset,
+            many=True,
+        )
+        if page is not None:
+            return self.get_paginated_response(serializer.data)
+        return Response(serializer.data)
 
 class ShipmentViewSet(BaseModelViewSet):
     serializer_class = ShipmentSerializer
