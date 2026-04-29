@@ -13,6 +13,8 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, request, response, status
+from django.db.models.deletion import ProtectedError, RestrictedError
+from django.db import IntegrityError
 
 from app.utils.filters import (
     AudienceFilter,
@@ -334,13 +336,12 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
     def destroy(self, request, *args, **kwargs):
         task = self.get_object()
-        sub_tasks = {}
-        if task.subtasks.exists():
-            sub_tasks = task.subtasks.exclude(status=TaskStatusChoices.ARCHIVED).values(
+
+        if sub_tasks := list(
+            task.subtasks.exclude(status=TaskStatusChoices.ARCHIVED).values(
                 "id", "name", "status"
             )
-
-        if sub_tasks:
+        ):
             return response.Response(
                 {
                     "detail": "Task cannot be deleted because it has subtasks.",
@@ -348,8 +349,16 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        try:
+            return super().destroy(request, *args, **kwargs)
 
-        return super().destroy(request, *args, **kwargs)
+        except (ProtectedError, RestrictedError, IntegrityError):
+            return response.Response(
+                {
+                    "detail": "Task cannot be deleted because it is used in other records."
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
     @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
     def running_task_list(self, request, pk=None):
