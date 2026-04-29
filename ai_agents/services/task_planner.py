@@ -65,6 +65,27 @@ STEP_COMPLETED = "completed"           # all tasks resolved
 # ---------------------------------------------------------------------------
 
 
+def get_session_active_draft(
+    session: BusinessSession,
+    project_id: Optional[int] = None,
+) -> Optional[WorkflowDraft]:
+    """Return the most recent IN_PROGRESS task-planning draft for this session.
+
+    Used to recover when the LLM passes a stale draft_id from a previous
+    conversation: the server can fall back to whatever draft is actually
+    active for THIS session, optionally filtered by project_id (if the chat
+    has a focused project).
+    """
+    qs = WorkflowDraft.objects.filter(
+        session=session,
+        workflow_type=WORKFLOW_TYPE,
+        status=WorkflowDraft.Status.IN_PROGRESS,
+    )
+    if project_id is not None:
+        qs = qs.filter(collected_entities__project_id=project_id)
+    return qs.order_by("-updated_at").first()
+
+
 def get_active_draft(session: BusinessSession, project_id: int) -> Optional[WorkflowDraft]:
     """Return the in-progress task-planning draft for this session+project, if any.
 
@@ -518,15 +539,19 @@ def commit_draft_task(
         }
     """
     edited = edited_fields or {}
-    try:
-        draft = WorkflowDraft.objects.select_for_update().get(
-            id=draft_id, workflow_type=WORKFLOW_TYPE
-        )
-    except WorkflowDraft.DoesNotExist:
-        return {"error": f"Task-planning draft {draft_id} not found"}
-
     with transaction.atomic():
-        draft = WorkflowDraft.objects.select_for_update().get(id=draft_id)
+        # select_for_update() MUST be inside an atomic block — calling it
+        # outside raises TransactionManagementError at runtime (tests don't
+        # catch this because TestCase auto-wraps each test in a transaction).
+        # The earlier outer-block existence check tripped exactly that
+        # error, made every commit_next_draft_task tool call fail silently,
+        # and the user saw the same task asked for approval on a loop.
+        try:
+            draft = WorkflowDraft.objects.select_for_update().get(
+                id=draft_id, workflow_type=WORKFLOW_TYPE,
+            )
+        except WorkflowDraft.DoesNotExist:
+            return {"error": f"Task-planning draft {draft_id} not found"}
         payload = dict(draft.draft_payload or {})
         tasks: list[dict] = payload.get("tasks", [])
         if not tasks:

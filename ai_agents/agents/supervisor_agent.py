@@ -84,7 +84,18 @@ AGENT_REGISTRY = {
     },
     "task_generator": {
         "class": "ai_agents.agents.task_generator_wrapper.TaskGeneratorAgentWrapper",
-        "description": "Generate bulk task breakdown for a project",
+        # ONE-SHOT batch generator. Reserve for the explicit "Generate Tasks"
+        # button or wording like "auto-generate", "just create them all", "no
+        # review needed". For ANY chat-based task-creation request — even
+        # phrases like "help me create tasks" or "create tasks for this
+        # project" — prefer task_planner: it's HITL-bounded so it can't run
+        # away, and the user can edit each task as it's created.
+        "description": (
+            "ONE-SHOT batch task generation, no per-task review. ONLY for "
+            "the explicit 'Generate Tasks' button or when the user says "
+            "'auto-generate' / 'just create them all'. Do NOT route "
+            "chat-based 'help me create tasks' here — use task_planner."
+        ),
         "allowed_for_clients": False,
     },
     "task_planner": {
@@ -94,9 +105,12 @@ AGENT_REGISTRY = {
         # writes. Uses the vault for project-type context (vendor SOPs,
         # decoration methods, lead times) instead of just a static template.
         "description": (
-            "Conversational task planning for a project — vault-grounded, "
-            "with per-task approve/edit HITL. Use when the user wants to "
-            "shape the plan instead of just hitting 'generate'."
+            "DEFAULT for any chat-based task creation on a project. "
+            "Conversational, vault-grounded, per-task HITL approve/edit. "
+            "Pick this for 'help me create tasks', 'create tasks for this "
+            "project', 'plan tasks', 'walk me through the tasks', 'break "
+            "this down', etc. — anything where the user is talking to "
+            "Bravo about building the task list."
         ),
         "allowed_for_clients": False,
     },

@@ -1558,6 +1558,11 @@ class AgentOrchestrator:
     ):
         """Create DB-backed pending approvals and send editable forms to frontend."""
         session = await sync_to_async(lambda: self.session_manager.session)()
+        # Focus context lets the HITL manager validate session-scoped
+        # entities (e.g. task_planner draft must belong to this session +
+        # current focused project, otherwise the LLM hallucinated a stale id).
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        focus = ((metadata or {}).get("agent_context") or {}).get("focus") or {}
 
         serialized_read_results = []
         for rm in read_results:
@@ -1581,12 +1586,13 @@ class AgentOrchestrator:
                 tool_args=tool_args,
                 tool_call_id=tool_call_id,
                 agent_name=agent_name,
+                focus=focus,
             )
             pending_ids.append(operation.id)
 
-            editable_fields, read_only_fields = (
-                self.hitl_manager.generate_editable_fields(tool_name, tool_args)
-            )
+            editable_fields, read_only_fields = await sync_to_async(
+                self.hitl_manager.generate_editable_fields
+            )(tool_name, tool_args, session=session, focus=focus)
             summary = self.hitl_manager.generate_summary(tool_name, tool_args)
 
             await self.callbacks.on_approval_request(

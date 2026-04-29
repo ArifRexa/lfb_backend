@@ -481,9 +481,9 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             tool_name = operation.tool_name
             tool_args = tool_input
 
-            editable_fields, read_only_fields = (
-                hitl_manager.generate_editable_fields(tool_name, tool_args)
-            )
+            editable_fields, read_only_fields = await sync_to_async(
+                hitl_manager.generate_editable_fields
+            )(tool_name, tool_args)
             summary = hitl_manager.generate_summary(tool_name, tool_args)
 
             await self.send(
