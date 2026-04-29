@@ -155,6 +155,8 @@ from .project_management_tools import (
     UpdateProjectCodeTool,
     GetProjectTimeTrackingTool,
     GetClientTimeTrackingTool,
+    GetBillableTasksTool,
+    GetTaskBillableStatusTool,
 )
 from ai_agents.vault.tools import (
     VaultSearchTool,
@@ -275,6 +277,8 @@ __all__ = [
     "UpdateProjectCodeTool",
     "GetProjectTimeTrackingTool",
     "GetClientTimeTrackingTool",
+    "GetBillableTasksTool",
+    "GetTaskBillableStatusTool",
     # Project/Task extension tools
     "UpdateProjectHourlyRateTool",
     "AddProjectAssigneeTool",

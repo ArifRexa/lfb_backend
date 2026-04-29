@@ -47,6 +47,9 @@ from ai_agents.tools import (
     # Project time tracking reports
     GetProjectTimeTrackingTool,
     GetClientTimeTrackingTool,
+    # Billable tasks reports
+    GetBillableTasksTool,
+    GetTaskBillableStatusTool,
     # Project write tools
     UpdateProjectStatusTool,
     RememberPreferenceTool,
@@ -127,6 +130,9 @@ class ProjectManagementAgent:
             # Project time tracking reports
             GetProjectTimeTrackingTool(),
             GetClientTimeTrackingTool(),
+            # Billable tasks reports
+            GetBillableTasksTool(),
+            GetTaskBillableStatusTool(),
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
             RememberPreferenceTool(),
@@ -216,6 +222,10 @@ Project Query:
 Time Tracking Reports:
 - get_project_time_tracking: Get time tracking report for projects. Supports filtering by project_id, project_name, client_id, and date range (from_date/to_date). Returns tracked hours per project.
 - get_client_time_tracking: Get time tracking report for all projects of a specific client. Use when user asks for "client's projects time tracking" or "all hours for [client name]".
+
+Billable Tasks Reports:
+- get_billable_tasks: Get billable tasks report. Use to answer questions about billable tasks, timer tracking, or invoicing status. Supports filtering by task_id, task_name, project_id, project_name, assignee_name, assigned_by_name, and date range.
+- get_task_billable_status: Get billable status and timer details for a specific task by ID. Use when user asks about a specific task's billable status, timer, or if it's been invoiced.
 
 **Project Lookup Workflow (CRITICAL):**
 When a user asks about a project (by name, code, or mentions "show me project X"):
