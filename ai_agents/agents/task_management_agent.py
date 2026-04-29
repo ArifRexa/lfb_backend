@@ -59,6 +59,7 @@ from ai_agents.tools import (
     UpdateTaskBillingTool,
     UpdateTaskSectionTool,
     UpdateTaskIsBillableTool,
+    UpdateTaskIsTimerBillableTool,
     GetBadgesTool,
     GetBadgeCountTool,
     GetBadgeOptionsTool,
@@ -131,6 +132,7 @@ class TaskManagementAgent:
             UpdateTaskBillingTool(),
             UpdateTaskSectionTool(),
             UpdateTaskIsBillableTool(),
+            UpdateTaskIsTimerBillableTool(),
             # Badge reads (read-only; writes on dashboard_agent)
             GetBadgesTool(),
             GetBadgeCountTool(),

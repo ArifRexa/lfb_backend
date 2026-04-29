@@ -174,6 +174,7 @@ from .project_task_extensions import (
     UpdateTaskBillingTool,
     UpdateTaskSectionTool,
     UpdateTaskIsBillableTool,
+    UpdateTaskIsTimerBillableTool,
 )
 # Client Portal Phase 3 — reorder, design feedback, timeline, export
 from .reorder_tools import ReorderPastOrderTool
@@ -284,6 +285,7 @@ __all__ = [
     "UpdateTaskBillingTool",
     "UpdateTaskSectionTool",
     "UpdateTaskIsBillableTool",
+    "UpdateTaskIsTimerBillableTool",
     # Email tools
     "SearchEmailsTool",
     "GetEmailDetailTool",
