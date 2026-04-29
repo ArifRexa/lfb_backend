@@ -13,7 +13,7 @@ from datetime import timedelta
 from asgiref.sync import sync_to_async
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
-from django.db.models import Q
+from django.db.models import Q, F, ExpressionWrapper
 from django.utils import timezone
 
 from project.models import Project
@@ -607,3 +607,306 @@ class UpdateProjectCodeTool(BaseTool):
 
     async def _arun(self, project_id: int, code: str) -> Dict[str, Any]:
         return await sync_to_async(self._run)(project_id, code)
+
+
+# =============================================================================
+# PROJECT TIME TRACKING REPORT TOOLS
+# =============================================================================
+
+
+from django.db.models import Q, Sum, Value, FloatField
+from django.db.models.functions import Round, Extract
+
+
+class GetProjectTimeTrackingInput(BaseModel):
+    """Input schema for GetProjectTimeTrackingTool."""
+
+    project_id: Optional[int] = Field(
+        default=None, description="Project ID to get time tracking for"
+    )
+    project_name: Optional[str] = Field(
+        default=None, description="Project name to search for (partial match)"
+    )
+    from_date: Optional[str] = Field(
+        default=None,
+        description="Filter time tracking from this date (YYYY-MM-DD)",
+    )
+    to_date: Optional[str] = Field(
+        default=None,
+        description="Filter time tracking to this date (YYYY-MM-DD)",
+    )
+    limit: int = Field(default=50, description="Maximum number of projects to return")
+
+
+class GetProjectTimeTrackingTool(BaseTool):
+    """
+    Get time tracking report for projects.
+    Can query by project_id, project_name, or client_id.
+    Returns tracked hours per project with client information.
+    """
+
+    name: str = "get_project_time_tracking"
+    description: str = """
+    Get time tracking report for projects.
+    Use this to answer questions about how many hours are tracked on projects.
+    Supports filtering by:
+    - project_id: Get report for a specific project
+    - project_name: Search projects by name and get their time tracking
+    - client_id: Get all projects time tracking for a specific client
+    - from_date/to_date: Filter by date range
+    Returns: List of projects with id, name, client_id, client_name, and tracked_hr.
+    """
+    args_schema: Type[BaseModel] = GetProjectTimeTrackingInput
+
+    def _run(
+        self,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return self._get_tracking_sync(project_id, project_name, from_date, to_date, limit)
+
+    async def _arun(
+        self,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._get_tracking_sync)(
+            project_id, project_name, from_date, to_date, limit
+        )
+
+    def _get_tracking_sync(
+        self,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Execute the time tracking report query."""
+        from datetime import timedelta
+
+        q = Q()
+        q_timer_date_range = Q()
+
+        if project_id:
+            q = Q(id=project_id)
+        if project_name:
+            q = Q(name__icontains=project_name)
+
+        # Parse dates
+        if from_date:
+            try:
+                from_date_parsed = timezone.datetime.strptime(
+                    from_date, "%Y-%m-%d"
+                ).date()
+                q_timer_date_range &= Q(
+                    tasks__user_time_trackers__date__gte=from_date_parsed
+                )
+            except ValueError:
+                pass
+
+        if to_date:
+            try:
+                to_date_parsed = timezone.datetime.strptime(to_date, "%Y-%m-%d").date()
+                q_timer_date_range &= Q(
+                    tasks__user_time_trackers__date__lte=to_date_parsed
+                )
+            except ValueError:
+                pass
+
+        qs = (
+            Project.objects.filter(q)
+            .alias(
+                tasks_tracked_duration=Sum(
+                    "tasks__user_time_trackers__total_duration",
+                    filter=q_timer_date_range,
+                    default=timedelta(),
+                )
+            )
+            .annotate(
+                tracked_hr=Round(
+                    ExpressionWrapper(
+                        Extract("tasks_tracked_duration", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                client_name=F("client__name"),
+            )
+            .values("id", "name", "client_id", "client_name", "tracked_hr")
+        ).order_by("-tracked_hr", "name")
+
+        # Apply user scoping
+        qs = scope_queryset_for_user(qs, client_path="client")
+
+        total = qs.count()
+        results = list(qs[:limit])
+
+        if not results:
+            return {
+                "message": "No time tracking data found for the given criteria",
+                "count": 0,
+                "projects": [],
+            }
+
+        return {
+            "total_projects": total,
+            "showing": len(results),
+            "filters": {
+                "project_id": project_id,
+                "project_name": project_name,
+                "from_date": from_date,
+                "to_date": to_date,
+            },
+            "projects": results,
+        }
+
+
+class GetClientTimeTrackingInput(BaseModel):
+    """Input schema for GetClientTimeTrackingTool."""
+
+    client_id: int = Field(description="Client ID to get all projects time tracking for")
+    from_date: Optional[str] = Field(
+        default=None,
+        description="Filter time tracking from this date (YYYY-MM-DD)",
+    )
+    to_date: Optional[str] = Field(
+        default=None,
+        description="Filter time tracking to this date (YYYY-MM-DD)",
+    )
+    limit: int = Field(default=50, description="Maximum number of projects to return")
+
+
+class GetClientTimeTrackingTool(BaseTool):
+    """
+    Get time tracking report for all projects of a specific client.
+    Use this when user asks for "all projects time tracking for client X" or similar.
+    """
+
+    name: str = "get_client_time_tracking"
+    description: str = """
+    Get time tracking report for all projects of a specific client.
+    Use when user asks for "client's projects time tracking", "all hours for [client name]", or "show me time tracked for [client]".
+    Supports date range filtering with from_date and to_date.
+    Returns: List of projects with id, name, client_id, client_name, and tracked_hr.
+    """
+    args_schema: Type[BaseModel] = GetClientTimeTrackingInput
+
+    def _run(
+        self,
+        client_id: int,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return self._get_client_tracking_sync(client_id, from_date, to_date, limit)
+
+    async def _arun(
+        self,
+        client_id: int,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._get_client_tracking_sync)(
+            client_id, from_date, to_date, limit
+        )
+
+    def _get_client_tracking_sync(
+        self,
+        client_id: int,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Execute client time tracking report query."""
+        from datetime import timedelta
+        from user.models import User
+        from user.constants import UserRoleChoices
+
+        # Verify client exists
+        try:
+            client = User.objects.get(id=client_id, role=UserRoleChoices.CLIENT)
+            client_name = client.name
+        except User.DoesNotExist:
+            return {"error": f"Client with ID {client_id} not found"}
+
+        q = Q(client_id=client_id)
+        q_timer_date_range = Q()
+
+        if from_date:
+            try:
+                from_date_parsed = timezone.datetime.strptime(
+                    from_date, "%Y-%m-%d"
+                ).date()
+                q_timer_date_range &= Q(
+                    tasks__user_time_trackers__date__gte=from_date_parsed
+                )
+            except ValueError:
+                pass
+
+        if to_date:
+            try:
+                to_date_parsed = timezone.datetime.strptime(to_date, "%Y-%m-%d").date()
+                q_timer_date_range &= Q(
+                    tasks__user_time_trackers__date__lte=to_date_parsed
+                )
+            except ValueError:
+                pass
+
+        qs = (
+            Project.objects.filter(q)
+            .alias(
+                tasks_tracked_duration=Sum(
+                    "tasks__user_time_trackers__total_duration",
+                    filter=q_timer_date_range,
+                    default=timedelta(),
+                )
+            )
+            .annotate(
+                tracked_hr=Round(
+                    ExpressionWrapper(
+                        Extract("tasks_tracked_duration", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                client_name=F("client__name"),
+            )
+            .values("id", "name", "client_id", "client_name", "tracked_hr")
+        ).order_by("-tracked_hr", "name")
+
+        total = qs.count()
+        results = list(qs[:limit])
+
+        # Calculate total hours
+        total_hours = sum(p["tracked_hr"] or 0 for p in results)
+
+        if not results:
+            return {
+                "client_id": client_id,
+                "client_name": client_name,
+                "message": "No time tracking data found for this client",
+                "total_projects": 0,
+                "total_hours": 0,
+                "projects": [],
+            }
+
+        return {
+            "client_id": client_id,
+            "client_name": client_name,
+            "total_projects": total,
+            "total_hours": round(total_hours, 2),
+            "showing": len(results),
+            "filters": {
+                "from_date": from_date,
+                "to_date": to_date,
+            },
+            "projects": results,
+        }

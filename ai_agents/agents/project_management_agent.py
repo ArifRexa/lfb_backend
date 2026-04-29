@@ -44,6 +44,9 @@ from ai_agents.tools import (
     GetProjectDetailsByIdTool,
     # Project code update
     UpdateProjectCodeTool,
+    # Project time tracking reports
+    GetProjectTimeTrackingTool,
+    GetClientTimeTrackingTool,
     # Project write tools
     UpdateProjectStatusTool,
     RememberPreferenceTool,
@@ -121,6 +124,9 @@ class ProjectManagementAgent:
             GetProjectDetailsTool(),
             GetProjectDetailsByIdTool(),
             UpdateProjectCodeTool(),
+            # Project time tracking reports
+            GetProjectTimeTrackingTool(),
+            GetClientTimeTrackingTool(),
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
             RememberPreferenceTool(),
@@ -206,6 +212,10 @@ Project Query:
 - get_client_projects: Get all projects for a specific client (returns minimal details)
 - get_project_details: Get full details of a project by ID (includes assets, merch items, sub-requests)
 - get_project_details_by_id: Get standardized full details with task summary (unified format)
+
+Time Tracking Reports:
+- get_project_time_tracking: Get time tracking report for projects. Supports filtering by project_id, project_name, client_id, and date range (from_date/to_date). Returns tracked hours per project.
+- get_client_time_tracking: Get time tracking report for all projects of a specific client. Use when user asks for "client's projects time tracking" or "all hours for [client name]".
 
 **Project Lookup Workflow (CRITICAL):**
 When a user asks about a project (by name, code, or mentions "show me project X"):
