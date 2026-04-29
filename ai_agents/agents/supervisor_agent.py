@@ -87,6 +87,19 @@ AGENT_REGISTRY = {
         "description": "Generate bulk task breakdown for a project",
         "allowed_for_clients": False,
     },
+    "task_planner": {
+        "class": "ai_agents.agents.task_planner_agent.TaskPlannerAgent",
+        # Conversational counterpart to task_generator: the user co-designs
+        # the plan with Bravo and approves each task in HITL before any DB
+        # writes. Uses the vault for project-type context (vendor SOPs,
+        # decoration methods, lead times) instead of just a static template.
+        "description": (
+            "Conversational task planning for a project — vault-grounded, "
+            "with per-task approve/edit HITL. Use when the user wants to "
+            "shape the plan instead of just hitting 'generate'."
+        ),
+        "allowed_for_clients": False,
+    },
     "email_management": {
         "class": "ai_agents.agents.email_management_agent.EmailManagementAgent",
         "description": "Email search, thread viewing, attachment lookup, sender-client linking",
@@ -285,8 +298,16 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:order_management] -- order queries, creation, status changes
   Examples: "find order 12345", "create an order", "create CO", "create COs", "create customer order", "mark order as delivered", "order stats"
 
-- [ROUTE:task_generator] -- generate bulk task breakdown for a project
-  Examples: "generate tasks for project", "break down project into tasks", "create task breakdown"
+- [ROUTE:task_generator] -- generate bulk task breakdown for a project IN ONE SHOT (no per-task review)
+  Examples: "generate tasks for project", "auto-generate the task list", "give me the full task breakdown"
+  Use this when the user wants tasks created quickly with PM review happening AFTER, not during.
+
+- [ROUTE:task_planner] -- conversational task planning where the user shapes the plan AS we build it
+  Examples: "let's plan tasks for this project", "help me plan the tasks", "walk me through what tasks we need",
+  "plan the tasks together", "I want to review each task before it's created", "plan tasks step by step",
+  "build the task list with me", "let's break this down together"
+  Difference vs task_generator: planner asks clarifying questions, pulls vault context (vendor SOPs,
+  project-type playbooks), drafts the plan, then walks the user through approve/edit per task.
 
 - [ROUTE:email_management] -- email search, email threads, email content Q&A, sender linking, email attachments, emails by project/client, attachment content, project creation from emails
   Examples: "find emails from client X", "show email thread", "what did the vendor say about...", "link sender to client", "search email attachments", "show emails for project C001", "what's in that PDF attachment?", "create a project from this email"

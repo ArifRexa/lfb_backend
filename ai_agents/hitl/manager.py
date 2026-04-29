@@ -35,6 +35,41 @@ class HITLManager:
         """Check if tool requires approval."""
         return requires_approval(tool_name, tool_args)
 
+    def _resolve_form_values(self, tool_name: str, tool_args: dict) -> dict:
+        """Pre-fill the approval form from server-side state for tools that
+        can't trust the LLM's args.
+
+        This is the fix for the task_planner loop bug: the LLM was re-using
+        the first task's name/description on every commit_next_draft_task
+        call, so the user always saw "Discovery & Requirements" even when
+        the server was about to commit task 3 ("Design & Build"). Pulling
+        directly from the WorkflowDraft makes the form match reality.
+        """
+        if tool_name == "commit_next_draft_task":
+            from ai_agents.services.task_planner import get_draft_task_form_args
+            draft_id = tool_args.get("draft_id")
+            if draft_id is not None:
+                resolved = get_draft_task_form_args(
+                    draft_id=int(draft_id),
+                    draft_task_id=tool_args.get("draft_task_id"),
+                )
+                if resolved:
+                    # Server values WIN over LLM-provided values, but keep
+                    # any extra args the LLM passed (e.g. unknown keys we'd
+                    # otherwise drop) so the schema layer still sees them.
+                    return {**tool_args, **resolved}
+        elif tool_name == "skip_draft_task":
+            from ai_agents.services.task_planner import get_skip_form_preview
+            draft_id = tool_args.get("draft_id")
+            if draft_id is not None:
+                preview = get_skip_form_preview(
+                    draft_id=int(draft_id),
+                    draft_task_id=tool_args.get("draft_task_id"),
+                )
+                if preview:
+                    return {**tool_args, **preview}
+        return tool_args
+
     def generate_editable_fields(
         self, tool_name: str, tool_args: dict
     ) -> tuple[dict, dict]:
@@ -50,6 +85,11 @@ class HITLManager:
             }
             read_only_fields: {"project_id": 42, ...}
         """
+        # Some tools need server-resolved values for the form rather than
+        # whatever the LLM happened to pass. Apply those overrides BEFORE
+        # the schema/args merge below, so the user sees the truth.
+        tool_args = self._resolve_form_values(tool_name, dict(tool_args))
+
         schema = TOOL_FIELD_SCHEMAS.get(tool_name, {})
         editable_schema = schema.get("editable", {})
         read_only_keys = schema.get("read_only", [])
@@ -121,6 +161,13 @@ class HITLManager:
             BusinessOperation instance
         """
         from ai_agents.models import BusinessOperation
+
+        # Apply server-side resolution so the tool actually executes against
+        # the right entity, not whatever the LLM passed. Identical override
+        # rules as generate_editable_fields — the persisted tool_input must
+        # match what the user saw in the form, otherwise approving "commit
+        # task 3" would silently run "commit task 1".
+        tool_args = self._resolve_form_values(tool_name, dict(tool_args))
 
         return BusinessOperation.objects.create(
             session=session,

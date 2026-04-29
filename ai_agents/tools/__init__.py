@@ -181,6 +181,19 @@ from .reorder_tools import ReorderPastOrderTool
 from .design_feedback_tools import SubmitDesignFeedbackTool
 from .timeline_tools import GetProjectTimelineTool
 from .export_tools import ExportProjectSummaryTool
+# Conversational task planner tools
+from .task_planner_tools import (
+    PrepareTaskPlanTool,
+    SetTaskPlanTasksTool,
+    CommitNextDraftTaskTool,
+    SkipDraftTaskTool,
+    GetTaskPlanStatusTool,
+)
+# Internal chat history (Owner / PM / Admin reading other users' Bravo chats)
+from .chat_history_tools import (
+    GetUserChatSessionsTool,
+    GetChatSessionMessagesTool,
+)
 
 
 __all__ = [
@@ -334,4 +347,13 @@ __all__ = [
     "SubmitDesignFeedbackTool",
     "GetProjectTimelineTool",
     "ExportProjectSummaryTool",
+    # Conversational task planner
+    "PrepareTaskPlanTool",
+    "SetTaskPlanTasksTool",
+    "CommitNextDraftTaskTool",
+    "SkipDraftTaskTool",
+    "GetTaskPlanStatusTool",
+    # Chat history (internal staff reading other users' chats)
+    "GetUserChatSessionsTool",
+    "GetChatSessionMessagesTool",
 ]
