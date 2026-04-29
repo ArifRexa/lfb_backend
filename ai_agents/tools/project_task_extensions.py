@@ -782,6 +782,11 @@ class UpdateTaskIsBillableInput(BaseModel):
     is_billable: bool = Field(description="Mark the task as billable or not")
 
 
+class UpdateTaskIsTimerBillableInput(BaseModel):
+    task_id: int = Field(description="ID of the task")
+    is_timer_billable: bool = Field(description="Mark the task timer as billable or not")
+
+
 class UpdateTaskIsBillableTool(BaseTool):
     name: str = "update_task_is_billable"
     description: str = (
@@ -811,4 +816,36 @@ class UpdateTaskIsBillableTool(BaseTool):
             "task_name": task.name,
             "old_is_billable": old,
             "new_is_billable": task.is_billable,
+        }
+
+
+class UpdateTaskIsTimerBillableTool(BaseTool):
+    name: str = "update_task_is_timer_billable"
+    description: str = (
+        "Set is_timer_billable flag on a task (timer billing flag). Requires approval."
+    )
+    args_schema: Type[BaseModel] = UpdateTaskIsTimerBillableInput
+
+    def _run(self, task_id: int, is_timer_billable: bool) -> Dict[str, Any]:
+        return self._sync(task_id, is_timer_billable)
+
+    async def _arun(self, task_id: int, is_timer_billable: bool) -> Dict[str, Any]:
+        return await sync_to_async(self._sync)(task_id, is_timer_billable)
+
+    def _sync(self, task_id: int, is_timer_billable: bool) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
+        try:
+            task = Task.objects.get(id=task_id)
+        except Task.DoesNotExist:
+            return {"error": f"Task {task_id} not found"}
+        old = task.is_timer_billable
+        task.is_timer_billable = bool(is_timer_billable)
+        task.save(update_fields=["is_timer_billable"])
+        return {
+            "success": True,
+            "task_id": task.id,
+            "task_name": task.name,
+            "old_is_timer_billable": old,
+            "new_is_timer_billable": task.is_timer_billable,
         }

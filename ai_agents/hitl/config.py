@@ -89,6 +89,7 @@ TOOLS_REQUIRE_APPROVAL = [
     "update_task_billing",
     "update_task_section",
     "update_task_is_billable",
+    "update_task_is_timer_billable",
     # Inventory extension write operations
     "create_inventory_product",
     "update_product_pricing",
@@ -737,6 +738,20 @@ TOOL_FIELD_SCHEMAS = {
                 "type": "select",
                 "required": True,
                 "label": "Is Billable",
+                "options": [
+                    {"value": True, "label": "Yes"},
+                    {"value": False, "label": "No"},
+                ],
+            },
+        },
+        "read_only": ["task_id"],
+    },
+    "update_task_is_timer_billable": {
+        "editable": {
+            "is_timer_billable": {
+                "type": "select",
+                "required": True,
+                "label": "Is Timer Billable",
                 "options": [
                     {"value": True, "label": "Yes"},
                     {"value": False, "label": "No"},
