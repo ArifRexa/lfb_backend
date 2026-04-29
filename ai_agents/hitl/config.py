@@ -104,6 +104,9 @@ TOOLS_REQUIRE_APPROVAL = [
     "reassign_badge_owner",
     # Onboarding (WF16) write operations
     "complete_onboarding_step",
+    # Conversational task planner (per-task HITL approval)
+    "commit_next_draft_task",
+    "skip_draft_task",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -212,6 +215,10 @@ TOOLS_AUTO_APPROVE = [
     "get_badge_count",
     # Project/Task extension read operations
     "get_production_stage_by_purchase_order",
+    # Conversational task planner (read + setup; commit/skip are HITL-gated)
+    "prepare_task_plan",
+    "set_task_plan_tasks",
+    "get_task_plan_status",
     # Badge extension read operations
     "get_blocking_badges",
     "get_bravo_help_badges",
@@ -843,6 +850,66 @@ TOOL_FIELD_SCHEMAS = {
     "reassign_badge_owner": {
         "editable": {},
         "read_only": ["badge_id", "new_owner_id"],
+    },
+    # -- Conversational task planner --
+    # Mirrors create_task's editable surface so users see a familiar card
+    # per draft task. project_id / parent / depends_on are derived from the
+    # draft (not in args), so they don't appear here.
+    "commit_next_draft_task": {
+        "editable": {
+            "name": {
+                "type": "text",
+                "required": True,
+                "label": "Task Name",
+            },
+            "description": {
+                "type": "textarea",
+                "required": False,
+                "label": "Description",
+            },
+            "priority": {
+                "type": "select",
+                "required": True,
+                "label": "Priority",
+                "options": [
+                    {"value": 1, "label": "1 - Highest"},
+                    {"value": 2, "label": "2 - High"},
+                    {"value": 3, "label": "3 - Medium"},
+                    {"value": 4, "label": "4 - Low"},
+                    {"value": 5, "label": "5 - Lowest"},
+                ],
+            },
+            "due_at": {
+                "type": "date",
+                "required": False,
+                "label": "Due Date",
+            },
+            "role": {
+                "type": "select",
+                "required": False,
+                "label": "Assign to Role",
+                "options": [
+                    {"value": "", "label": "Unassigned"},
+                    {"value": "Designer", "label": "Designer"},
+                    {"value": "Junior Designer", "label": "Junior Designer"},
+                    {"value": "Project Manager", "label": "Project Manager"},
+                    {"value": "Production Lead", "label": "Production Lead"},
+                    {"value": "Junior Production", "label": "Junior Production"},
+                    {"value": "Photographer", "label": "Photographer"},
+                ],
+            },
+        },
+        "read_only": ["draft_id", "draft_task_id"],
+    },
+    "skip_draft_task": {
+        "editable": {
+            "reason": {
+                "type": "textarea",
+                "required": False,
+                "label": "Why skip this task? (optional)",
+            },
+        },
+        "read_only": ["draft_id", "draft_task_id"],
     },
 }
 

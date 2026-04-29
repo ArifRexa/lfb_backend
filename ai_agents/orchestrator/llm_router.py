@@ -24,7 +24,7 @@ from ai_agents.schemas.plan import RouterDecision
 logger = logging.getLogger(__name__)
 
 
-CACHE_PREFIX = "bravo:router:"
+CACHE_PREFIX = "bravo:router:v2:"
 CACHE_TTL_SEC = 60 * 60 * 2  # 2h
 
 
@@ -81,7 +81,16 @@ Routing rules (apply in order):
    on a specific project/task and asks a natural follow-up about its
    badges (in which case rule #1 keeps continuity with the active agent).
 
-9. KNOWLEDGE / IDENTITY QUESTIONS about unknown proper nouns (vendors,
+9. TASK CREATION on a project from chat — ANY of "create tasks", "help me
+   create tasks", "plan the tasks", "break this down", "what tasks do we
+   need", "walk me through the tasks", "build the task list" → action="route",
+   target="task_planner". The planner is HITL-bounded (won't run away) and
+   shows each task to the user before it's saved. ONLY route to
+   task_generator when the user explicitly asks for batch / no-review
+   behaviour ("auto-generate", "just create them all", "skip the review",
+   "generate tasks now"). When in doubt, pick task_planner.
+
+10. KNOWLEDGE / IDENTITY QUESTIONS about unknown proper nouns (vendors,
    team members, workflows, internal concepts):
    Patterns like "who is <X>", "what is <X>", "what does <X> do", "tell me
    about <X>", "info on <X>" — where <X> is NOT an obvious generic term —

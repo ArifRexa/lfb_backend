@@ -33,6 +33,8 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         VaultReadNoteTool,
         VaultBacklinksTool,
         VaultListByTagTool,
+        GetUserChatSessionsTool,
+        GetChatSessionMessagesTool,
     )
 
     tools = [
@@ -49,6 +51,9 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         VaultReadNoteTool(),
         VaultBacklinksTool(),
         VaultListByTagTool(),
+        # Chat history (staff-only — tools self-gate by role).
+        GetUserChatSessionsTool(),
+        GetChatSessionMessagesTool(),
     ]
     return {t.name: t for t in tools}
 
@@ -156,6 +161,15 @@ def get_shared_tools_for_agent(agent_name: str) -> list[BaseTool]:
         "project_management": [
             "search_clients",
             "get_client_details",
+            # Staff lookup of another user's Bravo chat history.
+            "get_user_chat_sessions",
+            "get_chat_session_messages",
+        ],
+        # Dashboard agent reviews ops state for Owners / PMs — give it the
+        # chat-history read tools so they can ask "show me Sarah's recent chats".
+        "dashboard": [
+            "get_user_chat_sessions",
+            "get_chat_session_messages",
         ],
     }
 

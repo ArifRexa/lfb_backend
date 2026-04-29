@@ -681,47 +681,57 @@ class ClientChipsView(APIView):
     """
     `GET /api/v1/ai-agents/chips/`
 
-    Returns the persona-aware chip suggestions the CLIENT portal renders at
-    the top of the Bravo chat bar. CLIENT-only endpoint — staff receive 403
-    and should consume internal dashboards instead.
+    Returns Bravo chat-bar suggestion chips tailored to the caller. CLIENT
+    users get persona-aware chips (driven by `services/client_chips.py`).
+    Staff users get role-aware chips (driven by `services/staff_chips.py`)
+    — Owner/PM/Design/Production/Warehouse/Photography each see different
+    starter chips plus dynamic chips for their open badges, overdue tasks,
+    and tasks due today.
 
-    Response:
+    Response (CLIENT):
         {
           "persona": "large_structured" | "growing_brand" | "solo_operator" | "hands_off",
           "persona_reason": "short heuristic explanation",
-          "chips": [
-            {"id": "...", "label": "...", "prompt": "...", "icon": "...", "priority": 1},
-            ...
-          ]
+          "chips": [ ... ]
+        }
+
+    Response (staff):
+        {
+          "persona": null,
+          "persona_reason": "",
+          "role_group": "leadership" | "project_manager" | "design" | ...,
+          "chips": [ ... ]
         }
     """
 
     permission_classes = [IsAuthenticated]
 
     @extend_schema(
-        summary="Client portal chip suggestions",
+        summary="Bravo chat-bar suggestion chips",
         description=(
-            "Return 3-4 persona-aware suggestion chips for the CLIENT's portal "
-            "chat bar. Dynamically includes chips for overdue invoices, new "
-            "proposals awaiting review, etc. CLIENT role only."
+            "Return 3-4 suggestion chips for the Bravo chat bar. CLIENT users "
+            "receive persona-aware chips (overdue invoices, new proposals). "
+            "Staff users receive role-aware chips for their own work — open "
+            "badges, overdue tasks, due today, plus role-group defaults."
         ),
     )
     def get(self, request):
         user = request.user
-        if getattr(user, "role", None) != UserRoleChoices.CLIENT:
-            return response.Response(
-                {"error": "This endpoint is only available to client users."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
 
         try:
             limit = int(request.query_params.get("limit", 4))
         except (TypeError, ValueError):
             limit = 4
 
-        from ai_agents.services.client_chips import get_chips
+        if getattr(user, "role", None) == UserRoleChoices.CLIENT:
+            from ai_agents.services.client_chips import get_chips as get_client_chips
 
-        payload = get_chips(user, limit=limit)
+            payload = get_client_chips(user, limit=limit)
+        else:
+            from ai_agents.services.staff_chips import get_chips as get_staff_chips
+
+            payload = get_staff_chips(user, limit=limit)
+
         return response.Response(payload)
 
 

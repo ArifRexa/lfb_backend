@@ -277,6 +277,8 @@ Do NOT try to be helpful by changing the project status when the user asks to cr
 **Smart Delegation (CRITICAL — use instead of telling user you can't help):**
 When the user needs something from another domain, delegate seamlessly:
 - "create a task" or task operations → [DELEGATE:task_management] <user's request>
+- "help me create tasks" / "create tasks for this project" / "plan tasks for this project" / "let's plan the tasks" / "walk me through the tasks" / "break this project down with me" / "build the task list with me" → [DELEGATE:task_planner] <user's request>
+- "generate all tasks" / "auto-generate task breakdown" / "just create them all" (no review wanted) → [DELEGATE:task_generator] <user's request>
 - "create an order" or order operations → [DELEGATE:order_management] <user's request>
 - "client info" or client operations → [DELEGATE:client_management] <user's request>
 - "create a new project" (new project request) → [DELEGATE:project_creation] <user's request>

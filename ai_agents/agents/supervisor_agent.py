@@ -84,7 +84,34 @@ AGENT_REGISTRY = {
     },
     "task_generator": {
         "class": "ai_agents.agents.task_generator_wrapper.TaskGeneratorAgentWrapper",
-        "description": "Generate bulk task breakdown for a project",
+        # ONE-SHOT batch generator. Reserve for the explicit "Generate Tasks"
+        # button or wording like "auto-generate", "just create them all", "no
+        # review needed". For ANY chat-based task-creation request — even
+        # phrases like "help me create tasks" or "create tasks for this
+        # project" — prefer task_planner: it's HITL-bounded so it can't run
+        # away, and the user can edit each task as it's created.
+        "description": (
+            "ONE-SHOT batch task generation, no per-task review. ONLY for "
+            "the explicit 'Generate Tasks' button or when the user says "
+            "'auto-generate' / 'just create them all'. Do NOT route "
+            "chat-based 'help me create tasks' here — use task_planner."
+        ),
+        "allowed_for_clients": False,
+    },
+    "task_planner": {
+        "class": "ai_agents.agents.task_planner_agent.TaskPlannerAgent",
+        # Conversational counterpart to task_generator: the user co-designs
+        # the plan with Bravo and approves each task in HITL before any DB
+        # writes. Uses the vault for project-type context (vendor SOPs,
+        # decoration methods, lead times) instead of just a static template.
+        "description": (
+            "DEFAULT for any chat-based task creation on a project. "
+            "Conversational, vault-grounded, per-task HITL approve/edit. "
+            "Pick this for 'help me create tasks', 'create tasks for this "
+            "project', 'plan tasks', 'walk me through the tasks', 'break "
+            "this down', etc. — anything where the user is talking to "
+            "Bravo about building the task list."
+        ),
         "allowed_for_clients": False,
     },
     "email_management": {
@@ -285,8 +312,16 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:order_management] -- order queries, creation, status changes
   Examples: "find order 12345", "create an order", "create CO", "create COs", "create customer order", "mark order as delivered", "order stats"
 
-- [ROUTE:task_generator] -- generate bulk task breakdown for a project
-  Examples: "generate tasks for project", "break down project into tasks", "create task breakdown"
+- [ROUTE:task_generator] -- generate bulk task breakdown for a project IN ONE SHOT (no per-task review)
+  Examples: "generate tasks for project", "auto-generate the task list", "give me the full task breakdown"
+  Use this when the user wants tasks created quickly with PM review happening AFTER, not during.
+
+- [ROUTE:task_planner] -- conversational task planning where the user shapes the plan AS we build it
+  Examples: "let's plan tasks for this project", "help me plan the tasks", "walk me through what tasks we need",
+  "plan the tasks together", "I want to review each task before it's created", "plan tasks step by step",
+  "build the task list with me", "let's break this down together"
+  Difference vs task_generator: planner asks clarifying questions, pulls vault context (vendor SOPs,
+  project-type playbooks), drafts the plan, then walks the user through approve/edit per task.
 
 - [ROUTE:email_management] -- email search, email threads, email content Q&A, sender linking, email attachments, emails by project/client, attachment content, project creation from emails
   Examples: "find emails from client X", "show email thread", "what did the vendor say about...", "link sender to client", "search email attachments", "show emails for project C001", "what's in that PDF attachment?", "create a project from this email"
