@@ -109,8 +109,11 @@ class GetBadgesTool(BaseTool):
         if badge_type:
             qs = qs.filter(badge_type=badge_type)
 
+        from ai_agents.services.badge_rules import get_rule_metadata
+
         badges = []
         for b in qs.order_by("-created_at")[:25]:
+            meta = get_rule_metadata(b.rule_key)
             badges.append({
                 "id": b.id,
                 "badge_type": b.badge_type,
@@ -131,6 +134,11 @@ class GetBadgesTool(BaseTool):
                 "hours_open": round(b.hours_open, 1),
                 "suggested_action": b.suggested_action or None,
                 "suggested_tool": b.suggested_tool or None,
+                # Rule-driven routing hints — let the LLM know which agent
+                # owns this kind of fix and what to try first before
+                # falling back to apply_badge_option.
+                "recommended_agent": meta["recommended_agent"],
+                "remediation_hint": meta["remediation_hint"],
                 "created_at": str(b.created_at),
             })
 
@@ -363,7 +371,10 @@ class GetBadgeOptionsTool(BaseTool):
 
     def _get_sync(self, badge_id: int) -> Dict[str, Any]:
         from ai_agents.models import Badge
-        from ai_agents.services.badge_rules import get_options_for_rule
+        from ai_agents.services.badge_rules import (
+            get_options_for_rule,
+            get_rule_metadata,
+        )
 
         if is_client(get_acting_user()):
             return {
@@ -388,6 +399,7 @@ class GetBadgeOptionsTool(BaseTool):
             }
 
         options = get_options_for_rule(badge.rule_key)
+        meta = get_rule_metadata(badge.rule_key)
         return {
             "success": True,
             "badge_id": badge.id,
@@ -403,6 +415,10 @@ class GetBadgeOptionsTool(BaseTool):
                 }
                 for opt in options
             ],
+            # Routing hint: the agent registry key the supervisor should
+            # delegate to if the fix isn't a single apply_badge_option call.
+            "recommended_agent": meta["recommended_agent"],
+            "remediation_hint": meta["remediation_hint"],
         }
 
 

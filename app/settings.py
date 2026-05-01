@@ -282,6 +282,12 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.scan_proposal_aging",
         "schedule": crontab(hour=6, minute=30),  # Daily at 6:30 AM
     },
+    # Bravo: full periodic-rule sweep across every model type with
+    # periodic rules (PRJ-005..008, TSK-003..006/010, PO-005..008, etc.)
+    "scan-periodic-badges": {
+        "task": "ai_agents.scan_periodic_badges",
+        "schedule": crontab(hour=7, minute=15),  # Daily at 7:15 AM CT
+    },
     "expire-old-quotes": {
         "task": "quoting.tasks.expire_old_quotes",
         "schedule": crontab(hour=0, minute=0),  # Run at midnight

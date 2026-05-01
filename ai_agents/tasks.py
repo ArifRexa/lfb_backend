@@ -524,7 +524,13 @@ def cleanup_abandoned_workflow_drafts(self):
     default_retry_delay=30,
     autoretry_for=(),  # never auto-retry — badge work is best-effort
 )
-def evaluate_badges_for_object(self, app_label: str, model_name: str, pk: int):
+def evaluate_badges_for_object(
+    self,
+    app_label: str,
+    model_name: str,
+    pk: int,
+    timing: str = "all",
+):
     """
     Evaluate badge rules for a single object.
 
@@ -536,6 +542,9 @@ def evaluate_badges_for_object(self, app_label: str, model_name: str, pk: int):
         app_label: Django app label, e.g. "project"
         model_name: Lowercased model name, e.g. "task"
         pk: Primary key of the saved instance
+        timing: "all" | "real-time" | "periodic" — passed through to the
+                engine. Signal handlers pass "real-time"; the daily sweep
+                passes "periodic".
     """
     from django.apps import apps
 
@@ -557,11 +566,12 @@ def evaluate_badges_for_object(self, app_label: str, model_name: str, pk: int):
     from ai_agents.services.badge_rules import BadgeRulesEngine
 
     engine = BadgeRulesEngine()
-    created, resolved = engine.evaluate_object(obj)
+    created, resolved = engine.evaluate_object(obj, timing=timing)
     return {
         "status": "ok",
         "model": f"{app_label}.{model_name}",
         "pk": pk,
+        "timing": timing,
         "created": len(created),
         "resolved": len(resolved),
     }
@@ -746,4 +756,120 @@ def scan_proposal_aging_task(self):
         "evaluated": evaluated,
         "badges_created": created_total,
         "badges_resolved": resolved_total,
+    }
+
+
+# Object-type → queryset factory for the periodic sweep. Each entry returns
+# the queryset of objects whose periodic rules need re-evaluation.
+# Kept here (rather than in badge_rules.py) so the engine layer stays free
+# of model imports — circular-import safety.
+def _periodic_querysets():
+    from billing.models import Bill
+    from client.models import ClientProfile, Order as ClientOrder, Shipment
+    from inventory.models import Product
+    from project.models import Project, ProjectProposal
+    from project.models.task import Task
+    from purchase_order.models import Order as PO, Vendor
+    from quoting.models import Quote
+
+    return {
+        "project": Project.objects.exclude(
+            status__in=["completed", "cancelled", "archived"],
+        ),
+        "task": Task.objects.exclude(
+            status__in=["completed", "cancelled", "archived"],
+        ),
+        # Both PO and CO share model_name "order"; keep them in two
+        # separate iterators since the rules use _is_po()/_is_co() to
+        # discriminate at evaluation time.
+        "order_po": PO.objects.exclude(
+            status__in=["delivered", "returned", "cancelled"],
+        ),
+        "order_co": ClientOrder.objects.exclude(
+            status__in=["delivered", "paid", "cancelled", "returned"],
+        ),
+        "bill": Bill.objects.exclude(
+            status__in=["paid", "cancelled", "deposited"],
+        ),
+        "quote": Quote.objects.filter(
+            status__in=[
+                "draft", "pending_review", "sent",
+                "revision_requested", "approved",
+            ],
+        ),
+        "shipment": Shipment.objects.exclude(
+            status__in=["delivered", "returned", "cancelled"],
+        ),
+        "product": Product.objects.filter(alert_on_quantity__isnull=False),
+        "vendor": Vendor.objects.all(),
+        "clientprofile": ClientProfile.objects.all(),
+        "projectproposal": ProjectProposal.objects.filter(
+            status__in=["sent", "re_sent", "revision_requested", "pending", "review"],
+        ),
+    }
+
+
+@shared_task(
+    name="ai_agents.scan_periodic_badges",
+    bind=True,
+    max_retries=1,
+)
+def scan_periodic_badges_task(self):
+    """
+    Daily sweep of all object types with periodic badge rules.
+
+    Replaces / supersedes scan_proposal_aging (which is still scheduled
+    for backwards compatibility but is now a subset of this sweep).
+    Runs every morning around 7 AM CT via Celery Beat.
+
+    For each open object, runs ONLY the periodic rules — real-time rules
+    are handled by post_save signals so we don't double-fire here.
+
+    Each iteration is wrapped in its own try/except — a single bad row
+    can never abort the sweep.
+    """
+    from ai_agents.services.badge_rules import BadgeRulesEngine
+
+    engine = BadgeRulesEngine()
+    summary = {}
+    total_created = 0
+    total_resolved = 0
+    total_evaluated = 0
+
+    for obj_type, qs in _periodic_querysets().items():
+        evaluated = 0
+        created_n = 0
+        resolved_n = 0
+        for obj in qs.iterator():
+            try:
+                created, resolved = engine.evaluate_object(
+                    obj, timing="periodic",
+                )
+            except Exception:
+                logger.exception(
+                    "Periodic badge scan failed for %s pk=%s",
+                    obj_type, getattr(obj, "pk", None),
+                )
+                continue
+            evaluated += 1
+            created_n += len(created)
+            resolved_n += len(resolved)
+        summary[obj_type] = {
+            "evaluated": evaluated,
+            "created": created_n,
+            "resolved": resolved_n,
+        }
+        total_evaluated += evaluated
+        total_created += created_n
+        total_resolved += resolved_n
+
+    logger.info(
+        "Periodic badge sweep complete — evaluated=%d, created=%d, resolved=%d",
+        total_evaluated, total_created, total_resolved,
+    )
+    return {
+        "evaluated": total_evaluated,
+        "created": total_created,
+        "resolved": total_resolved,
+        "by_type": summary,
     }

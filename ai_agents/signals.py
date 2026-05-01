@@ -59,7 +59,10 @@ def _dispatch_badge_evaluation(instance):
                 obj = model_cls.objects.filter(pk=pk).first()
                 if obj is None:
                     return
-                BadgeRulesEngine().evaluate_object(obj)
+                # Signals fire only real-time rules; periodic rules are
+                # owned by the daily Celery sweep so they don't run on
+                # every save (would create churn / duplicate work).
+                BadgeRulesEngine().evaluate_object(obj, timing="real-time")
             except Exception:
                 logger.exception(
                     "Badge sync evaluation failed for %s.%s pk=%s",
@@ -79,7 +82,11 @@ def _dispatch_badge_evaluation(instance):
     def _dispatch():
         try:
             from ai_agents.tasks import evaluate_badges_for_object
-            evaluate_badges_for_object.delay(app_label, model_name, pk)
+            # Pass timing="real-time" so the Celery worker only fires
+            # real-time rules; periodic ones run from scan_periodic_badges.
+            evaluate_badges_for_object.delay(
+                app_label, model_name, pk, timing="real-time",
+            )
         except Exception:
             # Broker unreachable, serializer error, anything — don't let it
             # bubble. This callback runs in the request thread immediately
@@ -154,4 +161,24 @@ def evaluate_proposal_badges(sender, instance, **kwargs):
 
 @receiver(post_save, sender="client.OnboardingChecklist")
 def evaluate_onboarding_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
+@receiver(post_save, sender="quoting.Quote")
+def evaluate_quote_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
+@receiver(post_save, sender="purchase_order.Vendor")
+def evaluate_vendor_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
+@receiver(post_save, sender="client.Shipment")
+def evaluate_shipment_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
+@receiver(post_save, sender="client.ClientProfile")
+def evaluate_clientprofile_badges(sender, instance, **kwargs):
     _safe_signal_handler(instance)

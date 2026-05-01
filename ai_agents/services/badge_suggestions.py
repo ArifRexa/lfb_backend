@@ -60,6 +60,12 @@ _FOCUS_MODEL_MAP: dict[str, tuple[str, str, str]] = {
     "order": ("client", "order", "client order"),
     "purchase_order": ("purchase_order", "order", "purchase order"),
     "bill": ("billing", "bill", "invoice"),
+    # Spec rules cover these object types too — agents nudge when the
+    # session focus is one of them.
+    "quote": ("quoting", "quote", "quote"),
+    "shipment": ("client", "shipment", "shipment"),
+    "product": ("inventory", "product", "product"),
+    "vendor": ("purchase_order", "vendor", "vendor"),
 }
 
 # Visual sort priority inside the nudge — blocking first, info last.
