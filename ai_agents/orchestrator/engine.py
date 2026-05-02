@@ -89,6 +89,22 @@ USER_CONTEXT_TOOLS = {"remember_preference"}
 # Separate from USER_CONTEXT_TOOLS, which always overwrites.
 USER_DEFAULT_TOOLS = {"get_badges", "get_badge_count"}
 
+
+def _is_badge_manager(user) -> bool:
+    """Owners/PMs/admins see every badge by default (mirrors
+    `BadgeViewSet.get_queryset`). Regular employees default to their own
+    queue. Used to skip the auto user_id scoping for managers so they can
+    ask "show me all open badges" without rewriting the filter."""
+    from user.constants import UserRoleChoices
+
+    role = getattr(user, "role", None)
+    return role in {
+        UserRoleChoices.SUPER_ADMIN,
+        UserRoleChoices.ADMIN,
+        UserRoleChoices.OWNER,
+        UserRoleChoices.PROJECT_MANAGER,
+    }
+
 _EMAIL_LIST_TOOLS = frozenset(
     {
         "search_emails",
@@ -1471,10 +1487,13 @@ class AgentOrchestrator:
             name in USER_DEFAULT_TOOLS
             and self.user
             and not args.get("user_id")
+            and not _is_badge_manager(self.user)
         ):
-            # Scope badge reads to the current user by default. LLM can
-            # still override by explicitly passing user_id for cross-user
-            # queries (dashboard, manager views).
+            # Scope badge reads to the current user by default for regular
+            # employees ("show me my badges" UX). Managers/owners get the
+            # full view by default (matches BadgeViewSet.get_queryset) so
+            # questions like "all task badges" return everyone's. The LLM
+            # can still override by explicitly passing a user_id.
             args = {**args, "user_id": self.user.id}
 
         # Loop guard: if the agent has already failed this exact call

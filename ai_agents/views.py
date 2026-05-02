@@ -458,10 +458,12 @@ class BadgeViewSet(BaseModelViewSet):
     def get_queryset(self):
         qs = Badge.objects.select_related(
             "owner", "content_type", "escalated_to",
-        ).order_by("-created_at")
+        ).prefetch_related("routed_to").order_by("-created_at")
 
         user = self.request.user
-        # Managers see all badges; others see only their own
+        # Managers see all badges; others see only their own — including any
+        # badge they're routed to via the M2M (multi-user spec routes like
+        # "Routes to: Jana, Jacqueline").
         if user.role in [
             UserRoleChoices.SUPER_ADMIN,
             UserRoleChoices.ADMIN,
@@ -469,7 +471,9 @@ class BadgeViewSet(BaseModelViewSet):
             UserRoleChoices.PROJECT_MANAGER,
         ]:
             return qs
-        return qs.filter(Q(owner=user) | Q(escalated_to=user))
+        return qs.filter(
+            Q(owner=user) | Q(routed_to=user) | Q(escalated_to=user)
+        ).distinct()
 
     @extend_schema(
         description="Get badge count summary for the current user's nav avatar.",
@@ -480,16 +484,20 @@ class BadgeViewSet(BaseModelViewSet):
         """Badge count for nav avatar."""
         from django.db.models import Count, Case, When, IntegerField
 
+        # Include badges routed to this user (M2M) — matches the spec:
+        # "Multiple people can see the same badge."
+        # Use distinct counts so the M2M join doesn't multi-count the same
+        # badge once per row in routed_to.
         user_badges = Badge.objects.filter(
-            owner=request.user,
+            Q(owner=request.user) | Q(routed_to=request.user),
             resolved_at__isnull=True,
         )
         counts = user_badges.aggregate(
-            blocking=Count(Case(When(badge_type="blocking", then=1), output_field=IntegerField())),
-            warning=Count(Case(When(badge_type="warning", then=1), output_field=IntegerField())),
-            info=Count(Case(When(badge_type="info", then=1), output_field=IntegerField())),
-            bravo_can_help=Count(Case(When(badge_type="bravo", then=1), output_field=IntegerField())),
-            total=Count("id"),
+            blocking=Count("id", filter=Q(badge_type="blocking"), distinct=True),
+            warning=Count("id", filter=Q(badge_type="warning"), distinct=True),
+            info=Count("id", filter=Q(badge_type="info"), distinct=True),
+            bravo_can_help=Count("id", filter=Q(badge_type="bravo"), distinct=True),
+            total=Count("id", distinct=True),
         )
         counts["needs_attention"] = counts["blocking"] + counts["warning"]
         return response.Response(counts)
@@ -562,9 +570,9 @@ class BadgeViewSet(BaseModelViewSet):
     def digest(self, request):
         """Current user's badge digest (same format as morning digest)."""
         open_badges = list(Badge.objects.filter(
-            owner=request.user,
+            Q(owner=request.user) | Q(routed_to=request.user),
             resolved_at__isnull=True,
-        ).select_related("content_type").order_by("-badge_type", "-created_at"))
+        ).distinct().select_related("content_type").order_by("-badge_type", "-created_at"))
 
         # Also include escalated badges from others
         escalated = list(Badge.objects.filter(

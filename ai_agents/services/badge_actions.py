@@ -99,6 +99,159 @@ def link_existing_co(badge, args):
     return {"action": "link_existing_co", "task_id": task.pk, "co_id": co.pk}
 
 
+def set_task_assignee(badge, args):
+    """TSK-001: assign a user to the task."""
+    task = badge.parent_object
+    task.assignee_id = int(args["assignee_id"])
+    task.save(update_fields=["assignee", "updated_at"])
+    return {
+        "action": "set_task_assignee",
+        "task_id": task.pk,
+        "assignee_id": task.assignee_id,
+    }
+
+
+def set_task_due_date(badge, args):
+    """TSK-002: set ``Task.due_at`` from the user-supplied date."""
+    from datetime import datetime, time
+    from django.utils.timezone import make_aware
+
+    task = badge.parent_object
+    new_date = _parse_date(args["date"])
+    task.due_at = make_aware(datetime.combine(new_date, time(23, 59)))
+    task.save(update_fields=["due_at", "updated_at"])
+    return {
+        "action": "set_task_due_date",
+        "task_id": task.pk,
+        "due_at": task.due_at.isoformat(),
+    }
+
+
+def set_task_description(badge, args):
+    """TSK-009: fill in a task's description."""
+    task = badge.parent_object
+    task.description = args.get("description", "").strip()
+    task.save(update_fields=["description", "updated_at"])
+    return {"action": "set_task_description", "task_id": task.pk}
+
+
+# ---------------------------------------------------------------------------
+# Handlers — Project structural fixes
+# ---------------------------------------------------------------------------
+
+
+def set_project_due_date(badge, args):
+    """PRJ-004: set ``Project.desired_due_date``."""
+    project = badge.parent_object
+    project.desired_due_date = _parse_date(args["date"])
+    project.save(update_fields=["desired_due_date", "updated_at"])
+    return {
+        "action": "set_project_due_date",
+        "project_id": project.pk,
+        "date": str(project.desired_due_date),
+    }
+
+
+def assign_project_owner(badge, args):
+    """PRJ-009: add a User to ``project.assignees`` (M2M)."""
+    project = badge.parent_object
+    project.assignees.add(int(args["assignee_id"]))
+    return {
+        "action": "assign_project_owner",
+        "project_id": project.pk,
+        "assignee_id": int(args["assignee_id"]),
+    }
+
+
+def set_project_client(badge, args):
+    """PRJ-001: write ``Project.client_id``."""
+    project = badge.parent_object
+    project.client_id = int(args["client_id"])
+    project.save(update_fields=["client_id", "updated_at"])
+    return {
+        "action": "set_project_client",
+        "project_id": project.pk,
+        "client_id": project.client_id,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Handlers — Purchase Order structural fixes
+# ---------------------------------------------------------------------------
+
+
+def set_po_vendor(badge, args):
+    """PO-001: write ``vendor_id`` on a purchase order."""
+    po = badge.parent_object
+    po.vendor_id = int(args["vendor_id"])
+    po.save(update_fields=["vendor", "updated_at"])
+    return {"action": "set_po_vendor", "po_id": po.pk, "vendor_id": po.vendor_id}
+
+
+def set_po_due_date(badge, args):
+    """PO-009: set the expected delivery date on a PO."""
+    po = badge.parent_object
+    po.due_date = _parse_date(args["date"])
+    po.save(update_fields=["due_date", "updated_at"])
+    return {"action": "set_po_due_date", "po_id": po.pk, "due_date": str(po.due_date)}
+
+
+# ---------------------------------------------------------------------------
+# Handlers — Client Order structural fixes
+# ---------------------------------------------------------------------------
+
+
+def set_co_ship_to_address(badge, args):
+    """CO-001: write ship_to_address_id on the customer order."""
+    co = badge.parent_object
+    co.ship_to_address_id = int(args["address_id"])
+    co.save(update_fields=["ship_to_address_id", "updated_at"])
+    return {
+        "action": "set_co_ship_to_address",
+        "co_id": co.pk,
+        "address_id": co.ship_to_address_id,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Handlers — Product / inventory fixes
+# ---------------------------------------------------------------------------
+
+
+def set_product_supplier(badge, args):
+    """INV-P-003 / INV-P-008: assign a supplier to the product."""
+    product = badge.parent_object
+    product.supplier_id = int(args["supplier_id"])
+    product.save(update_fields=["supplier", "updated_at"])
+    return {
+        "action": "set_product_supplier",
+        "product_id": product.pk,
+        "supplier_id": product.supplier_id,
+    }
+
+
+def set_product_unit_cost(badge, args):
+    """INV-P-004: set the unit_cost on a product."""
+    from decimal import Decimal
+
+    product = badge.parent_object
+    product.unit_cost = Decimal(str(args["unit_cost"]))
+    product.save(update_fields=["unit_cost", "updated_at"])
+    return {
+        "action": "set_product_unit_cost",
+        "product_id": product.pk,
+        "unit_cost": str(product.unit_cost),
+    }
+
+
+def set_product_sku(badge, args):
+    """INV-P-006: set the SKU on a product."""
+    product = badge.parent_object
+    product.sku = args["sku"].strip()
+    product.save(update_fields=["sku", "updated_at"])
+    return {"action": "set_product_sku", "product_id": product.pk, "sku": product.sku}
+
+
 # ---------------------------------------------------------------------------
 # Handlers — Bill / Invoice
 # ---------------------------------------------------------------------------
@@ -114,6 +267,38 @@ def link_bill_to_co(badge, args):
     return {"action": "link_bill_to_co", "bill_id": bill.pk, "co_id": co.pk}
 
 
+def set_billing_address(badge, args):
+    """INV-005: write the billing_address_id on the invoice."""
+    bill = badge.parent_object
+    bill.billing_address_id = int(args["address_id"])
+    bill.save(update_fields=["billing_address_id", "updated_at"])
+    return {
+        "action": "set_billing_address",
+        "bill_id": bill.pk,
+        "address_id": bill.billing_address_id,
+    }
+
+
+def set_invoice_client(badge, args):
+    """INV-002: assign client_id on the invoice."""
+    bill = badge.parent_object
+    bill.client_id = int(args["client_id"])
+    bill.save(update_fields=["client_id", "updated_at"])
+    return {
+        "action": "set_invoice_client",
+        "bill_id": bill.pk,
+        "client_id": bill.client_id,
+    }
+
+
+def finalize_invoice(badge, args):
+    """INV-008: flip a stale draft to ``sent`` status."""
+    bill = badge.parent_object
+    bill.status = "sent"
+    bill.save(update_fields=["status", "updated_at"])
+    return {"action": "finalize_invoice", "bill_id": bill.pk, "new_status": "sent"}
+
+
 # ---------------------------------------------------------------------------
 # Handlers — Order (CO/PO) lifecycle
 # ---------------------------------------------------------------------------
@@ -127,15 +312,42 @@ def cancel_order(badge, args):
     return {"action": "cancel_order", "order_id": order.pk, "type": order._meta.label}
 
 
+# Frontend route templates per (app_label, model). The FE reads `navigate_to`
+# from the apply-option result and pushes the user to the right edit page;
+# once they save, the post_save signal re-evaluates the rule and the badge
+# auto-resolves on its own.
+_EDITOR_ROUTES = {
+    ("billing", "bill"):       "/billing/invoices/{id}",
+    ("client", "order"):       "/orders/customer/{id}",
+    ("purchase_order", "order"): "/orders/purchase/{id}",
+    ("project", "project"):    "/projects/{id}",
+    ("project", "task"):       "/tasks/{id}",
+    ("client", "shipment"):    "/shipments/{id}",
+    ("inventory", "product"):  "/inventory/products/{id}",
+    ("client", "clientprofile"): "/clients/{id}",
+    ("purchase_order", "vendor"): "/vendors/{id}",
+    ("quoting", "quote"):      "/quotes/{id}",
+    ("project", "projectproposal"): "/proposals/{id}",
+}
+
+
 def open_in_editor(badge, args):
     """No backend mutation — UI-only marker that the user has opened the
     record to fix it manually. Resolving the badge here would be premature
-    (the data gap still exists). Instead, we leave the badge open and just
-    log an acknowledgement so the user is bounced into the editor."""
+    (the data gap still exists), so we leave the badge open. The
+    ``navigate_to`` URL tells the FE which page to push so the user can
+    actually fix the data. Once they save, the post_save signal
+    auto-resolves the badge."""
+    ct = badge.content_type
+    route_template = _EDITOR_ROUTES.get((ct.app_label, ct.model))
+    navigate_to = (
+        route_template.format(id=badge.object_id) if route_template else None
+    )
     return {
         "action": "open_in_editor",
-        "object_type": badge.content_type.model,
+        "object_type": ct.model,
         "object_id": badge.object_id,
+        "navigate_to": navigate_to,
         "_keep_badge_open": True,  # special flag — see apply_option
     }
 
@@ -186,15 +398,51 @@ def snooze_badge(badge, args):
 
 
 def request_via_bravo(badge, args):
-    """Stub: the user asked Bravo to handle this. v1 just resolves with a
-    queued note — a follow-up PR will dispatch the matching agent workflow
-    via the orchestrator. The badge resolves now so it leaves the user's
-    inbox; if Bravo's later attempt fails, a new badge will fire."""
+    """User picked "Ask Bravo to handle this".
+
+    Hands off to the rule's ``recommended_agent`` (e.g. ``billing_management``
+    for invoice badges, ``task_management`` for task badges, etc.). The
+    destination agent uses its own tools to gather context and apply the
+    fix; once the underlying data is saved, the post_save signal
+    auto-resolves this badge.
+
+    The handler does NOT resolve the badge here — it must stay open until
+    the agent actually fixes the data. The orchestrator picks up the
+    ``_delegate_to`` marker and routes the next conversation turn to that
+    agent, with a system message describing what to fix.
+    """
+    from ai_agents.services.badge_rules import get_rule_metadata
+
+    meta = get_rule_metadata(badge.rule_key)
+    target_agent = meta.get("recommended_agent")
+    parent = badge.parent_object
+    parent_label = (
+        f"{badge.content_type.app_label}.{badge.content_type.model} #{badge.object_id}"
+    )
+    parent_str = str(parent) if parent else parent_label
+
+    # Build a focused brief for the destination agent.
+    delegation_message = (
+        f"Please resolve badge #{badge.pk}: {badge.description}. "
+        f"Affected record: {parent_label} ({parent_str}). "
+        f"Rule key: {badge.rule_key}. "
+        f"Use your tools to fix the underlying data — the badge will "
+        f"auto-resolve once the condition clears on save."
+    )
+
     return {
         "action": "request_via_bravo",
         "rule_key": badge.rule_key,
-        "status": "queued",
-        "_TODO": "wire to ai_agents.orchestrator.engine for the matching workflow",
+        "badge_id": badge.pk,
+        "delegate_to": target_agent,           # picked up by the orchestrator
+        "delegation_message": delegation_message,
+        "parent": {
+            "app": badge.content_type.app_label,
+            "model": badge.content_type.model,
+            "id": badge.object_id,
+            "str": parent_str,
+        },
+        "_keep_badge_open": True,  # do NOT resolve — wait for the actual fix
     }
 
 
@@ -204,14 +452,35 @@ def request_via_bravo(badge, args):
 
 
 HANDLERS = {
+    # Project
     "set_in_hands_date": set_in_hands_date,
     "use_estimated_end_date": use_estimated_end_date,
     "set_start_date": set_start_date,
     "set_start_date_today": set_start_date_today,
+    "set_project_due_date": set_project_due_date,
+    "set_project_client": set_project_client,
+    "assign_project_owner": assign_project_owner,
+    # Task
     "link_existing_po": link_existing_po,
     "link_existing_co": link_existing_co,
+    "set_task_assignee": set_task_assignee,
+    "set_task_due_date": set_task_due_date,
+    "set_task_description": set_task_description,
+    # Bill / Invoice
     "link_bill_to_co": link_bill_to_co,
+    "set_billing_address": set_billing_address,
+    "set_invoice_client": set_invoice_client,
+    "finalize_invoice": finalize_invoice,
+    # Orders
     "cancel_order": cancel_order,
+    "set_po_vendor": set_po_vendor,
+    "set_po_due_date": set_po_due_date,
+    "set_co_ship_to_address": set_co_ship_to_address,
+    # Product / Inventory
+    "set_product_supplier": set_product_supplier,
+    "set_product_unit_cost": set_product_unit_cost,
+    "set_product_sku": set_product_sku,
+    # Generic
     "open_in_editor": open_in_editor,
     "mark_reviewed": mark_reviewed,
     "mark_proposal_lost": mark_proposal_lost,

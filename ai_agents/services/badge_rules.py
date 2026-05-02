@@ -179,6 +179,48 @@ def _invoice_has_no_lines(bill) -> bool:
     return True
 
 
+def _bill_references_undelivered_po(bill) -> bool:
+    """INV-006: bill references a PO that is not delivered/completed.
+
+    Walks the InvoicePOLine reverse relation (`purchase_order_lines`) on the
+    Invoice proxy. Returns True if any linked PO has a status other than
+    "delivered" / "completed".
+    """
+    rel = getattr(bill, "purchase_order_lines", None)
+    if rel is None:
+        return False
+    try:
+        for line in rel.filter(is_active=True).select_related("purchase_order"):
+            po = line.purchase_order
+            if po is None:
+                continue
+            if po.status not in ("delivered", "completed"):
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _client_has_uninvoiced_billable_time(profile) -> bool:
+    """INV-007: client has billable completed tasks with tracked time and no
+    invoice line covering them. Reuses the project-level helper across every
+    active project owned by this client.
+    """
+    user = getattr(profile, "user", None)
+    if user is None:
+        return False
+    try:
+        from project.models.project import Project
+
+        projects = Project.objects.filter(client=user, is_active=True)
+        for project in projects:
+            if _project_uninvoiced_billable_time(project):
+                return True
+    except Exception:
+        return False
+    return False
+
+
 def _proposal_age_days(proposal) -> int:
     """Days since the proposal was last sent/re-sent/followed-up, while it's
     still awaiting a response. Returns 0 for terminal or pre-send statuses so
@@ -827,7 +869,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "No client assigned to project",
             "check": lambda obj: obj.client_id is None,
-            "owner_role": "project_manager",
+            # spec: "Routes to: Jana, Jacqueline"
+            "owner_role": ["production_manager", "owner"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -837,7 +880,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "Project has no tasks created",
             "check": lambda obj: not obj.tasks.exists(),
-            "owner_role": "project_manager",
+            # spec: "Routes to: Assignee, Jana"
+            "owner_role": ["assignee", "production_manager"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, REQUEST_VIA_BRAVO, DEFER_OPTION],
         },
@@ -857,7 +901,8 @@ BADGE_RULES = {
             "badge_type": "info",
             "description": "All tasks complete — project may be ready to close",
             "check": _project_all_tasks_complete,
-            "owner_role": "project_manager",
+            # spec: "Routes to: Assignee, Jana"
+            "owner_role": ["assignee", "production_manager"],
             "timing": "periodic",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -867,7 +912,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "No activity on this project in 14+ days",
             "check": lambda obj: _project_no_recent_activity(obj, days=14),
-            "owner_role": "project_manager",
+            # spec: "Routes to: Assignee, Jana"
+            "owner_role": ["assignee", "production_manager"],
             "timing": "periodic",
             "options": [SNOOZE_7D, DEFER_OPTION],
         },
@@ -887,7 +933,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Project is past its due date",
             "check": _project_past_due,
-            "owner_role": "project_manager",
+            # spec: "Routes to: Assignee, Jana"
+            "owner_role": ["assignee", "production_manager"],
             "timing": "periodic",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -912,7 +959,12 @@ BADGE_RULES = {
             "spec_id": "TSK-010 (linked-PO variant)",
             "badge_type": "blocking",
             "description": "No purchase order linked — cannot track vendor production",
-            "check": lambda obj: obj.purchase_order_id is None,
+            # Only fire when the task is part of a customer order. A task with
+            # no CO isn't necessarily a production task (could be design/admin)
+            # and shouldn't require a PO.
+            "check": lambda obj: (
+                obj.customer_order_id is not None and obj.purchase_order_id is None
+            ),
             "owner_role": "production_manager",
             "timing": "real-time",
             "options": [
@@ -934,40 +986,15 @@ BADGE_RULES = {
             ],
         },
         {
-            "rule_key": "task_no_co",
-            "spec_id": "(legacy)",
-            "badge_type": "warning",
-            "description": "No client order linked to this task",
-            "check": lambda obj: obj.customer_order_id is None,
-            "owner_role": "production_manager",
-            "timing": "real-time",
-            "options": [
-                {
-                    "key": "link_existing_co",
-                    "label": "Link to an existing CO",
-                    "handler": "link_existing_co",
-                    "args_schema": [
-                        {"name": "co_id", "type": "integer", "required": True, "label": "Client Order ID"},
-                    ],
-                },
-                {
-                    "key": "create_co_via_bravo",
-                    "label": "Ask Bravo to create a new CO",
-                    "handler": "request_via_bravo",
-                    "args_schema": [],
-                },
-                DEFER_OPTION,
-            ],
-        },
-        {
             "rule_key": "tsk_001",
             "spec_id": "TSK-001",
             "badge_type": "warning",
             "description": "Task has no assignee",
             "check": lambda obj: obj.assignee_id is None,
-            "owner_role": "project_manager",
+            # spec: "Routes to: Project owner, Jana"
+            "owner_role": ["assignee", "production_manager"],
             "timing": "real-time",
-            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+            "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
         },
         {
             "rule_key": "tsk_002",
@@ -985,7 +1012,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Task is overdue",
             "check": _task_overdue,
-            "owner_role": "project_manager",
+            # spec: "Routes to: Assignee, Jana"
+            "owner_role": ["assignee", "production_manager"],
             "timing": "periodic",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1025,7 +1053,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "Task is not linked to a project",
             "check": lambda obj: obj.project_id is None,
-            "owner_role": "project_manager",
+            # spec: "Routes to: Assignee, Jana"
+            "owner_role": ["assignee", "production_manager"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1065,7 +1094,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "Task ready to bill with no files attached — Jacqueline needs files for audit",
             "check": _task_ready_to_bill_no_files,
-            "owner_role": "admin",
+            # spec: "Routes to: Assignee, Jacqueline"
+            "owner_role": ["assignee", "admin"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1075,7 +1105,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Billable time tracked but the project has no client — can't invoice",
             "check": _xobj_billable_no_client,
-            "owner_role": "admin",
+            # spec: "Routes to: Jana, Jacqueline"
+            "owner_role": ["production_manager", "owner"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1152,7 +1183,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "PO is overdue from vendor",
             "check": _po_overdue,
-            "owner_role": "production_manager",
+            # spec: "Routes to: Jana, Katie"
+            "owner_role": ["production_manager", "project_manager"],
             "timing": "periodic",
             "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1255,7 +1287,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "Client order missing ship-to address",
             "check": lambda obj: _is_co(obj) and obj.ship_to_address_id is None,
-            "owner_role": "warehouse",
+            # spec: "Routes to: Jana, Katie"
+            "owner_role": ["production_manager", "project_manager"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1275,7 +1308,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "Confirmed order has no shipment",
             "check": _co_confirmed_no_shipment,
-            "owner_role": "warehouse",
+            # spec: "Routes to: Jana, Katie"
+            "owner_role": ["production_manager", "project_manager"],
             "timing": "periodic",
             "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1285,7 +1319,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "Client order total is $0",
             "check": _co_total_zero,
-            "owner_role": "admin",
+            # spec: "Routes to: Jana, Jacqueline"
+            "owner_role": ["production_manager", "owner"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1298,6 +1333,25 @@ BADGE_RULES = {
             "owner_role": "production_manager",
             "timing": "periodic",
             "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+        {
+            "rule_key": "co_no_task",
+            "spec_id": "(internal — replaces legacy task_no_co)",
+            "badge_type": "warning",
+            "description": "Client order has no production task linked",
+            "check": lambda obj: _is_co(obj) and not obj.tasks.exists(),
+            "owner_role": "production_manager",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "create_production_task",
+                    "label": "Ask Bravo to create a production task",
+                    "handler": "request_via_bravo",
+                    "args_schema": [],
+                },
+                OPEN_IN_EDITOR,
+                DEFER_OPTION,
+            ],
         },
         {
             "rule_key": "xobj_004",
@@ -1373,7 +1427,7 @@ BADGE_RULES = {
             "check": lambda obj: obj.client_id is None,
             "owner_role": "admin",
             "timing": "real-time",
-            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+            "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
         },
         {
             "rule_key": "inv_003",
@@ -1403,7 +1457,7 @@ BADGE_RULES = {
             "check": lambda obj: obj.billing_address_id is None,
             "owner_role": "admin",
             "timing": "real-time",
-            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+            "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
         },
         {
             "rule_key": "inv_008",
@@ -1413,7 +1467,18 @@ BADGE_RULES = {
             "check": lambda obj: obj.status == "draft" and _days_since(obj.draft_at) >= 14,
             "owner_role": "admin",
             "timing": "periodic",
-            "options": [OPEN_IN_EDITOR, REQUEST_VIA_BRAVO, DEFER_OPTION],
+            "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+        {
+            "rule_key": "inv_006",
+            "spec_id": "INV-006",
+            "badge_type": "info",
+            "description": "Invoice references PO that is not yet fulfilled",
+            "check": _bill_references_undelivered_po,
+            # spec: "Routes to: Jana, Jacqueline"
+            "owner_role": ["production_manager", "owner"],
+            "timing": "periodic",
+            "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
     ],
 
@@ -1447,7 +1512,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "Quote sent — no client response in 7+ days",
             "check": _quote_no_response_7d,
-            "owner_role": "owner",
+            # spec: "Routes to: Jana, Michael"
+            "owner_role": ["production_manager", "owner"],
             "timing": "periodic",
             "options": [REQUEST_VIA_BRAVO, SNOOZE_7D, DEFER_OPTION],
         },
@@ -1467,7 +1533,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Quote has expired — follow up or close",
             "check": _quote_expired,
-            "owner_role": "owner",
+            # spec: "Routes to: Jana, Michael"
+            "owner_role": ["production_manager", "owner"],
             "timing": "periodic",
             "options": [
                 REQUEST_VIA_BRAVO,
@@ -1496,7 +1563,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "Quote has line item with no matching pricing rule — price set manually",
             "check": _quote_line_no_pricing_rule,
-            "owner_role": "admin",
+            # spec: "Routes to: Jana, Jacqueline"
+            "owner_role": ["production_manager", "owner"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1542,7 +1610,8 @@ BADGE_RULES = {
             "badge_type": "warning",
             "description": "ShipStation shipment has no tracking number",
             "check": lambda obj: bool(obj.is_shipstation_order) and not (obj.tracking_number or ""),
-            "owner_role": "warehouse",
+            # spec: "Routes to: Katie, Jana"
+            "owner_role": ["project_manager", "production_manager"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1562,7 +1631,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Shipment has no items",
             "check": lambda obj: not obj.items.exists(),
-            "owner_role": "warehouse",
+            # spec: "Routes to: Katie, Jana"
+            "owner_role": ["project_manager", "production_manager"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1572,7 +1642,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Shipment missing destination address",
             "check": lambda obj: obj.ship_to_address_id is None,
-            "owner_role": "warehouse",
+            # spec: "Routes to: Katie, Jana"
+            "owner_role": ["project_manager", "production_manager"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1618,7 +1689,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Stock at or below reorder threshold — reorder now",
             "check": _is_product_low_stock,
-            "owner_role": "warehouse",
+            # spec: "Routes to: Katie, Jana"
+            "owner_role": ["project_manager", "production_manager"],
             "timing": "real-time",
             "options": [REQUEST_VIA_BRAVO, SNOOZE_7D, DEFER_OPTION],
         },
@@ -1628,7 +1700,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Out of stock",
             "check": _is_product_out_of_stock,
-            "owner_role": "warehouse",
+            # spec: "Routes to: Katie, Jana"
+            "owner_role": ["project_manager", "production_manager"],
             "timing": "real-time",
             "options": [REQUEST_VIA_BRAVO, SNOOZE_7D, DEFER_OPTION],
         },
@@ -1678,7 +1751,8 @@ BADGE_RULES = {
             "badge_type": "blocking",
             "description": "Active client orders for this product but stock is 0",
             "check": _product_active_orders_no_stock,
-            "owner_role": "warehouse",
+            # spec: "Routes to: Katie, Jana"
+            "owner_role": ["project_manager", "production_manager"],
             "timing": "periodic",
             "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
         },
@@ -1760,9 +1834,20 @@ BADGE_RULES = {
             "badge_type": "info",
             "description": "Client has active projects but no activity in 30+ days",
             "check": _client_no_recent_activity,
-            "owner_role": "owner",
+            # spec: "Routes to: Jana, Michael"
+            "owner_role": ["production_manager", "owner"],
             "timing": "periodic",
             "options": [REQUEST_VIA_BRAVO, SNOOZE_7D, DEFER_OPTION],
+        },
+        {
+            "rule_key": "inv_007",
+            "spec_id": "INV-007",
+            "badge_type": "warning",
+            "description": "Client has uninvoiced billable time across active projects",
+            "check": _client_has_uninvoiced_billable_time,
+            "owner_role": "admin",
+            "timing": "periodic",
+            "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
         },
     ],
 
@@ -1959,9 +2044,9 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
         "purchase_order_management",
         "Production task — link the existing PO if one exists, or have Bravo create a new PO from the task data.",
     ),
-    "task_no_co": (
-        "order_management",
-        "Link the task to an existing client order, or create a new CO if work was committed without one.",
+    "co_no_task": (
+        "task_management",
+        "Customer order has no production task — create one so production can be tracked through the pipeline.",
     ),
     "tsk_001": (
         "task_management",
@@ -2118,6 +2203,14 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
     "inv_008": (
         "billing_management",
         "Draft sitting 14+ days — finalize and send, or cancel if no longer needed.",
+    ),
+    "inv_006": (
+        "billing_management",
+        "Invoice references a PO that's still open — confirm the PO is fulfilled before sending the invoice, or wait until receipt is logged.",
+    ),
+    "inv_007": (
+        "billing_management",
+        "Client has uninvoiced billable time across active projects — generate an invoice for the open hours.",
     ),
 
     # ---- Quote (10) ----
@@ -2370,14 +2463,15 @@ class BadgeRulesEngine:
         ).first()
 
         if condition_failed and not existing:
-            owner = self._resolve_owner(rule["owner_role"], obj)
-            if owner is None:
+            routed_users = self._resolve_routed_users(rule["owner_role"], obj)
+            if not routed_users:
                 logger.warning(
-                    "No owner found for badge rule %s (role=%s), skipping",
+                    "No routed users found for badge rule %s (role=%s), skipping",
                     rule_key,
                     rule["owner_role"],
                 )
                 return
+            owner = routed_users[0]
             with transaction.atomic():
                 if not Badge.objects.filter(
                     content_type=ct,
@@ -2394,15 +2488,19 @@ class BadgeRulesEngine:
                         owner=owner,
                     )
                     badge.save()
+                    badge.routed_to.set(routed_users)
                     created.append(badge)
-                    logger.info(
-                        "Badge created: [%s] %s on %s pk=%s → owner=%s",
-                        rule["badge_type"],
-                        rule_key,
-                        obj_type,
-                        obj.pk,
-                        owner,
-                    )
+                    if len(routed_users) > 1:
+                        extra = ", ".join(str(u) for u in routed_users[1:])
+                        logger.info(
+                            "Badge created: [%s] %s on %s pk=%s → owner=%s + routed_to=[%s]",
+                            rule["badge_type"], rule_key, obj_type, obj.pk, owner, extra,
+                        )
+                    else:
+                        logger.info(
+                            "Badge created: [%s] %s on %s pk=%s → owner=%s",
+                            rule["badge_type"], rule_key, obj_type, obj.pk, owner,
+                        )
 
         elif not condition_failed and existing:
             existing.resolve(method="auto", note="Condition met automatically")
@@ -2413,6 +2511,115 @@ class BadgeRulesEngine:
                 obj_type,
                 obj.pk,
             )
+
+        elif condition_failed and existing:
+            # Refresh routed_to in case the rule's owner_role spec was
+            # broadened (e.g. single → multi-user). Adds new users without
+            # disturbing the badge's existing identity / created_at.
+            current_routed = self._resolve_routed_users(rule["owner_role"], obj)
+            if current_routed:
+                existing_ids = set(existing.routed_to.values_list("id", flat=True))
+                new_users = [u for u in current_routed if u.id not in existing_ids]
+                if new_users:
+                    existing.routed_to.add(*new_users)
+                    logger.info(
+                        "Badge %s on %s pk=%s — added routed_to: %s",
+                        rule_key, obj_type, obj.pk,
+                        [u.email for u in new_users],
+                    )
+
+    def _resolve_routed_users(self, role_spec, obj):
+        """Map a single role string OR a list of role strings → ordered list
+        of unique Users for routing.
+
+        Backward-compat: a string (e.g. ``"production_manager"``) is treated
+        as ``[role]``. The first user in the returned list becomes the
+        primary ``owner``; the rest go into the ``routed_to`` M2M.
+
+        For each role key the resolver returns *all* matching active users
+        — so a rule routed to ``"owner"`` reaches every Owner user, not just
+        the first one. Matches the spec's "Routes to: Jana, Jacqueline"
+        intent when multiple owners exist.
+
+        Special key ``"assignee"`` resolves to the related project / task
+        assignees rather than a UserRoleChoices row, so spec entries like
+        "Routes to: Assignee, Jana" can be encoded as
+        ``["assignee", "production_manager"]``.
+        """
+        if isinstance(role_spec, str):
+            role_keys = [role_spec]
+        else:
+            role_keys = [r for r in role_spec if r]
+
+        seen_ids = set()
+        ordered = []
+        for key in role_keys:
+            if key == "assignee":
+                candidates = self._resolve_assignees(obj)
+            else:
+                candidates = self._resolve_owners_for_role(key, obj)
+            for u in candidates:
+                if u.id not in seen_ids:
+                    seen_ids.add(u.id)
+                    ordered.append(u)
+        # Last-resort fallback so a badge is never silently dropped.
+        if not ordered:
+            single = self._resolve_owner(role_keys[0] if role_keys else "", obj)
+            if single:
+                ordered.append(single)
+        return ordered
+
+    def _resolve_owners_for_role(self, role_key, obj):
+        """Return *all* active users for a role key, prioritising assignees
+        of the related project so badges go to the people closest to the work."""
+        from django.contrib.auth import get_user_model
+
+        User = get_user_model()
+        target_role = OWNER_ROLE_MAP.get(role_key)
+        if target_role is None:
+            return []
+
+        # Prefer project assignees with the matching role first
+        users = []
+        seen = set()
+        project = self._get_related_project(obj)
+        if project:
+            for a in project.assignees.filter(role=target_role, is_active=True):
+                if a.id not in seen:
+                    seen.add(a.id)
+                    users.append(a)
+
+        # Then any active user with that role (sorted for deterministic order)
+        for u in User.objects.filter(role=target_role, is_active=True).order_by("id"):
+            if u.id not in seen:
+                seen.add(u.id)
+                users.append(u)
+        return users
+
+    def _resolve_assignees(self, obj):
+        """Resolve the "Assignee" route key.
+
+        - For Task: ``task.assignee``
+        - For Project: every active user in ``project.assignees``
+        - For anything with a ``project`` FK: that project's assignees
+        - Returns at most a small list; never raises."""
+        from project.models import Project
+
+        try:
+            from project.models.task import Task
+        except Exception:
+            Task = None
+
+        if Task is not None and isinstance(obj, Task):
+            return [obj.assignee] if obj.assignee_id and obj.assignee.is_active else []
+
+        if isinstance(obj, Project):
+            return list(obj.assignees.filter(is_active=True))
+
+        related_project = getattr(obj, "project", None)
+        if related_project is not None:
+            return list(related_project.assignees.filter(is_active=True))
+        return []
 
     def _resolve_owner(self, role_key, obj):
         """

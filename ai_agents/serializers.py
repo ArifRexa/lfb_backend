@@ -284,6 +284,7 @@ class BadgeListSerializer(BaseModelSerializer):
     resolution_options = serializers.SerializerMethodField()
     recommended_agent = serializers.SerializerMethodField()
     remediation_hint = serializers.SerializerMethodField()
+    routed_to = serializers.SerializerMethodField()
 
     class Meta:
         model = Badge
@@ -293,6 +294,7 @@ class BadgeListSerializer(BaseModelSerializer):
             "description",
             "rule_key",
             "owner",
+            "routed_to",
             "resolved_at",
             "resolution_method",
             "escalated",
@@ -307,6 +309,23 @@ class BadgeListSerializer(BaseModelSerializer):
         ]
         read_only_fields = fields
         ignore_always_exclude_fields = ["created_at"]
+
+    def get_routed_to(self, obj) -> list:
+        """Every user who should see this badge — primary owner first.
+
+        Spec: "Multiple people can see the same badge. When one person
+        resolves a shared critical badge, others get a Slack DM."
+        """
+        return [
+            {
+                "id": u.id,
+                "name": u.name,
+                "email": u.email,
+                "role": u.role,
+                "role_display": u.get_role_display() if hasattr(u, "get_role_display") else u.role,
+            }
+            for u in obj.routed_to.all()
+        ]
 
     def get_parent_object_display(self, obj) -> dict:
         ct = obj.content_type
