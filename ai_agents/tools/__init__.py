@@ -198,6 +198,20 @@ from .chat_history_tools import (
     GetUserChatSessionsTool,
     GetChatSessionMessagesTool,
 )
+# Quote management tools
+from .quote_tools import (
+    SearchQuotesTool,
+    GetQuoteDetailsTool,
+    CreateQuoteTool,
+    UpdateQuoteTool,
+    AddQuoteLineItemTool,
+    SendQuoteToClientTool,
+    ApproveQuoteTool,
+    RejectQuoteTool,
+    RequestQuoteRevisionTool,
+    ConvertQuoteToOrderTool,
+    DeleteQuoteTool,
+)
 
 
 __all__ = [
@@ -364,4 +378,16 @@ __all__ = [
     # Chat history (internal staff reading other users' chats)
     "GetUserChatSessionsTool",
     "GetChatSessionMessagesTool",
+    # Quote tools
+    "SearchQuotesTool",
+    "GetQuoteDetailsTool",
+    "CreateQuoteTool",
+    "UpdateQuoteTool",
+    "AddQuoteLineItemTool",
+    "SendQuoteToClientTool",
+    "ApproveQuoteTool",
+    "RejectQuoteTool",
+    "RequestQuoteRevisionTool",
+    "ConvertQuoteToOrderTool",
+    "DeleteQuoteTool",
 ]

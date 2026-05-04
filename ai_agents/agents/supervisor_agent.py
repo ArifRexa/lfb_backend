@@ -131,6 +131,11 @@ AGENT_REGISTRY = {
         # by client FK). Any write is still HITL-gated and client_must()-blocked.
         "allowed_for_clients": True,
     },
+    "quote_management": {
+        "class": "ai_agents.agents.quote_agent.QuoteAgent",
+        "description": "Quote lifecycle: create quotes with line items, pricing, send to client, approve/reject, convert to orders",
+        "allowed_for_clients": True,
+    },
     "purchase_order_management": {
         "class": "ai_agents.agents.purchase_order_agent.PurchaseOrderAgent",
         "description": "Purchase order lifecycle, vendor management, shipment tracking",
