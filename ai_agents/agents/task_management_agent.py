@@ -58,9 +58,12 @@ from ai_agents.tools import (
     UpdateTaskPurchaseOrderTool,
     UpdateTaskShipmentTool,
     UpdateTaskBillingTool,
+    UpdateTaskCustomerOrderTool,
     UpdateTaskSectionTool,
     UpdateTaskIsBillableTool,
     UpdateTaskIsTimerBillableTool,
+    GetCustomerOrderTaskTool,
+    CreateTaskFromCustomerOrderTool,
     GetBadgesTool,
     GetBadgeCountTool,
     GetBadgeOptionsTool,
@@ -131,6 +134,9 @@ class TaskManagementAgent:
             UpdateTaskPurchaseOrderTool(),
             UpdateTaskShipmentTool(),
             UpdateTaskBillingTool(),
+            UpdateTaskCustomerOrderTool(),
+            GetCustomerOrderTaskTool(),
+            CreateTaskFromCustomerOrderTool(),
             UpdateTaskSectionTool(),
             UpdateTaskIsBillableTool(),
             UpdateTaskIsTimerBillableTool(),
@@ -218,6 +224,14 @@ Production / Linking (production tasks are tasks tied to a purchase order):
 - update_task_purchase_order: Link (or unlink, null) a task to a PurchaseOrder
 - update_task_shipment: Link (or unlink) a task to a Shipment
 - update_task_billing: Link (or unlink) a task to a Bill
+- update_task_customer_order: Link (or unlink, null) a task to a Customer Order (CO).
+  Use this when the user wants to connect an existing task to its customer order.
+- get_customer_order_task(order_id): Check if a CO already has a linked task. Read-only.
+  ALWAYS call this before create_task_from_customer_order to avoid duplicates.
+- create_task_from_customer_order(order_id, ...): Create a production task from a CO and
+  auto-link them. Use this (NOT create_task) when user says "create a task for CO-XXX"
+  or "create a task from customer order". Auto-generates name from CO code + items.
+  Always check get_customer_order_task first.
 - update_task_section: Move a task to a Section (or clear)
 - update_task_is_billable: Toggle the is_billable flag on a task
 

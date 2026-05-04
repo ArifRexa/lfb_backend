@@ -90,6 +90,8 @@ from .order_tools import (
     GetOrderDetailsTool,
     UpdateOrderStatusTool,
     GetOrderStatsTool,
+    GetCustomerOrderTaskTool,
+    CreateTaskFromCustomerOrderTool,
 )
 from .client_tools import (
     SearchClientsTool,
@@ -176,6 +178,7 @@ from .project_task_extensions import (
     UpdateTaskPurchaseOrderTool,
     UpdateTaskShipmentTool,
     UpdateTaskBillingTool,
+    UpdateTaskCustomerOrderTool,
     UpdateTaskSectionTool,
     UpdateTaskIsBillableTool,
     UpdateTaskIsTimerBillableTool,

@@ -263,6 +263,14 @@ class OrderItem(ModelMixin):
             stock_movement.save()
 
     def clean_client(self, value):
-        if not value and self.order and self.order.client:
-            return self.order.client
+        if not value and self.order:
+            try:
+                # purchase_order.Order has no direct client field — fall back through sale_order
+                client = getattr(self.order, "client", None)
+                if client:
+                    return client
+                if self.order.sale_order_id and self.order.sale_order:
+                    return self.order.sale_order.client
+            except Exception:
+                pass
         return value

@@ -9,6 +9,7 @@ Provides tools for:
 - Vendor search and details
 """
 
+from decimal import Decimal
 from typing import Any, ClassVar, Dict, List, Optional, Type
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
@@ -184,13 +185,19 @@ class GetPurchaseOrderDetailsTool(BaseTool):
 
 
 class CreatePurchaseOrderInput(BaseModel):
+    task_id: int = Field(description="Task ID — task must have a linked customer order (CO). PO items are fetched directly from the CO in the DB.")
     vendor_id: int = Field(description="ID of the vendor")
     order_date: str = Field(description="Order date YYYY-MM-DD")
     due_date: Optional[str] = Field(default=None, description="Expected delivery date YYYY-MM-DD")
     message_to_vendor: str = Field(default="", description="Message or notes for the vendor")
-    items: List[Dict[str, Any]] = Field(
-        default_factory=list,
-        description="Items: [{product_id, quantity, unit_cost, color (optional)}]",
+    ship_via: Optional[str] = Field(default=None, description="Carrier/shipping method (e.g. UPS, FedEx)")
+    shipping_cost: Optional[float] = Field(default=None, description="Shipping cost in dollars")
+    tax_amount: Optional[float] = Field(default=None, description="Tax amount in dollars")
+    attn_to: Optional[str] = Field(default=None, description="Attention to (person name for blind shipping)")
+    is_blind_shipping: bool = Field(default=False, description="Whether to use blind shipping")
+    unit_cost_override: Optional[float] = Field(
+        default=None,
+        description="Single unit cost applied to ALL items. If omitted, uses each CO item's existing unit_cost. Use this when the user specifies one price for all items (e.g. '$10 each').",
     )
 
 
@@ -215,17 +222,48 @@ class CreatePurchaseOrderTool(BaseTool):
 
     def _create_sync(
         self,
+        task_id: int,
         vendor_id: int,
         order_date: str,
         due_date: Optional[str] = None,
         message_to_vendor: str = "",
-        items: List[Dict[str, Any]] = None,
+        ship_via: Optional[str] = None,
+        shipping_cost: Optional[float] = None,
+        tax_amount: Optional[float] = None,
+        attn_to: Optional[str] = None,
+        is_blind_shipping: bool = False,
+        unit_cost_override: Optional[float] = None,
     ) -> Dict[str, Any]:
         from purchase_order.models import Order, OrderItem
         from purchase_order.models.vendor import Vendor
-        from inventory.models import Product
+        from project.models import Task
+        from client.models import OrderItem as COItem
         from datetime import date as date_type
         from django.db import transaction
+
+        # Enforce: task must exist and have a linked CO
+        try:
+            task = Task.objects.select_related("customer_order").get(id=task_id)
+        except Task.DoesNotExist:
+            return {"error": f"Task {task_id} not found."}
+
+        if not task.customer_order_id:
+            return {
+                "error": (
+                    f"Task {task_id} has no linked customer order. "
+                    "Link a CO to this task first using update_task_customer_order, then create the PO."
+                )
+            }
+
+        sale_order = task.customer_order
+
+        # Fetch CO items directly from the DB — never trust LLM-passed IDs
+        co_items = list(
+            COItem.objects.select_related("product", "order__client")
+            .filter(order=sale_order)
+        )
+        if not co_items:
+            return {"error": f"Customer order CO-{sale_order.id:03d} has no items."}
 
         try:
             vendor = Vendor.objects.get(id=vendor_id)
@@ -244,6 +282,11 @@ class CreatePurchaseOrderTool(BaseTool):
             except ValueError:
                 pass
 
+        unit_cost_dec = (
+            Decimal(str(unit_cost_override)).quantize(Decimal("0.01"))
+            if unit_cost_override is not None else None
+        )
+
         try:
             with transaction.atomic():
                 po = Order(
@@ -252,32 +295,43 @@ class CreatePurchaseOrderTool(BaseTool):
                     due_date=parsed_due_date,
                     message_to_vendor=message_to_vendor,
                     code=Order.generate_code(),
+                    ship_via=ship_via or "",
+                    is_blind_shipping=is_blind_shipping,
+                    attn_to=attn_to or "",
+                    sale_order=sale_order,
                 )
+                if shipping_cost is not None:
+                    po.shipping_cost = Decimal(str(shipping_cost)).quantize(Decimal("0.01"))
+                if tax_amount is not None:
+                    po.tax_amount = Decimal(str(tax_amount)).quantize(Decimal("0.01"))
                 po.save()
 
                 created_items = []
-                for item_data in (items or []):
-                    product_id = item_data.get("product_id")
-                    if not product_id:
+                for co_item in co_items:
+                    if not co_item.product_id:
                         continue
-                    try:
-                        product = Product.objects.get(id=product_id)
-                    except Product.DoesNotExist:
-                        continue
-
+                    item_cost = unit_cost_dec
+                    if item_cost is None and co_item.unit_cost is not None:
+                        item_cost = Decimal(str(co_item.unit_cost)).quantize(Decimal("0.01"))
                     oi = OrderItem(
                         order=po,
-                        product=product,
-                        quantity=item_data.get("quantity", 1),
-                        unit_cost=item_data.get("unit_cost"),
-                        color=item_data.get("color", ""),
+                        product=co_item.product,
+                        quantity=co_item.quantity,
+                        unit_cost=item_cost,
+                        color=co_item.color or "",
+                        client_order_item=co_item,
+                        client=co_item.order.client if co_item.order.client else None,
                     )
                     oi.save()
                     created_items.append({
-                        "product": product.name,
+                        "product": co_item.product.name if co_item.product else str(co_item.product_id),
                         "quantity": oi.quantity,
                         "unit_cost": float(oi.unit_cost) if oi.unit_cost else None,
+                        "color": oi.color or None,
                     })
+
+            # Auto-link the task to this PO (task_id is always present and validated above)
+            Task.objects.filter(id=task_id).update(purchase_order=po)
 
             return {
                 "success": True,
@@ -285,9 +339,16 @@ class CreatePurchaseOrderTool(BaseTool):
                 "code": po.code,
                 "vendor": vendor.name,
                 "order_date": str(po.order_date),
+                "due_date": str(po.due_date) if po.due_date else None,
+                "ship_via": po.ship_via or None,
                 "items_count": len(created_items),
                 "items": created_items,
-                "message": f"Purchase order {po.code} created for {vendor.name}.",
+                "linked_task_id": task_id,
+                "linked_co_id": sale_order.id,
+                "message": (
+                    f"Purchase order {po.code} created for {vendor.name}. "
+                    f"Linked to task #{task_id} and CO-{str(sale_order.id).zfill(3)}."
+                ),
                 "_context_update": {
                     "purchase_order": {"id": po.id, "code": po.code}
                 },
@@ -782,3 +843,354 @@ class PrepopulatePurchaseOrderTool(BaseTool):
                 "values. Surface any due_date_warning to the user before proceeding."
             ),
         }
+
+
+# =============================================================================
+# UPDATE PURCHASE ORDER FIELDS
+# =============================================================================
+
+
+class UpdatePurchaseOrderInput(BaseModel):
+    po_id: int = Field(description="ID of the purchase order to update")
+    due_date: Optional[str] = Field(default=None, description="New expected delivery date YYYY-MM-DD")
+    message_to_vendor: Optional[str] = Field(default=None, description="Updated message/notes for the vendor")
+    ship_via: Optional[str] = Field(default=None, description="Carrier/shipping method (e.g. UPS, FedEx)")
+    tracking_number: Optional[str] = Field(default=None, description="Shipment tracking number")
+    shipping_cost: Optional[float] = Field(default=None, description="Updated shipping cost")
+    tax_amount: Optional[float] = Field(default=None, description="Updated tax amount")
+    attn_to: Optional[str] = Field(default=None, description="Attention to (person name for blind shipping)")
+    is_blind_shipping: Optional[bool] = Field(default=None, description="Enable/disable blind shipping")
+    status_description: Optional[str] = Field(default=None, description="Status notes or shipment details")
+
+
+class UpdatePurchaseOrderTool(BaseTool):
+    """
+    Update purchase order fields (shipping info, dates, costs, notes).
+    Use update_purchase_order_status to change the PO status instead.
+    Requires HITL approval.
+    """
+
+    name: str = "update_purchase_order"
+    description: str = """
+    Update purchase order fields: due date, message to vendor, ship via, tracking number,
+    shipping cost, tax amount, attn_to, blind shipping toggle, or status notes.
+    Does NOT change the PO status — use update_purchase_order_status for that.
+    Requires HITL approval.
+    """
+    args_schema: Type[BaseModel] = UpdatePurchaseOrderInput
+
+    def _run(self, **kwargs) -> Dict[str, Any]:
+        return self._update_sync(**kwargs)
+
+    async def _arun(self, **kwargs) -> Dict[str, Any]:
+        return await sync_to_async(self._update_sync)(**kwargs)
+
+    def _update_sync(
+        self,
+        po_id: int,
+        due_date: Optional[str] = None,
+        message_to_vendor: Optional[str] = None,
+        ship_via: Optional[str] = None,
+        tracking_number: Optional[str] = None,
+        shipping_cost: Optional[float] = None,
+        tax_amount: Optional[float] = None,
+        attn_to: Optional[str] = None,
+        is_blind_shipping: Optional[bool] = None,
+        status_description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from purchase_order.models import Order
+        from datetime import date as date_type
+
+        try:
+            po = Order.objects.select_related("vendor").get(id=po_id)
+        except Order.DoesNotExist:
+            return {"error": f"Purchase order {po_id} not found"}
+
+        updated_fields = []
+
+        if due_date is not None:
+            try:
+                po.due_date = date_type.fromisoformat(due_date)
+                updated_fields.append("due_date")
+            except ValueError:
+                return {"error": f"Invalid due_date format: {due_date}. Use YYYY-MM-DD."}
+        if message_to_vendor is not None:
+            po.message_to_vendor = message_to_vendor
+            updated_fields.append("message_to_vendor")
+        if ship_via is not None:
+            po.ship_via = ship_via
+            updated_fields.append("ship_via")
+        if tracking_number is not None:
+            po.tracking_number = tracking_number
+            updated_fields.append("tracking_number")
+        if shipping_cost is not None:
+            po.shipping_cost = shipping_cost
+            updated_fields.append("shipping_cost")
+        if tax_amount is not None:
+            po.tax_amount = tax_amount
+            updated_fields.append("tax_amount")
+        if attn_to is not None:
+            po.attn_to = attn_to
+            updated_fields.append("attn_to")
+        if is_blind_shipping is not None:
+            po.is_blind_shipping = is_blind_shipping
+            updated_fields.append("is_blind_shipping")
+        if status_description is not None:
+            po.status_description = status_description
+            updated_fields.append("status_description")
+
+        if not updated_fields:
+            return {"error": "No fields provided to update."}
+
+        po.save(update_fields=updated_fields)
+
+        return {
+            "success": True,
+            "po_id": po.id,
+            "code": po.code,
+            "vendor": po.vendor.name,
+            "updated_fields": updated_fields,
+            "message": f"PO {po.code} updated: {', '.join(updated_fields)}",
+        }
+
+
+# =============================================================================
+# RECEIVE SHIPMENT
+# =============================================================================
+
+
+class ReceiveShipmentInput(BaseModel):
+    po_id: int = Field(description="ID of the purchase order being received")
+    items_received: List[Dict[str, Any]] = Field(
+        description="Items to receive: [{order_item_id, quantity_received}]. "
+                    "Use get_purchase_order_details to get order_item_id values first."
+    )
+
+
+class ReceiveShipmentTool(BaseTool):
+    """
+    Record received inventory for a purchase order.
+    Updates each order item's received_quantity and creates stock movements.
+    Requires HITL approval.
+    """
+
+    name: str = "receive_shipment_po"
+    description: str = """
+    Mark items as received on a purchase order. Provide the order_item_id and
+    quantity_received for each item. Get order_item_id values from get_purchase_order_details.
+    Updates received_quantity and creates inventory stock movements (shipment_in).
+    Requires HITL approval.
+    """
+    args_schema: Type[BaseModel] = ReceiveShipmentInput
+
+    def _run(self, **kwargs) -> Dict[str, Any]:
+        return self._receive_sync(**kwargs)
+
+    async def _arun(self, **kwargs) -> Dict[str, Any]:
+        return await sync_to_async(self._receive_sync)(**kwargs)
+
+    def _receive_sync(
+        self,
+        po_id: int,
+        items_received: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        from purchase_order.models import Order, OrderItem
+        from django.db import transaction
+
+        try:
+            po = Order.objects.select_related("vendor").get(id=po_id)
+        except Order.DoesNotExist:
+            return {"error": f"Purchase order {po_id} not found"}
+
+        if not items_received:
+            return {"error": "items_received cannot be empty"}
+
+        results = []
+        errors = []
+
+        try:
+            with transaction.atomic():
+                for item_data in items_received:
+                    order_item_id = item_data.get("order_item_id")
+                    qty = item_data.get("quantity_received", 0)
+
+                    if not order_item_id:
+                        errors.append("Missing order_item_id in one of the entries")
+                        continue
+                    if qty <= 0:
+                        errors.append(f"quantity_received must be > 0 for item {order_item_id}")
+                        continue
+
+                    try:
+                        oi = OrderItem.objects.select_related("product").get(id=order_item_id, order=po)
+                    except OrderItem.DoesNotExist:
+                        errors.append(f"Order item {order_item_id} not found on PO {po_id}")
+                        continue
+
+                    remaining = oi.quantity - oi.received_quantity
+                    if qty > remaining:
+                        errors.append(
+                            f"Cannot receive {qty} of '{oi.product.name}' — "
+                            f"only {remaining} remaining (ordered {oi.quantity}, received {oi.received_quantity})"
+                        )
+                        continue
+
+                    oi.received_quantity += qty
+                    oi.save(update_fields=["received_quantity"])
+                    results.append({
+                        "order_item_id": oi.id,
+                        "product": oi.product.name,
+                        "quantity_received": qty,
+                        "total_received": oi.received_quantity,
+                        "ordered": oi.quantity,
+                        "fully_received": oi.received_quantity >= oi.quantity,
+                    })
+        except Exception as e:
+            return {"error": f"Failed to record shipment: {str(e)}"}
+
+        if not results and errors:
+            return {"error": "; ".join(errors)}
+
+        return {
+            "success": True,
+            "po_id": po.id,
+            "code": po.code,
+            "vendor": po.vendor.name,
+            "items_received": results,
+            "errors": errors if errors else None,
+            "all_fully_received": po.is_order_items_fully_received,
+            "message": f"Recorded receipt of {len(results)} item(s) on PO {po.code}.",
+        }
+
+
+# =============================================================================
+# ADD VENDOR SERVICE TO PURCHASE ORDER
+# =============================================================================
+
+
+class AddVendorServiceToPOInput(BaseModel):
+    po_id: int = Field(description="ID of the purchase order")
+    vendor_service_id: int = Field(description="ID of the VendorService to add")
+    project_id: int = Field(description="ID of the project this service is for")
+    rate: float = Field(description="Price per unit for this service")
+    quantity: int = Field(default=1, description="Quantity of the service")
+    amount: Optional[float] = Field(
+        default=None,
+        description="Line total. Auto-calculated as rate × quantity if omitted.",
+    )
+    description: Optional[str] = Field(
+        default=None,
+        description="Additional notes/description for the vendor about this service",
+    )
+    customer_order_id: Optional[int] = Field(
+        default=None,
+        description="Client order ID to link this service to (optional)",
+    )
+    client_order_item_id: Optional[int] = Field(
+        default=None,
+        description="Specific client order line item ID to link this service to (optional)",
+    )
+
+
+class AddVendorServiceToPOTool(BaseTool):
+    """
+    Add a vendor service line item to an existing purchase order.
+    Use get_vendor_service_pricing to look up available services and their rates first.
+    Requires HITL approval.
+    """
+
+    name: str = "add_vendor_service_to_po"
+    description: str = """
+    Add a vendor service (e.g. embroidery, screen printing, digitizing) as a line item to a PO.
+    Use get_vendor_service_pricing to find the right vendor_service_id and suggested rate.
+    Each service line is linked to a project. amount defaults to rate × quantity.
+    Requires HITL approval.
+    """
+    args_schema: Type[BaseModel] = AddVendorServiceToPOInput
+
+    def _run(self, **kwargs) -> Dict[str, Any]:
+        return self._add_sync(**kwargs)
+
+    async def _arun(self, **kwargs) -> Dict[str, Any]:
+        return await sync_to_async(self._add_sync)(**kwargs)
+
+    def _add_sync(
+        self,
+        po_id: int,
+        vendor_service_id: int,
+        project_id: int,
+        rate: float,
+        quantity: int = 1,
+        amount: Optional[float] = None,
+        description: Optional[str] = None,
+        customer_order_id: Optional[int] = None,
+        client_order_item_id: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        from purchase_order.models import Order
+        from purchase_order.models.order import OrderVendorService
+        from purchase_order.models.vendor import VendorService
+        from project.models import Project
+        from django.db import transaction
+
+        try:
+            po = Order.objects.select_related("vendor").get(id=po_id)
+        except Order.DoesNotExist:
+            return {"error": f"Purchase order {po_id} not found"}
+
+        try:
+            vendor_service = VendorService.objects.select_related("vendor").get(id=vendor_service_id)
+        except VendorService.DoesNotExist:
+            return {"error": f"Vendor service {vendor_service_id} not found"}
+
+        try:
+            project = Project.objects.get(id=project_id)
+        except Project.DoesNotExist:
+            return {"error": f"Project {project_id} not found"}
+
+        calculated_amount = amount if amount is not None else round(rate * quantity, 2)
+
+        customer_order = None
+        if customer_order_id:
+            try:
+                from client.models import Order as ClientOrder
+                customer_order = ClientOrder.objects.get(id=customer_order_id)
+            except Exception:
+                pass
+
+        client_order_item = None
+        if client_order_item_id:
+            try:
+                from client.models import OrderItem as ClientOrderItem
+                client_order_item = ClientOrderItem.objects.get(id=client_order_item_id)
+            except Exception:
+                pass
+
+        try:
+            with transaction.atomic():
+                ovs = OrderVendorService(
+                    order=po,
+                    vendor_service=vendor_service,
+                    project=project,
+                    description=description or "",
+                    rate=rate,
+                    quantity=quantity,
+                    amount=calculated_amount,
+                    customer_order=customer_order,
+                    client_order_item=client_order_item,
+                )
+                ovs.save()
+
+            return {
+                "success": True,
+                "po_id": po.id,
+                "code": po.code,
+                "vendor_service_line_id": ovs.id,
+                "service_name": vendor_service.name,
+                "project": project.name,
+                "rate": float(ovs.rate),
+                "quantity": ovs.quantity,
+                "amount": float(ovs.amount),
+                "message": f"Added '{vendor_service.name}' service to PO {po.code} for project '{project.name}'.",
+            }
+        except Exception as e:
+            return {"error": f"Failed to add vendor service: {str(e)}"}

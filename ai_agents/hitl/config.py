@@ -60,8 +60,14 @@ TOOLS_REQUIRE_APPROVAL = [
     "mark_proposal_followed_up",
     # Purchase Order write operations
     "create_purchase_order",
+    "update_purchase_order",
     "update_purchase_order_status",
+    "receive_shipment_po",
+    "add_vendor_service_to_po",
     "create_vendor",
+    # Customer Order ↔ Task linking
+    "update_task_customer_order",
+    "create_task_from_customer_order",
     # Inventory write operations
     "create_stock_movement",
     # Handoff write operations
@@ -165,9 +171,14 @@ TOOLS_AUTO_APPROVE = [
     # Purchase Order read operations
     "search_purchase_orders",
     "get_purchase_order_details",
+    "prepopulate_purchase_order",
+    "suggest_vendor_type_and_list",
     "search_vendors",
     "get_vendor_details",
     "get_vendor_service_pricing",
+    "search_products",
+    # Customer Order ↔ Task read operations
+    "get_customer_order_task",
     # Inventory read operations
     "search_inventory_products",
     "get_inventory_product_details",
@@ -550,9 +561,66 @@ TOOL_FIELD_SCHEMAS = {
         "editable": {
             "order_date": {"type": "date", "required": True, "label": "Order Date"},
             "due_date": {"type": "date", "required": False, "label": "Expected Delivery"},
+            "ship_via": {"type": "text", "required": False, "label": "Ship Via (Carrier)"},
+            "unit_cost_override": {"type": "number", "required": False, "label": "Unit Cost (all items, $)"},
+            "shipping_cost": {"type": "number", "required": False, "label": "Shipping Cost ($)"},
+            "tax_amount": {"type": "number", "required": False, "label": "Tax Amount ($)"},
+            "attn_to": {"type": "text", "required": False, "label": "Attention To"},
             "message_to_vendor": {"type": "textarea", "required": False, "label": "Message to Vendor"},
         },
-        "read_only": ["vendor_id", "items"],
+        "read_only": ["vendor_id", "task_id"],
+    },
+    "update_purchase_order": {
+        "editable": {
+            "due_date": {"type": "date", "required": False, "label": "Expected Delivery"},
+            "ship_via": {"type": "text", "required": False, "label": "Ship Via (Carrier)"},
+            "tracking_number": {"type": "text", "required": False, "label": "Tracking Number"},
+            "shipping_cost": {"type": "number", "required": False, "label": "Shipping Cost ($)"},
+            "tax_amount": {"type": "number", "required": False, "label": "Tax Amount ($)"},
+            "attn_to": {"type": "text", "required": False, "label": "Attention To"},
+            "message_to_vendor": {"type": "textarea", "required": False, "label": "Message to Vendor"},
+            "status_description": {"type": "textarea", "required": False, "label": "Status Notes"},
+        },
+        "read_only": ["po_id"],
+    },
+    "receive_shipment_po": {
+        "editable": {
+            "items_received": {"type": "json", "required": True, "label": "Items Received"},
+        },
+        "read_only": ["po_id"],
+    },
+    "add_vendor_service_to_po": {
+        "editable": {
+            "rate": {"type": "number", "required": True, "label": "Rate (per unit)"},
+            "quantity": {"type": "number", "required": True, "label": "Quantity"},
+            "description": {"type": "textarea", "required": False, "label": "Description / Notes"},
+        },
+        "read_only": ["po_id", "vendor_service_id", "project_id"],
+    },
+    "update_task_customer_order": {
+        "editable": {
+            "customer_order_id": {"type": "number", "required": False, "label": "Customer Order ID (null to unlink)"},
+        },
+        "read_only": ["task_id"],
+    },
+    "create_task_from_customer_order": {
+        "editable": {
+            "task_name": {"type": "text", "required": False, "label": "Task Name (auto-generated if blank)"},
+            "priority": {
+                "type": "select",
+                "required": False,
+                "label": "Priority",
+                "options": [
+                    {"value": 1, "label": "Highest"},
+                    {"value": 2, "label": "High"},
+                    {"value": 3, "label": "Normal"},
+                    {"value": 4, "label": "Low"},
+                    {"value": 5, "label": "Lowest"},
+                ],
+            },
+            "due_at": {"type": "date", "required": False, "label": "Due Date"},
+        },
+        "read_only": ["order_id"],
     },
     "update_purchase_order_status": {
         "editable": {

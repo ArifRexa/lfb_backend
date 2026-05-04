@@ -541,13 +541,32 @@ class AgentOrchestrator:
 
             result = await self._execute_tool(operation.tool_name, final_args)
 
+            is_error = isinstance(result, dict) and bool(result.get("error"))
             await sync_to_async(self.session_manager.complete_operation)(
                 operation=operation,
                 tool_output=result
                 if isinstance(result, dict)
                 else {"result": str(result)},
-                success=True,
+                success=not is_error,
             )
+
+            # If the tool returned an error after approval, surface it directly
+            # to the user instead of passing it to the LLM. Passing an error
+            # to the LLM causes it to retry the same HITL tool, creating an
+            # infinite approval loop.
+            if is_error:
+                error_msg = result["error"]
+                await self.callbacks.on_response(
+                    f"The action could not be completed: {error_msg}\n\n"
+                    "Please check the details and try again.",
+                    operation.agent_name or "system",
+                )
+                await self.callbacks.on_status("complete")
+                # Clear pending context so the session is not stuck
+                await sync_to_async(self.session_manager.update_metadata)(
+                    _pending_context={},
+                )
+                return
 
             tool_result_msg = ToolMessage(
                 content=json.dumps(result, default=str) if isinstance(result, dict) else str(result),
