@@ -113,6 +113,11 @@ TOOLS_REQUIRE_APPROVAL = [
     # Conversational task planner (per-task HITL approval)
     "commit_next_draft_task",
     "skip_draft_task",
+    # Shipment write operations
+    "create_shipment",
+    # Address write operations
+    "create_address",
+    "update_address",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -201,6 +206,10 @@ TOOLS_AUTO_APPROVE = [
     "get_shipment_details",
     "get_delayed_shipments",
     "get_shipment_summary",
+    "resolve_shipment_context",
+    # Address read operations
+    "search_addresses",
+    "get_address_details",
     # Dashboard read operations
     "get_attention_items",
     "get_weekly_risk",
@@ -978,6 +987,65 @@ TOOL_FIELD_SCHEMAS = {
             },
         },
         "read_only": ["draft_id", "draft_task_id"],
+    },
+    # -- Shipment creation --
+    "create_shipment": {
+        "editable": {
+            "items": {
+                "type": "json",
+                "required": True,
+                "label": "Items to Ship — remove entries to exclude items",
+            },
+            "tracking_number": {
+                "type": "text",
+                "required": False,
+                "label": "Tracking Number (leave blank — add when you Place the shipment)",
+            },
+            "ship_via": {
+                "type": "text",
+                "required": False,
+                "label": "Carrier / Ship Via (e.g. FedEx, UPS, USPS)",
+            },
+        },
+        "read_only": [
+            "order_id", "client_id",
+            "ship_to_address_id", "ship_from_address_id", "return_to_address_id",
+        ],
+    },
+    # -- Address creation --
+    "create_address": {
+        "editable": {
+            "name": {"type": "text", "required": False, "label": "Contact Name"},
+            "address_line1": {"type": "text", "required": True, "label": "Street Address"},
+            "address_line2": {"type": "text", "required": False, "label": "Suite / Floor"},
+            "city": {"type": "text", "required": True, "label": "City"},
+            "state": {"type": "text", "required": True, "label": "State"},
+            "postal_code": {"type": "text", "required": True, "label": "ZIP / Postal Code"},
+            "phone": {"type": "text", "required": False, "label": "Phone"},
+            "is_shipping_address": {
+                "type": "select",
+                "required": False,
+                "label": "Is Shipping Address",
+                "options": [
+                    {"value": True, "label": "Yes"},
+                    {"value": False, "label": "No"},
+                ],
+            },
+        },
+        "read_only": ["user_id"],
+    },
+    # -- Address update --
+    "update_address": {
+        "editable": {
+            "name": {"type": "text", "required": False, "label": "Contact Name"},
+            "address_line1": {"type": "text", "required": False, "label": "Street Address"},
+            "address_line2": {"type": "text", "required": False, "label": "Suite / Floor"},
+            "city": {"type": "text", "required": False, "label": "City"},
+            "state": {"type": "text", "required": False, "label": "State"},
+            "postal_code": {"type": "text", "required": False, "label": "ZIP / Postal Code"},
+            "phone": {"type": "text", "required": False, "label": "Phone"},
+        },
+        "read_only": ["address_id"],
     },
 }
 
