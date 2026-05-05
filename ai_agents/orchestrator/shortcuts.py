@@ -87,13 +87,18 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         None,
     ),
     (
-        re.compile(r"\b(search|find|show|list)\b.+\bvendors?\b", re.I),
-        "purchase_order_management",
+        re.compile(r"\b(search|find|show|list|about|details|tell\s+me)\b.*\bvendors?\b", re.I),
+        "vendor_management",
         None,
     ),
     (
         re.compile(r"\bvendor\s+(details?|services?|pricing)\b", re.I),
-        "purchase_order_management",
+        "vendor_management",
+        None,
+    ),
+    (
+        re.compile(r"\babout\b.*\bvendor\b", re.I),
+        "vendor_management",
         None,
     ),
     (

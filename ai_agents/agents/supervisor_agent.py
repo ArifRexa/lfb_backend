@@ -348,7 +348,7 @@ Route to the correct specialist by responding with ONLY the route marker:
   Examples: "show proposal for project C001", "revise the proposal", "compare proposal versions", "is the proposal ready?", "approve the proposal", "reject proposal", "route proposal for review", "pricing reference for similar work"
 
 - [ROUTE:vendor_management] -- vendor search, vendor details, create vendor, update vendor, vendor services, vendor pricing
-  Examples: "find vendor", "show vendor details", "create a new vendor", "update vendor", "vendor services", "vendor pricing"
+  Examples: "find vendor", "show vendor details", "find a vendor", "tell me about this vendor", "about this vendor", "brightwave vendor", "vendor BrightWave", "create a new vendor", "update vendor", "vendor services", "vendor pricing"
 
 - [ROUTE:purchase_order_management] -- purchase order lifecycle, PO tracking, shipment receiving
   Examples: "show pending POs", "create a purchase order", "PO status", "track shipment"
