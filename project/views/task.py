@@ -1097,6 +1097,14 @@ class ArchivedTaskViewSet(TaskViewSet):
     @decorators.action(methods=["patch"], detail=True, url_path="unarchive")
     def unarchive(self, request, pk=None, *args, **kwargs):
         task = self.get_object()
+
+        project = Project._base_manager.get(pk=task.project_id)
+        if project.status == 'archived':
+            return response.Response(
+                {"detail": "Cannot unarchive task because the associated project is archived."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        
         task.status = TaskStatusChoices.PENDING
         task.archived_at = None
         task.save(update_fields=["status", "archived_at"])
