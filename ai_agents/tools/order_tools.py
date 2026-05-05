@@ -640,7 +640,12 @@ class SearchOrdersInput(BaseModel):
     """Input schema for SearchOrdersTool."""
 
     query: str = Field(
-        description="Search query - can be order code, client name, or project name"
+        default="",
+        description="Search query — CO code (e.g. CO-020), client name, client email, or project name"
+    )
+    client_id: Optional[int] = Field(
+        default=None,
+        description="Filter by client ID directly (use after get_client_details to get client_id)"
     )
     status_filter: Optional[str] = Field(
         default=None,
@@ -651,44 +656,58 @@ class SearchOrdersInput(BaseModel):
 
 class SearchOrdersTool(BaseTool):
     """
-    Search for orders by code, client name, or project name.
-    Use this to find specific orders.
+    Search for orders by CO code, client name, client email, or project name.
+    Also supports filtering by client_id directly.
     """
 
     name: str = "search_orders"
     description: str = """
-    Search for orders by order code, client name, or project name.
-    Returns a concise list of matching orders (max 10-20).
+    Search customer orders by CO code (e.g. CO-020), client name, client email, or project name.
+    Pass client_id to get all orders for a specific client (use get_client_details first to resolve client_id).
+    Returns a list of matching orders with status, client, project, and item count.
+    Read-only.
     """
     args_schema: Type[BaseModel] = SearchOrdersInput
 
     def _run(
-        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+        self, query: str = "", client_id: Optional[int] = None, status_filter: Optional[str] = None, limit: int = 10
     ) -> Dict[str, Any]:
-        return self._search_orders_sync(query, status_filter, min(limit, 20))
+        return self._search_orders_sync(query, client_id, status_filter, min(limit, 20))
 
     async def _arun(
-        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+        self, query: str = "", client_id: Optional[int] = None, status_filter: Optional[str] = None, limit: int = 10
     ) -> Dict[str, Any]:
         return await sync_to_async(self._search_orders_sync)(
-            query, status_filter, min(limit, 20)
+            query, client_id, status_filter, min(limit, 20)
         )
 
     def _search_orders_sync(
-        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+        self, query: str = "", client_id: Optional[int] = None, status_filter: Optional[str] = None, limit: int = 10
     ) -> Dict[str, Any]:
         """Execute order search."""
+        import re as _re
         queryset = Order.objects.select_related("client", "project")
         queryset = scope_queryset_for_user(queryset, client_path="client")
 
-        # Build search query
-        search_q = Q(client__name__icontains=query) | Q(project__name__icontains=query)
+        # Filter by client_id first if provided
+        if client_id:
+            queryset = queryset.filter(client_id=client_id)
 
-        # Try to match order code (numeric)
-        if query.isdigit():
-            search_q |= Q(code=int(query))
-
-        queryset = queryset.filter(search_q)
+        # Apply text search if query provided
+        if query and query.strip():
+            q = query.strip()
+            search_q = (
+                Q(client__name__icontains=q)
+                | Q(client__email__icontains=q)
+                | Q(project__name__icontains=q)
+            )
+            if q.isdigit():
+                search_q |= Q(id=int(q))
+            else:
+                co_match = _re.match(r"^CO-?(\d+)$", q, _re.IGNORECASE)
+                if co_match:
+                    search_q |= Q(id=int(co_match.group(1)))
+            queryset = queryset.filter(search_q)
 
         if status_filter:
             queryset = queryset.filter(status=status_filter)
@@ -708,7 +727,8 @@ class SearchOrdersTool(BaseTool):
             })
 
         if not orders:
-            return {"message": f"No orders found matching '{query}'", "count": 0}
+            hint = f"client_id={client_id}" if client_id else f"query='{query}'"
+            return {"message": f"No orders found for {hint}.", "count": 0}
 
         result = {
             "query": query,
@@ -768,13 +788,23 @@ class GetOrderDetailsTool(BaseTool):
 
     def _get_order_sync(self, order_identifier: str) -> Dict[str, Any]:
         """Execute order lookup."""
+        import re
         order = None
+        identifier = order_identifier.strip()
 
-        # Try as ID first
-        if order_identifier.isdigit():
+        if identifier.isdigit():
+            # Pure number — try as DB id
             order = Order.objects.filter(
-                Q(id=int(order_identifier)) | Q(code=int(order_identifier))
+                id=int(identifier)
             ).select_related("client", "project", "ship_to_address").first()
+        else:
+            # Try CO-XXX format (generated code field)
+            co_match = re.match(r"^CO-?(\d+)$", identifier, re.IGNORECASE)
+            if co_match:
+                numeric_id = int(co_match.group(1))
+                order = Order.objects.filter(
+                    id=numeric_id
+                ).select_related("client", "project", "ship_to_address").first()
 
         if not order:
             return {"error": f"Order not found with identifier: {order_identifier}"}
@@ -1007,3 +1037,224 @@ class GetOrderStatsTool(BaseTool):
                 pass
 
         return result
+
+
+# =============================================================================
+# GET TASK LINKED TO CUSTOMER ORDER
+# =============================================================================
+
+
+class GetCustomerOrderTaskInput(BaseModel):
+    order_id: int = Field(description="ID of the customer order (CO)")
+
+
+class GetCustomerOrderTaskTool(BaseTool):
+    """
+    Check if a customer order already has a linked task.
+    Returns the task details if linked, or a clear 'no task linked' message.
+    Read-only.
+    """
+
+    name: str = "get_customer_order_task"
+    description: str = """
+    Check if a customer order (CO) already has a linked task.
+    Returns task ID, name, status, and assignee if linked, otherwise states no task exists.
+    Use this BEFORE creating a task from a CO to avoid duplicates.
+    Read-only.
+    """
+    args_schema: Type[BaseModel] = GetCustomerOrderTaskInput
+
+    def _run(self, order_id: int) -> Dict[str, Any]:
+        return self._check_sync(order_id)
+
+    async def _arun(self, order_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._check_sync)(order_id)
+
+    def _check_sync(self, order_id: int) -> Dict[str, Any]:
+        from client.models import Order
+
+        try:
+            order = Order.objects.select_related("task", "task__assignee", "project").get(id=order_id)
+        except Order.DoesNotExist:
+            return {"error": f"Customer order {order_id} not found"}
+
+        if not order.task:
+            # Also check via reverse relation in case task.customer_order is set but order.task is not
+            from project.models import Task
+            task_via_reverse = Task.objects.filter(customer_order_id=order_id).select_related("assignee").first()
+            if task_via_reverse:
+                return {
+                    "has_task": True,
+                    "task": {
+                        "id": task_via_reverse.id,
+                        "name": task_via_reverse.name,
+                        "status": task_via_reverse.status,
+                        "assignee": task_via_reverse.assignee.name if task_via_reverse.assignee else None,
+                        "project_id": task_via_reverse.project_id,
+                    },
+                    "order_id": order_id,
+                    "order_code": order.code,
+                }
+            return {
+                "has_task": False,
+                "order_id": order_id,
+                "order_code": order.code,
+                "project_id": order.project_id,
+                "message": f"Customer order {order.code} has no linked task yet.",
+            }
+
+        task = order.task
+        return {
+            "has_task": True,
+            "task": {
+                "id": task.id,
+                "name": task.name,
+                "status": task.status,
+                "assignee": task.assignee.name if task.assignee else None,
+                "project_id": task.project_id,
+            },
+            "order_id": order_id,
+            "order_code": order.code,
+        }
+
+
+# =============================================================================
+# CREATE TASK FROM CUSTOMER ORDER
+# =============================================================================
+
+
+class CreateTaskFromCustomerOrderInput(BaseModel):
+    order_id: int = Field(description="ID of the customer order (CO) to create a task for")
+    task_name: Optional[str] = Field(
+        default=None,
+        description="Task name. If omitted, auto-generated from CO code and first product name.",
+    )
+    description: Optional[str] = Field(
+        default=None,
+        description="Task description in HTML (inside <p> tags). Auto-generated from CO items if omitted.",
+    )
+    priority: int = Field(default=3, description="Priority 1 (highest) to 5 (lowest)")
+    due_at: Optional[str] = Field(
+        default=None,
+        description="Due date YYYY-MM-DD or YYYY-MM-DD HH:MM:SS. If omitted, uses project due date.",
+    )
+
+
+class CreateTaskFromCustomerOrderTool(BaseTool):
+    """
+    Create a task from a customer order and auto-link them.
+    Checks for existing task first to avoid duplicates.
+    Auto-generates task name and description from CO items.
+    Requires HITL approval.
+    """
+
+    name: str = "create_task_from_customer_order"
+    description: str = """
+    Create a production task from a customer order (CO) and auto-link them.
+    ALWAYS call get_customer_order_task first to check if a task already exists.
+    Auto-generates task name (e.g. 'Production - CO-001') and description from CO items.
+    The task is placed in the CO's project and linked to the CO via customer_order field.
+    Requires HITL approval.
+    """
+    args_schema: Type[BaseModel] = CreateTaskFromCustomerOrderInput
+
+    def _run(self, **kwargs) -> Dict[str, Any]:
+        return self._create_sync(**kwargs)
+
+    async def _arun(self, **kwargs) -> Dict[str, Any]:
+        return await sync_to_async(self._create_sync)(**kwargs)
+
+    def _create_sync(
+        self,
+        order_id: int,
+        task_name: Optional[str] = None,
+        description: Optional[str] = None,
+        priority: int = 3,
+        due_at: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from client.models import Order
+        from project.models import Task
+        from django.db import transaction
+        from datetime import datetime
+
+        try:
+            order = Order.objects.select_related("project", "client").prefetch_related("items__product").get(id=order_id)
+        except Order.DoesNotExist:
+            return {"error": f"Customer order {order_id} not found"}
+
+        if not order.project:
+            return {"error": f"Customer order {order.code} has no linked project — cannot create task"}
+
+        # Check for existing task
+        existing = Task.objects.filter(customer_order_id=order_id).first()
+        if not existing and order.task:
+            existing = order.task
+        if existing:
+            return {
+                "error": f"Customer order {order.code} already has a linked task: '{existing.name}' (ID {existing.id}). "
+                         "Use update_task_customer_order to relink if needed.",
+                "existing_task_id": existing.id,
+                "existing_task_name": existing.name,
+            }
+
+        # Auto-generate name if not provided
+        if not task_name:
+            items = list(order.items.select_related("product").all()[:2])
+            if items:
+                product_names = ", ".join(i.product.name for i in items if i.product)
+                task_name = f"Production - {order.code} ({product_names})"
+            else:
+                task_name = f"Production - {order.code}"
+
+        # Auto-generate description from items
+        if not description:
+            items = list(order.items.select_related("product").all())
+            if items:
+                rows = "".join(
+                    f"<li>{i.product.name} × {i.quantity}{' — ' + i.color if i.color else ''}</li>"
+                    for i in items if i.product
+                )
+                description = f"<p>Customer order {order.code} items:</p><ul>{rows}</ul>"
+            else:
+                description = f"<p>Production task for customer order {order.code}.</p>"
+
+        parsed_due = None
+        if due_at:
+            try:
+                parsed_due = datetime.fromisoformat(due_at)
+            except ValueError:
+                return {"error": f"Invalid due_at format: {due_at}. Use YYYY-MM-DD or YYYY-MM-DD HH:MM:SS."}
+        elif order.project.desired_due_date or order.project.est_end_date:
+            parsed_due = order.project.desired_due_date or order.project.est_end_date
+
+        try:
+            with transaction.atomic():
+                task = Task(
+                    project=order.project,
+                    name=task_name,
+                    description=description,
+                    priority=priority,
+                    status="awaiting_approval",
+                    customer_order=order,
+                )
+                if parsed_due:
+                    task.due_at = parsed_due
+                task.save()
+
+            return {
+                "success": True,
+                "task_id": task.id,
+                "task_name": task.name,
+                "task_status": task.status,
+                "project_id": order.project_id,
+                "project_name": order.project.name,
+                "order_id": order_id,
+                "order_code": order.code,
+                "message": f"Task '{task.name}' created and linked to {order.code}.",
+                "_context_update": {
+                    "task": {"id": task.id, "name": task.name},
+                    "order": {"id": order.id, "code": order.code},
+                },
+            }
+        except Exception as e:
+            return {"error": f"Failed to create task: {str(e)}"}

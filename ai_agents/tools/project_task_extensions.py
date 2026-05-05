@@ -849,3 +849,31 @@ class UpdateTaskIsTimerBillableTool(BaseTool):
             "old_is_timer_billable": old,
             "new_is_timer_billable": task.is_timer_billable,
         }
+
+
+class UpdateTaskCustomerOrderInput(BaseModel):
+    task_id: int = Field(description="ID of the task")
+    customer_order_id: Optional[int] = Field(
+        default=None,
+        description="ID of the customer order (CO) to link, or null to unlink",
+    )
+
+
+class UpdateTaskCustomerOrderTool(BaseTool):
+    name: str = "update_task_customer_order"
+    description: str = (
+        "Link (or unlink, by passing null) a task to a Customer Order (CO / sale order). "
+        "Use this when a task needs to be connected to its corresponding customer order. "
+        "Requires approval."
+    )
+    args_schema: Type[BaseModel] = UpdateTaskCustomerOrderInput
+
+    def _run(self, task_id: int, customer_order_id: Optional[int] = None) -> Dict[str, Any]:
+        return _update_task_fk(task_id, "customer_order", customer_order_id)
+
+    async def _arun(
+        self, task_id: int, customer_order_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        return await sync_to_async(_update_task_fk)(
+            task_id, "customer_order", customer_order_id
+        )

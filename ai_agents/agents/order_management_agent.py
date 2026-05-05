@@ -56,6 +56,7 @@ from ai_agents.tools import (
     GetBravoHelpBadgesTool,
     ApplyBadgeOptionTool,
 )
+from ai_agents.tools.order_tools import GetCustomerOrderTaskTool, CreateTaskFromCustomerOrderTool
 
 
 logger = logging.getLogger(__name__)
@@ -112,6 +113,9 @@ class OrderManagementAgent:
             GetOrderStatsTool(),
             CreateSalesOrderTool(),
             AddOrderItemTool(),
+            # Task ↔ CO linking
+            GetCustomerOrderTaskTool(),
+            CreateTaskFromCustomerOrderTool(),
             RememberPreferenceTool(),
             # Shared cross-domain read tools (avoid delegation for simple lookups)
             SearchClientsTool(),
@@ -169,12 +173,22 @@ Cross-Entity Search:
   Pass context_client_id from focus to narrow results.
 
 Order Tools:
-- search_orders: Find orders by code, client name, or project name
-- get_order_details: Get full order details with all items
+- search_orders(query, client_id?, status_filter?): Find orders by CO code (e.g. CO-020),
+  client name, client email, or project name. Pass client_id to get ALL orders for a client
+  (use get_client_details first to resolve the client_id from a name or email).
+- get_order_details: Get full order details with all items (includes linked task_id if set)
 - update_order_status: Change order status (pending -> confirmed -> in_progress -> delivered -> paid, etc.)
 - get_order_stats: Get order statistics and metrics
 - create_sales_order: Create a new Customer Order (CO) for a client (requires client_id)
 - add_order_item: Add a product to an existing order
+
+Task ↔ CO Linking Tools:
+- get_customer_order_task(order_id): Check if a CO already has a linked task. Always call this
+  BEFORE creating a task from a CO to avoid duplicates. Read-only.
+- create_task_from_customer_order(order_id, task_name?, priority?, due_at?):
+  Create a production task from a CO and auto-link them. Auto-generates task name from CO
+  code + product names. Task is placed in the CO's project. Status is always 'awaiting_approval'.
+  ALWAYS call get_customer_order_task first to check for existing tasks.
 
 Client Tools (shared — use these to look up clients without switching agents):
 - search_clients: Find clients by name, email, phone, or company

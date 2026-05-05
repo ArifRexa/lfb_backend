@@ -918,41 +918,41 @@ class ShipmentItem(ModelMixin):
     )
 
 
-@receiver(post_save, sender=Order)
-def add_task_on_order_update(
-    sender: Any,
-    instance: Order,
-    created: bool,
-    *args: Any,
-    **kwargs: Any,
-):
-    if created:
-        assign_to_user = User.objects.filter(
-            role=UserRoleChoices.PROJECT_MANAGER, is_active=True
-        ).first()
-        description = (
-            (f"New Merchandise Order Received from client: {instance.client.name}")
-            if instance.client
-            else "New Merchandise Order Received"
-        )
-        task = Task.objects.create(
-            project=instance.project,
-            name="New Merchandise Order Received",
-            description=description,
-            status=TaskStatusChoices.PENDING,
-            assignee=assign_to_user,
-        )
-        TaskTaggedObject.objects.create(
-            name=f"Order: {instance.code}",
-            task=task,
-            content_object=instance,
-        )
-
-    else:
-        if instance._old_status != instance.status and hasattr(
-            instance, f"on_set_status_{instance.status}"
-        ):
-            getattr(instance, f"on_set_status_{instance.status}")()
+# @receiver(post_save, sender=Order)
+# def add_task_on_order_update(
+#     sender: Any,
+#     instance: Order,
+#     created: bool,
+#     *args: Any,
+#     **kwargs: Any,
+# ):
+#     if created:
+#         assign_to_user = User.objects.filter(
+#             role=UserRoleChoices.PROJECT_MANAGER, is_active=True
+#         ).first()
+#         description = (
+#             (f"New Merchandise Order Received from client: {instance.client.name}")
+#             if instance.client
+#             else "New Merchandise Order Received"
+#         )
+#         task = Task.objects.create(
+#             project=instance.project,
+#             name="New Merchandise Order Received",
+#             description=description,
+#             status=TaskStatusChoices.PENDING,
+#             assignee=assign_to_user,
+#         )
+#         TaskTaggedObject.objects.create(
+#             name=f"Order: {instance.code}",
+#             task=task,
+#             content_object=instance,
+#         )
+#
+#     else:
+#         if instance._old_status != instance.status and hasattr(
+#             instance, f"on_set_status_{instance.status}"
+#         ):
+#             getattr(instance, f"on_set_status_{instance.status}")()
 
 
 @receiver(post_save, sender=ClientProfile)
