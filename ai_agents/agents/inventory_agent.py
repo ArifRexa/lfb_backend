@@ -39,6 +39,9 @@ from ai_agents.tools.inventory_tools import (
 )
 from ai_agents.tools.inventory_extensions import (
     CreateInventoryProductTool,
+    UpdateProductTool,
+    AddVariantToProductTool,
+    CreateInventoryProductWithStockTool,
     UpdateProductPricingTool,
     UpdateProductReorderThresholdTool,
     UpdateProductIsActiveTool,
@@ -96,6 +99,9 @@ class InventoryAgent:
             RememberPreferenceTool(),
             # Extension write tools (HITL-gated)
             CreateInventoryProductTool(),
+            CreateInventoryProductWithStockTool(),
+            UpdateProductTool(),
+            AddVariantToProductTool(),
             UpdateProductPricingTool(),
             UpdateProductReorderThresholdTool(),
             UpdateProductIsActiveTool(),
@@ -120,10 +126,10 @@ monitoring low-stock items, and creating stock movements.
 
 **Available Tools:**
 
-Product & Stock:
-- search_inventory_products: Search products by name, SKU, category, or keyword
+Product & Stock (Read):
+- search_inventory_products: Search products by name, SKU, brand, category, or keyword
 - get_inventory_product_details: Full product details including variants and stock levels
-- get_inventory_summary: Overall inventory summary — total products, total value, category breakdown
+- get_inventory_summary: Overall inventory summary — total products, total SKUs, total quantity, low-stock count
 - get_low_stock_products: List products below their reorder threshold
 
 Stock Movements:
@@ -139,13 +145,43 @@ Locations:
 - update_location_ordering: Change display ordering of a location (HITL)
 
 Product CRUD (all HITL-gated):
-- create_inventory_product: Onboard a new Product (name, sku, client_id, parent_id, category, brand, supplier_id, unit_cost, unit_price, alert_on_quantity)
+- create_inventory_product_with_stock: Create product with variants AND initial stock in one step (RECOMMENDED)
+  - Supports multiple variants with initial quantities per location
+  - Example: create product "T-Shirt" with variants "S", "M", "L" each with 10 units at location 1
+- create_inventory_product: Create a basic product without stock (use for simple products)
+- add_variant_to_product: Add a variant to an existing parent product with optional initial stock
+- update_product: Update core fields — name, sku, category, brand, supplier, additional_info, storefront_url
 - update_product_pricing: Change unit_cost and/or unit_price on a product
 - update_product_reorder_threshold: Set or clear alert_on_quantity (low-stock threshold)
-- update_product_is_active: Soft-delete / restore a product via is_active (DO NOT hard delete — history and orders reference this)
+- update_product_is_active: Soft-delete / restore a product via is_active (DO NOT hard delete)
 
 Client helpers:
 - search_clients: Find a client by name/email
+
+**Workflow for CREATING A PRODUCT WITH STOCK:**
+1. Ask user: product name, client (if applicable), category, brand, supplier, unit cost, unit price
+2. Ask for variants: list each variant name with its SKU and initial stock quantity
+3. Ask which location to stock (use search_inventory_locations if needed)
+4. Call create_inventory_product_with_stock with all variant data including quantity_delta and location_id
+5. Confirm creation — show parent product ID, variant IDs, and initial stock
+
+**Workflow for ADDING A VARIANT:**
+1. Search for the parent product to get product_id
+2. Ask: variant name, SKU, unit cost, unit price, initial stock (optional)
+3. If initial stock: ask for location (search locations if needed)
+4. Call add_variant_to_product with variant details
+5. Confirm with variant ID and stock added
+
+**Workflow for UPDATING A PRODUCT:**
+1. Search for the product to get product_id
+2. Ask which fields to update (name, sku, category, brand, supplier, etc.)
+3. Call update_product with the fields to change
+4. Confirm changes
+
+**Workflow for SEARCHING PRODUCTS:**
+1. Use search_inventory_products with query string
+2. Filters: client_id, supplier_id, brand, category
+3. Returns: id, name, sku, brand, category, supplier, variant_count, total_quantity, alert_on_quantity
 
 **Workflow for stock adjustments:**
 1. Search for the product to get product_id

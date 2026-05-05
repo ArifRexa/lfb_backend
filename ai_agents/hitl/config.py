@@ -98,6 +98,9 @@ TOOLS_REQUIRE_APPROVAL = [
     "update_task_is_timer_billable",
     # Inventory extension write operations
     "create_inventory_product",
+    "create_inventory_product_with_stock",
+    "update_product",
+    "add_variant_to_product",
     "update_product_pricing",
     "update_product_reorder_threshold",
     "update_product_is_active",
@@ -847,6 +850,41 @@ TOOL_FIELD_SCHEMAS = {
             "alert_on_quantity": {"type": "number", "required": False, "label": "Low-Stock Alert Qty"},
         },
         "read_only": ["client_id", "parent_id", "supplier_id"],
+    },
+    "create_inventory_product_with_stock": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Product Name"},
+            "sku": {"type": "text", "required": False, "label": "SKU"},
+            "category": {"type": "text", "required": False, "label": "Category"},
+            "brand": {"type": "text", "required": False, "label": "Brand"},
+            "unit_cost": {"type": "number", "required": False, "label": "Unit Cost ($)"},
+            "unit_price": {"type": "number", "required": False, "label": "Unit Price ($)"},
+            "alert_on_quantity": {"type": "number", "required": False, "label": "Low-Stock Alert Qty"},
+            "variants": {"type": "json", "required": False, "label": "Variants (JSON)"},
+        },
+        "read_only": ["client_id", "supplier_id"],
+    },
+    "update_product": {
+        "editable": {
+            "name": {"type": "text", "required": False, "label": "Product Name"},
+            "sku": {"type": "text", "required": False, "label": "SKU"},
+            "category": {"type": "text", "required": False, "label": "Category"},
+            "brand": {"type": "text", "required": False, "label": "Brand"},
+            "additional_info": {"type": "json", "required": False, "label": "Additional Info (JSON)"},
+            "storefront_url": {"type": "text", "required": False, "label": "Storefront URL"},
+        },
+        "read_only": ["product_id", "supplier_id"],
+    },
+    "add_variant_to_product": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Variant Name"},
+            "sku": {"type": "text", "required": False, "label": "SKU"},
+            "unit_cost": {"type": "number", "required": False, "label": "Unit Cost ($)"},
+            "unit_price": {"type": "number", "required": False, "label": "Unit Price ($)"},
+            "colors": {"type": "json", "required": False, "label": "Colors (JSON)"},
+            "quantity_delta": {"type": "number", "required": False, "label": "Initial Stock Qty"},
+        },
+        "read_only": ["parent_product_id", "location_id"],
     },
     "update_product_pricing": {
         "editable": {
