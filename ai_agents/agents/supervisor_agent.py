@@ -136,9 +136,14 @@ AGENT_REGISTRY = {
         "description": "Quote lifecycle: create quotes with line items, pricing, send to client, approve/reject, convert to orders",
         "allowed_for_clients": True,
     },
+    "vendor_management": {
+        "class": "ai_agents.agents.vendor_agent.VendorAgent",
+        "description": "Vendor search, creation, updates, and details",
+        "allowed_for_clients": False,
+    },
     "purchase_order_management": {
         "class": "ai_agents.agents.purchase_order_agent.PurchaseOrderAgent",
-        "description": "Purchase order lifecycle, vendor management, shipment tracking",
+        "description": "Purchase order lifecycle, shipment tracking",
         "allowed_for_clients": False,
     },
     "inventory_management": {
@@ -337,8 +342,11 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:proposal_management] -- proposal lifecycle management: view proposals, create revisions, compare versions, check readiness, route for review, approve/reject proposals, pricing references
   Examples: "show proposal for project C001", "revise the proposal", "compare proposal versions", "is the proposal ready?", "approve the proposal", "reject proposal", "route proposal for review", "pricing reference for similar work"
 
-- [ROUTE:purchase_order_management] -- purchase order lifecycle, vendor management, PO tracking, shipment receiving
-  Examples: "show pending POs", "create a purchase order", "find vendor", "PO status", "track shipment"
+- [ROUTE:vendor_management] -- vendor search, vendor details, create vendor, update vendor, vendor services, vendor pricing
+  Examples: "find vendor", "show vendor details", "create a new vendor", "update vendor", "vendor services", "vendor pricing"
+
+- [ROUTE:purchase_order_management] -- purchase order lifecycle, PO tracking, shipment receiving
+  Examples: "show pending POs", "create a purchase order", "PO status", "track shipment"
 
 - [ROUTE:inventory_management] -- product inventory, stock levels, low-stock alerts, stock adjustments, warehouse locations
   Examples: "check stock for product", "low stock items", "inventory summary", "adjust inventory", "product details"
