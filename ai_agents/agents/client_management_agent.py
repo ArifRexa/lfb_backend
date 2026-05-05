@@ -44,6 +44,8 @@ from ai_agents.tools import (
     GetClientProjectsTool,
     SearchProductsTool,
     RememberPreferenceTool,
+    SearchAddressesTool,
+    GetAddressDetailsTool,
 )
 
 from ai_agents.agents.delegation_mixin import classify_response
@@ -96,6 +98,9 @@ class ClientManagementAgent:
             GetClientStatsTool(),
             GetClientProjectsTool(),
             SearchProductsTool(),
+            # Address lookup — resolve client addresses without leaving this agent
+            SearchAddressesTool(),
+            GetAddressDetailsTool(),
             RememberPreferenceTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
@@ -147,6 +152,11 @@ Client Tools:
 Client-Related Data:
 - get_client_projects: Get all projects for a specific client (by name or email). Use when user asks about a client's projects.
 - search_products: Search a client's product inventory by name, SKU, or category. Requires client_id from focus context or a previous lookup.
+
+Client Addresses:
+- search_addresses: Find a client's shipping/billing addresses. Always pass owner_type='client' and client_id (resolve client_id first via search_clients or get_client_details if only a name/email was given).
+- get_address_details: Get full details of a single address by ID.
+Use these when user asks "what address does this client have?", "find their shipping address", "does this client have a billing address?", etc.
 
 **Disambiguation Rules (IMPORTANT):**
 - When a tool returns "multiple_matches": true, you MUST present the list to the user and ask them to pick one. Never silently choose for them.

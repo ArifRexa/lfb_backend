@@ -163,7 +163,12 @@ AGENT_REGISTRY = {
     },
     "shipment_management": {
         "class": "ai_agents.agents.shipment_agent.ShipmentAgent",
-        "description": "Shipment tracking, delivery status, delayed shipments, logistics",
+        "description": "Shipment tracking, creation, delivery status, delayed shipments, logistics",
+        "allowed_for_clients": False,
+    },
+    "address_management": {
+        "class": "ai_agents.agents.address_agent.AddressAgent",
+        "description": "Address lookup, creation, and updates — LFB warehouse addresses and client shipping/billing addresses",
         "allowed_for_clients": False,
     },
     "dashboard": {
@@ -357,8 +362,11 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:handoff_management] -- cross-functional readiness checks, handoff between teams
   Examples: "is this ready for production?", "hand this off to merch", "what's missing before we can ship?", "readiness check"
 
-- [ROUTE:shipment_management] -- shipment tracking, delivery status, delayed shipments, logistics
-  Examples: "track shipment", "delayed shipments", "shipment status", "where is the shipment?", "delivery summary"
+- [ROUTE:shipment_management] -- shipment creation, tracking, delivery status, delayed shipments, logistics
+  Examples: "create a shipment", "ship order CO-047", "track shipment", "delayed shipments", "shipment status", "where is the shipment?", "delivery summary"
+
+- [ROUTE:address_management] -- address lookup, creation, and updates for LFB warehouses and client shipping/billing addresses
+  Examples: "find our warehouse address", "create a new shipping address", "update address", "what addresses do we have for ship-from?", "add address for client", "LFB address"
 
 - [ROUTE:dashboard] -- daily attention items, risk review, today's changes, personal work summary, badges (open items requiring action)
   Examples: "what needs attention today?", "what's at risk this week?", "what changed today?", "my work summary", "show my badges", "what badges do I have", "badge count", "unresolved badges", "resolve badge 5", "badges on project C001"

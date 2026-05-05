@@ -583,6 +583,139 @@ WORKFLOW_REGISTRY = {
         "confirm_required": True,
         "allowed_roles": _STAFF_ROLES,
     },
+    # -------------------------------------------------------------------------
+    # Shipment Workflows
+    # -------------------------------------------------------------------------
+    "create_shipment": {
+        "id": "create_shipment",
+        "name": "Create Shipment",
+        "type": "guided_write",
+        "agent": "shipment_management",
+        "triggers": [
+            "create a shipment",
+            "create shipment",
+            "ship order",
+            "ship this order",
+            "set up shipment",
+            "dispatch order",
+            "send order",
+            "new shipment",
+            "create a new shipment",
+            "prepare shipment",
+        ],
+        "required_entities": ["task_or_order"],
+        "optional_entities": ["tracking_number", "ship_via"],
+        "steps": [
+            {
+                "name": "resolve_context",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.shipment_handlers.resolve_shipment_context",
+                "description": "Resolve CO items, client, and address options from task or order",
+            },
+            {
+                "name": "collect_addresses_and_items",
+                "type": "llm",
+                "description": (
+                    "Present CO items (ask if any should be removed), confirm ship-to address "
+                    "(auto-select client default or ask if multiple), present LFB addresses for "
+                    "ship-from/return-to, ask about tracking number."
+                ),
+            },
+            {
+                "name": "confirm_shipment",
+                "type": "hitl",
+                "description": "User reviews full shipment summary before creation",
+            },
+            {
+                "name": "execute_create_shipment",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.shipment_handlers.execute_create_shipment",
+                "description": "Write Shipment + ShipmentItems to DB in pending status",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Address Workflows
+    # -------------------------------------------------------------------------
+    "create_address": {
+        "id": "create_address",
+        "name": "Create Address",
+        "type": "guided_write",
+        "agent": "address_management",
+        "triggers": [
+            "create address",
+            "add address",
+            "new address",
+            "add shipping address",
+            "create a new address",
+            "add a new address",
+            "new warehouse address",
+            "create warehouse address",
+        ],
+        "required_entities": ["address_line1", "city", "state", "postal_code"],
+        "optional_entities": ["name", "phone", "user_id", "is_shipping_address", "is_billing_address"],
+        "steps": [
+            {
+                "name": "collect_address_fields",
+                "type": "llm",
+                "description": "Collect required address fields and whether it's an LFB or client address",
+            },
+            {
+                "name": "confirm_address",
+                "type": "hitl",
+                "description": "User confirms address details before saving",
+            },
+            {
+                "name": "execute_create_address",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.address_handlers.execute_create_address",
+                "description": "Write Address row to DB",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
+    "update_address": {
+        "id": "update_address",
+        "name": "Update Address",
+        "type": "guided_write",
+        "agent": "address_management",
+        "triggers": [
+            "update address",
+            "edit address",
+            "change address",
+            "modify address",
+            "fix address",
+            "correct address",
+        ],
+        "required_entities": ["address_id"],
+        "optional_entities": [
+            "address_line1", "address_line2", "city", "state", "postal_code",
+            "name", "phone", "email",
+        ],
+        "steps": [
+            {
+                "name": "collect_update_fields",
+                "type": "llm",
+                "description": "Ask which address to update and which fields to change",
+            },
+            {
+                "name": "confirm_update",
+                "type": "hitl",
+                "description": "User confirms changes before saving",
+            },
+            {
+                "name": "execute_update_address",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.address_handlers.execute_update_address",
+                "description": "Patch Address fields in DB",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
 }
 
 

@@ -201,6 +201,18 @@ from .chat_history_tools import (
     GetUserChatSessionsTool,
     GetChatSessionMessagesTool,
 )
+# Address management tools
+from .address_tools import (
+    SearchAddressesTool,
+    GetAddressDetailsTool,
+    CreateAddressTool,
+    UpdateAddressTool,
+)
+# Shipment creation tools
+from .shipment_tools import (
+    ResolveShipmentContextTool,
+    CreateShipmentTool,
+)
 # Quote management tools
 from .quote_tools import (
     SearchQuotesTool,
@@ -381,6 +393,14 @@ __all__ = [
     # Chat history (internal staff reading other users' chats)
     "GetUserChatSessionsTool",
     "GetChatSessionMessagesTool",
+    # Address management
+    "SearchAddressesTool",
+    "GetAddressDetailsTool",
+    "CreateAddressTool",
+    "UpdateAddressTool",
+    # Shipment creation
+    "ResolveShipmentContextTool",
+    "CreateShipmentTool",
     # Quote tools
     "SearchQuotesTool",
     "GetQuoteDetailsTool",

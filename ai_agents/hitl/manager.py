@@ -6,6 +6,7 @@ Uses BusinessOperation model for persistence so approvals survive
 server restarts and reconnections.
 """
 
+import json
 import logging
 from typing import Any, Optional
 
@@ -99,7 +100,105 @@ class HITLManager:
                 )
                 if preview:
                     return {**tool_args, **preview}
+        elif tool_name == "create_shipment":
+            self._validate_and_fix_shipment_args(tool_args)
         return tool_args
+
+    def _validate_and_fix_shipment_args(self, tool_args: dict) -> None:
+        """
+        DB-first authoritative resolution for create_shipment.
+
+        The LLM frequently hallucinates IDs after long delegation chains.
+        Strategy: trust only order_id (the user's starting point), then
+        fetch client_id, items, and addresses directly from the DB.
+
+        Fields always overridden from DB:
+          - client_id          → from order.client_id
+          - items              → all OrderItems for the order (LLM selection ignored)
+          - ship_to_address_id → client's most-recently-created shipping address
+          - ship_from_address_id / return_to_address_id → first LFB (user=null) address,
+            but only when the LLM-provided ID doesn't exist
+        """
+        try:
+            from client.models import Order, OrderItem
+            from user.models import Address
+
+            order_id = tool_args.get("order_id")
+            if not order_id:
+                return
+
+            # ── 1. Resolve order + authoritative client_id ──────────────────
+            order = Order.objects.select_related("client").filter(id=order_id).first()
+            if not order:
+                return
+
+            actual_client_id = order.client_id
+            if actual_client_id and actual_client_id != tool_args.get("client_id"):
+                logger.warning(
+                    "[hitl] create_shipment: LLM client_id=%s differs from order.client_id=%s "
+                    "— correcting",
+                    tool_args.get("client_id"), actual_client_id,
+                )
+            if actual_client_id:
+                tool_args["client_id"] = actual_client_id
+
+            # ── 2. Always replace items with real DB rows ────────────────────
+            db_items = list(
+                OrderItem.objects.filter(order_id=order_id).select_related("product")
+            )
+            if db_items:
+                tool_args["items"] = [
+                    {
+                        "order_item_id": oi.id,
+                        "product_id": oi.product_id,
+                        "quantity": oi.quantity,
+                        "color": oi.color,
+                    }
+                    for oi in db_items
+                ]
+                logger.info(
+                    "[hitl] create_shipment: set %d items from DB for order %s",
+                    len(db_items), order_id,
+                )
+
+            # ── 3. Resolve ship-to address ────────────────────────────────────
+            ship_to_id = tool_args.get("ship_to_address_id")
+            client_id = tool_args.get("client_id") or actual_client_id
+            if client_id:
+                if not ship_to_id or not Address.objects.filter(
+                    id=ship_to_id, user_id=client_id
+                ).exists():
+                    correct = (
+                        Address.objects.filter(
+                            user_id=client_id, is_shipping_address=True
+                        )
+                        .order_by("-is_default_shipping_address", "-created_at")
+                        .first()
+                    )
+                    if correct and correct.id != ship_to_id:
+                        logger.warning(
+                            "[hitl] create_shipment: correcting ship_to_address %s → %s "
+                            "(client=%s)",
+                            ship_to_id, correct.id, client_id,
+                        )
+                        tool_args["ship_to_address_id"] = correct.id
+
+            # ── 4. Validate LFB addresses exist; fallback to first LFB addr ──
+            for field in ("ship_from_address_id", "return_to_address_id"):
+                addr_id = tool_args.get(field)
+                if addr_id and Address.objects.filter(id=addr_id).exists():
+                    continue
+                lfb = Address.objects.filter(user__isnull=True).order_by("id").first()
+                if lfb:
+                    if addr_id != lfb.id:
+                        logger.warning(
+                            "[hitl] create_shipment: %s=%s invalid — correcting to LFB addr %s",
+                            field, addr_id, lfb.id,
+                        )
+                    tool_args[field] = lfb.id
+
+        except Exception:
+            logger.exception("[hitl] create_shipment: error in _validate_and_fix_shipment_args")
 
     @staticmethod
     def _resolve_planner_draft_id(
@@ -217,17 +316,17 @@ class HITLManager:
         # Build editable fields with current values
         editable_fields = {}
         for field_name, field_def in editable_schema.items():
-            if field_name in tool_args:
-                editable_fields[field_name] = {
-                    "value": tool_args[field_name],
-                    **field_def,
-                }
-            elif field_def.get("required"):
-                # Required field not in args - include with empty value
-                editable_fields[field_name] = {
-                    "value": None,
-                    **field_def,
-                }
+            raw_val = tool_args.get(field_name)
+            if raw_val is None and not field_def.get("required"):
+                continue
+            # For json-type fields, serialize list/dict to a JSON string so the
+            # frontend always receives a plain string (not [object Object]).
+            if field_def.get("type") == "json" and isinstance(raw_val, (list, dict)):
+                raw_val = json.dumps(raw_val, default=str)
+            editable_fields[field_name] = {
+                "value": raw_val,
+                **field_def,
+            }
 
         # If no schema defined, make all non-ID args editable as text fields
         if not editable_schema:
@@ -241,10 +340,15 @@ class HITLManager:
                     }
 
         # Build read-only fields
+        # Complex values (list/dict) are serialised to JSON strings so the
+        # frontend can render them as readable text instead of [object Object].
         read_only_fields = {}
         for key in read_only_keys:
             if key in tool_args:
-                read_only_fields[key] = tool_args[key]
+                val = tool_args[key]
+                if isinstance(val, (list, dict)):
+                    val = json.dumps(val, default=str)
+                read_only_fields[key] = val
 
         # Also include ID-like fields not covered by schema
         if not read_only_keys:
