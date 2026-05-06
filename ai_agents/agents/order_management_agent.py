@@ -13,9 +13,12 @@ Conforms to the unified agent contract:
 import json
 import logging
 from datetime import date
+from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+from ai_agents.prompts.badge_resolution import BADGE_RESOLUTION_PROMPT
+from ai_agents.prompts.voice import get_voice_prompt
+from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -33,6 +36,7 @@ from ai_agents.utils.messages import (
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SmartSearchTool,
     SearchOrdersTool,
@@ -47,9 +51,12 @@ from ai_agents.tools import (
     GetClientProjectsTool,
     GetBadgesTool,
     GetBadgeCountTool,
+    GetBadgeOptionsTool,
     GetBlockingBadgesTool,
     GetBravoHelpBadgesTool,
+    ApplyBadgeOptionTool,
 )
+from ai_agents.tools.order_tools import GetCustomerOrderTaskTool, CreateTaskFromCustomerOrderTool
 
 
 logger = logging.getLogger(__name__)
@@ -86,14 +93,17 @@ class OrderManagementAgent:
         model_name: str = "gpt-4o-mini",
         temperature: float = 0.3,
     ):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=True,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
-
+        # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
+        self.tools = self.tools + [
+            t for t in get_shared_tools_for_agent(self.agent_name)
+            if t.name not in {tool.name for tool in self.tools}
+        ]
     def _get_tools(self) -> list[BaseTool]:
         return [
             SmartSearchTool(),
@@ -103,6 +113,9 @@ class OrderManagementAgent:
             GetOrderStatsTool(),
             CreateSalesOrderTool(),
             AddOrderItemTool(),
+            # Task ↔ CO linking
+            GetCustomerOrderTaskTool(),
+            CreateTaskFromCustomerOrderTool(),
             RememberPreferenceTool(),
             # Shared cross-domain read tools (avoid delegation for simple lookups)
             SearchClientsTool(),
@@ -111,8 +124,11 @@ class OrderManagementAgent:
             # Badge reads
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
+            # Badge interactive resolution (HITL-gated)
+            ApplyBadgeOptionTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -157,12 +173,22 @@ Cross-Entity Search:
   Pass context_client_id from focus to narrow results.
 
 Order Tools:
-- search_orders: Find orders by code, client name, or project name
-- get_order_details: Get full order details with all items
+- search_orders(query, client_id?, status_filter?): Find orders by CO code (e.g. CO-020),
+  client name, client email, or project name. Pass client_id to get ALL orders for a client
+  (use get_client_details first to resolve the client_id from a name or email).
+- get_order_details: Get full order details with all items (includes linked task_id if set)
 - update_order_status: Change order status (pending -> confirmed -> in_progress -> delivered -> paid, etc.)
 - get_order_stats: Get order statistics and metrics
 - create_sales_order: Create a new Customer Order (CO) for a client (requires client_id)
 - add_order_item: Add a product to an existing order
+
+Task ↔ CO Linking Tools:
+- get_customer_order_task(order_id): Check if a CO already has a linked task. Always call this
+  BEFORE creating a task from a CO to avoid duplicates. Read-only.
+- create_task_from_customer_order(order_id, task_name?, priority?, due_at?):
+  Create a production task from a CO and auto-link them. Auto-generates task name from CO
+  code + product names. Task is placed in the CO's project. Status is always 'awaiting_approval'.
+  ALWAYS call get_customer_order_task first to check for existing tasks.
 
 Client Tools (shared — use these to look up clients without switching agents):
 - search_clients: Find clients by name, email, phone, or company
@@ -290,6 +316,14 @@ entity IDs in "context".
 After handoff, you automatically resume with updated context.
 Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
 
+**Badge resolution workflow (MANDATORY ORDER):**
+When the user asks to resolve a badge on an order:
+1. Call `get_badge_options(badge_id=X)` FIRST — returns the valid `option_key` values and each one's `args_schema`.
+2. If the user hasn't picked yet, show the options and let them choose.
+3. Then call `apply_badge_option(badge_id=X, option_key="...", args={...})` using a key from step 1.
+NEVER use `update_order_status` to resolve a badge — wrong tool.
+If `apply_badge_option` returns `valid_options` in its error, show those to the user — do NOT retry with a guessed key.
+
 **Communication Style:**
 - Be warm and helpful (you're part of Bravo's team)
 - Present order info clearly with item lists
@@ -302,7 +336,7 @@ Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as tex
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
@@ -323,7 +357,7 @@ Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as tex
         messages.extend(tool_results)
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)

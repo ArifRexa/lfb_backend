@@ -13,6 +13,9 @@ from langchain_openai import ChatOpenAI
 from langchain.agents import create_agent
 from langchain_core.tools import BaseTool
 
+from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+from ai_agents.prompts.voice import get_voice_prompt
+
 logger = logging.getLogger(__name__)
 
 
@@ -26,8 +29,17 @@ def get_llm(
     """Factory returning a LangChain chat model based on LLM_PROVIDER setting.
 
     fast=True picks the cheap/fast model (Haiku / gpt-4o-mini) for classifiers,
-    summarizers, and shortcut routing. Anthropic models get prompt caching
-    enabled when LLM_ENABLE_CACHE is True.
+    summarizers, and shortcut routing.
+
+    429 mitigation: on Anthropic, we configure max_retries + timeout so the
+    anthropic-python client transparently retries with exponential backoff on
+    rate-limit errors. Tune via ANTHROPIC_MAX_RETRIES / ANTHROPIC_REQUEST_TIMEOUT
+    in settings. If you still see frequent 429s, the root cause is almost always
+    per-minute RPM/ITPM quotas at your Anthropic org tier — a single Bravo chat
+    turn fires 3-10 calls (router → classifier → agent decision → tool loop →
+    summarizer), so moderate usage can exceed Tier 1 limits (50 RPM / 20k ITPM).
+    Options: raise tier, lower BRAVO_PARALLEL_TOOL_CALLS, or enable prompt
+    caching (separate follow-up).
     """
     provider = getattr(settings, "LLM_PROVIDER", "openai").lower()
 
@@ -54,15 +66,18 @@ def get_llm(
                 "temperature": temperature,
                 "max_tokens": max_tokens,
                 "api_key": api_key,
-                # Rate-limit resilience: more retries + shorter per-request
-                # timeout so a 429 doesn't stall the whole turn for minutes.
-                "max_retries": getattr(settings, "ANTHROPIC_MAX_RETRIES", 5),
+                # Built-in exponential backoff on 429/5xx. 8 retries ≈ up to
+                # ~60s total delay in the worst case — enough to ride out a
+                # per-minute RPM spike without surfacing the error to the user.
+                "max_retries": getattr(settings, "ANTHROPIC_MAX_RETRIES", 8),
                 "default_request_timeout": getattr(
                     settings, "ANTHROPIC_REQUEST_TIMEOUT", 60.0
                 ),
             }
-            # Prompt caching: applied at message level via cache_control,
-            # but ChatAnthropic respects this when system prompts include it.
+            logger.debug(
+                "[get_llm] anthropic model=%s fast=%s max_retries=%s",
+                model, fast, kwargs["max_retries"],
+            )
             return ChatAnthropic(**kwargs)
 
     # OpenAI (default + fallback)
@@ -230,10 +245,12 @@ class BaseAgent(ABC):
 
             # Create agent using LangChain 1.0 API
             # The new create_agent replaces create_openai_tools_agent + AgentExecutor
+            # VAULT_USAGE_PROMPT teaches every agent to consult the LFB vault
+            # before punting on questions about LFB's people, vendors, or SOPs.
             agent = create_agent(
                 model=model_with_tools,
                 tools=tools,
-                system_prompt=self.get_system_prompt(),
+                system_prompt=get_voice_prompt() + self.get_system_prompt() + VAULT_USAGE_PROMPT,
                 debug=True,
             )
             logger.debug("[%s] Agent graph created successfully", self.agent_name)

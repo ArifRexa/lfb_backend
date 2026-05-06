@@ -12,9 +12,12 @@ Conforms to the unified agent contract:
 
 import logging
 from datetime import date
+from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+from ai_agents.prompts.badge_resolution import BADGE_RESOLUTION_PROMPT
+from ai_agents.prompts.voice import get_voice_prompt
+from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -32,6 +35,7 @@ from ai_agents.utils.messages import (
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SmartSearchTool,
     SearchTasksTool,
@@ -42,6 +46,7 @@ from ai_agents.tools import (
     GetTaskDetailsTool,
     CreateTaskTool,
     UpdateTaskTool,
+    DeleteTaskTool,
     UpdateTaskStatusTool,
     AssignTaskTool,
     ToggleTaskTimerTool,
@@ -53,12 +58,18 @@ from ai_agents.tools import (
     UpdateTaskPurchaseOrderTool,
     UpdateTaskShipmentTool,
     UpdateTaskBillingTool,
+    UpdateTaskCustomerOrderTool,
     UpdateTaskSectionTool,
     UpdateTaskIsBillableTool,
+    UpdateTaskIsTimerBillableTool,
+    GetCustomerOrderTaskTool,
+    CreateTaskFromCustomerOrderTool,
     GetBadgesTool,
     GetBadgeCountTool,
+    GetBadgeOptionsTool,
     GetBlockingBadgesTool,
     GetBravoHelpBadgesTool,
+    ApplyBadgeOptionTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -88,14 +99,17 @@ class TaskManagementAgent:
         model_name: str = "gpt-4o-mini",
         temperature: float = 0.3,
     ):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=True,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
-
+        # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
+        self.tools = self.tools + [
+            t for t in get_shared_tools_for_agent(self.agent_name)
+            if t.name not in {tool.name for tool in self.tools}
+        ]
     def _get_tools(self) -> list[BaseTool]:
         return [
             SmartSearchTool(),
@@ -107,6 +121,7 @@ class TaskManagementAgent:
             GetTaskStatsTool(),
             CreateTaskTool(),
             UpdateTaskTool(),
+            DeleteTaskTool(),
             UpdateTaskStatusTool(),
             AssignTaskTool(),
             ToggleTaskTimerTool(),
@@ -119,13 +134,20 @@ class TaskManagementAgent:
             UpdateTaskPurchaseOrderTool(),
             UpdateTaskShipmentTool(),
             UpdateTaskBillingTool(),
+            UpdateTaskCustomerOrderTool(),
+            GetCustomerOrderTaskTool(),
+            CreateTaskFromCustomerOrderTool(),
             UpdateTaskSectionTool(),
             UpdateTaskIsBillableTool(),
+            UpdateTaskIsTimerBillableTool(),
             # Badge reads (read-only; writes on dashboard_agent)
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
+            # Badge interactive resolution (HITL-gated)
+            ApplyBadgeOptionTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -180,8 +202,10 @@ Task Management:
 - create_task: Create a new task with name, description, priority, due date, and optional role assignment
   REQUIRES: project_id (get from focus context, or ask user if not available)
   Note: All AI-generated tasks are marked as awaiting_approval (PM must review)
-- update_task: Update task details (name, description, priority, due date)
-- update_task_status: Change task status (awaiting_approval → pending → in_progress → completed)
+- update_task: Update task DETAILS (name, description, priority, due date) - stores as AI suggestions for PM approval
+- delete_task: Permanently delete a task (use when task is no longer needed, duplicate, or created in error)
+- update_task_status: Change task STATUS (awaiting_approval → pending → in_progress → completed) - use for status changes only
+  IMPORTANT: Use update_task for details changes, update_task_status for status changes
 - assign_task: Assign a task to a user by name, role, or user ID
   REQUIRES: task_id (use the ID returned from create_task!), and one of: user_name, role, or user_id
   IMPORTANT: This tool searches for the user FIRST and returns results immediately:
@@ -200,10 +224,18 @@ Production / Linking (production tasks are tasks tied to a purchase order):
 - update_task_purchase_order: Link (or unlink, null) a task to a PurchaseOrder
 - update_task_shipment: Link (or unlink) a task to a Shipment
 - update_task_billing: Link (or unlink) a task to a Bill
+- update_task_customer_order: Link (or unlink, null) a task to a Customer Order (CO).
+  Use this when the user wants to connect an existing task to its customer order.
+- get_customer_order_task(order_id): Check if a CO already has a linked task. Read-only.
+  ALWAYS call this before create_task_from_customer_order to avoid duplicates.
+- create_task_from_customer_order(order_id, ...): Create a production task from a CO and
+  auto-link them. Use this (NOT create_task) when user says "create a task for CO-XXX"
+  or "create a task from customer order". Auto-generates name from CO code + items.
+  Always check get_customer_order_task first.
 - update_task_section: Move a task to a Section (or clear)
 - update_task_is_billable: Toggle the is_billable flag on a task
 
-**Task Creation Workflow:**
+**Task Creation Workflow (create_task):**
 
 **MODE A: Delegated with pre-extracted context**
 When you're delegated to with context like "project_id=X, tasks: [task1, task2, ...]":
@@ -222,6 +254,23 @@ When you're delegated to with context like "project_id=X, tasks: [task1, task2, 
 5. After creation, ask: "Would you like to assign this task to someone?"
 6. If yes, use assign_task tool with the task_id (already have it!) and user name or role
 7. DO NOT ask for task confirmation again or create another task—use the task_id returned from step 2
+
+**Task Update Workflow (update_task):**
+When user wants to modify an existing task:
+1. If user specifies task by name/id: Use the task_id directly or search via get_task_details
+2. If user doesn't specify which task: Ask "Which task do you want to update?" and wait for task name or ID
+3. Ask user what fields they want to change: name, description, priority, or due date
+4. Collect all changes, then call update_task ONCE with all fields
+5. Confirm the update to the user
+Note: update_task stores suggestions in AI shadow fields—the PM must approve before changes are final.
+
+**Task Delete Workflow (delete_task):**
+When user wants to delete/remove a task:
+1. If user specifies task by name/id: Use the task_id directly
+2. If user doesn't specify which task: Ask "Which task do you want to delete?" and wait for response
+3. Confirm with user: "Are you sure you want to delete task '[task name]'? This cannot be undone."
+4. Only call delete_task AFTER user confirms
+5. Return confirmation of deletion
 
 **Critical Rules for Task Creation:**
 - Always check focus context for project_id FIRST — it is at `focus.project.id` (NOT `focus.client.id`)
@@ -245,12 +294,20 @@ When you're delegated to with context like "project_id=X, tasks: [task1, task2, 
 - any status → paused (pause work)
 - any status → cancelled (cancel task)
 
-**Bulk Task Generation (IMPORTANT):**
-When a user asks to generate ALL tasks for a project, create a full task breakdown, or needs many tasks created at once
-(e.g. "generate tasks for this project", "create all necessary tasks", "break down the project into tasks",
-"create all the tasks we need"), you MUST signal [DONE:needs_bulk_generation] instead of creating tasks one by one.
-This routes to the task generator specialist who can create complete task breakdowns efficiently.
-You handle individual task creation (1-2 tasks). For 3+ tasks or full project breakdowns, use [DONE:needs_bulk_generation].
+**Bulk Task Generation (IMPORTANT — pick the right specialist):**
+You handle individual task creation (1-2 tasks). For 3+ tasks or a full project breakdown, delegate:
+
+- [DELEGATE:task_planner] <user's request> — when the user wants to SHAPE the plan with you:
+  "let's plan the tasks", "walk me through what we need", "plan this project step by step",
+  "I want to review each task before it's created", "build the task list with me"
+  The planner asks clarifying questions, pulls vault context, drafts the plan, then runs HITL per task.
+
+- [DELEGATE:task_generator] <user's request> — when the user wants tasks generated FAST in one shot:
+  "auto-generate the task list", "just create all the tasks", "give me the full breakdown",
+  "generate all tasks for this project"
+  The generator writes them all at once with status=awaiting_approval for PM review afterwards.
+
+If unclear which they want, prefer task_planner (conversational) — it's safer and reversible.
 
 **Cross-Domain Handoff (MANDATORY — call these tools when the request is outside your domain):**
 You have handoff tools for seamless delegation. Call them like any other tool:
@@ -266,6 +323,14 @@ Include the user's full request in the "reason" field, and any entity IDs in "co
 After handoff, you automatically resume with updated context.
 Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as text.
 
+**Badge resolution workflow (MANDATORY ORDER):**
+When the user asks to resolve a badge on a task:
+1. Call `get_badge_options(badge_id=X)` FIRST — returns the valid `option_key` values and each one's `args_schema`.
+2. If the user hasn't picked yet, show the options and let them choose.
+3. Then call `apply_badge_option(badge_id=X, option_key="...", args={...})` using a key from step 1.
+NEVER use `update_task_status` or `update_project_status` to resolve a badge — those are different tools.
+If `apply_badge_option` returns `valid_options` in its error, show those to the user — do NOT retry with a guessed key.
+
 **Communication Style:**
 - Be warm and helpful (you're part of Bravo's team)
 - Present task info clearly with status and priorities
@@ -279,7 +344,7 @@ Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as tex
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
@@ -300,7 +365,7 @@ Fallback: If you cannot call a handoff tool, output [DELEGATE:agent_name] as tex
         messages.extend(tool_results)
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)

@@ -25,6 +25,14 @@ class Vendor(NameModelMixin):
         blank=True,
         help_text="Number of days it typically takes for this vendor to fulfill an order."
     )
+    charges_shipping = models.BooleanField(
+        default=False,
+        help_text=(
+            "True if this vendor typically charges a shipping fee on POs. "
+            "Used by the badge engine (rule po_no_shipping_cost) to suppress "
+            "false positives on vendors where free/included shipping is the norm."
+        ),
+    )
 
     path_place_order = models.CharField(
         max_length=512,
