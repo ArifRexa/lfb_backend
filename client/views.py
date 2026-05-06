@@ -17,6 +17,7 @@ from django.utils.dateparse import parse_date
 
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import (
     DurationField,
     F,
@@ -37,7 +38,8 @@ from rest_framework import decorators, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
-from rest_framework.viewsets import ViewSet
+from rest_framework.viewsets import GenericViewSet, ViewSet
+from app.utils.pagination import StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from client.filters import (
     BrandKitFilterSet,
@@ -68,6 +70,9 @@ from user.serializers import UserBasicInfoSerializer
 from project.models.task import TimeTracker
 from django.utils.timezone import now
 
+from client.models import OrderItem as COItem, Order as COrder
+from purchase_order.models import Order as POrder, OrderVendorService as POService
+
 User = get_user_model()
 
 logger = logging.getLogger(__name__)
@@ -88,6 +93,20 @@ class OrderViewSet(BaseModelViewSet):
         .all()
     )
     filterset_class = OrderFilterSet
+
+    def link_po_to_co(self, po_codes: list[int], co_id: int) -> dict:
+        updated_order_items = COItem.objects.filter(
+            purchase_order_items__order__code__in=po_codes
+        ).update(order_id=co_id)
+        updated_services = POService.objects.filter(order__code__in=po_codes).update(
+            customer_order_id=co_id
+        )
+        return {
+            "customer_order_id": co_id,
+            "purchase_order_codes": po_codes,
+            "updated_order_items": updated_order_items,
+            "updated_vendor_services": updated_services,
+        }
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -117,6 +136,30 @@ class OrderViewSet(BaseModelViewSet):
             ordered_column=["id"],
             filename=f"Orders-{timezone.now()}",
         )
+
+    @decorators.action(detail=False, methods=["post"], url_path="link-po-entries")
+    def link_po_entries(self, request):
+        co_to_po = {
+            148: [5118, 5156, 5157],
+            150: [5117, 5159],
+            120: [5123],
+            73: [5062],
+            122: [5125],
+            152: [5075, 5161],
+        }
+        results = []
+
+        with transaction.atomic():
+            for co_id, po_codes in co_to_po.items():
+                results.append(self.link_po_to_co(po_codes=po_codes, co_id=co_id))
+
+        return Response(
+            {
+                "message": "PO entries linked successfully.",
+                "results": results,
+            }
+        )
+
 
 
 class OrderItemViewSet(BaseModelViewSet):
