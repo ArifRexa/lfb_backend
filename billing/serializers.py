@@ -1016,6 +1016,7 @@ class InvoiceListSerializer(BaseModelSerializer):
 
 class POItemServiceLinkSerializer(BaseModelSerializer):
     po_code = serializers.CharField(source="order.code", read_only=True)
+    representor_serializers = {"vendor_service": MiniVendorServiceSerializer}
 
     class Meta:
         model = POServiceItem
