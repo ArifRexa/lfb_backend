@@ -108,6 +108,40 @@ class OrderViewSet(BaseModelViewSet):
             "updated_vendor_services": updated_services,
         }
 
+    def parse_co_to_po(self, request) -> dict[int, list[int]]:
+        co_to_po = request.data.get("co_to_po")
+        if not isinstance(co_to_po, dict) or not co_to_po:
+            raise ValidationError(
+                {"co_to_po": "Provide a non-empty object mapping co_id to po_codes."}
+            )
+
+        parsed_mapping = {}
+        for raw_co_id, raw_po_codes in co_to_po.items():
+            try:
+                co_id = int(raw_co_id)
+            except (TypeError, ValueError):
+                raise ValidationError(
+                    {"co_to_po": f"Invalid customer order id: {raw_co_id}"}
+                )
+
+            if not isinstance(raw_po_codes, list) or not raw_po_codes:
+                raise ValidationError(
+                    {
+                        "co_to_po": (
+                            f"PO codes for customer order {co_id} must be a non-empty list."
+                        )
+                    }
+                )
+
+            try:
+                parsed_mapping[co_id] = [int(po_code) for po_code in raw_po_codes]
+            except (TypeError, ValueError):
+                raise ValidationError(
+                    {"co_to_po": f"PO codes for customer order {co_id} must be integers."}
+                )
+
+        return parsed_mapping
+
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
         queryset = self.filter_queryset(self.get_queryset()).annotate(
@@ -139,14 +173,7 @@ class OrderViewSet(BaseModelViewSet):
 
     @decorators.action(detail=False, methods=["post"], url_path="link-po-entries")
     def link_po_entries(self, request):
-        co_to_po = {
-            148: [5118, 5156, 5157],
-            150: [5117, 5159],
-            120: [5123],
-            73: [5062],
-            122: [5125],
-            152: [5075, 5161],
-        }
+        co_to_po = self.parse_co_to_po(request)
         results = []
 
         with transaction.atomic():
