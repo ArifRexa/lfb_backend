@@ -100,6 +100,14 @@ def get_llm(
     )
 
 
+def get_opus_llm(temperature: float = 0.1, max_tokens: int = 8000) -> Any:
+    """Return the Opus model for complex action execution and proposal generation."""
+    from ai_agents.config import OPUS_MODEL
+
+    opus_model = getattr(settings, "ANTHROPIC_MODEL_OPUS", OPUS_MODEL)
+    return get_llm(temperature=temperature, max_tokens=max_tokens, model_override=opus_model)
+
+
 class BaseAgent(ABC):
     """
     Abstract base class for AI agents.

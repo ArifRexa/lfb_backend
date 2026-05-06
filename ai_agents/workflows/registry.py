@@ -716,6 +716,157 @@ WORKFLOW_REGISTRY = {
         "confirm_required": True,
         "allowed_roles": _ALL_INTERNAL_ROLES,
     },
+    # -------------------------------------------------------------------------
+    # Slack Messaging Workflows
+    # -------------------------------------------------------------------------
+    "send_slack": {
+        "id": "send_slack",
+        "name": "Send Slack Message",
+        "type": "guided_write",
+        "agent": "slack_management",
+        "triggers": [
+            "send slack message",
+            "send a slack",
+            "message on slack",
+            "slack this to",
+            "notify on slack",
+            "post to slack",
+            "slack the team",
+        ],
+        "required_entities": ["message"],
+        "optional_entities": ["project_id", "channel_id", "thread_ts"],
+        "steps": [
+            {
+                "name": "resolve_slack_target",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.slack_handlers.resolve_slack_target",
+                "description": "Resolve target Slack channel from project_id or channel_id",
+            },
+            {
+                "name": "collect_message",
+                "type": "llm",
+                "description": "Confirm message text and target channel with user",
+            },
+            {
+                "name": "confirm_send",
+                "type": "hitl",
+                "description": "User approves before the message is posted",
+            },
+            {
+                "name": "execute_send_slack",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.slack_handlers.execute_send_slack",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Status Update Workflow
+    # -------------------------------------------------------------------------
+    "update_status": {
+        "id": "update_status",
+        "name": "Update Status",
+        "type": "guided_write",
+        "agent": "general_management",
+        "triggers": [
+            "update status",
+            "change status",
+            "mark as",
+            "set status to",
+            "move to",
+            "change this to",
+        ],
+        "required_entities": ["entity_type", "entity_id", "new_status"],
+        "optional_entities": ["notes"],
+        "steps": [
+            {
+                "name": "resolve_entity_for_status",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.status_handlers.resolve_entity_for_status",
+                "description": "Load current status and valid transitions for the target entity",
+            },
+            {
+                "name": "collect_new_status",
+                "type": "llm",
+                "description": "Present current status and ask which status to move to",
+            },
+            {
+                "name": "confirm_status_change",
+                "type": "hitl",
+                "description": "User confirms the status transition before saving",
+            },
+            {
+                "name": "execute_update_status",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.status_handlers.execute_update_status",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
+    # -------------------------------------------------------------------------
+    # Notification / Alert Workflows
+    # -------------------------------------------------------------------------
+    "send_notification": {
+        "id": "send_notification",
+        "name": "Send In-App Notification",
+        "type": "guided_write",
+        "agent": "general_management",
+        "triggers": [
+            "send notification",
+            "notify user",
+            "send an alert",
+            "send in-app notification",
+            "notify team member",
+        ],
+        "required_entities": ["recipient_ids", "title", "body"],
+        "optional_entities": ["notification_type"],
+        "steps": [
+            {
+                "name": "build_notification_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.notification_handlers.build_notification_preview",
+            },
+            {
+                "name": "confirm_notification",
+                "type": "hitl",
+                "description": "User confirms recipients and message before delivery",
+            },
+            {
+                "name": "execute_send_notification",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.notification_handlers.execute_send_notification",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    "scope_alert": {
+        "id": "scope_alert",
+        "name": "Scope Alert (Internal)",
+        "type": "auto_write",
+        "agent": "general_management",
+        "triggers": [
+            "scope alert",
+            "internal alert",
+            "flag this",
+            "raise an alert",
+            "alert on project",
+        ],
+        "required_entities": ["message"],
+        "optional_entities": ["scope_type", "scope_id", "alert_level"],
+        "steps": [
+            {
+                "name": "execute_scope_alert",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.notification_handlers.execute_scope_alert",
+                "description": "Auto-deliver scoped alert to relevant stakeholders — no HITL gate",
+            },
+        ],
+        "confirm_required": False,
+        "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
 }
 
 

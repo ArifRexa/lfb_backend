@@ -33,6 +33,7 @@ from ai_agents.tools.shipment_tools import (
     GetShipmentSummaryTool,
     ResolveShipmentContextTool,
     CreateShipmentTool,
+    UpdateShipmentTool,
 )
 from ai_agents.tools.memory_tools import RememberPreferenceTool
 
@@ -73,9 +74,10 @@ class ShipmentAgent:
             GetShipmentDetailsTool(),
             GetDelayedShipmentsTool(),
             GetShipmentSummaryTool(),
-            # Creation tools
+            # Write tools (require HITL)
             ResolveShipmentContextTool(),
             CreateShipmentTool(),
+            UpdateShipmentTool(),
             RememberPreferenceTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
@@ -141,10 +143,20 @@ IMPORTANT:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 TRACKING & MONITORING:
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-- search_shipments: Search by tracking number, client, or status
-- get_shipment_details: Full details including items, addresses, timeline
+- search_shipments: Search by tracking number, client, or status (returns ship_via field)
+- get_shipment_details: Full details including items, addresses, timeline, ship_via
 - get_delayed_shipments: Find shipments at risk of delay
 - get_shipment_summary: Status breakdown and stats
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+UPDATING A SHIPMENT:
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Use update_shipment to change: ship_via (carrier), tracking_number, or status_description.
+- ship_via values: FedEx, UPS, USPS, DHL, or any carrier name the user specifies
+- This does NOT change shipment status — status changes happen in the UI
+- Requires HITL approval
+Example: user says "set carrier to FedEx on shipment 2" →
+  call update_shipment(shipment_id=2, ship_via="FedEx")
 
 **Smart Delegation:**
 - "order details" → [DELEGATE:order_management]

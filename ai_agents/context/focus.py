@@ -175,7 +175,72 @@ def _render_entity(entity_type: str, data: dict) -> str:
     return ""
 
 
-def format_focus_for_prompt(focus: dict, user_context: list | None = None) -> str:
+def fetch_focus_badges(focus: dict) -> list[dict]:
+    """
+    Query open (unresolved) badges for entities currently in focus.
+
+    Returns a list of lightweight dicts safe for prompt rendering.
+    Returns empty list if no focused entities or on any DB error.
+    """
+    from django.contrib.contenttypes.models import ContentType  # noqa
+
+    results: list[dict] = []
+
+    _MODEL_MAP = {
+        "project": ("project", "project"),
+        "order": ("project", "clientorder"),
+        "task": ("project", "task"),
+        "client": ("client", "client"),
+    }
+
+    try:
+        from ai_agents.models import Badge  # noqa
+
+        for entity_type, (app_label, model_name) in _MODEL_MAP.items():
+            entity = focus.get(entity_type)
+            if not entity or not entity.get("id"):
+                continue
+            try:
+                ct = ContentType.objects.get(app_label=app_label, model=model_name)
+                badges = Badge.objects.filter(
+                    content_type=ct,
+                    object_id=entity["id"],
+                    resolved_at__isnull=True,
+                ).values("id", "badge_type", "description", "rule_key")[:10]
+                for b in badges:
+                    results.append(
+                        {
+                            "entity_type": entity_type,
+                            "entity_id": entity["id"],
+                            **b,
+                        }
+                    )
+            except Exception:
+                continue
+    except Exception:
+        pass
+
+    return results
+
+
+def format_badges_for_prompt(badges: list[dict]) -> str:
+    """Render active badges as a compact prompt section."""
+    if not badges:
+        return ""
+    lines = []
+    for b in badges:
+        label = f"[{b.get('badge_type', '?').upper()}]"
+        entity = f"{b.get('entity_type', '')}:{b.get('entity_id', '')}"
+        desc = b.get("description", b.get("rule_key", ""))
+        lines.append(f"  {label} {entity} — {desc}")
+    return "**Active Badges (open issues):**\n" + "\n".join(lines)
+
+
+def format_focus_for_prompt(
+    focus: dict,
+    user_context: list | None = None,
+    badges: list | None = None,
+) -> str:
     """
     Render focus context as a readable string for agent system prompts.
 
@@ -184,6 +249,7 @@ def format_focus_for_prompt(focus: dict, user_context: list | None = None) -> st
     — the AI can reference these as hints without assuming they're still active.
 
     Optionally include user_context (persisted user preferences, etc.).
+    Optionally include badges (open badge alerts on focused entities).
 
     Returns empty string if no focus and no user_context is set.
     """
@@ -203,6 +269,7 @@ def format_focus_for_prompt(focus: dict, user_context: list | None = None) -> st
             confirmed_lines.append(line)
 
     uc_section = format_user_context_for_prompt(user_context or [])
+    badge_section = format_badges_for_prompt(badges or [])
 
     parts = []
     if confirmed_lines:
@@ -212,6 +279,8 @@ def format_focus_for_prompt(focus: dict, user_context: list | None = None) -> st
             "**Last session context (auto-loaded — confirm before acting):**\n"
             + "\n".join(seeded_lines)
         )
+    if badge_section:
+        parts.append(badge_section)
     if uc_section:
         parts.append(uc_section)
     return "\n\n".join(parts) if parts else ""

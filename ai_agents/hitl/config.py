@@ -115,6 +115,7 @@ TOOLS_REQUIRE_APPROVAL = [
     "skip_draft_task",
     # Shipment write operations
     "create_shipment",
+    "update_shipment",
     # Address write operations
     "create_address",
     "update_address",
@@ -1011,6 +1012,27 @@ TOOL_FIELD_SCHEMAS = {
             "order_id", "client_id",
             "ship_to_address_id", "ship_from_address_id", "return_to_address_id",
         ],
+    },
+    # -- Shipment update --
+    "update_shipment": {
+        "editable": {
+            "ship_via": {
+                "type": "text",
+                "required": False,
+                "label": "Carrier / Ship Via (e.g. FedEx, UPS, USPS, DHL)",
+            },
+            "tracking_number": {
+                "type": "text",
+                "required": False,
+                "label": "Tracking Number",
+            },
+            "status_description": {
+                "type": "text",
+                "required": False,
+                "label": "Status Description / Notes",
+            },
+        },
+        "read_only": ["shipment_id"],
     },
     # -- Address creation --
     "create_address": {

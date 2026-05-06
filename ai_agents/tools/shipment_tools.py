@@ -69,6 +69,7 @@ class SearchShipmentsTool(BaseTool):
             results.append({
                 "id": s.id,
                 "tracking_number": s.tracking_number or None,
+                "ship_via": s.ship_via or None,
                 "client": s.client.name if s.client else None,
                 "order_code": s.order.code if s.order else None,
                 "status": s.status,
@@ -140,6 +141,7 @@ class GetShipmentDetailsTool(BaseTool):
         return {
             "id": s.id,
             "tracking_number": s.tracking_number or None,
+            "ship_via": s.ship_via or None,
             "client": {"id": s.client_id, "name": s.client.name} if s.client else None,
             "order": {"id": s.order_id, "code": s.order.code} if s.order else None,
             "status": s.status,
@@ -568,3 +570,83 @@ class CreateShipmentTool(BaseTool):
 
         except Exception as e:
             return {"error": f"Failed to create shipment: {str(e)}"}
+
+
+# =============================================================================
+# UPDATE SHIPMENT
+# =============================================================================
+
+
+class UpdateShipmentInput(BaseModel):
+    shipment_id: int = Field(description="Shipment ID to update")
+    ship_via: Optional[str] = Field(default=None, description="Shipping carrier or method e.g. FedEx, UPS, USPS, DHL")
+    tracking_number: Optional[str] = Field(default=None, description="Manual tracking number")
+    status_description: Optional[str] = Field(default=None, description="Additional status notes")
+
+
+class UpdateShipmentTool(BaseTool):
+    """
+    Update editable fields on an existing shipment: ship_via, tracking_number, status_description.
+    Does NOT change status (use the status workflow for that).
+    Requires HITL approval.
+    """
+
+    name: str = "update_shipment"
+    description: str = """
+    Update editable fields on an existing shipment:
+    - ship_via: carrier name (FedEx, UPS, USPS, DHL, etc.)
+    - tracking_number: manual tracking number
+    - status_description: additional notes about the shipment status
+    Does NOT change shipment status — use the status workflow for that.
+    Requires HITL approval.
+    """
+    args_schema: Type[BaseModel] = UpdateShipmentInput
+
+    def _run(self, shipment_id: int, ship_via: Optional[str] = None,
+             tracking_number: Optional[str] = None, status_description: Optional[str] = None) -> Dict[str, Any]:
+        return self._update_sync(shipment_id, ship_via, tracking_number, status_description)
+
+    async def _arun(self, shipment_id: int, ship_via: Optional[str] = None,
+                    tracking_number: Optional[str] = None, status_description: Optional[str] = None) -> Dict[str, Any]:
+        return await sync_to_async(self._update_sync)(shipment_id, ship_via, tracking_number, status_description)
+
+    def _update_sync(self, shipment_id: int, ship_via: Optional[str],
+                     tracking_number: Optional[str], status_description: Optional[str]) -> Dict[str, Any]:
+        from client.models import Shipment
+
+        try:
+            shipment = Shipment.objects.get(id=shipment_id)
+        except Shipment.DoesNotExist:
+            return {"error": f"Shipment {shipment_id} not found"}
+
+        update_fields = []
+        changes = {}
+
+        if ship_via is not None:
+            shipment.ship_via = ship_via.strip()
+            update_fields.append("ship_via")
+            changes["ship_via"] = ship_via.strip()
+
+        if tracking_number is not None:
+            shipment.tracking_number = tracking_number.strip() or None
+            update_fields.append("tracking_number")
+            changes["tracking_number"] = tracking_number.strip() or None
+
+        if status_description is not None:
+            shipment.status_description = status_description.strip()
+            update_fields.append("status_description")
+            changes["status_description"] = status_description.strip()
+
+        if not update_fields:
+            return {"error": "No fields provided to update. Provide at least one of: ship_via, tracking_number, status_description."}
+
+        update_fields.append("updated_at")
+        Shipment.objects.filter(pk=shipment_id).update(**{f: getattr(shipment, f) for f in update_fields if f != "updated_at"})
+
+        return {
+            "success": True,
+            "shipment_id": shipment_id,
+            "updated_fields": update_fields,
+            "changes": changes,
+            "message": f"Shipment #{shipment_id} updated: {', '.join(f'{k}={v}' for k, v in changes.items())}",
+        }

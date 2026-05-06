@@ -7,6 +7,7 @@ Admin interface for viewing and managing chat sessions.
 from django.contrib import admin
 from ai_agents.models import (
     Badge,
+    BravoCorrection,
     ChatSession,
     ChatMessage,
     ChatSessionEvent,
@@ -15,6 +16,7 @@ from ai_agents.models import (
     BusinessOperation,
     WorkflowDraft,
     BravoAuditEvent,
+    SystemPromptTemplate,
     UserContext,
 )
 
@@ -274,3 +276,42 @@ class BadgeAdmin(admin.ModelAdmin):
     def description_short(self, obj):
         return obj.description[:60] + "..." if len(obj.description) > 60 else obj.description
     description_short.short_description = "Description"
+
+
+@admin.register(SystemPromptTemplate)
+class SystemPromptTemplateAdmin(admin.ModelAdmin):
+    list_display = ["key", "version", "is_active", "change_summary", "created_at"]
+    list_filter = ["key", "is_active"]
+    search_fields = ["key", "change_summary", "body"]
+    readonly_fields = ["created_at", "updated_at"]
+    actions = ["activate_selected"]
+
+    def activate_selected(self, request, queryset):
+        for template in queryset:
+            template.activate()
+        self.message_user(request, f"Activated {queryset.count()} template(s).")
+    activate_selected.short_description = "Activate selected templates"
+
+
+@admin.register(BravoCorrection)
+class BravoCorrectionAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "correction_type",
+        "session",
+        "created_by",
+        "reviewed_at",
+        "reviewed_by",
+        "created_at",
+    ]
+    list_filter = ["correction_type", "reviewed_at", "created_at"]
+    search_fields = ["user_expected", "reviewer_note", "session__session_id"]
+    readonly_fields = ["created_at", "updated_at", "session", "message"]
+    raw_id_fields = ["reviewed_by"]
+
+    def save_model(self, request, obj, form, change):
+        if "reviewed_at" in form.changed_data and not obj.reviewed_at:
+            from django.utils import timezone
+            obj.reviewed_at = timezone.now()
+            obj.reviewed_by = request.user
+        super().save_model(request, obj, form, change)

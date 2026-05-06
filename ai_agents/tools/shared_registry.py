@@ -33,6 +33,7 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         VaultReadNoteTool,
         VaultBacklinksTool,
         VaultListByTagTool,
+        VaultListRecentTool,
         GetUserChatSessionsTool,
         GetChatSessionMessagesTool,
     )
@@ -51,6 +52,7 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         VaultReadNoteTool(),
         VaultBacklinksTool(),
         VaultListByTagTool(),
+        VaultListRecentTool(),
         # Chat history (staff-only — tools self-gate by role).
         GetUserChatSessionsTool(),
         GetChatSessionMessagesTool(),

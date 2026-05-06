@@ -106,8 +106,11 @@ class BillingAgent:
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
         agent_context = state.get("agent_context", {})
+        from ai_agents.context.focus import fetch_focus_badges
+
         focus = agent_context.get("focus", {})
-        context_section = format_focus_for_prompt(focus)
+        badges = fetch_focus_badges(focus)
+        context_section = format_focus_for_prompt(focus, badges=badges)
         if context_section:
             context_section = "\n" + context_section + "\n"
 

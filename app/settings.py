@@ -564,8 +564,9 @@ OPENAI_MODEL = env.str("OPENAI_MODEL", "gpt-4o-mini")
 OPENAI_MODEL_FAST = env.str("OPENAI_MODEL_FAST", "gpt-4o-mini")
 
 ANTHROPIC_API_KEY = env.str("ANTHROPIC_API_KEY", "")
-ANTHROPIC_MODEL = env.str("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+ANTHROPIC_MODEL = env.str("ANTHROPIC_MODEL", "claude-sonnet-4-6")
 ANTHROPIC_MODEL_FAST = env.str("ANTHROPIC_MODEL_FAST", "claude-haiku-4-5")
+ANTHROPIC_MODEL_OPUS = env.str("ANTHROPIC_MODEL_OPUS", "claude-opus-4-7")
 
 # LLM provider switch: "openai" (default/fallback) or "anthropic"
 LLM_PROVIDER = env.str("LLM_PROVIDER", "openai").lower()

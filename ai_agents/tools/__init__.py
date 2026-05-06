@@ -165,6 +165,7 @@ from ai_agents.vault.tools import (
     VaultReadNoteTool,
     VaultBacklinksTool,
     VaultListByTagTool,
+    VaultListRecentTool,
 )
 from .project_task_extensions import (
     UpdateProjectHourlyRateTool,
@@ -208,10 +209,15 @@ from .address_tools import (
     CreateAddressTool,
     UpdateAddressTool,
 )
-# Shipment creation tools
+# Shipment tools
 from .shipment_tools import (
     ResolveShipmentContextTool,
     CreateShipmentTool,
+    SearchShipmentsTool,
+    GetShipmentDetailsTool,
+    GetDelayedShipmentsTool,
+    GetShipmentSummaryTool,
+    UpdateShipmentTool,
 )
 
 
@@ -365,6 +371,7 @@ __all__ = [
     "VaultReadNoteTool",
     "VaultBacklinksTool",
     "VaultListByTagTool",
+    "VaultListRecentTool",
     # Client Portal Phase 3 — reorder / design feedback / timeline / export
     "ReorderPastOrderTool",
     "SubmitDesignFeedbackTool",
@@ -384,7 +391,12 @@ __all__ = [
     "GetAddressDetailsTool",
     "CreateAddressTool",
     "UpdateAddressTool",
-    # Shipment creation
+    # Shipment tools
     "ResolveShipmentContextTool",
     "CreateShipmentTool",
+    "SearchShipmentsTool",
+    "GetShipmentDetailsTool",
+    "GetDelayedShipmentsTool",
+    "GetShipmentSummaryTool",
+    "UpdateShipmentTool",
 ]
