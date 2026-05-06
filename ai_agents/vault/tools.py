@@ -147,3 +147,41 @@ class VaultListByTagTool(BaseTool):
 
     async def _arun(self, tag: str) -> dict[str, Any]:
         return await sync_to_async(self._run)(tag=tag)
+
+
+# =============================================================================
+# VAULT LIST RECENT
+# =============================================================================
+
+
+class VaultListRecentInput(BaseModel):
+    days: int = Field(default=7, description="Look back N days (1-30)")
+    limit: int = Field(default=20, description="Max notes to return (1-50)")
+
+
+class VaultListRecentTool(BaseTool):
+    name: str = "vault_list_recent"
+    description: str = (
+        "List vault notes modified in the last N days, sorted newest-first. "
+        "Use when asked 'what's been updated this week', 'recent decisions', "
+        "'what changed lately', or any question about recent vault activity."
+    )
+    args_schema: Type[BaseModel] = VaultListRecentInput
+
+    def _run(self, days: int = 7, limit: int = 20) -> dict[str, Any]:
+        import time
+
+        days = min(max(int(days), 1), 30)
+        limit = min(max(int(limit), 1), 50)
+        cutoff = time.time() - (days * 86400)
+        loader = VaultLoader.instance()
+        notes = [n for n in loader.scan() if n.mtime >= cutoff]
+        notes.sort(key=lambda n: -n.mtime)
+        result = [
+            {"path": n.path, "title": n.title, "tags": n.tags}
+            for n in notes[:limit]
+        ]
+        return {"days": days, "count": len(result), "notes": result}
+
+    async def _arun(self, days: int = 7, limit: int = 20) -> dict[str, Any]:
+        return await sync_to_async(self._run)(days=days, limit=limit)

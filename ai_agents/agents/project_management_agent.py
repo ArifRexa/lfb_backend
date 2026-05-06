@@ -186,8 +186,11 @@ class ProjectManagementAgent:
                 },
             )
 
+        from ai_agents.context.focus import fetch_focus_badges
+
         user_context = state.get("user_context", [])
-        context_section = format_focus_for_prompt(focus, user_context=user_context)
+        badges = fetch_focus_badges(focus)
+        context_section = format_focus_for_prompt(focus, user_context=user_context, badges=badges)
         if context_section:
             context_section = "\n" + context_section + "\n"
 
