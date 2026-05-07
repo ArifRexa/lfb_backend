@@ -182,3 +182,24 @@ def evaluate_shipment_badges(sender, instance, **kwargs):
 @receiver(post_save, sender="client.ClientProfile")
 def evaluate_clientprofile_badges(sender, instance, **kwargs):
     _safe_signal_handler(instance)
+
+
+# ---------------------------------------------------------------------------
+# Schema embedding auto-sync on migration
+# ---------------------------------------------------------------------------
+
+from django.db.models.signals import post_migrate
+
+
+@receiver(post_migrate)
+def sync_schema_embeddings_on_migrate(sender, **kwargs):
+    """Keep schema embeddings fresh after every migration run.
+    Only runs when the ai_agents app is migrated to avoid firing once per installed app.
+    """
+    if getattr(sender, "name", None) != "ai_agents":
+        return
+    try:
+        from ai_agents.reporting.schema.sync import SchemaEmbeddingSyncService
+        SchemaEmbeddingSyncService().sync()
+    except Exception:
+        pass  # Never block migrations

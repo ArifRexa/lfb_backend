@@ -40,6 +40,13 @@ _OPUS_WORKFLOW_IDS = frozenset(
 )
 
 
+# ── Reporting pipeline mode ───────────────────────────────────────────────────
+# Set to True to bypass ORM tools and always run every reporting question
+# through the full NL SQL generator pipeline. Use this to test SQL generation.
+# Set back to False for normal production use (ORM tools are faster + cheaper).
+REPORTING_FORCE_SQL_PIPELINE: bool = True
+
+
 def select_model(user_message: str = "", workflow_id: str = "") -> str:
     """
     Heuristic: return OPUS_MODEL for complex action execution, SONNET_MODEL otherwise.

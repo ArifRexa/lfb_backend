@@ -225,6 +225,60 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "inventory_management",
         None,
     ),
+    # Reporting / Analytics — aggregate & cross-table queries
+    # These must be listed BEFORE billing_management shortcuts so that
+    # analytics phrases ("margin", "AR aging", "revenue analysis") are
+    # captured here rather than falling to the lookup-only billing agent.
+    (
+        re.compile(r"\b(margin|profitability|gross\s+profit)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bAR\s+aging\b|\baccounts?\s+receivable\s+aging\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\brevenue\s+(analysis|breakdown|summary|per|by|this|last)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\btotal\s+revenue\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bhours?\s+(logged|tracked)\b|\btime\s+logged\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bvendor\s+(lead\s+times?|spend|performance)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\btask\s+(throughput|output|completion\s+rate)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bstaff\s+(productivity|output|performance)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bclient\s+(order\s+history|billing\s+summary|revenue)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bprocurement\s+spend\b", re.I),
+        "reporting",
+        None,
+    ),
     # Billing management
     (
         re.compile(r"\b(search|find|show|list|get)\b.+\binvoices?\b", re.I),

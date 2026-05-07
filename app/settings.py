@@ -63,6 +63,7 @@ THIRD_PARTY_APPS = [
     "django_celery_results",
     "oauth2_provider",
     "channels",
+    "pgvector",
 ]
 
 APPS = [

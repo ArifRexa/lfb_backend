@@ -212,6 +212,19 @@ AGENT_REGISTRY = {
         ),
         "allowed_for_clients": True,
     },
+    "reporting": {
+        "class": "ai_agents.agents.reporting_agent.ReportingAgent",
+        "description": (
+            "Natural-language business reporting: revenue, margins, AR aging, task throughput, "
+            "time logged, vendor spend, inventory status, and any cross-domain analytics query. "
+            "Route here for questions like 'what's our margin this month', "
+            "'show me AR aging', 'how many tasks did the team complete last quarter', "
+            "'vendor lead times', 'inventory levels'. "
+            "Do NOT route here for single-record lookups or action requests — those go to the "
+            "dedicated management agents."
+        ),
+        "allowed_for_clients": False,
+    },
 }
 
 
@@ -385,6 +398,14 @@ Route to the correct specialist by responding with ONLY the route marker:
 
 - [ROUTE:fireflies_management] -- Fireflies meeting queries, transcript search, participant lookup, meeting statistics
   Examples: "today's fireflies meetings", "meetings with steve.adams@adventuregear.com", "fireflies meeting stats", "what meetings did John attend", "details of yesterday's meeting"
+
+- [ROUTE:reporting] -- cross-table business analytics, aggregated metrics, and multi-period trend reports
+  ONLY for analytics/aggregate questions — NOT for single-record lookups (those go to their domain agent)
+  Examples: "what's our margin this month", "total revenue this quarter", "AR aging report", "accounts receivable aging",
+  "how many tasks did the team complete last month", "time logged per person", "vendor lead times",
+  "vendor spend breakdown", "client order history summary", "inventory levels report",
+  "profitability by client", "staff productivity report", "hours logged by user"
+  DO NOT route here for: "show invoice #123", "find order CO-047", "check stock for product X" (those are lookups)
 
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]

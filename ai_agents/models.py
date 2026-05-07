@@ -998,3 +998,5 @@ class BravoCorrection(ModelMixin):
 
     def __str__(self):
         return f"BravoCorrection [{self.correction_type}] on session {self.session_id}"
+
+from ai_agents.reporting.schema.models import SchemaEmbedding  # noqa: F401
