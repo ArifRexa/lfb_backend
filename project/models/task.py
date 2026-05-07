@@ -373,7 +373,7 @@ class Task(ModelMixin, Timer):
         return value
 
     def clean_assigned_by(self, value):
-        if not value:
+        if not self.pk and not value:
             return self.created_by
         return value
 
