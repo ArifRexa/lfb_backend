@@ -29,6 +29,12 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         GetProjectDetailsByIdTool,
         GetClientProjectsTool,
         SmartSearchTool,
+        VaultSearchTool,
+        VaultReadNoteTool,
+        VaultBacklinksTool,
+        VaultListByTagTool,
+        GetUserChatSessionsTool,
+        GetChatSessionMessagesTool,
     )
 
     tools = [
@@ -40,8 +46,26 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         SearchProjectsTool(),
         GetProjectDetailsByIdTool(),
         GetClientProjectsTool(),
+        # Vault tools — universal, available to every agent.
+        VaultSearchTool(),
+        VaultReadNoteTool(),
+        VaultBacklinksTool(),
+        VaultListByTagTool(),
+        # Chat history (staff-only — tools self-gate by role).
+        GetUserChatSessionsTool(),
+        GetChatSessionMessagesTool(),
     ]
     return {t.name: t for t in tools}
+
+
+# Tools available to every agent regardless of domain — vault is universal
+# knowledge, unlike scoped client/project lookups.
+UNIVERSAL_SHARED_TOOLS: list[str] = [
+    "vault_search",
+    "vault_read_note",
+    "vault_backlinks",
+    "vault_list_by_tag",
+]
 
 
 def get_shared_tools() -> dict[str, BaseTool]:
@@ -137,8 +161,20 @@ def get_shared_tools_for_agent(agent_name: str) -> list[BaseTool]:
         "project_management": [
             "search_clients",
             "get_client_details",
+            # Staff lookup of another user's Bravo chat history.
+            "get_user_chat_sessions",
+            "get_chat_session_messages",
+        ],
+        # Dashboard agent reviews ops state for Owners / PMs — give it the
+        # chat-history read tools so they can ask "show me Sarah's recent chats".
+        "dashboard": [
+            "get_user_chat_sessions",
+            "get_chat_session_messages",
         ],
     }
 
-    tool_names = AGENT_SHARED_TOOLS.get(agent_name, [])
+    # Every agent gets the universal (vault) tools, plus its scoped read tools.
+    # Dedupe while preserving order in case a key is listed in both.
+    scoped = AGENT_SHARED_TOOLS.get(agent_name, [])
+    tool_names = list(dict.fromkeys(UNIVERSAL_SHARED_TOOLS + scoped))
     return [registry[name] for name in tool_names if name in registry]

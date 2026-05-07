@@ -58,6 +58,12 @@ class ProjectTaskGeneratorAgent(BaseAgent):
     default_model = "gpt-4o-mini"
     default_temperature = 0.1  # Low temperature for consistent, predictable task generation
     default_max_tokens = 8000
+    # Each create_task is ~2 graph steps (tool call + tool result). The prompt
+    # tells the LLM to make subtasks for every main task, so 8 main × 4 sub
+    # = 64+ steps for a complex project. Default 50 is too tight — observed
+    # crash on Flavius Portfolio after ~17 tasks. Raised to 150 to give the
+    # batch path enough headroom; bound is the prompt's task cap, not this.
+    default_recursion_limit = 150
 
     def get_system_prompt(self) -> str:
         """Return system prompt for task generation."""

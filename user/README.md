@@ -1,80 +1,124 @@
-# `user` package
+# User Module (`user`)
 
-The user package is the identity and people layer of the platform. Everything
-that needs to know *who someone is*, *what role they play*, and *how they sign
-in* starts here.
+## Module Purpose
 
-## What this app is for
+The `user` module is the identity and account-management layer for the backend. It owns:
 
-This app models the people who interact with the business:
-- **Internal team members** (project managers, designers, production, photographers, warehouse, admins).
-- **Business clients** that the agency serves.
-- **Owners and super admins** who run the platform itself.
+- core user authentication identity (`AUTH_USER_MODEL`),
+- role hierarchy and reporting relationships,
+- user address book records,
+- public auth flows for password reset and JWT token issuance.
 
-It also owns the **authentication surface** — logging in, resetting passwords,
-JWT tokens — and the **addresses** tied to users for billing and shipping.
+It is a foundational dependency for most other apps that reference account ownership, assignees, clients, and approvers.
 
-## What it actually does today
+## What This Module Owns
 
-- Stores a single `User` record for every person in the system, internal or
-  external, with name, email, phone, profile image, DOB, and role.
-- Classifies users through a role system (Super Admin, Admin, Owner, Project
-  Manager, Design Lead, Jr. Designer, Production Lead, Jr. Production, Sr./Jr.
-  Photographer, Warehouse, Client, Other) and derives a reporting hierarchy
-  from those roles.
-- Supports a **self-referencing superior / subordinate** structure, so managers
-  can see who reports to them without a separate org-chart model.
-- Manages **access halts** (application pending, subscription expired, banned)
-  with a reason description, so we can gate access without deleting accounts.
-- Treats **clients as first-class users** via a `ClientUser` proxy model, and
-  carries client-specific billing fields directly on the user record
-  (retainer amount, billing type, tax value/type, service markup, Shopify
-  inventory flags).
-- Manages **addresses** per user, with separate billing vs. shipping flags and
-  a single default for each type enforced at the database level.
-- Exposes **authentication flows**: JWT token issue/refresh, password reset
-  email, and password reset confirmation.
-- Provides **account-facing endpoints**: list users, get the current user
-  (`/me`), upload profile image, register a partial user, fetch a user’s
-  subordinates, and list clients with their business-side fields.
+- Models:
+  - `User` (custom auth model),
+  - `ClientUser` (proxy model filtering role=`client`),
+  - `Address`,
+  - `AccessPolicy` (ACL scaffold model in `models/acl.py`).
+- User/account API surfaces:
+  - `UserViewSet`,
+  - `AddressViewSet`,
+  - `AuthViewSet`.
+- Serializers for user CRUD, public profile info, image upload, partial registration, password reset, and address CRUD.
+- Filters:
+  - `UserFilterSet`,
+  - `AddressFilterSet`.
+- Bootstrap command:
+  - `python manage.py setup` seeds user hierarchy and merch catalog.
 
-## Where we are right now
+## Main Data Flow
 
-- Core user model, roles, and authentication are **in place and in active use**
-  across the rest of the platform.
-- Client/business fields live on the user model today — this is working but is
-  a known point of future cleanup as billing and client packages grow.
-- An `AccessPolicy` model is scaffolded for future fine-grained ACLs
-  (principal / action / resource / fields), but the platform is not yet
-  enforcing permissions through it — role checks still drive authorization.
-- Password reset flow (email + reset) is wired end-to-end with templates under
-  `user/templates/user/email/`.
-- Address management supports default billing and default shipping with
-  database-level uniqueness constraints.
+- **User CRUD and listing**
+  - `UserViewSet` uses `UserSerializer` by default and action-specific serializers for list/me/clients/upload-image/partial-registration.
+  - Passwords are hashed in serializer validation (`make_password`) before persistence.
+- **Partial registration flow**
+  - `POST /users/partial-registration/` creates inactive users with `access_halt_reason=application_pending`.
+  - After creation, admin/staff recipients (`notify_on_user_reg=True`) are emailed.
+- **Password reset flow**
+  - `POST /auth/send-reset-password-email/` resolves user by username/email, generates token+uid, renders selected email template, and sends reset link.
+  - `POST /auth/reset-password/` validates token+uid and updates password via `set_password`.
+- **Address flow**
+  - `AddressViewSet` manages address records linked to users.
+  - DB-level unique constraints enforce one default billing and one default shipping address per user.
 
-## What it connects to
+## API Endpoints And What Each Endpoint Does
 
-- **`client`** — client-specific profiles and billing type choices extend what
-  lives on `User`.
-- **`project` / `purchase_order` / `billing`** — consume users for ownership,
-  assignment, approvals, and invoicing.
-- **`notification`** — delivers account and auth-related messages to users.
-- **`integration`** — links external identities (e.g. Gmail, Slack) to internal
-  users.
+Routes are under `/api/v1/user/` (mounted from `app/urls_api.py`).
 
-## What’s next / open threads
+- **Users (`UserViewSet`)**
+  - `GET /users/` list users (filtered/searchable).
+  - `POST /users/` create user.
+  - `GET /users/{id}/` retrieve user.
+  - `PUT/PATCH /users/{id}/` update user.
+  - `DELETE /users/{id}/` delete user.
+  - `GET /users/me/` current authenticated user payload.
+  - `PUT /users/{id}/upload-image/` upload/update profile image (multipart).
+  - `POST /users/partial-registration/` unauthenticated lightweight registration endpoint.
+  - `GET /users/{id}/subordinates/` paginated direct reports.
+  - `GET /users/clients/` paginated client-focused list (cached 5 minutes).
+- **Addresses (`AddressViewSet`)**
+  - Full CRUD on `/addresses/` with filtering/search/order support.
+- **Auth (`AuthViewSet`)**
+  - `POST /auth/send-reset-password-email/` sends reset email.
+  - `POST /auth/reset-password/` resets password with token+uid.
+- **JWT**
+  - `POST /auth/token/` obtain access/refresh token pair.
+  - `POST /auth/token/refresh/` refresh access token.
 
-- Move client-specific commercial fields off `User` into the client profile to
-  keep the user model focused on identity.
-- Turn the scaffolded `AccessPolicy` into real permission enforcement and
-  retire ad-hoc role checks where possible.
-- Add email verification UX on top of the existing `email_verified_at` field.
-- Formalize team membership (the `teams` serializer/view scaffolding exists but
-  is not yet active).
+Note: `TeamViewSet` exists in code but router registration is commented out, so team endpoints are currently inactive.
 
-<!-- AUTO:START -->
-## Recent Changes (Last 24 Hours)
-- No file changes in this package during the last 24 hours.
+## Important Models And Relationships
 
-Last updated: 2026-04-24
-<!-- AUTO:END -->
+- `User`
+  - Custom auth model (`USERNAME_FIELD=email`, unique username+email, role, superior hierarchy, access-halt fields).
+  - Includes client-commercial fields (`billing_type`, `retainer_amount`, `tax_*`, `service_markup_*`, Shopify flags).
+  - `clean_is_shopify_inventory` enforces `shopify_store_code` when Shopify inventory flag is true.
+- `ClientUser`
+  - Proxy model over `User`; save() forces role to `client`.
+- `Address`
+  - FK to `User` with billing/shipping flags and default flags.
+  - Unique constraints:
+    - one `is_default_billing_address=True` per user,
+    - one `is_default_shipping_address=True` per user.
+- `AccessPolicy` (ACL scaffold)
+  - Stores principal/action/resource/field arrays with wildcard semantics.
+  - Present but not wired into request permission enforcement in this module.
+
+## Background Jobs / Async Processing
+
+- No Celery tasks or signal handlers are defined in this module.
+- Side effects are synchronous:
+  - password-reset email send,
+  - admin-notification email on partial registration,
+  - setup command seeding users/catalog.
+
+## External Integrations And Dependencies
+
+- Django auth stack (`AbstractBaseUser`, `PermissionsMixin`, `UserManager` inheritance).
+- DRF + SimpleJWT for token endpoints.
+- Custom email backend from project settings is used implicitly by `send_mail`.
+- Imports billing type enum from `client.constants` and seeds merch catalog via `project.management.catalog_seed`.
+- Admin action for `ClientUser` triggers inventory sync through `inventory.Product.sync_shopify_inventory_for_client`.
+
+## Important Settings, Env Vars, Or Operational Assumptions
+
+- `AUTH_USER_MODEL` must remain `user.User`.
+- Password-reset links use `APP_FRONTEND_BASE_URL` and email sender uses `DEFAULT_FROM_EMAIL`.
+- Partial registration notification email assumes user model has `notify_on_user_reg` and admin/staff roles configured.
+- Image uploads are converted to WEBP through shared `convert_to_webp` utility in model clean hook.
+
+## Known Caveats, Edge Cases, And Design Notes
+
+- Inferred from code: `TeamViewSet` references fields like `user_role`/`full_name` and role `HOST` not present in current `User` model/constants; this path appears stale and is not routed.
+- Inferred from code: `generate_username()` in `user/utils.py` uses an empty `patterns` list and would fail if called; currently unused in active flow.
+- `get_password_reset_token_for_email_or_username` raises validation error for unknown users, but view returns a generic success-style message only when serializer succeeds; behavior is not fully “silent” for nonexistent users.
+- `User.is_password_set` checks `self.password != ""`; Django hashed-password semantics may make this less meaningful than checking unusable-password state.
+- `UserFilterSet.filter_superior` currently ignores the provided superior ID and applies a broad role filter (temporary simplification comment in code).
+- `UserViewSet.get_clients` uses cached response for 5 minutes; recent client changes may appear delayed.
+
+## Daily Maintenance Note
+
+This README should be reviewed and refreshed regularly. A nightly script updates package/app README files, but this document should still be validated against the real code whenever auth logic, user model fields, role rules, or API behavior changes.

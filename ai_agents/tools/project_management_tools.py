@@ -8,16 +8,22 @@ Provides comprehensive tools for:
 - Task statistics and analytics
 """
 
-from typing import Any, Dict, Optional, Type
 from datetime import timedelta
-from asgiref.sync import sync_to_async
-from pydantic import BaseModel, Field
-from langchain_core.tools import BaseTool
-from django.db.models import Q
-from django.utils import timezone
+from typing import Any, Dict, Optional, Type
 
-from project.models import Project
+from asgiref.sync import sync_to_async
+from django.db.models import ExpressionWrapper, F, Q
+from django.utils import timezone
+from langchain_core.tools import BaseTool
+from pydantic import BaseModel, Field
+
+from ai_agents.tools._scope import (
+    client_must,
+    client_owns,
+    scope_queryset_for_user,
+)
 from project.constants import ProjectStatusChoices, TaskStatusChoices
+from project.models import Project, Task
 
 # =============================================================================
 # UNIFIED PROJECT DETAILS FORMATTER
@@ -172,6 +178,7 @@ class SearchProjectsTool(BaseTool):
     ) -> Dict[str, Any]:
         """Execute search - concise results."""
         queryset = Project.objects.select_related("client", "work_type")
+        queryset = scope_queryset_for_user(queryset, client_path="client")
 
         # Build search query
         search_q = (
@@ -260,6 +267,7 @@ class SearchProjectByCodeTool(BaseTool):
         qs = Project.objects.select_related("client", "work_type").filter(
             code__iexact=normalized
         )
+        qs = scope_queryset_for_user(qs, client_path="client")
         count = qs.count()
 
         if count == 0:
@@ -360,6 +368,10 @@ class GetClientProjectsTool(BaseTool):
             Q(client__name__icontains=client_name)
             | Q(client__email__icontains=client_name)
         )
+        # CLIENT users: regardless of what name they typed, only their own
+        # projects come back. This also handles the case where a CLIENT tries
+        # to search another client by name — they get nothing.
+        queryset = scope_queryset_for_user(queryset, client_path="client")
 
         if status_filter:
             queryset = queryset.filter(status=status_filter)
@@ -446,6 +458,11 @@ class GetProjectDetailsByIdTool(BaseTool):
             project = Project.objects.select_related("client", "work_type").get(
                 id=project_id
             )
+            # Ownership gate — CLIENT users can only see their own projects.
+            # Message is intentionally identical to DoesNotExist so CLIENTs
+            # can't probe for projects they don't own.
+            if client_owns(project, client_path="client"):
+                return {"error": f"Project with ID '{project_id}' not found"}
             return format_project_details(
                 project, detail_level="full", include_context=True
             )
@@ -490,7 +507,9 @@ class GetProjectStatsTool(BaseTool):
         cutoff_date = timezone.now() - timedelta(days=days)
         today = timezone.now().date()
 
-        all_projects = Project.objects.all()
+        all_projects = scope_queryset_for_user(
+            Project.objects.all(), client_path="client"
+        )
 
         # Status counts (only non-zero)
         status_counts = {}
@@ -567,6 +586,10 @@ class UpdateProjectCodeTool(BaseTool):
     args_schema: Type[BaseModel] = UpdateProjectCodeInput
 
     def _run(self, project_id: int, code: str) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied, "success": False}
+
         normalized_code = (code or "").strip().upper()
         if not normalized_code:
             return {"error": "Code cannot be empty", "success": False}
@@ -585,3 +608,602 @@ class UpdateProjectCodeTool(BaseTool):
 
     async def _arun(self, project_id: int, code: str) -> Dict[str, Any]:
         return await sync_to_async(self._run)(project_id, code)
+
+
+# =============================================================================
+# PROJECT TIME TRACKING REPORT TOOLS
+# =============================================================================
+
+
+from django.db.models import FloatField, Sum, Value
+from django.db.models.functions import Extract, Round
+
+
+class GetProjectTimeTrackingInput(BaseModel):
+    """Input schema for GetProjectTimeTrackingTool."""
+
+    project_id: Optional[int] = Field(
+        default=None, description="Project ID to get time tracking for"
+    )
+    project_name: Optional[str] = Field(
+        default=None, description="Project name to search for (partial match)"
+    )
+    from_date: Optional[str] = Field(
+        default=None,
+        description="Filter time tracking from this date (YYYY-MM-DD)",
+    )
+    to_date: Optional[str] = Field(
+        default=None,
+        description="Filter time tracking to this date (YYYY-MM-DD)",
+    )
+    limit: int = Field(default=50, description="Maximum number of projects to return")
+
+
+class GetProjectTimeTrackingTool(BaseTool):
+    """
+    Get time tracking report for projects.
+    Can query by project_id, project_name, or client_id.
+    Returns tracked hours per project with client information.
+    """
+
+    name: str = "get_project_time_tracking"
+    description: str = """
+    Get time tracking report for projects.
+    Use this to answer questions about how many hours are tracked on projects.
+    Supports filtering by:
+    - project_id: Get report for a specific project
+    - project_name: Search projects by name and get their time tracking
+    - client_id: Get all projects time tracking for a specific client
+    - from_date/to_date: Filter by date range
+    Returns: List of projects with id, name, client_id, client_name, and tracked_hr.
+    """
+    args_schema: Type[BaseModel] = GetProjectTimeTrackingInput
+
+    def _run(
+        self,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return self._get_tracking_sync(
+            project_id, project_name, from_date, to_date, limit
+        )
+
+    async def _arun(
+        self,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._get_tracking_sync)(
+            project_id, project_name, from_date, to_date, limit
+        )
+
+    def _get_tracking_sync(
+        self,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Execute the time tracking report query."""
+        from datetime import timedelta
+
+        q = Q()
+        q_timer_date_range = Q()
+
+        if project_id:
+            q = Q(id=project_id)
+        if project_name:
+            q = Q(name__icontains=project_name)
+
+        # Parse dates
+        if from_date:
+            try:
+                from_date_parsed = timezone.datetime.strptime(
+                    from_date, "%Y-%m-%d"
+                ).date()
+                q_timer_date_range &= Q(
+                    tasks__user_time_trackers__date__gte=from_date_parsed
+                )
+            except ValueError:
+                pass
+
+        if to_date:
+            try:
+                to_date_parsed = timezone.datetime.strptime(to_date, "%Y-%m-%d").date()
+                q_timer_date_range &= Q(
+                    tasks__user_time_trackers__date__lte=to_date_parsed
+                )
+            except ValueError:
+                pass
+
+        qs = (
+            Project.objects.filter(q)
+            .alias(
+                tasks_tracked_duration=Sum(
+                    "tasks__user_time_trackers__total_duration",
+                    filter=q_timer_date_range,
+                    default=timedelta(),
+                )
+            )
+            .annotate(
+                tracked_hr=Round(
+                    ExpressionWrapper(
+                        Extract("tasks_tracked_duration", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                client_name=F("client__name"),
+            )
+            .values("id", "name", "client_id", "client_name", "tracked_hr")
+        ).order_by("-tracked_hr", "name")
+
+        # Apply user scoping
+        qs = scope_queryset_for_user(qs, client_path="client")
+
+        total = qs.count()
+        results = list(qs[:limit])
+
+        if not results:
+            return {
+                "message": "No time tracking data found for the given criteria",
+                "count": 0,
+                "projects": [],
+            }
+
+        return {
+            "total_projects": total,
+            "showing": len(results),
+            "filters": {
+                "project_id": project_id,
+                "project_name": project_name,
+                "from_date": from_date,
+                "to_date": to_date,
+            },
+            "projects": results,
+        }
+
+
+class GetClientTimeTrackingInput(BaseModel):
+    """Input schema for GetClientTimeTrackingTool."""
+
+    client_id: int = Field(
+        description="Client ID to get all projects time tracking for"
+    )
+    from_date: Optional[str] = Field(
+        default=None,
+        description="Filter time tracking from this date (YYYY-MM-DD)",
+    )
+    to_date: Optional[str] = Field(
+        default=None,
+        description="Filter time tracking to this date (YYYY-MM-DD)",
+    )
+    limit: int = Field(default=50, description="Maximum number of projects to return")
+
+
+class GetClientTimeTrackingTool(BaseTool):
+    """
+    Get time tracking report for all projects of a specific client.
+    Use this when user asks for "all projects time tracking for client X" or similar.
+    """
+
+    name: str = "get_client_time_tracking"
+    description: str = """
+    Get time tracking report for all projects of a specific client.
+    Use when user asks for "client's projects time tracking", "all hours for [client name]", or "show me time tracked for [client]".
+    Supports date range filtering with from_date and to_date.
+    Returns: List of projects with id, name, client_id, client_name, and tracked_hr.
+    """
+    args_schema: Type[BaseModel] = GetClientTimeTrackingInput
+
+    def _run(
+        self,
+        client_id: int,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return self._get_client_tracking_sync(client_id, from_date, to_date, limit)
+
+    async def _arun(
+        self,
+        client_id: int,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._get_client_tracking_sync)(
+            client_id, from_date, to_date, limit
+        )
+
+    def _get_client_tracking_sync(
+        self,
+        client_id: int,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Execute client time tracking report query."""
+        from datetime import timedelta
+
+        from user.constants import UserRoleChoices
+        from user.models import User
+
+        # Verify client exists
+        try:
+            client = User.objects.get(id=client_id, role=UserRoleChoices.CLIENT)
+            client_name = client.name
+        except User.DoesNotExist:
+            return {"error": f"Client with ID {client_id} not found"}
+
+        q = Q(client_id=client_id)
+        q_timer_date_range = Q()
+
+        if from_date:
+            try:
+                from_date_parsed = timezone.datetime.strptime(
+                    from_date, "%Y-%m-%d"
+                ).date()
+                q_timer_date_range &= Q(
+                    tasks__user_time_trackers__date__gte=from_date_parsed
+                )
+            except ValueError:
+                pass
+
+        if to_date:
+            try:
+                to_date_parsed = timezone.datetime.strptime(to_date, "%Y-%m-%d").date()
+                q_timer_date_range &= Q(
+                    tasks__user_time_trackers__date__lte=to_date_parsed
+                )
+            except ValueError:
+                pass
+
+        qs = (
+            Project.objects.filter(q)
+            .alias(
+                tasks_tracked_duration=Sum(
+                    "tasks__user_time_trackers__total_duration",
+                    filter=q_timer_date_range,
+                    default=timedelta(),
+                )
+            )
+            .annotate(
+                tracked_hr=Round(
+                    ExpressionWrapper(
+                        Extract("tasks_tracked_duration", "epoch") / Value(3600.0),
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
+                client_name=F("client__name"),
+            )
+            .values("id", "name", "client_id", "client_name", "tracked_hr")
+        ).order_by("-tracked_hr", "name")
+
+        total = qs.count()
+        results = list(qs[:limit])
+
+        # Calculate total hours
+        total_hours = sum(p["tracked_hr"] or 0 for p in results)
+
+        if not results:
+            return {
+                "client_id": client_id,
+                "client_name": client_name,
+                "message": "No time tracking data found for this client",
+                "total_projects": 0,
+                "total_hours": 0,
+                "projects": [],
+            }
+
+        return {
+            "client_id": client_id,
+            "client_name": client_name,
+            "total_projects": total,
+            "total_hours": round(total_hours, 2),
+            "showing": len(results),
+            "filters": {
+                "from_date": from_date,
+                "to_date": to_date,
+            },
+            "projects": results,
+        }
+
+
+# =============================================================================
+# BILLABLE TASKS REPORT TOOLS
+# =============================================================================
+
+
+def format_duration_hhmmday(duration) -> str:
+    """Format duration as 'D HH:MM:SS' like '0 00:23:48'."""
+    if not duration:
+        return "0 00:00:00"
+    total_seconds = int(duration.total_seconds())
+    days = total_seconds // 86400
+    remaining = total_seconds % 86400
+    hours = remaining // 3600
+    remaining = remaining % 3600
+    minutes = remaining // 60
+    seconds = remaining % 60
+    return f"{days} {hours:02d}:{minutes:02d}:{seconds:02d}"
+
+
+class GetBillableTasksInput(BaseModel):
+    """Input schema for GetBillableTasksTool."""
+
+    task_id: Optional[int] = Field(
+        default=None, description="Task ID to get billable task details"
+    )
+    task_name: Optional[str] = Field(
+        default=None, description="Search tasks by name (partial match)"
+    )
+    project_id: Optional[int] = Field(default=None, description="Filter by project ID")
+    project_name: Optional[str] = Field(
+        default=None, description="Filter by project name (partial match)"
+    )
+    assignee_name: Optional[str] = Field(
+        default=None, description="Filter by assignee name (partial match)"
+    )
+    assigned_by_name: Optional[str] = Field(
+        default=None, description="Filter by assigned by name (partial match)"
+    )
+    from_date: Optional[str] = Field(
+        default=None,
+        description="Filter tasks created from this date (YYYY-MM-DD)",
+    )
+    to_date: Optional[str] = Field(
+        default=None,
+        description="Filter tasks created to this date (YYYY-MM-DD)",
+    )
+    limit: int = Field(default=50, description="Maximum number of tasks to return")
+
+
+class GetBillableTasksTool(BaseTool):
+    """
+    Get billable tasks report.
+    Use this to answer questions about billable tasks (tasks marked as billable).
+    Can filter by task_id, task_name, project_id, project_name, assignee_name, assigned_by_name.
+    Returns task details including timer elapsed and invoicing status.
+    """
+
+    name: str = "get_billable_tasks"
+    description: str = """
+    Get billable tasks report from the database.
+    Use this to answer questions about billable tasks, timer tracking on tasks, or task invoicing status.
+    Supports filtering by:
+    - task_id: Get a specific task by ID
+    - task_name: Search tasks by name
+    - project_id: Filter by project ID
+    - project_name: Filter by project name
+    - assignee_name: Filter by assignee (person assigned to)
+    - assigned_by_name: Filter by who assigned the task
+    - from_date/to_date: Filter by creation date range
+    Returns: List of tasks with id, name, project_id, project_name, assignee, assigned_by, timer_elapsed, and invoice status.
+    """
+    args_schema: Type[BaseModel] = GetBillableTasksInput
+
+    def _run(
+        self,
+        task_id: Optional[int] = None,
+        task_name: Optional[str] = None,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        assignee_name: Optional[str] = None,
+        assigned_by_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return self._get_billable_tasks_sync(
+            task_id,
+            task_name,
+            project_id,
+            project_name,
+            assignee_name,
+            assigned_by_name,
+            from_date,
+            to_date,
+            limit,
+        )
+
+    async def _arun(
+        self,
+        task_id: Optional[int] = None,
+        task_name: Optional[str] = None,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        assignee_name: Optional[str] = None,
+        assigned_by_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._get_billable_tasks_sync)(
+            task_id,
+            task_name,
+            project_id,
+            project_name,
+            assignee_name,
+            assigned_by_name,
+            from_date,
+            to_date,
+            limit,
+        )
+
+    def _get_billable_tasks_sync(
+        self,
+        task_id: Optional[int] = None,
+        task_name: Optional[str] = None,
+        project_id: Optional[int] = None,
+        project_name: Optional[str] = None,
+        assignee_name: Optional[str] = None,
+        assigned_by_name: Optional[str] = None,
+        from_date: Optional[str] = None,
+        to_date: Optional[str] = None,
+        limit: int = 50,
+    ) -> Dict[str, Any]:
+        """Execute the billable tasks query."""
+        # Build filters
+        q = Q(is_billable=True)
+
+        if task_id:
+            q &= Q(id=task_id)
+
+        if task_name:
+            q &= Q(name__icontains=task_name)
+
+        if project_id:
+            q &= Q(project_id=project_id)
+
+        if project_name:
+            q &= Q(project__name__icontains=project_name)
+
+        if assignee_name:
+            q &= Q(assignee__name__icontains=assignee_name)
+
+        if assigned_by_name:
+            q &= Q(assigned_by__name__icontains=assigned_by_name)
+
+        if from_date:
+            try:
+                from_date_parsed = timezone.datetime.strptime(
+                    from_date, "%Y-%m-%d"
+                ).date()
+                q &= Q(created_at__date__gte=from_date_parsed)
+            except ValueError:
+                pass
+
+        if to_date:
+            try:
+                to_date_parsed = timezone.datetime.strptime(to_date, "%Y-%m-%d").date()
+                q &= Q(created_at__date__lte=to_date_parsed)
+            except ValueError:
+                pass
+
+        qs = Task.objects.filter(q).select_related("project", "assignee", "assigned_by")
+
+        # Apply user scoping
+        qs = scope_queryset_for_user(qs, client_path="project__client")
+
+        total = qs.count()
+        tasks = []
+
+        for task in qs[:limit]:
+            tasks.append(
+                {
+                    "id": task.id,
+                    "name": task.name,
+                    "project_id": task.project_id,
+                    "project_name": task.project.name if task.project else None,
+                    "assignee_name": task.assignee.name if task.assignee else None,
+                    "assigned_by_name": task.assigned_by.name
+                    if task.assigned_by
+                    else None,
+                    "created_at": task.created_at.isoformat()
+                    if task.created_at
+                    else None,
+                    "timer_elapsed": format_duration_hhmmday(task.timer_elapsed),
+                    "is_invoiced": bool(task.invoice_task_line_id)
+                    if hasattr(task, "invoice_task_line")
+                    else False,
+                    "invoice_id": task.invoice_task_line.invoice_id
+                    if hasattr(task, "invoice_task_line") and task.invoice_task_line_id
+                    else None,
+                }
+            )
+
+        if not tasks:
+            return {
+                "message": "No billable tasks found for the given criteria",
+                "count": 0,
+                "tasks": [],
+            }
+
+        return {
+            "total_tasks": total,
+            "showing": len(tasks),
+            "filters": {
+                "task_id": task_id,
+                "task_name": task_name,
+                "project_id": project_id,
+                "project_name": project_name,
+                "assignee_name": assignee_name,
+                "assigned_by_name": assigned_by_name,
+                "from_date": from_date,
+                "to_date": to_date,
+            },
+            "tasks": tasks,
+        }
+
+
+class GetTaskBillableStatusInput(BaseModel):
+    """Input schema for GetTaskBillableStatusTool."""
+
+    task_id: int = Field(description="Task ID to check billable status")
+
+
+class GetTaskBillableStatusTool(BaseTool):
+    """
+    Get the billable status and timer details for a specific task.
+    Use this when user asks about a specific task's billable status, timer, or invoicing.
+    """
+
+    name: str = "get_task_billable_status"
+    description: str = """
+    Get billable status and timer details for a specific task by ID.
+    Use when user asks about a task's billable status, timer tracking, or if it's been invoiced.
+    Returns: Task ID, name, is_billable flag, timer_elapsed, and invoice status.
+    """
+    args_schema: Type[BaseModel] = GetTaskBillableStatusInput
+
+    def _run(self, task_id: int) -> Dict[str, Any]:
+        return self._get_status_sync(task_id)
+
+    async def _arun(self, task_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._get_status_sync)(task_id)
+
+    def _get_status_sync(self, task_id: int) -> Dict[str, Any]:
+        """Execute the task billable status query."""
+        try:
+            task = Task.objects.select_related(
+                "project", "assignee", "assigned_by"
+            ).get(id=task_id)
+
+            # Check if client owns the project
+            denied = client_owns(task, client_path="project")
+            if denied:
+                return {"error": f"Task with ID {task_id} not found"}
+
+            # Check invoicing - use hasattr since it's a OneToOneField
+            if hasattr(task, "invoice_task_line") and task.invoice_task_line_id:
+                invoice_line = task.invoice_task_line
+                is_invoiced = True
+                invoice_ids = [invoice_line.invoice_id]
+            else:
+                is_invoiced = False
+                invoice_ids = None
+
+            return {
+                "task_id": task.id,
+                "task_name": task.name,
+                "project_id": task.project_id,
+                "project_name": task.project.name if task.project else None,
+                "is_billable": task.is_billable,
+                "timer_elapsed": format_duration_hhmmday(task.timer_elapsed),
+                "is_invoiced": is_invoiced,
+                "invoice_ids": invoice_ids,
+                "assignee_name": task.assignee.name if task.assignee else None,
+                "assigned_by_name": task.assigned_by.name if task.assigned_by else None,
+                "created_at": task.created_at.isoformat() if task.created_at else None,
+            }
+        except Task.DoesNotExist:
+            return {"error": f"Task with ID {task_id} not found"}

@@ -6,9 +6,12 @@ Uses BusinessOperation model for persistence so approvals survive
 server restarts and reconnections.
 """
 
-from typing import Any
+import logging
+from typing import Any, Optional
 
 from .config import requires_approval, TOOL_FIELD_SCHEMAS
+
+logger = logging.getLogger(__name__)
 
 
 class HITLManager:
@@ -35,8 +38,158 @@ class HITLManager:
         """Check if tool requires approval."""
         return requires_approval(tool_name, tool_args)
 
+    def _resolve_form_values(
+        self,
+        tool_name: str,
+        tool_args: dict,
+        session=None,
+        focus: Optional[dict] = None,
+    ) -> dict:
+        """Pre-fill the approval form from server-side state for tools that
+        can't trust the LLM's args.
+
+        Two LLM failure modes this guards against:
+
+        1. LLM re-uses the FIRST task's name/description on every commit
+           (the original loop bug) — fixed by always pulling the current
+           pending task's values from the WorkflowDraft.
+
+        2. LLM passes a STALE draft_id from a previous conversation (e.g.
+           uses draft 1 from yesterday's Flavius session while planning a
+           new Blue Cove project today). Caused the "form keeps showing the
+           same wrong task" report. Fixed by validating the draft against
+           the current session and overriding to whatever draft is actually
+           active for this session+focused project.
+        """
+        if tool_name == "commit_next_draft_task":
+            from ai_agents.services.task_planner import (
+                get_draft_task_form_args,
+                get_session_active_draft,
+            )
+            draft_id = self._resolve_planner_draft_id(
+                tool_args, session=session, focus=focus,
+                lookup=get_session_active_draft,
+            )
+            if draft_id is not None:
+                tool_args["draft_id"] = draft_id
+                resolved = get_draft_task_form_args(
+                    draft_id=int(draft_id),
+                    draft_task_id=tool_args.get("draft_task_id"),
+                )
+                if resolved:
+                    return {**tool_args, **resolved}
+                logger.warning(
+                    "[hitl] commit_next_draft_task: no pending task on draft %s",
+                    draft_id,
+                )
+        elif tool_name == "skip_draft_task":
+            from ai_agents.services.task_planner import (
+                get_skip_form_preview,
+                get_session_active_draft,
+            )
+            draft_id = self._resolve_planner_draft_id(
+                tool_args, session=session, focus=focus,
+                lookup=get_session_active_draft,
+            )
+            if draft_id is not None:
+                tool_args["draft_id"] = draft_id
+                preview = get_skip_form_preview(
+                    draft_id=int(draft_id),
+                    draft_task_id=tool_args.get("draft_task_id"),
+                )
+                if preview:
+                    return {**tool_args, **preview}
+        return tool_args
+
+    @staticmethod
+    def _resolve_planner_draft_id(
+        tool_args: dict,
+        *,
+        session,
+        focus: Optional[dict],
+        lookup,
+    ) -> Optional[int]:
+        """Pick the right WorkflowDraft id for a planner tool call.
+
+        Priority:
+        1. Use the LLM's draft_id IF it belongs to this session — the LLM is
+           usually right; no override needed.
+        2. Otherwise, use the session's most recently updated active draft
+           for the focused project. Covers stale-draft hallucinations across
+           sessions.
+        3. Fall back to whatever the LLM passed when no session context is
+           available (tests / CLI).
+
+        Logs a WARNING on every override so we can see hallucinated
+        draft_ids in production.
+        """
+        from ai_agents.models import WorkflowDraft
+
+        llm_draft_id = tool_args.get("draft_id")
+        try:
+            llm_draft_id = int(llm_draft_id) if llm_draft_id is not None else None
+        except (TypeError, ValueError):
+            llm_draft_id = None
+
+        if session is None:
+            return llm_draft_id
+
+        focused_project_id = None
+        if focus:
+            project = focus.get("project") or {}
+            focused_project_id = project.get("id")
+
+        active = lookup(session, project_id=focused_project_id)
+        if active is None and focused_project_id is not None:
+            # Fall back to ANY active draft in this session — focus may not
+            # be set yet (e.g. the user hasn't named a project explicitly).
+            active = lookup(session, project_id=None)
+
+        if active is None:
+            logger.warning(
+                "[hitl] no active task-planning draft for session %s — "
+                "using LLM draft_id=%s as-is",
+                getattr(session, "session_id", "?"), llm_draft_id,
+            )
+            return llm_draft_id
+
+        if llm_draft_id is None:
+            logger.info(
+                "[hitl] LLM omitted draft_id — using session's active draft %s",
+                active.id,
+            )
+            return active.id
+
+        if llm_draft_id == active.id:
+            return active.id
+
+        # The LLM might be referencing a sibling draft on purpose; only
+        # override if its draft is NOT in this session.
+        belongs_to_session = WorkflowDraft.objects.filter(
+            id=llm_draft_id,
+            session=session,
+            workflow_type="task_planning",
+            status=WorkflowDraft.Status.IN_PROGRESS,
+        ).exists()
+        if belongs_to_session:
+            return llm_draft_id
+
+        logger.warning(
+            "[hitl] LLM passed stale draft_id=%s (not in session %s) — "
+            "overriding to active draft %s for project=%s",
+            llm_draft_id,
+            getattr(session, "session_id", "?"),
+            active.id,
+            focused_project_id,
+        )
+        return active.id
+
     def generate_editable_fields(
-        self, tool_name: str, tool_args: dict
+        self,
+        tool_name: str,
+        tool_args: dict,
+        session=None,
+        focus: Optional[dict] = None,
     ) -> tuple[dict, dict]:
         """
         Combine TOOL_FIELD_SCHEMAS with actual args to produce form fields.
@@ -50,6 +203,13 @@ class HITLManager:
             }
             read_only_fields: {"project_id": 42, ...}
         """
+        # Some tools need server-resolved values for the form rather than
+        # whatever the LLM happened to pass. Apply those overrides BEFORE
+        # the schema/args merge below, so the user sees the truth.
+        tool_args = self._resolve_form_values(
+            tool_name, dict(tool_args), session=session, focus=focus,
+        )
+
         schema = TOOL_FIELD_SCHEMAS.get(tool_name, {})
         editable_schema = schema.get("editable", {})
         read_only_keys = schema.get("read_only", [])
@@ -102,6 +262,7 @@ class HITLManager:
         tool_call_id: str,
         user=None,
         agent_name: str = "supervisor",
+        focus: Optional[dict] = None,
     ):
         """
         Create a BusinessOperation record with PENDING approval status.
@@ -121,6 +282,15 @@ class HITLManager:
             BusinessOperation instance
         """
         from ai_agents.models import BusinessOperation
+
+        # Apply server-side resolution so the tool actually executes against
+        # the right entity, not whatever the LLM passed. Identical override
+        # rules as generate_editable_fields — the persisted tool_input must
+        # match what the user saw in the form, otherwise approving "commit
+        # task 3" would silently run "commit task 1".
+        tool_args = self._resolve_form_values(
+            tool_name, dict(tool_args), session=session, focus=focus,
+        )
 
         return BusinessOperation.objects.create(
             session=session,
