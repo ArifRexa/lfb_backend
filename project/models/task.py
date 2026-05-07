@@ -372,6 +372,11 @@ class Task(ModelMixin, Timer):
                 self._ensure_dependent_task_reached_the_dependent_status()
         return value
 
+    def clean_assigned_by(self, value):
+        if not value:
+            return self.created_by
+        return value
+
     def clean(self):
         super().clean()
 
