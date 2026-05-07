@@ -18,6 +18,7 @@ from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 from ai_agents.utils import clean_html
+from ai_agents.tools._scope import scope_queryset_for_user, client_owns
 from project.models import Task, Project, TaskComment
 from project.constants import TaskStatusChoices
 from user.models import User
@@ -577,6 +578,11 @@ class GetTaskDetailsTool(BaseTool):
                 .prefetch_related("subtasks")
                 .get(id=task_id)
             )
+
+            # Ensure CLIENT can only view tasks in their own projects
+            denied = client_owns(task, client_path="project__client")
+            if denied:
+                return {"error": f"Task with ID {task_id} not found"}
 
             logger.debug("Task: %s", task.name)
 
@@ -1262,6 +1268,7 @@ class SearchTasksTool(BaseTool):
         queryset = Task.objects.select_related("project", "assignee").filter(
             parent__isnull=True  # Only parent tasks
         )
+        queryset = scope_queryset_for_user(queryset, client_path="project__client")
 
         # Build search query
         search_q = (
@@ -1379,6 +1386,11 @@ class GetTasksByProjectTool(BaseTool):
             project = qs_base.filter(name__icontains=project_identifier).first()
 
         if not project:
+            return {"error": f"Project not found with identifier: {project_identifier}"}
+
+        # Ensure CLIENT can only see tasks for their own projects
+        denied = client_owns(project, client_path="client")
+        if denied:
             return {"error": f"Project not found with identifier: {project_identifier}"}
 
         # Get all tasks for counting
