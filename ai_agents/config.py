@@ -2,8 +2,14 @@
 Bravo AI model constants — locked Apr 28, 2026 by Andy.
 
 Import from here; never hardcode model names inline.
+
+Provider selection is controlled by the LLM_PROVIDER Django setting
+("anthropic" or "openai", default "openai"). Switch providers by setting:
+    LLM_PROVIDER=anthropic  →  uses Anthropic Claude models below
+    LLM_PROVIDER=openai     →  uses OpenAI GPT models below
 """
 
+# ── Anthropic models ──────────────────────────────────────────────────────────
 # Chat, routing, and context assembly — fast + capable
 SONNET_MODEL = "claude-sonnet-4-6"
 
@@ -12,6 +18,16 @@ OPUS_MODEL = "claude-opus-4-7"
 
 # Fast classifier / shortcut routing — low cost
 HAIKU_MODEL = "claude-haiku-4-5"
+
+# ── OpenAI equivalent models ──────────────────────────────────────────────────
+# Standard chat, routing, and context assembly
+OPENAI_MODEL = "gpt-4o"
+
+# Fast classifier / shortcut routing — low cost
+OPENAI_MODEL_FAST = "gpt-4o-mini"
+
+# Most capable OpenAI model — used wherever Opus would be used on Anthropic
+OPENAI_MODEL_OPUS = "gpt-4o"
 
 # Heuristic: messages/workflows that warrant Opus over Sonnet
 # An action is "complex" if it involves multi-entity write operations,
@@ -48,16 +64,20 @@ REPORTING_FORCE_SQL_PIPELINE: bool = True
 
 
 def select_model(user_message: str = "", workflow_id: str = "") -> str:
-    """
-    Heuristic: return OPUS_MODEL for complex action execution, SONNET_MODEL otherwise.
+    """Return the best model name for the active LLM_PROVIDER.
 
-    Called by the engine before dispatching to an agent that will execute writes.
-    Read/chat paths always use SONNET.
+    Uses Opus/gpt-4o for complex action execution, Sonnet/gpt-4o-mini otherwise.
+    Called by the engine before dispatching to an agent that executes writes.
+    Read/chat paths always use the standard model.
     """
-    if workflow_id and workflow_id in _OPUS_WORKFLOW_IDS:
-        return OPUS_MODEL
-    if user_message:
-        msg_lower = user_message.lower()
-        if any(kw in msg_lower for kw in _OPUS_KEYWORDS):
-            return OPUS_MODEL
-    return SONNET_MODEL
+    from django.conf import settings
+
+    provider = getattr(settings, "LLM_PROVIDER", "openai").lower()
+
+    use_powerful = (workflow_id and workflow_id in _OPUS_WORKFLOW_IDS) or (
+        user_message and any(kw in user_message.lower() for kw in _OPUS_KEYWORDS)
+    )
+
+    if provider == "anthropic":
+        return OPUS_MODEL if use_powerful else SONNET_MODEL
+    return OPENAI_MODEL_OPUS if use_powerful else OPENAI_MODEL
