@@ -638,6 +638,81 @@ class BadgeViewSet(BaseModelViewSet):
         return response.Response(data)
 
     @extend_schema(
+        description=(
+            "Gamification stats for the current user: resolved today, "
+            "streak, XP, open badge breakdown, resolution method split."
+        ),
+        responses={200: dict},
+    )
+    @decorators.action(detail=False, methods=["get"], url_path="gamification")
+    def gamification(self, request):
+        """Badge gamification stats for the current user."""
+        import datetime
+        from django.db.models import Count
+
+        user = request.user
+        today = timezone.localdate()
+
+        resolved_today_qs = Badge.objects.filter(
+            owner=user,
+            resolved_at__date=today,
+        )
+        resolved_today = resolved_today_qs.count()
+
+        by_method = resolved_today_qs.values("resolution_method").annotate(n=Count("id"))
+        method_map = {r["resolution_method"]: r["n"] for r in by_method}
+
+        total_resolved = Badge.objects.filter(owner=user, resolved_at__isnull=False).count()
+
+        user_open_qs = Badge.objects.filter(
+            Q(owner=user) | Q(routed_to=user),
+            resolved_at__isnull=True,
+        ).distinct()
+        open_count = user_open_qs.count()
+        flagged_count = user_open_qs.filter(escalated=True).count()
+
+        by_type = user_open_qs.values("badge_type").annotate(n=Count("id"))
+        type_map = {r["badge_type"]: r["n"] for r in by_type}
+
+        # Streak: consecutive days ending today with >=1 resolution owned by user
+        streak_days = 0
+        check_date = today
+        for _ in range(366):
+            if Badge.objects.filter(owner=user, resolved_at__date=check_date).exists():
+                streak_days += 1
+                check_date -= datetime.timedelta(days=1)
+            else:
+                break
+
+        level = max(1, min(20, (total_resolved // 10) + 1))
+        xp_weights = {"blocking": 20, "warning": 15, "info": 10, "bravo": 10}
+        xp_today = sum(
+            xp_weights.get(b.badge_type, 10)
+            for b in resolved_today_qs.only("badge_type")
+        )
+
+        return response.Response({
+            "resolved_today": resolved_today,
+            "open_count": open_count,
+            "flagged_count": flagged_count,
+            "total_resolved_ever": total_resolved,
+            "streak_days": streak_days,
+            "level": level,
+            "xp_today": xp_today,
+            "open_by_type": {
+                "blocking": type_map.get("blocking", 0),
+                "warning": type_map.get("warning", 0),
+                "info": type_map.get("info", 0),
+                "bravo": type_map.get("bravo", 0),
+            },
+            "resolved_by_method_today": {
+                "human": method_map.get("human", 0),
+                "bravo": method_map.get("bravo", 0),
+                "auto": method_map.get("auto", 0),
+            },
+        })
+
+    @extend_schema(
         description="Get all badges for a specific object.",
         parameters=[
             OpenApiParameter(name="content_type", description="Model name (e.g. 'project')", type=str),
