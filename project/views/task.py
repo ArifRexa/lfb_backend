@@ -1,4 +1,3 @@
-
 from datetime import timedelta
 
 from django.db.models import Count, F, Q, Sum, Value
@@ -8,12 +7,14 @@ from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import Count, F, OuterRef, Q, Sum, Value
 from django.db.models.functions import JSONObject
 
-from django.utils.dateparse import parse_date, parse_duration
+from django.utils.dateparse import parse_duration
 from django.utils import timezone
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, request, response, status
+from django.db.models.deletion import ProtectedError, RestrictedError
+from django.db import IntegrityError
 
 from app.utils.filters import (
     AudienceFilter,
@@ -21,7 +22,7 @@ from app.utils.filters import (
     ProximityOrderingFilter,
 )
 from app.utils.pagination import DummyPagination, StandardCursorPagination
-from app.utils import format_duration_hhmmday, format_duration_hhmmss
+from app.utils import format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
@@ -53,8 +54,10 @@ from project.serializers import (
     TaskUpdateStatusSerializer,
 )
 from project.serializers.task import (
-    ActiveTaskTimeTrackerSerializer,
     TaskProjectUsersSerializer,
+    TaskStatusTrackingSerializer,
+    TimeTrackerSerializer,
+    ActiveTaskTimeTrackerSerializer,
     TaskStatusTrackingSerializer,
     TimeTrackerSerializer,
     UserWiseTimerElapsedTotalBreakdownSerializer,
@@ -130,52 +133,30 @@ class TaskReportViewSet(ExportMixin):
         )
     }
 
-    def get_billable_tasks_report_queryset(self, request):
+    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
+    def get_billable_tasks(self, request):
+        # returns total project hour per client
         qs = Task.objects.filter(is_billable=True)
         search = request.query_params.get("search", "").strip()
-        from_date = parse_date(request.query_params.get("from_date", ""))
-        to_date = parse_date(request.query_params.get("to_date", ""))
 
         q = Q()
 
         if client_id := request.query_params.get("client"):
-            q &= Q(project__client_id=client_id)
-
-        if project_id := request.query_params.get("project"):
-            q &= Q(project_id=project_id)
-
-        if from_date:
-            q &= Q(created_at__date__gte=from_date)
-
-        if to_date:
-            q &= Q(created_at__date__lte=to_date)
+            q = Q(project__client_id=client_id)
 
         if search:
             qs = qs.filter(
                 Q(name__icontains=search) | Q(project__name__icontains=search)
-                | Q(assignee__name__icontains=search) | Q(assigned_by__name__icontains=search)
             )
 
-        return qs.filter(q)
-
-    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
-    def get_billable_tasks(self, request):
-        qs = list(
-            self.get_billable_tasks_report_queryset(request).values(
-                "id",
-                "name",
-                "project_id",
-                "project__name",
-                "assignee__name",
-                "assigned_by__name",
-                "created_at",
-                "invoice_task_line__invoice_id",
-                "timer_elapsed",
-            )
+        qs = qs.filter(q).values(
+            "id",
+            "name",
+            "project_id",
+            "project__name",
+            "assignee__name",
+            "invoice_task_line__invoice_id",
         )
-
-        for item in qs:
-            item["timer_elapsed"] = format_duration_hhmmday(item.get("timer_elapsed"))
 
         return response.Response(qs)
 
@@ -185,21 +166,21 @@ class TaskReportViewSet(ExportMixin):
         url_path="reports/billable-tasks/export/xlsx",
     )
     def export_project_time_tracking(self, request):
-        def format_elapsed_time(col, value):
-            if col != "timer_elapsed" or value in (None, ""):
-                return value
-            return format_duration_hhmmday(value)
+        qs = Task.objects.filter(is_billable=True)
+        search = request.query_params.get("search", "").strip()
 
-        qs = self.get_billable_tasks_report_queryset(request).values(
+        if search:
+            qs = qs.filter(
+                Q(name__icontains=search) | Q(project__name__icontains=search)
+            )
+
+        qs = qs.values(
             "id",
             "name",
             "project_id",
             "project__name",
             "assignee__name",
-            "assigned_by__name",
-            "created_at",
             "invoice_task_line__invoice_id",
-            "timer_elapsed",
         )
         return ExportMixin.export_xlsx(
             self,
@@ -211,10 +192,7 @@ class TaskReportViewSet(ExportMixin):
                 "project_id",
                 "project__name",
                 "assignee__name",
-                "assigned_by__name",
-                "created_at",
                 "invoice_task_line__invoice_id",
-                "timer_elapsed",
             ],
             rename_columns={
                 "id": "Task ID",
@@ -222,10 +200,7 @@ class TaskReportViewSet(ExportMixin):
                 "project_id": "Project ID",
                 "project__name": "Project Name",
                 "assignee__name": "Assignee",
-                "assigned_by__name": "Assigned By",
-                "created_at": "Created At",
                 "invoice_task_line__invoice_id": "Invoice Code",
-                "timer_elapsed": "Total Elapsed Time",
             },
             ordered_column=[
                 "id",
@@ -233,11 +208,8 @@ class TaskReportViewSet(ExportMixin):
                 "project_id",
                 "project__name",
                 "assignee__name",
-                "assigned_by__name",
-                "created_at",
                 "invoice_task_line__invoice_id",
             ],
-            format_types=[format_elapsed_time],
             filename=f"Billable Tasks Report {timezone.now()}",
         )
 
@@ -321,12 +293,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         "stop_time_tracker": None,
         "update-user-tracker-timer": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
-
         "list_mini": TaskProjectUsersSerializer,
-
         "user_wise_timer_elapsed_total_breakdown": UserWiseTimerElapsedTotalBreakdownSerializer,
         "active_timetracker_users": ActiveTaskTimeTrackerSerializer,
-
     }
     # ordering = ["=due_at"]
     ordering_fields = [
@@ -364,6 +333,32 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
             )
         )
         return qs
+
+    def destroy(self, request, *args, **kwargs):
+        task = self.get_object()
+
+        if sub_tasks := list(
+            task.subtasks.exclude(status=TaskStatusChoices.ARCHIVED).values(
+                "id", "name", "status"
+            )
+        ):
+            return response.Response(
+                {
+                    "detail": "Task cannot be deleted because it has subtasks.",
+                    "subtasks": sub_tasks,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            return super().destroy(request, *args, **kwargs)
+
+        except (ProtectedError, RestrictedError, IntegrityError):
+            return response.Response(
+                {
+                    "detail": "Task cannot be deleted because it is used in other records."
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
     @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
     def running_task_list(self, request, pk=None):
@@ -408,8 +403,6 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         if page is not None:
             return self.get_paginated_response(serializer.data)
         return response.Response(serializer.data)
-      
-
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -974,9 +967,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         url_path="user-wise-timer-elapsed-total-breakdown",
     )
     def user_wise_timer_elapsed_total_breakdown(self, request, pk, *args, **kwargs):
-        related_task_ids = Task.objects.filter(
-            Q(id=pk) | Q(parent_id=pk)
-        ).values_list("id", flat=True)
+        related_task_ids = Task.objects.filter(Q(id=pk) | Q(parent_id=pk)).values_list(
+            "id", flat=True
+        )
 
         qs = (
             User.objects.filter(time_trackers__task_id__in=related_task_ids)
