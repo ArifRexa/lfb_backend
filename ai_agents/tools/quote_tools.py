@@ -18,7 +18,13 @@ from django.db.models import Q
 from quoting.models import Quote, QuoteLineItem, QuoteServiceLine, PricingRule, QuoteStatusChoices
 from user.models import User
 from user.constants import UserRoleChoices
-from ai_agents.tools._scope import get_acting_user
+from ai_agents.tools._scope import (
+    get_acting_user,
+    scope_queryset_for_user,
+    client_must,
+    client_owns,
+    is_client,
+)
 
 
 # =============================================================================
@@ -62,6 +68,7 @@ class SearchQuotesTool(BaseTool):
     def _search_quotes_sync(self, query: str, status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
         """Execute quote search."""
         queryset = Quote.objects.select_related('client', 'project', 'prepared_by')
+        queryset = scope_queryset_for_user(queryset, client_path="client")
 
         # Build search query
         search_q = (
@@ -155,52 +162,62 @@ class GetQuoteDetailsTool(BaseTool):
             except Quote.DoesNotExist:
                 return {"error": "Quote not found", "identifier": quote_identifier}
 
-        # Build line items
+        # Ownership check for CLIENT users
+        denied = client_owns(quote, client_path="client")
+        if denied:
+            return {"error": denied}
+
+        acting_user = get_acting_user()
+        client_view = is_client(acting_user)
+
+        # Build line items — hide internal cost fields for clients
         line_items = []
         for li in quote.line_items.all():
-            line_items.append({
+            item: Dict[str, Any] = {
                 "id": li.id,
                 "description": li.description,
                 "category": li.category,
                 "quantity": li.quantity,
-                "sku": li.sku,
                 "color": li.color,
                 "size": li.size,
-                "blank_cost": str(li.blank_cost) if li.blank_cost else None,
-                "print_cost": str(li.print_cost) if li.print_cost else None,
-                "tagging_cost": str(li.tagging_cost) if li.tagging_cost else None,
-                "decoration_cost": str(li.decoration_cost) if li.decoration_cost else None,
-                "item_cost": str(li.item_cost) if li.item_cost else None,
-                "assembled_cost": str(li.assembled_cost),
                 "client_unit_price": str(li.client_unit_price),
-                "is_price_override": li.is_price_override,
-                "override_price": str(li.override_price) if li.override_price else None,
                 "line_total": str(li.line_total),
-                "rule_name": li.pricing_rule.name if li.pricing_rule else None,
-            })
+            }
+            if not client_view:
+                item.update({
+                    "sku": li.sku,
+                    "blank_cost": str(li.blank_cost) if li.blank_cost else None,
+                    "print_cost": str(li.print_cost) if li.print_cost else None,
+                    "tagging_cost": str(li.tagging_cost) if li.tagging_cost else None,
+                    "decoration_cost": str(li.decoration_cost) if li.decoration_cost else None,
+                    "item_cost": str(li.item_cost) if li.item_cost else None,
+                    "assembled_cost": str(li.assembled_cost),
+                    "is_price_override": li.is_price_override,
+                    "override_price": str(li.override_price) if li.override_price else None,
+                    "rule_name": li.pricing_rule.name if li.pricing_rule else None,
+                })
+            line_items.append(item)
 
-        # Build service lines
+        # Build service lines — hide vendor/markup details for clients
         service_lines = []
         for sl in quote.service_lines.all():
-            service_lines.append({
+            svc: Dict[str, Any] = {
                 "id": sl.id,
                 "description": sl.description,
                 "quantity": sl.quantity,
-                "vendor_rate": str(sl.vendor_rate),
                 "client_rate": str(sl.client_rate),
-                "markup_method": sl.markup_method,
-                "markup_value": str(sl.markup_value),
                 "line_total": str(sl.line_total),
-                "vendor_service": sl.vendor_service.name if sl.vendor_service else None,
-            })
+            }
+            if not client_view:
+                svc.update({
+                    "vendor_rate": str(sl.vendor_rate),
+                    "markup_method": sl.markup_method,
+                    "markup_value": str(sl.markup_value),
+                    "vendor_service": sl.vendor_service.name if sl.vendor_service else None,
+                })
+            service_lines.append(svc)
 
-        # Calculate margin
-        total_cost = sum(li.assembled_cost * li.quantity for li in quote.line_items.all())
-        total_cost += quote.shipping_cost
-        margin = quote.total - total_cost
-        margin_percent = (margin / total_cost * 100 if total_cost > 0 else 0)
-
-        return {
+        result: Dict[str, Any] = {
             "id": quote.id,
             "code": quote.code,
             "title": quote.title,
@@ -214,25 +231,15 @@ class GetQuoteDetailsTool(BaseTool):
                 "id": quote.project.id,
                 "name": quote.project.name,
             } if quote.project else None,
-            "prepared_by": {
-                "id": quote.prepared_by.id,
-                "name": quote.prepared_by.name,
-            } if quote.prepared_by else None,
-            "notes": quote.notes,
             "client_message": quote.client_message,
             "line_items": line_items,
             "service_lines": service_lines,
             "financials": {
                 "subtotal": str(quote.subtotal),
                 "shipping_estimate": str(quote.shipping_estimate),
-                "shipping_cost": str(quote.shipping_cost),
                 "tax_rate": str(quote.tax_rate),
                 "tax_amount": str(quote.tax_amount),
                 "total": str(quote.total),
-            },
-            "margin": {
-                "amount": str(margin.quantize(__import__('decimal').Decimal("0.01"))),
-                "percent": str(margin_percent.quantize(__import__('decimal').Decimal("0.01"))),
             },
             "dates": {
                 "quote_date": str(quote.quote_date) if quote.quote_date else None,
@@ -248,6 +255,25 @@ class GetQuoteDetailsTool(BaseTool):
                 "code": quote.parent_quote.code,
             } if quote.parent_quote else None,
         }
+
+        if not client_view:
+            # Internal-only fields: notes, prepared_by, margin
+            result["notes"] = quote.notes
+            result["prepared_by"] = {
+                "id": quote.prepared_by.id,
+                "name": quote.prepared_by.name,
+            } if quote.prepared_by else None
+            result["financials"]["shipping_cost"] = str(quote.shipping_cost)
+            total_cost = sum(li.assembled_cost * li.quantity for li in quote.line_items.all())
+            total_cost += quote.shipping_cost
+            margin = quote.total - total_cost
+            margin_percent = margin / total_cost * 100 if total_cost > 0 else 0
+            result["margin"] = {
+                "amount": str(margin.quantize(__import__('decimal').Decimal("0.01"))),
+                "percent": str(margin_percent.quantize(__import__('decimal').Decimal("0.01"))),
+            }
+
+        return result
 
 
 # =============================================================================
@@ -444,6 +470,10 @@ class CreateQuoteTool(BaseTool):
 
     def _create_quote_sync(self, **kwargs) -> Dict[str, Any]:
         """Create a new quote."""
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         from decimal import Decimal
         from quoting.models import Quote, QuoteLineItem, QuoteServiceLine
         from django.utils import timezone
@@ -610,6 +640,10 @@ class UpdateQuoteTool(BaseTool):
         return await sync_to_async(self._update_quote_sync)(**kwargs)
 
     def _update_quote_sync(self, **kwargs) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         from decimal import Decimal
 
         quote_id = kwargs.get("quote_id")
@@ -698,6 +732,10 @@ class AddQuoteLineItemTool(BaseTool):
         return await sync_to_async(self._add_line_item_sync)(**kwargs)
 
     def _add_line_item_sync(self, **kwargs) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         from decimal import Decimal
 
         quote_id = kwargs.get("quote_id")
@@ -776,6 +814,10 @@ class SendQuoteToClientTool(BaseTool):
         return await sync_to_async(self._send_quote_sync)(quote_id)
 
     def _send_quote_sync(self, quote_id: int) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         try:
             quote = Quote.objects.get(pk=quote_id)
         except Quote.DoesNotExist:
@@ -821,6 +863,10 @@ class ApproveQuoteTool(BaseTool):
         return await sync_to_async(self._approve_quote_sync)(quote_id)
 
     def _approve_quote_sync(self, quote_id: int) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         try:
             quote = Quote.objects.get(pk=quote_id)
         except Quote.DoesNotExist:
@@ -866,6 +912,10 @@ class RejectQuoteTool(BaseTool):
         return await sync_to_async(self._reject_quote_sync)(quote_id)
 
     def _reject_quote_sync(self, quote_id: int) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         try:
             quote = Quote.objects.get(pk=quote_id)
         except Quote.DoesNotExist:
@@ -908,6 +958,10 @@ class RequestQuoteRevisionTool(BaseTool):
         return await sync_to_async(self._request_revision_sync)(quote_id)
 
     def _request_revision_sync(self, quote_id: int) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         try:
             quote = Quote.objects.get(pk=quote_id)
         except Quote.DoesNotExist:
@@ -954,6 +1008,10 @@ class ConvertQuoteToOrderTool(BaseTool):
         return await sync_to_async(self._convert_to_order_sync)(quote_id)
 
     def _convert_to_order_sync(self, quote_id: int) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         from quoting.services.pricing_engine import QuoteConverter
         from django.core.exceptions import ValidationError
 
@@ -1006,6 +1064,10 @@ class DeleteQuoteTool(BaseTool):
         return await sync_to_async(self._delete_quote_sync)(quote_id)
 
     def _delete_quote_sync(self, quote_id: int) -> Dict[str, Any]:
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         try:
             quote = Quote.objects.get(pk=quote_id)
         except Quote.DoesNotExist:
