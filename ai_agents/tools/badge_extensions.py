@@ -21,6 +21,19 @@ from django.utils import timezone
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
 
+from ai_agents.tools._scope import client_must, get_acting_user, is_client
+
+
+def _client_empty_badges() -> Optional[Dict[str, Any]]:
+    """Badge-read tools uniformly return empty for CLIENT users.
+
+    The client surface for 'things that need you' is the chips endpoint,
+    not the raw Badge objects.
+    """
+    if is_client(get_acting_user()):
+        return {"count": 0, "badges": []}
+    return None
+
 
 # ---------------------------------------------------------------------------
 # Blocking badges (read)
@@ -51,6 +64,9 @@ class GetBlockingBadgesTool(BaseTool):
 
     def _sync(self, object_type: str, object_id: int) -> Dict[str, Any]:
         from ai_agents.models import Badge
+
+        if (empty := _client_empty_badges()):
+            return {**empty, "object_type": object_type, "object_id": object_id, "can_advance": True}
 
         try:
             ct = ContentType.objects.get(model=object_type)
@@ -130,6 +146,9 @@ class GetBravoHelpBadgesTool(BaseTool):
     ) -> Dict[str, Any]:
         from ai_agents.models import Badge
 
+        if (empty := _client_empty_badges()):
+            return empty
+
         qs = Badge.objects.select_related("owner", "content_type").filter(
             badge_type="bravo",
             resolved_at__isnull=True,
@@ -203,6 +222,10 @@ class EscalateBadgeTool(BaseTool):
         from ai_agents.models import Badge
         from user.models import User
 
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
+
         try:
             badge = Badge.objects.get(id=badge_id)
         except Badge.DoesNotExist:
@@ -264,6 +287,10 @@ class ResolveBadgesBulkTool(BaseTool):
     ) -> Dict[str, Any]:
         from ai_agents.models import Badge
 
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
+
         if not badge_ids:
             return {"success": False, "error": "badge_ids is empty"}
 
@@ -316,6 +343,10 @@ class ReassignBadgeOwnerTool(BaseTool):
     def _sync(self, badge_id: int, new_owner_id: int) -> Dict[str, Any]:
         from ai_agents.models import Badge
         from user.models import User
+
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
 
         try:
             badge = Badge.objects.select_related("owner").get(id=badge_id)

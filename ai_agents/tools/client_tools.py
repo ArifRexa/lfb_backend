@@ -16,6 +16,7 @@ from django.db.models import Q, Count
 
 from user.models import User, ClientUser
 from user.constants import UserRoleChoices
+from ai_agents.tools._scope import client_must, get_acting_user, is_client
 
 
 # =============================================================================
@@ -56,6 +57,12 @@ class SearchClientsTool(BaseTool):
         """Execute client search."""
         # Search only users with CLIENT role
         queryset = User.objects.filter(role=UserRoleChoices.CLIENT)
+
+        # CLIENT users: they can only "find" themselves. Restricting to
+        # id=self keeps the cross-client lookup surface closed.
+        acting = get_acting_user()
+        if is_client(acting):
+            queryset = queryset.filter(id=acting.id)
 
         # Build search query
         search_q = (
@@ -152,8 +159,29 @@ class GetClientDetailsTool(BaseTool):
 
         client = None
 
+        # CLIENT users: resolve the identifier strictly against themselves.
+        # If the identifier doesn't match self, return "not found" (same
+        # message as any other miss — don't confirm the record exists).
+        acting = get_acting_user()
+        if is_client(acting):
+            ident = (client_identifier or "").strip().lower()
+            self_matches = any(
+                ident and ident == str(v).lower()
+                for v in (
+                    acting.id,
+                    acting.email,
+                    acting.code,
+                    acting.name,
+                )
+                if v is not None
+            )
+            if not self_matches:
+                return {"error": f"Client not found with identifier: {client_identifier}"}
+            client = acting
+            # Fall through to hydrate profile/projects/orders from `client`.
+
         # Try as ID first (exact)
-        if client_identifier.isdigit():
+        if client is None and client_identifier.isdigit():
             client = User.objects.filter(
                 id=int(client_identifier), role=UserRoleChoices.CLIENT
             ).first()
@@ -342,6 +370,13 @@ class UpdateClientTool(BaseTool):
         """Execute client update."""
         from client.models import ClientProfile
 
+        # Editing client records (theirs or others') is an internal operation
+        # for MVP. CLIENT self-edit arrives in a later phase via a dedicated
+        # profile-update flow.
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
+
         try:
             client = User.objects.get(id=client_id, role=UserRoleChoices.CLIENT)
         except User.DoesNotExist:
@@ -480,7 +515,21 @@ class GetClientOrdersTool(BaseTool):
         # Find client - exact matches first
         client = None
 
-        if client_identifier.isdigit():
+        # CLIENT users: the identifier must resolve to themselves. A mismatch
+        # returns "not found" so it doesn't confirm another client exists.
+        acting = get_acting_user()
+        if is_client(acting):
+            ident = (client_identifier or "").strip().lower()
+            self_matches = any(
+                ident and ident == str(v).lower()
+                for v in (acting.id, acting.email, acting.code, acting.name)
+                if v is not None
+            )
+            if not self_matches:
+                return {"error": f"Client not found: {client_identifier}"}
+            client = acting
+
+        if client is None and client_identifier.isdigit():
             client = User.objects.filter(
                 id=int(client_identifier), role=UserRoleChoices.CLIENT
             ).first()
@@ -592,6 +641,16 @@ class GetClientStatsTool(BaseTool):
         from datetime import timedelta
         from django.utils import timezone
 
+        # Cross-client stats don't apply to a single CLIENT's portal view.
+        acting = get_acting_user()
+        if is_client(acting):
+            return {
+                "error": (
+                    "Client statistics aren't available from your portal. "
+                    "Ask about your own projects or orders instead."
+                )
+            }
+
         clients = User.objects.filter(role=UserRoleChoices.CLIENT)
 
         total = clients.count()
@@ -698,6 +757,11 @@ class CreateClientTool(BaseTool):
         """Create a new client."""
         from django.db import transaction
         from django.contrib.auth.hashers import make_password
+
+        # Onboarding new clients is an internal workflow (sales/account mgmt).
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
         import uuid
 
         try:

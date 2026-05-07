@@ -29,6 +29,21 @@ from project.constants import (
 )
 from client.constants import ClientBillingTypeChoices
 from user.models import User
+from ai_agents.tools._scope import client_must
+
+
+def _deny_if_client() -> Optional[Dict[str, Any]]:
+    """Short-circuit helper for every write tool in this module.
+
+    Every tool here is an internal-staff write (billing config, assignees,
+    production stage, task-FK linking, etc.). CLIENTs must never trigger
+    these directly — their workflow goes through HITL approval forms the
+    operations team sees, not direct tool calls.
+    """
+    denied = client_must()
+    if denied:
+        return {"error": denied, "success": False}
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -58,6 +73,8 @@ class UpdateProjectHourlyRateTool(BaseTool):
         return await sync_to_async(self._sync)(project_id, hourly_rate)
 
     def _sync(self, project_id: int, hourly_rate: float) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
         try:
             project = Project.objects.get(id=project_id)
         except Project.DoesNotExist:
@@ -105,6 +122,8 @@ class AddProjectAssigneeTool(BaseTool):
         return await sync_to_async(self._sync)(project_id, user_id)
 
     def _sync(self, project_id: int, user_id: int) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
         try:
             project = Project.objects.get(id=project_id)
         except Project.DoesNotExist:
@@ -147,6 +166,8 @@ class RemoveProjectAssigneeTool(BaseTool):
         return await sync_to_async(self._sync)(project_id, user_id)
 
     def _sync(self, project_id: int, user_id: int) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
         try:
             project = Project.objects.get(id=project_id)
         except Project.DoesNotExist:
@@ -229,6 +250,8 @@ class UpdateProjectBillingConfigTool(BaseTool):
         billing_amount: Optional[float],
         billing_cycle_day: Optional[int],
     ) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
         try:
             project = Project.objects.get(id=project_id)
         except Project.DoesNotExist:
@@ -334,6 +357,8 @@ class CreateProjectProposalTool(BaseTool):
     ) -> Dict[str, Any]:
         from datetime import datetime
 
+        if (denied := _deny_if_client()):
+            return denied
         try:
             project = Project.objects.get(id=project_id)
         except Project.DoesNotExist:
@@ -437,6 +462,8 @@ class AddProjectMerchItemTool(BaseTool):
         sizes: str,
         decoration_method_id: Optional[int],
     ) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
         try:
             project = Project.objects.get(id=project_id)
         except Project.DoesNotExist:
@@ -504,6 +531,8 @@ class UpdateTaskProductionStageTool(BaseTool):
         return await sync_to_async(self._sync)(task_id, production_stage)
 
     def _sync(self, task_id: int, production_stage: str) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
         valid = [c[0] for c in ProductionStageChoices.choices]
         if production_stage not in valid:
             return {
@@ -581,6 +610,8 @@ def _update_task_fk(task_id: int, field: str, related_id: Optional[int]) -> Dict
     """Generic helper: set (or unset) a FK on Task by field name."""
     from django.apps import apps as django_apps
 
+    if (denied := _deny_if_client()):
+        return denied
     try:
         task = Task.objects.get(id=task_id)
     except Task.DoesNotExist:
@@ -717,6 +748,8 @@ class UpdateTaskSectionTool(BaseTool):
         return await sync_to_async(self._sync)(task_id, section_id)
 
     def _sync(self, task_id: int, section_id: Optional[int]) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
         try:
             task = Task.objects.get(id=task_id)
         except Task.DoesNotExist:
@@ -749,6 +782,11 @@ class UpdateTaskIsBillableInput(BaseModel):
     is_billable: bool = Field(description="Mark the task as billable or not")
 
 
+class UpdateTaskIsTimerBillableInput(BaseModel):
+    task_id: int = Field(description="ID of the task")
+    is_timer_billable: bool = Field(description="Mark the task timer as billable or not")
+
+
 class UpdateTaskIsBillableTool(BaseTool):
     name: str = "update_task_is_billable"
     description: str = (
@@ -763,6 +801,8 @@ class UpdateTaskIsBillableTool(BaseTool):
         return await sync_to_async(self._sync)(task_id, is_billable)
 
     def _sync(self, task_id: int, is_billable: bool) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
         try:
             task = Task.objects.get(id=task_id)
         except Task.DoesNotExist:
@@ -777,3 +817,63 @@ class UpdateTaskIsBillableTool(BaseTool):
             "old_is_billable": old,
             "new_is_billable": task.is_billable,
         }
+
+
+class UpdateTaskIsTimerBillableTool(BaseTool):
+    name: str = "update_task_is_timer_billable"
+    description: str = (
+        "Set is_timer_billable flag on a task (timer billing flag). Requires approval."
+    )
+    args_schema: Type[BaseModel] = UpdateTaskIsTimerBillableInput
+
+    def _run(self, task_id: int, is_timer_billable: bool) -> Dict[str, Any]:
+        return self._sync(task_id, is_timer_billable)
+
+    async def _arun(self, task_id: int, is_timer_billable: bool) -> Dict[str, Any]:
+        return await sync_to_async(self._sync)(task_id, is_timer_billable)
+
+    def _sync(self, task_id: int, is_timer_billable: bool) -> Dict[str, Any]:
+        if (denied := _deny_if_client()):
+            return denied
+        try:
+            task = Task.objects.get(id=task_id)
+        except Task.DoesNotExist:
+            return {"error": f"Task {task_id} not found"}
+        old = task.is_timer_billable
+        task.is_timer_billable = bool(is_timer_billable)
+        task.save(update_fields=["is_timer_billable"])
+        return {
+            "success": True,
+            "task_id": task.id,
+            "task_name": task.name,
+            "old_is_timer_billable": old,
+            "new_is_timer_billable": task.is_timer_billable,
+        }
+
+
+class UpdateTaskCustomerOrderInput(BaseModel):
+    task_id: int = Field(description="ID of the task")
+    customer_order_id: Optional[int] = Field(
+        default=None,
+        description="ID of the customer order (CO) to link, or null to unlink",
+    )
+
+
+class UpdateTaskCustomerOrderTool(BaseTool):
+    name: str = "update_task_customer_order"
+    description: str = (
+        "Link (or unlink, by passing null) a task to a Customer Order (CO / sale order). "
+        "Use this when a task needs to be connected to its corresponding customer order. "
+        "Requires approval."
+    )
+    args_schema: Type[BaseModel] = UpdateTaskCustomerOrderInput
+
+    def _run(self, task_id: int, customer_order_id: Optional[int] = None) -> Dict[str, Any]:
+        return _update_task_fk(task_id, "customer_order", customer_order_id)
+
+    async def _arun(
+        self, task_id: int, customer_order_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        return await sync_to_async(_update_task_fk)(
+            task_id, "customer_order", customer_order_id
+        )

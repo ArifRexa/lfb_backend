@@ -86,3 +86,20 @@ def format_duration_hhmmss(value):
     hours, remainder = divmod(total_seconds, 3600)
     minutes, seconds = divmod(remainder, 60)
     return f"{sign}{hours:02}:{minutes:02}:{seconds:02}"
+
+
+def format_duration_hhmmday(value):
+    if value in (None, ""):
+        return value
+
+    duration = value if isinstance(value, timedelta) else parse_duration(str(value))
+    if duration is None:
+        return value
+
+    total_seconds = int(duration.total_seconds())
+    sign = "-" if total_seconds < 0 else ""
+    total_seconds = abs(total_seconds)
+    days, remainder = divmod(total_seconds, 86400)
+    hours, remainder = divmod(remainder, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    return f"{sign}{days} {hours:02}:{minutes:02}:{seconds:02}"

@@ -20,6 +20,7 @@ from langgraph.graph import StateGraph, END, MessagesState
 from langgraph.prebuilt import ToolNode
 
 from ai_agents.agents.base import BaseAgent
+from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.utils.messages import (
     sanitize_messages,
     limit_message_history,
@@ -64,10 +65,17 @@ class ProfessionalProjectManagerAgent(BaseAgent):
     default_max_tokens = 1200
 
     def get_system_prompt(self) -> str:
-        """Return comprehensive system prompt."""
-        today = date.today().strftime("%B %d, %Y")
+        """Return comprehensive system prompt.
 
-        return f"""You are an expert, highly intelligent project manager helping clients create detailed project requests.
+        Prepends the universal voice prompt so the inner intake agent emits
+        `bravo_reply` chip envelopes on every turn (and, for CLIENT sessions,
+        the client house-rules + persona block + per-turn caller context that
+        every other domain agent already inherits via `get_voice_prompt`).
+        """
+        today = date.today().strftime("%B %d, %Y")
+        voice = get_voice_prompt()
+
+        return voice + f"""You are an expert, highly intelligent project manager helping clients create detailed project requests.
 
 **Today's Date**: {today}
 
