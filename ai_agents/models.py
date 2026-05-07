@@ -305,6 +305,15 @@ class BusinessSession(ModelMixin):
     last_activity_at = models.DateTimeField(auto_now=True)
     completed_at = models.DateTimeField(null=True, blank=True)
 
+    # Scope isolates sessions by context: 'global', 'project:42', 'co:419',
+    # 'client:hb', 'inbox:<hash>', 'slack:C...'
+    scope = models.CharField(
+        max_length=100,
+        default="global",
+        db_index=True,
+        help_text="Session scope key — 'global', 'project:42', 'co:419', 'client:hb', etc.",
+    )
+
     # Flexible metadata for state, context, etc.
     metadata = models.JSONField(default=dict, blank=True)
 
@@ -317,6 +326,7 @@ class BusinessSession(ModelMixin):
                 fields=["is_deleted", "-created_at"],
                 name="ai_agents_b_is_dele_da9294_idx"
             ),
+            models.Index(fields=["user", "scope", "status"]),
         ]
 
     def __str__(self):
@@ -773,6 +783,17 @@ class Badge(ModelMixin):
         related_name="escalated_badges",
     )
 
+    # Multi-user routing per spec ("Routes to: Jana, Jacqueline").
+    # `owner` stays the primary single-user owner for legacy code paths;
+    # `routed_to` lists every user who should see this badge in their queue.
+    # Resolves are visible to all routed users.
+    routed_to = models.ManyToManyField(
+        "user.User",
+        blank=True,
+        related_name="routed_badges",
+        help_text="All users who should see this badge (owner is included).",
+    )
+
     # Bravo suggestion (for BRAVO_CAN_HELP type)
     suggested_action = models.TextField(
         blank=True,
@@ -842,3 +863,138 @@ class Badge(ModelMixin):
         self.save(update_fields=[
             "escalated", "escalated_at", "escalated_to", "updated_at",
         ])
+
+
+# =============================================================================
+# System Prompt Template (D10)
+# =============================================================================
+
+
+class SystemPromptTemplate(ModelMixin):
+    """
+    Versioned DB-managed system prompt templates for Bravo agents.
+
+    Exactly one record per (key, is_active=True) is enforced at the DB level.
+    Use SystemPromptTemplate.get_active(key) to fetch the live prompt body.
+    """
+
+    key = models.CharField(
+        max_length=100,
+        db_index=True,
+        help_text="Stable identifier for this template (e.g. 'supervisor', 'billing')",
+    )
+    version = models.PositiveSmallIntegerField(
+        default=1,
+        help_text="Monotonically increasing version number",
+    )
+    body = models.TextField(
+        help_text="Full system prompt body. Supports {today} and {context} placeholders.",
+    )
+    change_summary = models.CharField(
+        max_length=255,
+        blank=True,
+        help_text="Short description of what changed in this version",
+    )
+    is_active = models.BooleanField(
+        default=False,
+        db_index=True,
+        help_text="Only one active version per key at a time",
+    )
+
+    class Meta:
+        ordering = ["-version"]
+        indexes = [
+            models.Index(fields=["key", "is_active"]),
+        ]
+        constraints = [
+            # DB-level uniqueness: at most one active version per key
+            models.UniqueConstraint(
+                fields=["key"],
+                condition=models.Q(is_active=True),
+                name="unique_active_prompt_per_key",
+            ),
+        ]
+
+    def __str__(self):
+        active = " [ACTIVE]" if self.is_active else ""
+        return f"SystemPromptTemplate({self.key} v{self.version}{active})"
+
+    def activate(self):
+        """Deactivate all other versions of this key and activate self."""
+        SystemPromptTemplate.objects.filter(key=self.key, is_active=True).update(is_active=False)
+        self.is_active = True
+        self.save(update_fields=["is_active", "updated_at"])
+
+    @classmethod
+    def get_active(cls, key: str) -> str | None:
+        """Return the active prompt body for a key, or None if not found."""
+        try:
+            return cls.objects.get(key=key, is_active=True).body
+        except cls.DoesNotExist:
+            return None
+
+
+# =============================================================================
+# Bravo Correction (D12)
+# =============================================================================
+
+
+class BravoCorrectionType(models.TextChoices):
+    WRONG_ANSWER = "wrong_answer", "Wrong answer"
+    WRONG_ACTION = "wrong_action", "Wrong action taken"
+    MISSED_CONTEXT = "missed_context", "Missed context / should have known"
+
+
+class BravoCorrection(ModelMixin):
+    """
+    Captures user corrections to Bravo responses for human review and training.
+
+    Submitted via the chat UI when a user clicks 'This was wrong'.
+    Andy and Temi review in Django admin to improve prompts/rules.
+    """
+
+    session = models.ForeignKey(
+        "BusinessSession",
+        on_delete=models.CASCADE,
+        related_name="corrections",
+    )
+    message = models.ForeignKey(
+        "BusinessMessage",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="corrections",
+        help_text="The specific Bravo message being corrected",
+    )
+
+    correction_type = models.CharField(
+        max_length=20,
+        choices=BravoCorrectionType.choices,
+        help_text="What kind of mistake did Bravo make?",
+    )
+
+    user_expected = models.TextField(
+        help_text="What the user expected Bravo to do or say",
+    )
+    reviewer_note = models.TextField(
+        blank=True,
+        help_text="Admin/reviewer notes after triage",
+    )
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bravo_corrections_reviewed",
+    )
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["session", "-created_at"]),
+            models.Index(fields=["reviewed_at"]),
+        ]
+
+    def __str__(self):
+        return f"BravoCorrection [{self.correction_type}] on session {self.session_id}"

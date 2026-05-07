@@ -24,7 +24,7 @@ from ai_agents.schemas.plan import RouterDecision
 logger = logging.getLogger(__name__)
 
 
-CACHE_PREFIX = "bravo:router:"
+CACHE_PREFIX = "bravo:router:v2:"
 CACHE_TTL_SEC = 60 * 60 * 2  # 2h
 
 
@@ -43,6 +43,16 @@ Actions:
 Routing rules (apply in order):
 1. If an ACTIVE AGENT is set and the query is a natural follow-up for that
    agent's domain, route to the active agent (keep continuity).
+   This includes the user asking for HELP, a SUGGESTION, "I'm not sure",
+   "give me ideas", "what should I pick" — those are clarifications WITHIN
+   the workflow, not topic switches. Always action="route" to the active
+   agent, never action="answer", because the active agent has the
+   conversation context to actually answer. Only switch to action="answer"
+   if the user clearly leaves the workflow (e.g. "nevermind", "cancel",
+   "what's the weather"). Active CREATOR agents (project_intake,
+   project_creation, order_management, opportunity_management,
+   client_team_onboarding) own multi-turn flows — never short-circuit them
+   with action="answer" unless the user explicitly bails.
 2. If the query mentions a known focus entity (project X, client Y, task Z)
    and asks about a DIFFERENT domain, route to that other domain — the agent
    will receive the focus context automatically.
@@ -54,6 +64,45 @@ Routing rules (apply in order):
 5. Greetings ("hi", "hello", "thanks") → action="answer" with a short reply.
 6. Ambiguous wording that could mean 2 things → action="answer" with ONE
    clarifying question. Never guess.
+7. @-MENTIONS: ANY message containing "@<name>" (e.g. "@Mariel",
+   "@John — handle this") → action="route", target="task_management".
+   The task_management agent has vault access and LFB's team roster — it
+   knows how mentions should route. Do NOT action="answer" with "I don't
+   know who that is" — that is always wrong. Route it.
+
+8. BADGES — "my badges", "pending badges", "resolve badge", "what's on my
+   plate", "what do I need to work on", "blocking badges", "badges on
+   project X" → action="route", target="dashboard". Dashboard owns the
+   complete badge toolset (list, count, get_options, apply_option, create,
+   resolve, escalate). Do NOT route badge queries to project_management,
+   task_management, or order_management — those agents can read badges
+   but dashboard is the single source of truth for "what work is left".
+   Only route a badge query elsewhere if the user is already mid-workflow
+   on a specific project/task and asks a natural follow-up about its
+   badges (in which case rule #1 keeps continuity with the active agent).
+
+9. TASK CREATION on a project from chat — ANY of "create tasks", "help me
+   create tasks", "plan the tasks", "break this down", "what tasks do we
+   need", "walk me through the tasks", "build the task list" → action="route",
+   target="task_planner". The planner is HITL-bounded (won't run away) and
+   shows each task to the user before it's saved. ONLY route to
+   task_generator when the user explicitly asks for batch / no-review
+   behaviour ("auto-generate", "just create them all", "skip the review",
+   "generate tasks now"). When in doubt, pick task_planner.
+
+10. KNOWLEDGE / IDENTITY QUESTIONS about unknown proper nouns (vendors,
+   team members, workflows, internal concepts):
+   Patterns like "who is <X>", "what is <X>", "what does <X> do", "tell me
+   about <X>", "info on <X>" — where <X> is NOT an obvious generic term —
+   → action="route", target="client_management". That agent has vault
+   access and will search LFB's internal knowledge vault (vendors, team,
+   SOPs, business rules). NEVER action="answer" with "could you clarify"
+   for these. The vault is the clarification — let the agent search it.
+   Examples:
+     "who is blankstyle" → route to client_management
+     "what does ThinkThreads do" → route to client_management
+     "tell me about the pricing rule" → route to client_management
+     "what is the markup on blanks" → route to client_management
 
 Never emit an agent name not in the registry. Never output `target` for
 action=answer or action=plan. Reasoning must be one sentence."""

@@ -11,6 +11,11 @@ from project.constants import ProjectStatusChoices
 from user.models import User
 from user.constants import UserRoleChoices
 from ai_agents.utils import clean_html
+from ai_agents.tools._scope import (
+    client_must,
+    client_owns,
+    scope_queryset_for_user,
+)
 
 
 class GetActiveProjectsInput(BaseModel):
@@ -51,6 +56,7 @@ class GetActiveProjectsTool(BaseTool):
     ) -> List[Dict[str, Any]]:
         """Execute the tool."""
         queryset = Project.objects.all().select_related("client")
+        queryset = scope_queryset_for_user(queryset, client_path="client")
 
         if status_filter:
             queryset = queryset.filter(status=status_filter)
@@ -136,6 +142,9 @@ class GetProjectDetailsTool(BaseTool):
                 )
                 .get(id=project_id)
             )
+            denied = client_owns(project, client_path="client")
+            if denied:
+                return {"error": f"Project with ID {project_id} not found"}
 
             # Clean HTML from description and brief
             description_clean = clean_html(project.description)
@@ -397,6 +406,25 @@ class UpdateProjectStatusTool(BaseTool):
         self, project_id: int, new_status: str, reason: Optional[str] = None
     ) -> Dict[str, Any]:
         """Execute the status update."""
+        # CLIENTs cannot move their own project through staff stages — that's
+        # LFB's internal workflow. Approvals that genuinely need the client's
+        # sign-off flow through HITL approval forms, not this tool.
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
+        # Forward stages require no blocking badges — same gate the DRF
+        # serializer enforces. Mirrored here so agents calling the tool
+        # directly get the SAME rejection instead of looping on retries.
+        _FORWARD_STAGES = {
+            ProjectStatusChoices.IN_PROGRESS,
+            ProjectStatusChoices.REVIEW,
+            ProjectStatusChoices.APPROVED,
+            ProjectStatusChoices.COMPLETED,
+            ProjectStatusChoices.BILLABLE,
+            ProjectStatusChoices.BILLED,
+        }
+
         # Validate the new_status value
         valid_statuses = [choice[0] for choice in ProjectStatusChoices.choices]
         if new_status not in valid_statuses:
@@ -413,11 +441,41 @@ class UpdateProjectStatusTool(BaseTool):
 
         if old_status == new_status:
             return {
-                "message": f"Project '{project.name}' is already in '{new_status}' status.",
+                "success": True,
+                "already_in_status": True,
+                "message": (
+                    f"Project '{project.name}' is already in '{new_status}' "
+                    f"status. No change made. Do NOT retry this call."
+                ),
                 "id": project.id,
                 "name": project.name,
                 "status": project.status,
             }
+
+        # Blocking-badge gate for forward stages. Explicit so agents
+        # trying to transition a project that has an unresolved blocking
+        # badge get a clear next-step instead of silently failing.
+        if new_status in _FORWARD_STAGES:
+            from ai_agents.services.badge_rules import BadgeRulesEngine
+            engine = BadgeRulesEngine()
+            blocking = engine.get_blocking_badges(project)
+            if blocking:
+                return {
+                    "error": (
+                        f"Cannot advance project '{project.name}' to "
+                        f"'{new_status}' — {len(blocking)} blocking badge(s) "
+                        f"must be resolved first. Do NOT retry update_project_status. "
+                        f"Instead, call apply_badge_option on each blocking badge "
+                        f"(use get_badge_options to see valid option keys)."
+                    ),
+                    "blocked_by_badges": True,
+                    "blocking_badge_ids": [b.id for b in blocking],
+                    "blocking_badge_descriptions": [
+                        {"id": b.id, "rule_key": b.rule_key, "description": b.description}
+                        for b in blocking
+                    ],
+                    "next_action": "apply_badge_option",
+                }
 
         # Validate status prerequisites
         status_prerequisites = {
@@ -525,6 +583,8 @@ class GetProjectTasksTool(BaseTool):
                 project_id=project_id,
                 parent__isnull=True,  # Only get parent tasks, not subtasks
             ).select_related("assignee", "assigned_by")
+            # CLIENT users: the task's project must belong to them, else empty.
+            queryset = scope_queryset_for_user(queryset, client_path="project__client")
 
             if status_filter:
                 queryset = queryset.filter(status=status_filter)
@@ -649,6 +709,12 @@ class CreateProjectTool(BaseTool):
         """Create a new project."""
         from django.db import transaction
         from datetime import datetime
+
+        # Direct project creation is internal-staff-only. CLIENT users create
+        # projects through the `project_intake` agent (ProjectCreationService).
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
 
         try:
             with transaction.atomic():

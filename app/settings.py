@@ -229,6 +229,11 @@ SIMPLE_JWT = {
     "REFRESH_TOKEN_LIFETIME": timedelta(days=15),
 }
 
+# Bravo vault (Obsidian mirror) — read-only filesystem copy of the lfb-vault repo.
+# Overrideable per environment; prod default is /opt/lfb-vault.
+VAULT_PATH = env("VAULT_PATH", default="/opt/lfb-vault")
+VAULT_MEILI_INDEX = env("VAULT_MEILI_INDEX", default="bravo_vault")
+
 CELERY_BEAT_SCHEDULER = "django_celery_beat.schedulers:DatabaseScheduler"
 CELERY_BROKER_URL = env("CELERY_BROKER_URL", default="redis://localhost:6379/0")
 CELERY_RESULT_SERIALIZER = "json"
@@ -272,6 +277,17 @@ CELERY_BEAT_SCHEDULE = {
         "task": "inventory.tasks.check_stock_levels_task",
         "schedule": crontab(hour=7, minute=0),  # Run daily at 7 AM
     },
+    # Proposals: scan open proposals for aging, fire 7/14/21-day badges
+    "scan-proposal-aging": {
+        "task": "ai_agents.scan_proposal_aging",
+        "schedule": crontab(hour=6, minute=30),  # Daily at 6:30 AM
+    },
+    # Bravo: full periodic-rule sweep across every model type with
+    # periodic rules (PRJ-005..008, TSK-003..006/010, PO-005..008, etc.)
+    "scan-periodic-badges": {
+        "task": "ai_agents.scan_periodic_badges",
+        "schedule": crontab(hour=7, minute=15),  # Daily at 7:15 AM CT
+    },
     "expire-old-quotes": {
         "task": "quoting.tasks.expire_old_quotes",
         "schedule": crontab(hour=0, minute=0),  # Run at midnight
@@ -291,7 +307,16 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.check_badge_escalations",
         "schedule": crontab(minute=0),  # Every hour at :00
     },
+    # Bravo vault: pull the lfb-vault git mirror every 5 minutes
+    "vault-pull-lfb-vault": {
+        "task": "ai_agents.vault.pull_vault",
+        "schedule": crontab(minute="*/5"),
+    },
 }
+
+BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
+BADGE_RULES_DISABLED = env.list("BADGE_RULES_DISABLED", default=[])
+
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
@@ -481,6 +506,18 @@ FIREFLIES_API_KEY = env.str("FIREFLIES_API_KEY", "")
 FIREFLIES_WEBHOOK_SECRET = env.str("FIREFLIES_WEBHOOK_SECRET", "")
 
 # ========================================
+# Qwilr Integration Configuration
+# ========================================
+QWILR_API_TOKEN = env.str("QWILR_API_TOKEN", "")
+QWILR_API_BASE_URL = env.str("QWILR_API_BASE_URL", "https://api.qwilr.com/v1")
+# Fallback template if no type-specific id is configured.
+QWILR_DEFAULT_TEMPLATE_ID = env.str("QWILR_DEFAULT_TEMPLATE_ID", "")
+QWILR_TEMPLATE_MERCHANDISE_ID = env.str("QWILR_TEMPLATE_MERCHANDISE_ID", "")
+QWILR_TEMPLATE_DESIGN_DEV_ID = env.str("QWILR_TEMPLATE_DESIGN_DEV_ID", "")
+# Publish pages on create by default. Set to False for "private draft" testing.
+QWILR_PUBLISH_ON_CREATE = env.bool("QWILR_PUBLISH_ON_CREATE", True)
+
+# ========================================
 # Used to auto-append account reference to PO vendor messages.
 # ========================================
 FEDEX_ACCOUNT_NUMBER = env.str("FEDEX_ACCOUNT_NUMBER", "")
@@ -522,33 +559,30 @@ GMAIL_DELEGATED_USER = env.str("GMAIL_DELEGATED_USER", "scout@wearelfb.com")
 # AI Agents Configuration
 # ========================================
 
-# OpenAI API key for AI agents
-# Get from https://platform.openai.com/api-keys
 OPENAI_API_KEY = env.str("OPENAI_API_KEY", "")
 OPENAI_MODEL = env.str("OPENAI_MODEL", "gpt-4o-mini")
 OPENAI_MODEL_FAST = env.str("OPENAI_MODEL_FAST", "gpt-4o-mini")
 
-# Anthropic configuration (optional alternative provider)
-# Get key from https://console.anthropic.com/
 ANTHROPIC_API_KEY = env.str("ANTHROPIC_API_KEY", "")
-ANTHROPIC_MODEL = env.str("ANTHROPIC_MODEL", "claude-sonnet-4-5")
+ANTHROPIC_MODEL = env.str("ANTHROPIC_MODEL", "claude-sonnet-4-6")
 ANTHROPIC_MODEL_FAST = env.str("ANTHROPIC_MODEL_FAST", "claude-haiku-4-5")
+ANTHROPIC_MODEL_OPUS = env.str("ANTHROPIC_MODEL_OPUS", "claude-opus-4-7")
 
 # LLM provider switch: "openai" (default/fallback) or "anthropic"
 LLM_PROVIDER = env.str("LLM_PROVIDER", "openai").lower()
 LLM_ENABLE_CACHE = env.bool("LLM_ENABLE_CACHE", True)
 
+ANTHROPIC_MAX_RETRIES = env.int("ANTHROPIC_MAX_RETRIES", 8)
+ANTHROPIC_REQUEST_TIMEOUT = env.float("ANTHROPIC_REQUEST_TIMEOUT", 60.0)
+
 # Bravo planner/executor feature flags
 BRAVO_USE_PLANNER = env.bool("BRAVO_USE_PLANNER", False)
 BRAVO_PARALLEL_TOOL_CALLS = env.bool("BRAVO_PARALLEL_TOOL_CALLS", True)
-# Unified LLM router — replaces shortcuts/regex/supervisor layers when True
 BRAVO_NEW_ROUTER = env.bool("BRAVO_NEW_ROUTER", False)
 
 # ========================================
 # Bravo Workflow Engine Configuration
 # ========================================
-
-# Feature flags for Bravo workflow system (Phase 1)
 USE_WORKFLOW_ENGINE = env.bool("USE_WORKFLOW_ENGINE", False)
 USE_HIERARCHICAL_ROUTING = env.bool("USE_HIERARCHICAL_ROUTING", False)
 

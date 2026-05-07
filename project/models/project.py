@@ -21,6 +21,7 @@ from user.constants import UserRoleChoices
 from project.constants import (
     ProjectComplexityChoices,
     ProjectProposalStatusChoices,
+    OpportunityTypeChoices,
 )
 import re
 
@@ -319,7 +320,32 @@ class ProjectProposal(ModelMixin):
             self._old_status = self.status
 
     project = models.OneToOneField(
-        Project, on_delete=models.CASCADE, related_name="proposal"
+        Project,
+        on_delete=models.CASCADE,
+        related_name="proposal",
+        null=True,
+        blank=True,
+        help_text="Nullable: proposal may exist before project is created (created on Won)",
+    )
+    client = models.ForeignKey(
+        USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="proposals",
+        help_text="Client the proposal is for. Falls back to project.client when linked.",
+    )
+    title = models.CharField(
+        max_length=500,
+        blank=True,
+        default="",
+        help_text="Standalone proposal title, e.g. 'SeoulSpice Q3 Merch Program'",
+    )
+    proposal_type = models.CharField(
+        max_length=32,
+        choices=OpportunityTypeChoices.choices,
+        default=OpportunityTypeChoices.MERCHANDISE,
+        help_text="Service category driving pricing strategy + Qwilr template",
     )
     est_price = models.DecimalField(
         max_digits=16,
@@ -333,14 +359,72 @@ class ProjectProposal(ModelMixin):
     num_allowed_task_revisions = models.PositiveSmallIntegerField(
         default=3, help_text="Number of revisions allowed for tasks in this project"
     )
-    url = models.URLField()
+    url = models.URLField(
+        blank=True,
+        default="",
+        help_text="Manual proposal URL (legacy). For Qwilr, use qwilr_published_url.",
+    )
+
+    # Qwilr integration fields
+    qwilr_page_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Qwilr API page id (returned on create)",
+    )
+    qwilr_published_url = models.URLField(
+        blank=True,
+        default="",
+        help_text="Public client-facing Qwilr URL",
+    )
+    qwilr_template_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Qwilr template id used for this proposal",
+    )
+    qwilr_version = models.PositiveIntegerField(
+        default=0,
+        help_text="Increments on every push / re-push to Qwilr",
+    )
+
+    # Fireflies transcripts attached to this proposal (sourced from calls).
+    fireflies_meetings = models.ManyToManyField(
+        "integration.FirefliesMeeting",
+        blank=True,
+        related_name="proposals",
+        help_text="Fireflies meeting(s) that informed this proposal",
+    )
+
+    # Follow-up tracking (E7 — aging + bump emails).
+    follow_up_count = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of follow-ups sent after the initial send",
+    )
+    last_followup_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Timestamp of the last follow-up (after SENT / RE_SENT)",
+    )
 
     status = models.CharField(
         max_length=32,
         choices=ProjectProposalStatusChoices.choices,
-        default=ProjectProposalStatusChoices.PENDING,
+        default=ProjectProposalStatusChoices.DRAFT,
     )
 
+    # Lifecycle timestamps — one per status (see state machine).
+    draft_at = models.DateTimeField(blank=True, null=True)
+    in_progress_at = models.DateTimeField(blank=True, null=True)
+    ready_at = models.DateTimeField(blank=True, null=True)
+    sent_at = models.DateTimeField(blank=True, null=True)
+    revision_requested_at = models.DateTimeField(blank=True, null=True)
+    revised_at = models.DateTimeField(blank=True, null=True)
+    re_sent_at = models.DateTimeField(blank=True, null=True)
+    won_at = models.DateTimeField(blank=True, null=True)
+    lost_at = models.DateTimeField(blank=True, null=True)
+    archived_at = models.DateTimeField(blank=True, null=True)
+    # Legacy timestamps (kept for backward compat with pre-2026-04-20 rows).
     pending_at = models.DateTimeField(blank=True, null=True)
     approved_at = models.DateTimeField(blank=True, null=True)
     rejected_at = models.DateTimeField(blank=True, null=True)
@@ -358,7 +442,24 @@ class ProjectProposal(ModelMixin):
             self.set_status_timestamps()
         return value
 
+    @property
+    def effective_client(self):
+        """Client for this proposal — direct FK first, fallback to project.client."""
+        if self.client_id:
+            return self.client
+        if self.project_id:
+            return self.project.client
+        return None
+
+    @property
+    def latest_version(self):
+        return self.versions.order_by("-version_number").first()
+
     def on_approved(self):
+        # Legacy hook — only runs when APPROVED is set directly (backward compat).
+        # New code should drive status transitions through ProposalStateMachine.
+        if not self.project_id:
+            return
         project = self.project
         project.num_allowed_task_revisions = self.num_allowed_task_revisions
         project.est_end_date = self.est_delivery_date

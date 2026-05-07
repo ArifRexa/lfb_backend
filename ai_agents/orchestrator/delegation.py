@@ -36,25 +36,34 @@ DELEGATION_PATTERN = re.compile(r"\[DELEGATE:(\w+)\]\s*(.*)", re.DOTALL)
 MAX_DELEGATION_DEPTH = 4
 
 
-def parse_delegation(content: str) -> tuple[str | None, str | None, str]:
+from ai_agents.utils.llm_content import coerce_to_text as _coerce_to_text  # re-export
+
+
+def parse_delegation(content) -> tuple[str | None, str | None, str]:
     """
     Parse delegation markers from agent response content.
+
+    Accepts either a plain string (OpenAI-style) or a list of content
+    blocks (Anthropic-style multi-part messages). Callers do not need to
+    normalize first.
 
     Returns:
         (delegate_to, context, cleaned_content)
         - delegate_to: agent name to delegate to, or None
         - context: the message/context to pass, or None
-        - cleaned_content: content with delegation marker removed
+        - cleaned_content: content with delegation marker removed (always
+          a string)
     """
-    match = DELEGATION_PATTERN.search(content)
+    text = _coerce_to_text(content)
+    match = DELEGATION_PATTERN.search(text)
     if not match:
-        return None, None, content
+        return None, None, text
 
     agent_name = match.group(1).strip()
     context = match.group(2).strip() or None
 
     # Remove the delegation marker from content
-    cleaned = content[:match.start()].strip()
+    cleaned = text[:match.start()].strip()
 
     return agent_name, context, cleaned
 

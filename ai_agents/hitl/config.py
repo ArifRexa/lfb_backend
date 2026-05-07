@@ -47,15 +47,27 @@ TOOLS_REQUIRE_APPROVAL = [
     "convert_opportunity_to_proposal",
     "convert_opportunity_to_project",
     # Proposal write operations
+    "create_standalone_proposal",
     "create_proposal_version",
     "duplicate_proposal",
     "route_proposal_for_review",
+    "advance_proposal_status",
     "approve_proposal",
     "reject_proposal",
+    "push_proposal_to_qwilr",
+    "repush_proposal_to_qwilr",
+    "link_fireflies_transcript_to_proposal",
+    "mark_proposal_followed_up",
     # Purchase Order write operations
     "create_purchase_order",
+    "update_purchase_order",
     "update_purchase_order_status",
+    "receive_shipment_po",
+    "add_vendor_service_to_po",
     "create_vendor",
+    # Customer Order ↔ Task linking
+    "update_task_customer_order",
+    "create_task_from_customer_order",
     # Inventory write operations
     "create_stock_movement",
     # Handoff write operations
@@ -69,6 +81,7 @@ TOOLS_REQUIRE_APPROVAL = [
     # Badge write operations
     "create_badge",
     "resolve_badge",
+    "apply_badge_option",
     # Project/Task extension write operations
     "update_project_hourly_rate",
     "add_project_assignee",
@@ -82,8 +95,12 @@ TOOLS_REQUIRE_APPROVAL = [
     "update_task_billing",
     "update_task_section",
     "update_task_is_billable",
+    "update_task_is_timer_billable",
     # Inventory extension write operations
     "create_inventory_product",
+    "create_inventory_product_with_stock",
+    "update_product",
+    "add_variant_to_product",
     "update_product_pricing",
     "update_product_reorder_threshold",
     "update_product_is_active",
@@ -94,6 +111,17 @@ TOOLS_REQUIRE_APPROVAL = [
     "escalate_badge",
     "resolve_badges_bulk",
     "reassign_badge_owner",
+    # Onboarding (WF16) write operations
+    "complete_onboarding_step",
+    # Conversational task planner (per-task HITL approval)
+    "commit_next_draft_task",
+    "skip_draft_task",
+    # Shipment write operations
+    "create_shipment",
+    "update_shipment",
+    # Address write operations
+    "create_address",
+    "update_address",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -152,9 +180,14 @@ TOOLS_AUTO_APPROVE = [
     # Purchase Order read operations
     "search_purchase_orders",
     "get_purchase_order_details",
+    "prepopulate_purchase_order",
+    "suggest_vendor_type_and_list",
     "search_vendors",
     "get_vendor_details",
     "get_vendor_service_pricing",
+    "search_products",
+    # Customer Order ↔ Task read operations
+    "get_customer_order_task",
     # Inventory read operations
     "search_inventory_products",
     "get_inventory_product_details",
@@ -177,6 +210,10 @@ TOOLS_AUTO_APPROVE = [
     "get_shipment_details",
     "get_delayed_shipments",
     "get_shipment_summary",
+    "resolve_shipment_context",
+    # Address read operations
+    "search_addresses",
+    "get_address_details",
     # Dashboard read operations
     "get_attention_items",
     "get_weekly_risk",
@@ -202,6 +239,10 @@ TOOLS_AUTO_APPROVE = [
     "get_badge_count",
     # Project/Task extension read operations
     "get_production_stage_by_purchase_order",
+    # Conversational task planner (read + setup; commit/skip are HITL-gated)
+    "prepare_task_plan",
+    "set_task_plan_tasks",
+    "get_task_plan_status",
     # Badge extension read operations
     "get_blocking_badges",
     "get_bravo_help_badges",
@@ -533,9 +574,66 @@ TOOL_FIELD_SCHEMAS = {
         "editable": {
             "order_date": {"type": "date", "required": True, "label": "Order Date"},
             "due_date": {"type": "date", "required": False, "label": "Expected Delivery"},
+            "ship_via": {"type": "text", "required": False, "label": "Ship Via (Carrier)"},
+            "unit_cost_override": {"type": "number", "required": False, "label": "Unit Cost (all items, $)"},
+            "shipping_cost": {"type": "number", "required": False, "label": "Shipping Cost ($)"},
+            "tax_amount": {"type": "number", "required": False, "label": "Tax Amount ($)"},
+            "attn_to": {"type": "text", "required": False, "label": "Attention To"},
             "message_to_vendor": {"type": "textarea", "required": False, "label": "Message to Vendor"},
         },
-        "read_only": ["vendor_id", "items"],
+        "read_only": ["vendor_id", "task_id"],
+    },
+    "update_purchase_order": {
+        "editable": {
+            "due_date": {"type": "date", "required": False, "label": "Expected Delivery"},
+            "ship_via": {"type": "text", "required": False, "label": "Ship Via (Carrier)"},
+            "tracking_number": {"type": "text", "required": False, "label": "Tracking Number"},
+            "shipping_cost": {"type": "number", "required": False, "label": "Shipping Cost ($)"},
+            "tax_amount": {"type": "number", "required": False, "label": "Tax Amount ($)"},
+            "attn_to": {"type": "text", "required": False, "label": "Attention To"},
+            "message_to_vendor": {"type": "textarea", "required": False, "label": "Message to Vendor"},
+            "status_description": {"type": "textarea", "required": False, "label": "Status Notes"},
+        },
+        "read_only": ["po_id"],
+    },
+    "receive_shipment_po": {
+        "editable": {
+            "items_received": {"type": "json", "required": True, "label": "Items Received"},
+        },
+        "read_only": ["po_id"],
+    },
+    "add_vendor_service_to_po": {
+        "editable": {
+            "rate": {"type": "number", "required": True, "label": "Rate (per unit)"},
+            "quantity": {"type": "number", "required": True, "label": "Quantity"},
+            "description": {"type": "textarea", "required": False, "label": "Description / Notes"},
+        },
+        "read_only": ["po_id", "vendor_service_id", "project_id"],
+    },
+    "update_task_customer_order": {
+        "editable": {
+            "customer_order_id": {"type": "number", "required": False, "label": "Customer Order ID (null to unlink)"},
+        },
+        "read_only": ["task_id"],
+    },
+    "create_task_from_customer_order": {
+        "editable": {
+            "task_name": {"type": "text", "required": False, "label": "Task Name (auto-generated if blank)"},
+            "priority": {
+                "type": "select",
+                "required": False,
+                "label": "Priority",
+                "options": [
+                    {"value": 1, "label": "Highest"},
+                    {"value": 2, "label": "High"},
+                    {"value": 3, "label": "Normal"},
+                    {"value": 4, "label": "Low"},
+                    {"value": 5, "label": "Lowest"},
+                ],
+            },
+            "due_at": {"type": "date", "required": False, "label": "Due Date"},
+        },
+        "read_only": ["order_id"],
     },
     "update_purchase_order_status": {
         "editable": {
@@ -615,6 +713,24 @@ TOOL_FIELD_SCHEMAS = {
     "resolve_badge": {
         "editable": {
             "resolution_note": {"type": "textarea", "required": False, "label": "Resolution Note"},
+        },
+        "read_only": ["badge_id"],
+    },
+    "apply_badge_option": {
+        # The args dict is option-specific (co_id, po_id, date, reason, days,
+        # etc.) so it's shown as a raw JSON editor. The real schema lives on
+        # the badge itself under resolution_options.args_schema.
+        "editable": {
+            "option_key": {
+                "type": "text",
+                "required": True,
+                "label": "Option Key",
+            },
+            "args": {
+                "type": "json",
+                "required": False,
+                "label": "Option Arguments",
+            },
         },
         "read_only": ["badge_id"],
     },
@@ -718,6 +834,20 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["task_id"],
     },
+    "update_task_is_timer_billable": {
+        "editable": {
+            "is_timer_billable": {
+                "type": "select",
+                "required": True,
+                "label": "Is Timer Billable",
+                "options": [
+                    {"value": True, "label": "Yes"},
+                    {"value": False, "label": "No"},
+                ],
+            },
+        },
+        "read_only": ["task_id"],
+    },
     # -- Inventory extension schemas --
     "create_inventory_product": {
         "editable": {
@@ -730,6 +860,41 @@ TOOL_FIELD_SCHEMAS = {
             "alert_on_quantity": {"type": "number", "required": False, "label": "Low-Stock Alert Qty"},
         },
         "read_only": ["client_id", "parent_id", "supplier_id"],
+    },
+    "create_inventory_product_with_stock": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Product Name"},
+            "sku": {"type": "text", "required": False, "label": "SKU"},
+            "category": {"type": "text", "required": False, "label": "Category"},
+            "brand": {"type": "text", "required": False, "label": "Brand"},
+            "unit_cost": {"type": "number", "required": False, "label": "Unit Cost ($)"},
+            "unit_price": {"type": "number", "required": False, "label": "Unit Price ($)"},
+            "alert_on_quantity": {"type": "number", "required": False, "label": "Low-Stock Alert Qty"},
+            "variants": {"type": "json", "required": False, "label": "Variants (JSON)"},
+        },
+        "read_only": ["client_id", "supplier_id"],
+    },
+    "update_product": {
+        "editable": {
+            "name": {"type": "text", "required": False, "label": "Product Name"},
+            "sku": {"type": "text", "required": False, "label": "SKU"},
+            "category": {"type": "text", "required": False, "label": "Category"},
+            "brand": {"type": "text", "required": False, "label": "Brand"},
+            "additional_info": {"type": "json", "required": False, "label": "Additional Info (JSON)"},
+            "storefront_url": {"type": "text", "required": False, "label": "Storefront URL"},
+        },
+        "read_only": ["product_id", "supplier_id"],
+    },
+    "add_variant_to_product": {
+        "editable": {
+            "name": {"type": "text", "required": True, "label": "Variant Name"},
+            "sku": {"type": "text", "required": False, "label": "SKU"},
+            "unit_cost": {"type": "number", "required": False, "label": "Unit Cost ($)"},
+            "unit_price": {"type": "number", "required": False, "label": "Unit Price ($)"},
+            "colors": {"type": "json", "required": False, "label": "Colors (JSON)"},
+            "quantity_delta": {"type": "number", "required": False, "label": "Initial Stock Qty"},
+        },
+        "read_only": ["parent_product_id", "location_id"],
     },
     "update_product_pricing": {
         "editable": {
@@ -801,6 +966,146 @@ TOOL_FIELD_SCHEMAS = {
     "reassign_badge_owner": {
         "editable": {},
         "read_only": ["badge_id", "new_owner_id"],
+    },
+    # -- Conversational task planner --
+    # Mirrors create_task's editable surface so users see a familiar card
+    # per draft task. project_id / parent / depends_on are derived from the
+    # draft (not in args), so they don't appear here.
+    "commit_next_draft_task": {
+        "editable": {
+            "name": {
+                "type": "text",
+                "required": True,
+                "label": "Task Name",
+            },
+            "description": {
+                "type": "textarea",
+                "required": False,
+                "label": "Description",
+            },
+            "priority": {
+                "type": "select",
+                "required": True,
+                "label": "Priority",
+                "options": [
+                    {"value": 1, "label": "1 - Highest"},
+                    {"value": 2, "label": "2 - High"},
+                    {"value": 3, "label": "3 - Medium"},
+                    {"value": 4, "label": "4 - Low"},
+                    {"value": 5, "label": "5 - Lowest"},
+                ],
+            },
+            "due_at": {
+                "type": "date",
+                "required": False,
+                "label": "Due Date",
+            },
+            "role": {
+                "type": "select",
+                "required": False,
+                "label": "Assign to Role",
+                "options": [
+                    {"value": "", "label": "Unassigned"},
+                    {"value": "Designer", "label": "Designer"},
+                    {"value": "Junior Designer", "label": "Junior Designer"},
+                    {"value": "Project Manager", "label": "Project Manager"},
+                    {"value": "Production Lead", "label": "Production Lead"},
+                    {"value": "Junior Production", "label": "Junior Production"},
+                    {"value": "Photographer", "label": "Photographer"},
+                ],
+            },
+        },
+        "read_only": ["draft_id", "draft_task_id"],
+    },
+    "skip_draft_task": {
+        "editable": {
+            "reason": {
+                "type": "textarea",
+                "required": False,
+                "label": "Why skip this task? (optional)",
+            },
+        },
+        "read_only": ["draft_id", "draft_task_id"],
+    },
+    # -- Shipment creation --
+    "create_shipment": {
+        "editable": {
+            "items": {
+                "type": "json",
+                "required": True,
+                "label": "Items to Ship — remove entries to exclude items",
+            },
+            "tracking_number": {
+                "type": "text",
+                "required": False,
+                "label": "Tracking Number (leave blank — add when you Place the shipment)",
+            },
+            "ship_via": {
+                "type": "text",
+                "required": False,
+                "label": "Carrier / Ship Via (e.g. FedEx, UPS, USPS)",
+            },
+        },
+        "read_only": [
+            "order_id", "client_id",
+            "ship_to_address_id", "ship_from_address_id", "return_to_address_id",
+        ],
+    },
+    # -- Shipment update --
+    "update_shipment": {
+        "editable": {
+            "ship_via": {
+                "type": "text",
+                "required": False,
+                "label": "Carrier / Ship Via (e.g. FedEx, UPS, USPS, DHL)",
+            },
+            "tracking_number": {
+                "type": "text",
+                "required": False,
+                "label": "Tracking Number",
+            },
+            "status_description": {
+                "type": "text",
+                "required": False,
+                "label": "Status Description / Notes",
+            },
+        },
+        "read_only": ["shipment_id"],
+    },
+    # -- Address creation --
+    "create_address": {
+        "editable": {
+            "name": {"type": "text", "required": False, "label": "Contact Name"},
+            "address_line1": {"type": "text", "required": True, "label": "Street Address"},
+            "address_line2": {"type": "text", "required": False, "label": "Suite / Floor"},
+            "city": {"type": "text", "required": True, "label": "City"},
+            "state": {"type": "text", "required": True, "label": "State"},
+            "postal_code": {"type": "text", "required": True, "label": "ZIP / Postal Code"},
+            "phone": {"type": "text", "required": False, "label": "Phone"},
+            "is_shipping_address": {
+                "type": "select",
+                "required": False,
+                "label": "Is Shipping Address",
+                "options": [
+                    {"value": True, "label": "Yes"},
+                    {"value": False, "label": "No"},
+                ],
+            },
+        },
+        "read_only": ["user_id"],
+    },
+    # -- Address update --
+    "update_address": {
+        "editable": {
+            "name": {"type": "text", "required": False, "label": "Contact Name"},
+            "address_line1": {"type": "text", "required": False, "label": "Street Address"},
+            "address_line2": {"type": "text", "required": False, "label": "Suite / Floor"},
+            "city": {"type": "text", "required": False, "label": "City"},
+            "state": {"type": "text", "required": False, "label": "State"},
+            "postal_code": {"type": "text", "required": False, "label": "ZIP / Postal Code"},
+            "phone": {"type": "text", "required": False, "label": "Phone"},
+        },
+        "read_only": ["address_id"],
     },
 }
 

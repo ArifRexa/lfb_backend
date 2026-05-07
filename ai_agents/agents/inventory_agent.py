@@ -12,9 +12,12 @@ Unified agent contract:
 
 import logging
 from datetime import date
+from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+from ai_agents.prompts.badge_resolution import BADGE_RESOLUTION_PROMPT
+from ai_agents.prompts.voice import get_voice_prompt
+from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain.tools import BaseTool
 
@@ -36,6 +39,9 @@ from ai_agents.tools.inventory_tools import (
 )
 from ai_agents.tools.inventory_extensions import (
     CreateInventoryProductTool,
+    UpdateProductTool,
+    AddVariantToProductTool,
+    CreateInventoryProductWithStockTool,
     UpdateProductPricingTool,
     UpdateProductReorderThresholdTool,
     UpdateProductIsActiveTool,
@@ -48,6 +54,7 @@ from ai_agents.tools.memory_tools import RememberPreferenceTool
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 logger = logging.getLogger(__name__)
 
 
@@ -68,14 +75,17 @@ class InventoryAgent:
     agent_name = "inventory_management"
 
     def __init__(self, model_name: str = "gpt-4o-mini", temperature: float = 0.3):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=True,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
-
+        # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
+        self.tools = self.tools + [
+            t for t in get_shared_tools_for_agent(self.agent_name)
+            if t.name not in {tool.name for tool in self.tools}
+        ]
     def _get_tools(self) -> list[BaseTool]:
         return [
             SearchInventoryProductsTool(),
@@ -89,6 +99,9 @@ class InventoryAgent:
             RememberPreferenceTool(),
             # Extension write tools (HITL-gated)
             CreateInventoryProductTool(),
+            CreateInventoryProductWithStockTool(),
+            UpdateProductTool(),
+            AddVariantToProductTool(),
             UpdateProductPricingTool(),
             UpdateProductReorderThresholdTool(),
             UpdateProductIsActiveTool(),
@@ -113,10 +126,10 @@ monitoring low-stock items, and creating stock movements.
 
 **Available Tools:**
 
-Product & Stock:
-- search_inventory_products: Search products by name, SKU, category, or keyword
+Product & Stock (Read):
+- search_inventory_products: Search products by name, SKU, brand, category, or keyword
 - get_inventory_product_details: Full product details including variants and stock levels
-- get_inventory_summary: Overall inventory summary — total products, total value, category breakdown
+- get_inventory_summary: Overall inventory summary — total products, total SKUs, total quantity, low-stock count
 - get_low_stock_products: List products below their reorder threshold
 
 Stock Movements:
@@ -132,13 +145,43 @@ Locations:
 - update_location_ordering: Change display ordering of a location (HITL)
 
 Product CRUD (all HITL-gated):
-- create_inventory_product: Onboard a new Product (name, sku, client_id, parent_id, category, brand, supplier_id, unit_cost, unit_price, alert_on_quantity)
+- create_inventory_product_with_stock: Create product with variants AND initial stock in one step (RECOMMENDED)
+  - Supports multiple variants with initial quantities per location
+  - Example: create product "T-Shirt" with variants "S", "M", "L" each with 10 units at location 1
+- create_inventory_product: Create a basic product without stock (use for simple products)
+- add_variant_to_product: Add a variant to an existing parent product with optional initial stock
+- update_product: Update core fields — name, sku, category, brand, supplier, additional_info, storefront_url
 - update_product_pricing: Change unit_cost and/or unit_price on a product
 - update_product_reorder_threshold: Set or clear alert_on_quantity (low-stock threshold)
-- update_product_is_active: Soft-delete / restore a product via is_active (DO NOT hard delete — history and orders reference this)
+- update_product_is_active: Soft-delete / restore a product via is_active (DO NOT hard delete)
 
 Client helpers:
 - search_clients: Find a client by name/email
+
+**Workflow for CREATING A PRODUCT WITH STOCK:**
+1. Ask user: product name, client (if applicable), category, brand, supplier, unit cost, unit price
+2. Ask for variants: list each variant name with its SKU and initial stock quantity
+3. Ask which location to stock (use search_inventory_locations if needed)
+4. Call create_inventory_product_with_stock with all variant data including quantity_delta and location_id
+5. Confirm creation — show parent product ID, variant IDs, and initial stock
+
+**Workflow for ADDING A VARIANT:**
+1. Search for the parent product to get product_id
+2. Ask: variant name, SKU, unit cost, unit price, initial stock (optional)
+3. If initial stock: ask for location (search locations if needed)
+4. Call add_variant_to_product with variant details
+5. Confirm with variant ID and stock added
+
+**Workflow for UPDATING A PRODUCT:**
+1. Search for the product to get product_id
+2. Ask which fields to update (name, sku, category, brand, supplier, etc.)
+3. Call update_product with the fields to change
+4. Confirm changes
+
+**Workflow for SEARCHING PRODUCTS:**
+1. Use search_inventory_products with query string
+2. Filters: client_id, supplier_id, brand, category
+3. Returns: id, name, sku, brand, category, supplier, variant_count, total_quantity, alert_on_quantity
 
 **Workflow for stock adjustments:**
 1. Search for the product to get product_id
@@ -172,7 +215,7 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
@@ -189,7 +232,7 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
         messages.extend(tool_results)
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)

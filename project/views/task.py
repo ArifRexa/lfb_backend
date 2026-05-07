@@ -1,4 +1,3 @@
-
 from datetime import timedelta
 
 from django.db.models import Count, F, Q, Sum, Value
@@ -14,6 +13,8 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, request, response, status
+from django.db.models.deletion import ProtectedError, RestrictedError
+from django.db import IntegrityError
 
 from app.utils.filters import (
     AudienceFilter,
@@ -53,16 +54,13 @@ from project.serializers import (
     TaskUpdateStatusSerializer,
 )
 from project.serializers.task import (
-
     TaskProjectUsersSerializer,
     TaskStatusTrackingSerializer,
     TimeTrackerSerializer,
-
     ActiveTaskTimeTrackerSerializer,
     TaskStatusTrackingSerializer,
     TimeTrackerSerializer,
     UserWiseTimerElapsedTotalBreakdownSerializer,
-
 )
 from user.models import User
 from user.constants import UserRoleChoices
@@ -295,12 +293,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         "stop_time_tracker": None,
         "update-user-tracker-timer": None,
         "get_status_tracking": TaskStatusTrackingSerializer,
-
         "list_mini": TaskProjectUsersSerializer,
-
         "user_wise_timer_elapsed_total_breakdown": UserWiseTimerElapsedTotalBreakdownSerializer,
         "active_timetracker_users": ActiveTaskTimeTrackerSerializer,
-
     }
     # ordering = ["=due_at"]
     ordering_fields = [
@@ -338,6 +333,32 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
             )
         )
         return qs
+
+    def destroy(self, request, *args, **kwargs):
+        task = self.get_object()
+
+        if sub_tasks := list(
+            task.subtasks.exclude(status=TaskStatusChoices.ARCHIVED).values(
+                "id", "name", "status"
+            )
+        ):
+            return response.Response(
+                {
+                    "detail": "Task cannot be deleted because it has subtasks.",
+                    "subtasks": sub_tasks,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            return super().destroy(request, *args, **kwargs)
+
+        except (ProtectedError, RestrictedError, IntegrityError):
+            return response.Response(
+                {
+                    "detail": "Task cannot be deleted because it is used in other records."
+                },
+                status=status.HTTP_409_CONFLICT,
+            )
 
     @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
     def running_task_list(self, request, pk=None):
@@ -382,8 +403,6 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         if page is not None:
             return self.get_paginated_response(serializer.data)
         return response.Response(serializer.data)
-      
-
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -948,9 +967,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         url_path="user-wise-timer-elapsed-total-breakdown",
     )
     def user_wise_timer_elapsed_total_breakdown(self, request, pk, *args, **kwargs):
-        related_task_ids = Task.objects.filter(
-            Q(id=pk) | Q(parent_id=pk)
-        ).values_list("id", flat=True)
+        related_task_ids = Task.objects.filter(Q(id=pk) | Q(parent_id=pk)).values_list(
+            "id", flat=True
+        )
 
         qs = (
             User.objects.filter(time_trackers__task_id__in=related_task_ids)

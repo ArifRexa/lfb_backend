@@ -20,7 +20,7 @@ import re
 from django.conf import settings
 from langchain_core.messages import AIMessage, HumanMessage
 
-from ai_agents.orchestrator.delegation import parse_delegation
+from ai_agents.orchestrator.delegation import _coerce_to_text, parse_delegation
 
 logger = logging.getLogger(__name__)
 
@@ -97,19 +97,28 @@ def _build_guards() -> dict[str, list[tuple[re.Pattern, str]]]:
         (re.compile(r"\b(follow.?up|rush.?pricing).{0,10}\b(draft|email|message)", re.I), "email_action"),
     ]
 
+    vendor_patterns = [
+        (re.compile(r"\b(create|add|new|make)\b.{0,20}\svendor", re.I), "vendor_management"),
+        (re.compile(r"\b(update|change|edit)\b.{0,20}\svendor", re.I), "vendor_management"),
+        (re.compile(r"\b(show|list|get|find|search|view|see)\b.{0,30}\svendor", re.I), "vendor_management"),
+        (re.compile(r"\bvendor.{0,30}\b(detail|info|list|contact|pricing)", re.I), "vendor_management"),
+    ]
+
     return {
-        # Order agent should NOT handle tasks, projects, billing, client creation
-        "order_management": task_patterns + project_patterns + billing_patterns,
-        # Client agent should NOT handle tasks, orders, projects, billing
-        "client_management": task_patterns + order_patterns + project_patterns + billing_patterns,
-        # Task agent should NOT handle orders, billing, client creation
-        "task_management": order_patterns + billing_patterns + client_patterns + project_patterns,
-        # Billing agent should NOT handle tasks, orders, client creation
-        "billing_management": task_patterns + order_patterns + client_patterns + project_patterns,
-        # Project management should NOT handle tasks, orders, billing
-        "project_management": task_patterns + order_patterns + billing_patterns + client_patterns,
-        # Purchase order agent should NOT handle tasks, billing, client creation
-        "purchase_order_management": task_patterns + billing_patterns + client_patterns,
+        # Order agent should NOT handle tasks, projects, billing, client creation, vendor operations
+        "order_management": task_patterns + project_patterns + billing_patterns + vendor_patterns,
+        # Client agent should NOT handle tasks, orders, projects, billing, vendor operations
+        "client_management": task_patterns + order_patterns + project_patterns + billing_patterns + vendor_patterns,
+        # Task agent should NOT handle orders, billing, client creation, vendor operations
+        "task_management": order_patterns + billing_patterns + client_patterns + project_patterns + vendor_patterns,
+        # Billing agent should NOT handle tasks, orders, client creation, vendor operations
+        "billing_management": task_patterns + order_patterns + client_patterns + project_patterns + vendor_patterns,
+        # Project management should NOT handle tasks, orders, billing, vendor operations
+        "project_management": task_patterns + order_patterns + billing_patterns + client_patterns + vendor_patterns,
+        # Vendor management should NOT handle tasks, orders, billing, projects
+        "vendor_management": task_patterns + order_patterns + billing_patterns + project_patterns,
+        # Purchase order agent should NOT handle vendor operations, tasks, billing, client creation
+        "purchase_order_management": task_patterns + billing_patterns + client_patterns + vendor_patterns,
         # Email management should NOT handle tasks, orders
         "email_management": task_patterns + order_patterns,
         # Proposal agent should NOT handle tasks, orders
@@ -167,7 +176,11 @@ def classify_response(
     Returns:
         Standard decision dict compatible with the orchestrator.
     """
-    content = ai_message.content if hasattr(ai_message, "content") else ""
+    raw_content = ai_message.content if hasattr(ai_message, "content") else ""
+    # Anthropic returns content as a list of blocks; OpenAI returns a
+    # string. Every downstream check (regex, substring "in", WRONG_DOMAIN
+    # scan) needs a plain string, so normalize once up front.
+    content = _coerce_to_text(raw_content)
     tool_calls = ai_message.tool_calls if hasattr(ai_message, "tool_calls") else []
 
     done = False
