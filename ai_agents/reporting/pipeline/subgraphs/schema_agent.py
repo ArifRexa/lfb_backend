@@ -12,8 +12,8 @@ Haiku acts as the completeness judge in check_schema_complete.
 import logging
 from typing import Literal
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
+from ai_agents.agents.base import get_llm
 from langgraph.graph import StateGraph, START, END
 from pydantic import BaseModel
 
@@ -27,8 +27,6 @@ from ..state import SchemaAgentState
 logger = logging.getLogger(__name__)
 
 _MAX_ITERATIONS = 2
-
-_haiku = ChatAnthropic(model="claude-haiku-4-5-20251001")
 
 
 # ── Pydantic response schema for completeness check ──────────────────────────
@@ -100,7 +98,7 @@ def check_schema_complete_node(state: SchemaAgentState) -> dict:
     )
     try:
         judgement: SchemaCompletenessJudgement = (
-            _haiku.with_structured_output(SchemaCompletenessJudgement).invoke([
+            get_llm(fast=True).with_structured_output(SchemaCompletenessJudgement).invoke([
                 SystemMessage(content=_JUDGE_SYSTEM),
                 HumanMessage(content=prompt),
             ])

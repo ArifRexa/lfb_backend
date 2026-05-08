@@ -4,15 +4,13 @@ generate follow-up question suggestions via Haiku.
 """
 import logging
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel
 
+from ai_agents.agents.base import get_llm
 from ..state import NLReportingState
 
 logger = logging.getLogger(__name__)
-
-_haiku = ChatAnthropic(model="claude-haiku-4-5-20251001")
 
 
 class FormattedReport(BaseModel):
@@ -118,7 +116,7 @@ def format_node(state: NLReportingState) -> dict:
 
     try:
         report: FormattedReport = (
-            _haiku.with_structured_output(FormattedReport).invoke([
+            get_llm(fast=True).with_structured_output(FormattedReport).invoke([
                 SystemMessage(content=_FORMAT_SYSTEM),
                 HumanMessage(content=prompt),
             ])

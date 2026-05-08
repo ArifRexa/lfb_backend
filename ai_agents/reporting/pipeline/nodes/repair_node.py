@@ -4,15 +4,14 @@ Max 3 repair attempts before giving up.
 """
 import logging
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from ai_agents.agents.base import get_llm
 from ..state import NLReportingState
 
 logger = logging.getLogger(__name__)
 
 _MAX_REPAIRS = 3
-_sonnet = ChatAnthropic(model="claude-sonnet-4-6")
 
 _REPAIR_SYSTEM = """
 You are a PostgreSQL expert fixing a SQL query.
@@ -65,7 +64,7 @@ def repair_node(state: NLReportingState) -> dict:
     )
 
     try:
-        response = _sonnet.invoke([
+        response = get_llm(fast=False).invoke([
             SystemMessage(content=_REPAIR_SYSTEM),
             HumanMessage(content=prompt),
         ])

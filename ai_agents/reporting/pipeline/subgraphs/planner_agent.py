@@ -12,8 +12,8 @@ Uses Sonnet for planning (complex reasoning) and Haiku for gap identification.
 import logging
 from typing import Literal
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
+from ai_agents.agents.base import get_llm
 from langgraph.graph import StateGraph, START, END
 from pydantic import BaseModel
 
@@ -23,9 +23,6 @@ from ..state import PlannerAgentState
 logger = logging.getLogger(__name__)
 
 _MAX_ITERATIONS = 1  # One gap-fill pass is enough
-
-_sonnet = ChatAnthropic(model="claude-sonnet-4-6")
-_haiku = ChatAnthropic(model="claude-haiku-4-5-20251001")
 
 
 # ── Pydantic schemas ──────────────────────────────────────────────────────────
@@ -80,7 +77,7 @@ def draft_plan_node(state: PlannerAgentState) -> dict:
         f"Database Schema:\n{state['schema_context']}"
     )
     try:
-        response = _sonnet.invoke([
+        response = get_llm(fast=False).invoke([
             SystemMessage(content=_PLAN_SYSTEM),
             HumanMessage(content=prompt),
         ])
@@ -109,7 +106,7 @@ def identify_gaps_node(state: PlannerAgentState) -> dict:
     )
     try:
         analysis: GapAnalysis = (
-            _haiku.with_structured_output(GapAnalysis).invoke([
+            get_llm(fast=True).with_structured_output(GapAnalysis).invoke([
                 SystemMessage(content=_GAP_SYSTEM),
                 HumanMessage(content=prompt),
             ])

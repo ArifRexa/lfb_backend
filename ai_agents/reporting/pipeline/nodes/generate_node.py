@@ -3,14 +3,12 @@ generate_node — ask Sonnet to write the SQL query from the plan + schema.
 """
 import logging
 
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from ai_agents.agents.base import get_llm
 from ..state import NLReportingState
 
 logger = logging.getLogger(__name__)
-
-_sonnet = ChatAnthropic(model="claude-sonnet-4-6")
 
 _GENERATE_SYSTEM = """
 You are a PostgreSQL expert.
@@ -57,7 +55,7 @@ def generate_node(state: NLReportingState) -> dict:
         prompt += f"\n\nDate range: {start} to {end} (use these as the WHERE date bounds)"
 
     try:
-        response = _sonnet.invoke([
+        response = get_llm(fast=False).invoke([
             SystemMessage(content=_GENERATE_SYSTEM),
             HumanMessage(content=prompt),
         ])

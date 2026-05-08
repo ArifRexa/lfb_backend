@@ -2,17 +2,15 @@ import logging
 from pydantic import BaseModel
 from django.db.models import Q
 from pgvector.django import CosineDistance
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
 
+from ai_agents.agents.base import get_llm
 from .embeddings import EmbeddingService
 from .relationship_graph import expand_with_neighbors
 
 logger = logging.getLogger(__name__)
 
 _embedding_svc = EmbeddingService()
-# Haiku: cheap + fast for classification/decomposition tasks
-_haiku = ChatAnthropic(model="claude-haiku-4-5-20251001")
 
 
 class SubQueryDecomposition(BaseModel):
@@ -40,7 +38,7 @@ def decompose_question(question: str) -> list[str]:
     Falls back to the original question if the call fails.
     """
     try:
-        result = _haiku.with_structured_output(SubQueryDecomposition).invoke([
+        result = get_llm(fast=True).with_structured_output(SubQueryDecomposition).invoke([
             SystemMessage(content=_DECOMPOSE_SYSTEM),
             HumanMessage(content=question),
         ])

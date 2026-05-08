@@ -1,11 +1,9 @@
 import logging
-from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import SystemMessage, HumanMessage
 
-logger = logging.getLogger(__name__)
+from ai_agents.agents.base import get_llm
 
-# Haiku — cheap, fast, used only once per table that lacks a good docstring
-_haiku = ChatAnthropic(model="claude-haiku-4-5-20251001")
+logger = logging.getLogger(__name__)
 
 # Example SQL queries shown in embeddings to help the LLM generate better SQL
 _EXAMPLE_QUERIES: dict[str, str] = {
@@ -136,7 +134,7 @@ class SchemaDocumentNormalizer:
             f"Fields: {field_summary}"
         )
         try:
-            response = _haiku.invoke([
+            response = get_llm(fast=True).invoke([
                 SystemMessage(content=_AI_DESCRIPTION_SYSTEM),
                 HumanMessage(content=prompt),
             ])
