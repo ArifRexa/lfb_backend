@@ -7,9 +7,10 @@ This is a simple agent that takes formatted data and generates a description wit
 
 import logging
 from typing import Any, Dict
-from langchain_openai import ChatOpenAI
 from django.conf import settings
+from ai_agents.agents.base import get_llm
 from ai_agents.prompts import TASK_REVISION_DESCRIPTION_PROMPT
+from ai_agents.utils.llm_content import coerce_to_text
 
 logger = logging.getLogger(__name__)
 
@@ -46,20 +47,12 @@ class TaskRevisionDescriptionAgent:
         self.temperature = temperature
         self.llm = self._create_llm()
 
-    def _create_llm(self) -> ChatOpenAI:
-        """Create ChatOpenAI instance."""
-        api_key = getattr(settings, "OPENAI_API_KEY", None)
-        if not api_key:
-            raise ValueError(
-                "OPENAI_API_KEY not found in settings. "
-                "Add it to your .env file: OPENAI_API_KEY='sk-proj-...'"
-            )
-
-        return ChatOpenAI(
-            model=self.model_name,
+    def _create_llm(self):
+        """Create chat model via provider-aware factory (OpenAI or Anthropic)."""
+        return get_llm(
+            fast=True,
             temperature=self.temperature,
-            max_tokens=2000,  # Reasonable limit for description
-            api_key=api_key,
+            max_tokens=2000,
         )
 
     def generate_description(
@@ -109,7 +102,7 @@ class TaskRevisionDescriptionAgent:
 
             # Get AI response
             response = self.llm.invoke(messages)
-            description = response.content.strip()
+            description = coerce_to_text(response.content).strip()
 
             return {"success": True, "description": description}
 

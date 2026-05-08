@@ -20,7 +20,11 @@ from asgiref.sync import sync_to_async
 from django.conf import settings
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
-from ai_agents.agents.supervisor_agent import AGENT_REGISTRY, SupervisorAgent
+from ai_agents.agents.supervisor_agent import (
+    AGENT_REGISTRY,
+    SupervisorAgent,
+    get_registry_for_user,
+)
 from ai_agents.hitl import HITLManager
 from ai_agents.models import BusinessMessage, BusinessOperation
 from ai_agents.orchestrator.delegation import (
@@ -33,14 +37,34 @@ from ai_agents.orchestrator.delegation import (
     delegation_depth,
     MAX_DELEGATION_DEPTH,
 )
+from ai_agents.orchestrator.redaction import redact_for_client
+from ai_agents.schemas.bravo_response import (
+    BravoReply,
+    parse_bravo_reply,
+    serialize_for_frame,
+)
 from ai_agents.session.business_manager import BusinessSessionManager
+from ai_agents.tools._scope import (
+    reset_acting_persona,
+    reset_acting_user,
+    set_acting_persona,
+    set_acting_user,
+)
 from ai_agents.tools.agent_handoff import is_handoff_tool
+from ai_agents.utils.llm_content import coerce_to_text
+from user.constants import UserRoleChoices
 
 logger = logging.getLogger(__name__)
 
 # Maximum iterations of the consumer tool loop to prevent infinite cycles
 MAX_TOOL_LOOP_ITERATIONS = 10
 TOOL_TIMEOUT_SECONDS = 30
+
+# Tool-loop guard: after this many identical failed (tool_name, args) calls
+# in the same user turn, the orchestrator short-circuits with an explicit
+# "stop retrying" error so the LLM can't keep producing the same HITL.
+# 2 = one free retry, then guard.
+FAILED_TOOL_CALL_THRESHOLD = 2
 
 # Keywords that indicate user wants to create a new project (fast-path detection)
 PROJECT_CREATION_KEYWORDS = [
@@ -58,6 +82,28 @@ PROJECT_CREATION_KEYWORDS = [
 ]
 
 USER_CONTEXT_TOOLS = {"remember_preference"}
+
+# Tools where user_id should DEFAULT to the current user if the LLM didn't
+# pass one, but should be kept as-is if the LLM explicitly provided a
+# user_id (enables cross-user queries like "show me Kate's badges").
+# Separate from USER_CONTEXT_TOOLS, which always overwrites.
+USER_DEFAULT_TOOLS = {"get_badges", "get_badge_count"}
+
+
+def _is_badge_manager(user) -> bool:
+    """Owners/PMs/admins see every badge by default (mirrors
+    `BadgeViewSet.get_queryset`). Regular employees default to their own
+    queue. Used to skip the auto user_id scoping for managers so they can
+    ask "show me all open badges" without rewriting the filter."""
+    from user.constants import UserRoleChoices
+
+    role = getattr(user, "role", None)
+    return role in {
+        UserRoleChoices.SUPER_ADMIN,
+        UserRoleChoices.ADMIN,
+        UserRoleChoices.OWNER,
+        UserRoleChoices.PROJECT_MANAGER,
+    }
 
 _EMAIL_LIST_TOOLS = frozenset(
     {
@@ -217,6 +263,10 @@ class OrchestratorCallbacks:
     on_project_created: Callable[..., Coroutine] = None
     on_upload_prompt: Callable[..., Coroutine] = None
     on_plan_event: Callable[..., Coroutine] = None
+    # New: structured envelope for CLIENT portal (Phase 1 of the client portal plan).
+    # Fires alongside on_response when the agent emitted a `bravo_reply` fence.
+    # Optional — transports that don't support it simply don't attach a handler.
+    on_agent_reply: Callable[..., Coroutine] = None
 
 
 class AgentOrchestrator:
@@ -253,6 +303,17 @@ class AgentOrchestrator:
         # completed in this session turn — blocks re-delegation loops.
         self._recent_handoffs: set[tuple[str, str, str]] = set()
 
+        # Phase D circuit-breaker: hash of the last fallback message emitted
+        # in this session. If the same hash tries to emit twice in a row, the
+        # second is replaced with a specific-gap template.
+        self._last_fallback_hash: str | None = None
+
+        # Tool-loop guard: tracks (tool_name, args_hash) -> count of failed
+        # attempts within the current user turn. After the threshold, we
+        # short-circuit with a guard-rail error so the LLM can't loop
+        # forever retrying the same failing call. Cleared per user message.
+        self._failed_tool_calls: dict[tuple[str, str], int] = {}
+
     # -------------------------------------------------------------------------
     # Public API
     # -------------------------------------------------------------------------
@@ -274,6 +335,21 @@ class AgentOrchestrator:
         self._pending_email_list = None
         self._pending_table = None
         self._recent_handoffs = set()
+        self._failed_tool_calls = {}
+
+        # Bind persona for the full turn so every agent's system prompt picks
+        # up the right tone via `get_voice_prompt()`. Staff sessions get None
+        # (base voice unchanged). Cached 1h per user inside detect_persona.
+        persona_token = set_acting_persona(self._resolve_persona())
+
+        # Reset per-turn capability cache so stale permissions don't carry
+        # over if membership was changed since the last turn.
+        try:
+            from ai_agents.services.client_permissions import clear_capabilities_cache
+
+            clear_capabilities_cache()
+        except Exception:
+            pass
 
         try:
             # Guard: block new messages while approvals are pending
@@ -335,12 +411,22 @@ class AgentOrchestrator:
                         "supervisor"
                     )
 
-            # Fast-path: project creation intent
+            # Fast-path: project creation intent. CLIENTs land in the
+            # client-scoped intake agent; staff use the internal creation
+            # agent. Both wrap the same underlying conversation; the intake
+            # variant just locks client_id to the caller.
             if self._is_project_creation_intent(user_message):
-                logger.debug(
-                    "Project creation intent detected - routing to project_creation"
+                from user.constants import UserRoleChoices
+
+                is_client_user = (
+                    self.user is not None
+                    and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
                 )
-                await self._route_to_agent("project_creation", user_message, state)
+                intake_agent = "project_intake" if is_client_user else "project_creation"
+                logger.debug(
+                    "Project creation intent detected - routing to %s", intake_agent
+                )
+                await self._route_to_agent(intake_agent, user_message, state)
                 return
 
             # Shortcut routing: try regex shortcuts before supervisor
@@ -394,6 +480,27 @@ class AgentOrchestrator:
                 await self.callbacks.on_status("error")
         finally:
             self._processing = False
+            reset_acting_persona(persona_token)
+
+    def _resolve_persona(self) -> str | None:
+        """Detect the persona for this turn.
+
+        Returns a persona string for CLIENT users, or None for staff (the
+        base voice prompt is unchanged for internal roles).
+        """
+        from user.constants import UserRoleChoices
+
+        if self.user is None:
+            return None
+        if getattr(self.user, "role", None) != UserRoleChoices.CLIENT:
+            return None
+        try:
+            from ai_agents.services.client_persona import detect_persona
+
+            return detect_persona(self.user).persona
+        except Exception as exc:
+            logger.warning("persona detection failed: %s", exc)
+            return None
 
     async def process_approval(self, data: dict):
         """Handle user's approval/rejection response."""
@@ -434,16 +541,35 @@ class AgentOrchestrator:
 
             result = await self._execute_tool(operation.tool_name, final_args)
 
+            is_error = isinstance(result, dict) and bool(result.get("error"))
             await sync_to_async(self.session_manager.complete_operation)(
                 operation=operation,
                 tool_output=result
                 if isinstance(result, dict)
                 else {"result": str(result)},
-                success=True,
+                success=not is_error,
             )
 
+            # If the tool returned an error after approval, surface it directly
+            # to the user instead of passing it to the LLM. Passing an error
+            # to the LLM causes it to retry the same HITL tool, creating an
+            # infinite approval loop.
+            if is_error:
+                error_msg = result["error"]
+                await self.callbacks.on_response(
+                    f"The action could not be completed: {error_msg}\n\n"
+                    "Please check the details and try again.",
+                    operation.agent_name or "system",
+                )
+                await self.callbacks.on_status("complete")
+                # Clear pending context so the session is not stuck
+                await sync_to_async(self.session_manager.update_metadata)(
+                    _pending_context={},
+                )
+                return
+
             tool_result_msg = ToolMessage(
-                content=json.dumps(result) if isinstance(result, dict) else str(result),
+                content=json.dumps(result, default=str) if isinstance(result, dict) else str(result),
                 tool_call_id=tool_call_id,
             )
 
@@ -577,6 +703,26 @@ class AgentOrchestrator:
 
     async def _route_to_agent(self, agent_name: str, user_message: str, state: dict):
         """Route to a domain agent and enter its tool loop."""
+        # Role gate: CLIENT users can only be routed to client-allowlisted
+        # agents. Any other target (hallucinated by the LLM, or triggered
+        # by a deterministic path that ignored role) is refused here so
+        # the gate is closed even if upstream filtering is bypassed.
+        allowed_registry = get_registry_for_user(self.user)
+        if agent_name not in allowed_registry:
+            logger.warning(
+                "Blocked route to '%s' for user %s (role=%s) — not in allowed registry",
+                agent_name,
+                getattr(self.user, "id", "?"),
+                getattr(self.user, "role", "?"),
+            )
+            await self.callbacks.on_response(
+                "I can't help with that from your portal. If you need this, "
+                "please reach out to your LFB contact.",
+                "supervisor",
+            )
+            await self.callbacks.on_status("complete")
+            return
+
         await self.callbacks.on_status("routing", agent=agent_name)
 
         self.active_agent = await sync_to_async(self.supervisor.get_agent)(agent_name)
@@ -786,7 +932,7 @@ class AgentOrchestrator:
                             ai_message = decision.get("ai_message")
                             if ai_message and ai_message.content:
                                 await self.callbacks.on_response(
-                                    ai_message.content, agent_name
+                                    coerce_to_text(ai_message.content), agent_name
                                 )
 
                             logger.info(
@@ -814,7 +960,7 @@ class AgentOrchestrator:
                     result = await self._execute_tool(tc["name"], tc["args"])
                     read_results.append(
                         ToolMessage(
-                            content=json.dumps(result)
+                            content=json.dumps(result, default=str)
                             if isinstance(result, dict)
                             else str(result),
                             tool_call_id=tc["id"],
@@ -906,8 +1052,14 @@ class AgentOrchestrator:
 
         logger.info("Agent '%s' done: %s", agent_name, done_reason)
 
-        # For project creation: create the project in the database
-        if agent_name == "project_creation" and done_reason == "conversation_complete":
+        # For project creation: create the project in the database.
+        # Both `project_creation` (staff) and `project_intake` (CLIENT-scoped
+        # subclass that locks client_id to the caller) wrap the same inner
+        # conversation graph and share the same completion contract.
+        if (
+            agent_name in ("project_creation", "project_intake")
+            and done_reason == "conversation_complete"
+        ):
             project_result = await self._create_project_from_conversation(decision)
             if project_result and "error" not in project_result:
                 done_data["project_id"] = project_result["project_id"]
@@ -953,16 +1105,17 @@ class AgentOrchestrator:
         if "delegation_stack" in existing_context and "delegation_stack" not in agent_context:
             agent_context["delegation_stack"] = existing_context["delegation_stack"]
 
-        # When project_creation succeeds, publish the new project into
-        # focus.project so the parent agent (e.g. order_management waiting to
-        # create a sales order) sees it on resume via _build_resume_message.
+        # When project_creation/project_intake succeeds, publish the new
+        # project into focus.project so the parent agent (e.g. order_management
+        # waiting to create a sales order) sees it on resume via
+        # _build_resume_message.
         if done_reason == "project_created" and done_data.get("project_id"):
             focus = agent_context.get("focus") or {}
             focus["project"] = {
                 "id": done_data["project_id"],
                 "code": done_data.get("project_code", ""),
                 "name": done_data.get("project_name", ""),
-                "updated_by": "project_creation",
+                "updated_by": agent_name,
             }
             agent_context["focus"] = focus
         await sync_to_async(self.session_manager.update_metadata)(
@@ -1002,7 +1155,7 @@ class AgentOrchestrator:
                     # Send the agent's transitional message (if any), then delegate
                     ai_message = decision.get("ai_message")
                     if ai_message and ai_message.content:
-                        await self.callbacks.on_response(ai_message.content, agent_name)
+                        await self.callbacks.on_response(coerce_to_text(ai_message.content), agent_name)
 
                     await self._route_to_agent(delegate_to, user_message, state)
                     return
@@ -1041,7 +1194,7 @@ class AgentOrchestrator:
                 # Send the child agent's final message first
                 ai_message = decision.get("ai_message")
                 if ai_message and ai_message.content:
-                    await self.callbacks.on_response(ai_message.content, agent_name)
+                    await self.callbacks.on_response(coerce_to_text(ai_message.content), agent_name)
 
                 # Build a resume message for the parent that includes what happened
                 resume_message = self._build_resume_message(
@@ -1249,14 +1402,12 @@ class AgentOrchestrator:
                 llm = self.active_agent.llm
 
             if not llm:
-                from django.conf import settings as django_settings
-                from langchain_openai import ChatOpenAI
+                from ai_agents.agents.base import get_llm
 
-                llm = ChatOpenAI(
-                    model="gpt-4o-mini",
+                llm = get_llm(
+                    fast=False,
                     temperature=0.1,
                     max_tokens=4000,
-                    api_key=django_settings.OPENAI_API_KEY,
                 )
 
             state = decision.get("state", {})
@@ -1291,6 +1442,17 @@ class AgentOrchestrator:
                 logger.warning(
                     "Could not read focus.client.id from metadata: %s", focus_err
                 )
+
+            # CLIENT-role users: lock client_id to the acting user. They can
+            # only create projects for themselves — overrides anything the LLM
+            # extracted or anything in focus context.
+            from user.constants import UserRoleChoices
+
+            if (
+                self.user is not None
+                and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
+            ):
+                client_id = self.user.id
 
             from ai_agents.services.project_creator import ProjectCreationService
 
@@ -1340,18 +1502,86 @@ class AgentOrchestrator:
 
         if name in USER_CONTEXT_TOOLS and self.user:
             args = {**args, "user_id": self.user.id}
+        elif (
+            name in USER_DEFAULT_TOOLS
+            and self.user
+            and not args.get("user_id")
+            and not _is_badge_manager(self.user)
+        ):
+            # Scope badge reads to the current user by default for regular
+            # employees ("show me my badges" UX). Managers/owners get the
+            # full view by default (matches BadgeViewSet.get_queryset) so
+            # questions like "all task badges" return everyone's. The LLM
+            # can still override by explicitly passing a user_id.
+            args = {**args, "user_id": self.user.id}
 
+        # Loop guard: if the agent has already failed this exact call
+        # FAILED_TOOL_CALL_THRESHOLD times in this turn, short-circuit
+        # instead of letting it retry yet again. Protects against the
+        # "same HITL approval every time" failure mode.
+        call_sig = self._tool_call_signature(name, args)
+        prior_failures = self._failed_tool_calls.get(call_sig, 0)
+        if prior_failures >= FAILED_TOOL_CALL_THRESHOLD:
+            logger.warning(
+                "Tool-loop guard tripped for '%s' (%d prior failures)",
+                name, prior_failures,
+            )
+            return {
+                "error": (
+                    f"Tool '{name}' has failed {prior_failures} times with the "
+                    f"same arguments in this turn. Stop retrying this call. "
+                    f"Ask the user for guidance or call a different tool."
+                ),
+                "_loop_guard_tripped": True,
+                "tool_name": name,
+            }
+
+        # Bind the acting user into the tool context so client-safe tools
+        # can call scope_queryset_for_user() without threading `user` through
+        # every signature. Token is reset in `finally` to leave no trace.
+        scope_token = set_acting_user(self.user)
         try:
             result = await asyncio.wait_for(
                 sync_to_async(tool._run)(**args),
                 timeout=TOOL_TIMEOUT_SECONDS,
             )
-            return result
         except asyncio.TimeoutError:
             logger.error("Tool '%s' timed out after %ds", name, TOOL_TIMEOUT_SECONDS)
-            return {"error": f"Tool '{name}' timed out"}
+            result = {"error": f"Tool '{name}' timed out"}
         except Exception as e:
-            return {"error": str(e)}
+            result = {"error": str(e)}
+        finally:
+            reset_acting_user(scope_token)
+
+        # Track failures for the loop guard. Any dict result with an
+        # "error" key or explicit {"success": False} counts as a failure.
+        if self._tool_result_is_failure(result):
+            self._failed_tool_calls[call_sig] = prior_failures + 1
+        else:
+            # Successful call clears the counter so a later unrelated
+            # failure can legitimately retry once.
+            self._failed_tool_calls.pop(call_sig, None)
+
+        return result
+
+    @staticmethod
+    def _tool_call_signature(name: str, args: dict) -> tuple[str, str]:
+        """Stable (tool_name, args_hash) key for loop-guard tracking."""
+        try:
+            args_json = json.dumps(args, sort_keys=True, default=str)
+        except Exception:
+            args_json = repr(sorted(args.items())) if isinstance(args, dict) else repr(args)
+        return (name, args_json)
+
+    @staticmethod
+    def _tool_result_is_failure(result) -> bool:
+        if not isinstance(result, dict):
+            return False
+        if "error" in result and result["error"]:
+            return True
+        if result.get("success") is False:
+            return True
+        return False
 
     # -------------------------------------------------------------------------
     # HITL Approval
@@ -1366,6 +1596,11 @@ class AgentOrchestrator:
     ):
         """Create DB-backed pending approvals and send editable forms to frontend."""
         session = await sync_to_async(lambda: self.session_manager.session)()
+        # Focus context lets the HITL manager validate session-scoped
+        # entities (e.g. task_planner draft must belong to this session +
+        # current focused project, otherwise the LLM hallucinated a stale id).
+        metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
+        focus = ((metadata or {}).get("agent_context") or {}).get("focus") or {}
 
         serialized_read_results = []
         for rm in read_results:
@@ -1389,12 +1624,13 @@ class AgentOrchestrator:
                 tool_args=tool_args,
                 tool_call_id=tool_call_id,
                 agent_name=agent_name,
+                focus=focus,
             )
             pending_ids.append(operation.id)
 
-            editable_fields, read_only_fields = (
-                self.hitl_manager.generate_editable_fields(tool_name, tool_args)
-            )
+            editable_fields, read_only_fields = await sync_to_async(
+                self.hitl_manager.generate_editable_fields
+            )(tool_name, tool_args, session=session, focus=focus)
             summary = self.hitl_manager.generate_summary(tool_name, tool_args)
 
             await self.callbacks.on_approval_request(
@@ -1429,7 +1665,7 @@ class AgentOrchestrator:
                 "has_pending_tools": True,
                 "agent_name": agent_name,
                 "ai_tool_calls": serialized_ai_tool_calls,
-                "ai_content": ai_message.content if ai_message else "",
+                "ai_content": coerce_to_text(ai_message.content) if ai_message else "",
             }
         )
 
@@ -1641,19 +1877,156 @@ class AgentOrchestrator:
     # Response Finalization
     # -------------------------------------------------------------------------
 
+    def _build_context_summary(self) -> str:
+        """
+        Terse one-line summary of what Bravo currently has in focus, used by
+        the circuit-breaker's specific-gap replacement. Degrades gracefully
+        if metadata isn't loadable.
+        """
+        try:
+            meta = self.session_manager.session.metadata or {}
+            focus = (meta.get("agent_context") or {}).get("focus") or {}
+        except Exception:
+            return "the message you just sent"
+
+        bits: list[str] = []
+        proj = focus.get("project") or {}
+        if proj.get("id"):
+            label = proj.get("name") or proj.get("code") or proj["id"]
+            bits.append(f"project {label}")
+        client = focus.get("client") or {}
+        if client.get("id"):
+            bits.append(f"client {client.get('name') or client['id']}")
+        task = focus.get("task") or {}
+        if task.get("id"):
+            bits.append(f"task {task['id']}")
+        return ", ".join(bits) if bits else "the message you just sent"
+
     async def _finalize_response(self, decision: dict, agent_name: str = "supervisor"):
         """Save assistant text response and send to user."""
+        from ai_agents.orchestrator.response_guards import (
+            circuit_breaker_replacement,
+            fallback_hash,
+            find_matching_tool,
+            is_fallback_response,
+            tool_guard_replacement,
+        )
+
         ai_message = decision["ai_message"]
-        content = ai_message.content if hasattr(ai_message, "content") else ""
+        content = coerce_to_text(ai_message.content if hasattr(ai_message, "content") else "")
 
         if not content:
             content = "I'm not sure how to respond to that."
+
+        # D.5 — Tool-inventory guard. If the draft claims no-access but a bound
+        # tool matches, replace with a corrected line instead of letting the
+        # user see a misleading refusal. (Full LLM retry is a follow-up.)
+        active_tools = self.active_agent.tools if self.active_agent and hasattr(self.active_agent, "tools") else []
+        matching_tool = find_matching_tool(content, active_tools)
+        if matching_tool:
+            logger.warning(
+                "[tool_guard] agent '%s' claimed no access but has tool '%s' — replacing draft",
+                agent_name,
+                matching_tool.name,
+            )
+            content = tool_guard_replacement(matching_tool)
+
+        # D.4 — Circuit-breaker. If same fallback hash fires twice in a row,
+        # replace the second with a specific gap-analysis template.
+        replacement = circuit_breaker_replacement(
+            self._last_fallback_hash,
+            content,
+            context_summary=self._build_context_summary(),
+        )
+        if replacement:
+            content = replacement
+            self._last_fallback_hash = None  # reset after replacement
+        elif is_fallback_response(content):
+            self._last_fallback_hash = fallback_hash(content)
+        else:
+            # Non-fallback response — clear the hash so next fallback starts fresh.
+            self._last_fallback_hash = None
+
+        # Proactive badge nudge — append "by the way, N open items on this
+        # <project>" when the turn is naturally wrapping up. Skipped on
+        # interactive payloads (email list, data table, JSON forms) since
+        # those already have their own next-step UX. Any failure is
+        # swallowed — nudges are additive, never break the primary reply.
+        has_pending_interactive = bool(
+            self._pending_email_list or self._pending_table
+        ) or "```json" in content
+        try:
+            from ai_agents.services.badge_suggestions import (
+                build_nudge,
+                record_nudge,
+                should_attempt_nudge,
+            )
+
+            if should_attempt_nudge(
+                content, has_pending_interactive=has_pending_interactive
+            ):
+                metadata = await sync_to_async(
+                    lambda: self.session_manager.session.metadata
+                )()
+                agent_context = (metadata or {}).get("agent_context", {}) or {}
+                focus = agent_context.get("focus") or {}
+
+                nudge = await sync_to_async(build_nudge)(
+                    self.user, focus, agent_context
+                )
+                if nudge:
+                    content = f"{content}\n{nudge.text}"
+                    updated_context = record_nudge(agent_context, nudge)
+                    await sync_to_async(self.session_manager.update_metadata)(
+                        agent_context=updated_context,
+                    )
+                    logger.info(
+                        "[badge_nudge] appended %d badge(s) on %s",
+                        len(nudge.badge_ids),
+                        nudge.focus_key,
+                    )
+        except Exception as nudge_exc:
+            logger.debug("badge nudge skipped: %s", nudge_exc)
+
+        # Vendor / cost / SKU redaction for CLIENT users (defense in depth,
+        # even though every agent prompt says not to mention these). No-op
+        # for non-CLIENT callers.
+        content = redact_for_client(content, self.user)
+
+        # Parse the BravoReply envelope BEFORE save/emit so the JSON fence
+        # is stripped from history and from every downstream interactive
+        # path (email list, data table, choice/form). The chip frame is
+        # emitted last, after whichever legacy frame fires for this turn.
+        bravo_reply: BravoReply | None = None
+        cleaned_envelope, parsed_reply = parse_bravo_reply(content)
+        if parsed_reply is not None:
+            bravo_reply = parsed_reply
+            content = cleaned_envelope or parsed_reply.text
+
+        # Write back so downstream save/history sees the guarded content
+        # (now also fence-stripped).
+        if hasattr(ai_message, "content"):
+            try:
+                ai_message.content = content
+            except Exception:
+                pass  # some AIMessage subclasses may be frozen; guards still work via `content` var
 
         await sync_to_async(self.session_manager.save_message)(
             role="assistant",
             content=content,
             agent_name=agent_name,
         )
+
+        async def _emit_chips_if_any() -> None:
+            """Emit `agent_reply_v2` after whichever legacy frame fired."""
+            if bravo_reply is None or self.callbacks.on_agent_reply is None:
+                return
+            try:
+                await self.callbacks.on_agent_reply(
+                    serialize_for_frame(bravo_reply), agent_name
+                )
+            except Exception as reply_exc:
+                logger.warning("on_agent_reply emit failed: %s", reply_exc)
 
         # Consumer-side email list rendering
         if self._pending_email_list:
@@ -1667,6 +2040,7 @@ class AgentOrchestrator:
             ):
                 interactive_data["text_before"] = first_line
             await self.callbacks.on_interactive(interactive_data)
+            await _emit_chips_if_any()
             await self.callbacks.on_status("complete")
             return
 
@@ -1680,6 +2054,7 @@ class AgentOrchestrator:
                 if first_line and len(first_line) < 200 and "|" not in first_line:
                     table_payload["text_before"] = first_line
                 await self.callbacks.on_interactive(table_payload)
+                await _emit_chips_if_any()
                 await self.callbacks.on_status("complete")
                 return
             except Exception as emit_err:
@@ -1699,6 +2074,7 @@ class AgentOrchestrator:
         else:
             await self.callbacks.on_response(content, agent_name)
 
+        await _emit_chips_if_any()
         await self.callbacks.on_status("complete")
 
     # -------------------------------------------------------------------------
@@ -1732,13 +2108,36 @@ class AgentOrchestrator:
 
         decision = await sync_to_async(self._router.route)(
             user_message,
-            agent_registry=AGENT_REGISTRY,
+            agent_registry=get_registry_for_user(self.user),
             focus=focus,
             active_agent=current_agent_name,
             history=state.get("messages", []),
         )
 
         if decision.action == "answer":
+            # Guard: if a multi-turn creator workflow is active, the user is
+            # almost always asking for help WITHIN that flow ("suggest a
+            # name", "I'm not sure", "give me ideas"). The router sometimes
+            # mis-classifies these as clarifications and would dump a generic
+            # "could you tell me more" — which boots the user out of intake.
+            # Override: keep continuity by routing to the active agent so it
+            # can answer with its full conversation context.
+            _CREATOR_AGENTS = {
+                "project_intake",
+                "project_creation",
+                "order_management",
+                "opportunity_management",
+                "client_team_onboarding",
+            }
+            if current_agent_name in _CREATOR_AGENTS:
+                logger.info(
+                    "[router] action=answer overridden — keeping active "
+                    "creator agent '%s' for continuity",
+                    current_agent_name,
+                )
+                await self._route_to_agent(current_agent_name, user_message, state)
+                return True
+
             # When router chooses to answer directly, reset active agent so
             # the next turn starts fresh (no sticky state trapping the user).
             if current_agent_name and current_agent_name != "supervisor":

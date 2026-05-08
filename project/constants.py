@@ -318,6 +318,16 @@ class ShippingMethodChoices(models.TextChoices):
 
 
 class ProjectProposalStatusChoices(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    IN_PROGRESS = "in_progress", "In Progress"
+    READY = "ready", "Ready to Send"
+    SENT = "sent", "Sent to Client"
+    REVISION_REQUESTED = "revision_requested", "Revision Requested by Client"
+    REVISED = "revised", "Revised Internally"
+    RE_SENT = "re_sent", "Re-sent to Client"
+    WON = "won", "Won"
+    LOST = "lost", "Lost"
+    ARCHIVED = "archived", "Archived"
     PENDING = "pending", "Pending Client Review"
     APPROVED = "approved", "Approved by Client"
     REJECTED = "rejected", "Rejected by Client"

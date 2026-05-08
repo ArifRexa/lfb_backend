@@ -22,6 +22,7 @@ app.autodiscover_tasks()
 # Manually load tasks from non-Django modules
 extra_task_modules = [
     "ai_agents.tasks",
+    "ai_agents.vault.tasks",
     "project.tasks",
 ]
 

@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
 from django.utils import timezone
 from asgiref.sync import sync_to_async
+from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 from ai_agents.utils import clean_html
@@ -1694,3 +1695,86 @@ class GetOverdueTasksTool(BaseTool):
             "sample_tasks": tasks,
             "showing": len(tasks),
         }
+
+
+# =============================================================================
+# DELETE TASK
+# =============================================================================
+
+
+class DeleteTaskInput(BaseModel):
+    """Input schema for DeleteTaskTool."""
+
+    task_id: int = Field(description="ID of the task to delete")
+    reason: str = Field(
+        default="",
+        description="Reason for deletion (optional, for audit trail)",
+    )
+
+
+class DeleteTaskTool(BaseTool):
+    """
+    Delete an existing task.
+    Use this when a task is no longer needed or was created in error.
+    Note: This permanently deletes the task and all its data.
+    """
+
+    name: str = "delete_task"
+    description: str = """
+    Delete an existing task permanently.
+    Use this when a task is no longer needed, was created in error, or is a duplicate.
+    Note: This permanently deletes the task and all associated data (comments, time entries, etc.).
+    Returns: Confirmation of deletion with task details.
+    """
+    args_schema: Type[BaseModel] = DeleteTaskInput
+
+    def _run(self, task_id: int, reason: str = "") -> Dict[str, Any]:
+        """For manual synchronous calls"""
+        return self._delete_task_sync(task_id, reason)
+
+    async def _arun(self, task_id: int, reason: str = "") -> Dict[str, Any]:
+        """For async calls (agent / async API view)"""
+        return await sync_to_async(self._delete_task_sync)(task_id, reason)
+
+    def _delete_task_sync(self, task_id: int, reason: str = "") -> Dict[str, Any]:
+        """Execute the delete operation."""
+        try:
+            task = Task.objects.get(id=task_id)
+            task_name = task.name
+            project_code = task.project.code if task.project else None
+
+            # Store deletion info in metadata before deleting
+            deletion_info = {
+                "deleted_task_id": task_id,
+                "task_name": task_name,
+                "project_code": project_code,
+                "reason": reason,
+                "deleted_at": timezone.now().isoformat(),
+            }
+
+            task.delete()
+
+            logger.info(
+                "[DeleteTaskTool] Deleted task %d: %s (project: %s)",
+                task_id,
+                task_name,
+                project_code,
+            )
+
+            return {
+                "success": True,
+                "message": f"Task '{task_name}' (ID: {task_id}) has been deleted.",
+                "deleted_task": deletion_info,
+            }
+
+        except Task.DoesNotExist:
+            return {
+                "success": False,
+                "error": f"Task with ID {task_id} not found.",
+            }
+        except Exception as e:
+            logger.error("[DeleteTaskTool] Error deleting task %d: %s", task_id, e)
+            return {
+                "success": False,
+                "error": f"Failed to delete task: {str(e)}",
+            }

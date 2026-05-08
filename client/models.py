@@ -49,6 +49,304 @@ class ClientProfile(ModelMixin):
     website = models.URLField(blank=True, null=True)
     email = models.EmailField(unique=True, blank=True, null=True)
 
+    # WF16: one-off clients (single-project, no retainer) get a shorter
+    # checklist — skip portal activation and brand-kit steps.
+    is_one_off = models.BooleanField(default=False)
+
+    # Client Portal Phase 3 — file access governance (spec §3.5).
+    # Contract types this client holds. Drives `Asset.can_be_seen_by` —
+    # brand-identity contracts unlock source files (AI/EPS/PSD), merch
+    # contracts unlock rendered files only (JPEG/PDF/PNG). Defaults empty
+    # (merch-only) which is the safest fail-closed baseline. Manually
+    # managed by Sophia / Michael until Qwilr integration lands.
+    contract_types = ArrayField(
+        models.CharField(max_length=32),
+        default=list,
+        blank=True,
+        help_text=(
+            "Contract types held by this client. Known values: "
+            "'brand_identity', 'merch', 'design'. Empty → merch-only."
+        ),
+    )
+
+
+# WF16 — Client onboarding checklist
+# Mirrors the HandoffChecklist JSONField shape (steps with name/completed/note)
+# so the frontend + agents can treat both uniformly. One row per ClientProfile;
+# seeded by post_save signal on creation.
+ONBOARDING_OWNER_ROLES = {
+    "sophia": "client_success",
+    "jana": "production_lead",
+    "michael": "creative_lead",
+    "system": "system",
+}
+
+
+def default_onboarding_steps(is_one_off: bool = False):
+    """Return the seed list of onboarding steps.
+
+    The first three are auto-completed on create (the record + a primary
+    contact + Net 30 default terms exist the moment the profile is saved).
+    The remaining five are owner-assigned tasks tracked until done.
+    """
+    steps = [
+        {"key": "client_record", "label": "Client record created", "owner": "system", "status": "done", "blocking": False},
+        {"key": "primary_contact", "label": "Primary contact added", "owner": "system", "status": "done", "blocking": False},
+        {"key": "billing_terms", "label": "Billing terms set (Net 30 default)", "owner": "system", "status": "done", "blocking": False},
+        {"key": "billing_address", "label": "Billing address collected", "owner": "sophia", "status": "pending", "blocking": True},
+        {"key": "preferred_vendor", "label": "Preferred vendor set", "owner": "jana", "status": "pending", "blocking": False},
+        {"key": "first_order", "label": "First order received", "owner": "system", "status": "pending", "blocking": False},
+    ]
+    if not is_one_off:
+        steps.insert(4, {"key": "brand_kit", "label": "Brand kit uploaded", "owner": "michael", "status": "pending", "blocking": False})
+        steps.insert(5, {"key": "portal_activated", "label": "Client portal activated", "owner": "sophia", "status": "pending", "blocking": False})
+    return steps
+
+
+class OnboardingChecklist(ModelMixin):
+    """Per-client onboarding progress. Additive; does not modify ClientProfile."""
+
+    client = models.OneToOneField(
+        "client.ClientProfile",
+        on_delete=models.CASCADE,
+        related_name="onboarding",
+    )
+    # Each step: {"key": "...", "label": "...", "owner": "sophia|jana|michael|system",
+    #             "status": "pending|done", "blocking": bool, "completed_at": iso|null}
+    steps = models.JSONField(default=list)
+    is_complete = models.BooleanField(default=False)
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Onboarding: {self.client.company_name or self.client.user.name} ({'done' if self.is_complete else 'in progress'})"
+
+    def pending_steps(self):
+        return [s for s in (self.steps or []) if s.get("status") != "done"]
+
+    def mark_step_done(self, key: str) -> bool:
+        """Mark a step by key; return True if changed. Rolls is_complete when all non-blocking/blocking done."""
+        changed = False
+        for step in self.steps or []:
+            if step.get("key") == key and step.get("status") != "done":
+                step["status"] = "done"
+                step["completed_at"] = timezone.now().isoformat()
+                changed = True
+                break
+        if changed and not self.pending_steps():
+            self.is_complete = True
+            self.completed_at = timezone.now()
+        return changed
+
+
+# ---------------------------------------------------------------------------
+# Client Portal Phase 2 — multi-user tenancy + per-user permissions
+# ---------------------------------------------------------------------------
+#
+# The ClientProfile is the "tenant" (one company / one engagement). Before
+# Phase 2 it had exactly one User via the OneToOne — meaning only one person
+# per client could log in. The spec requires 4 roles (Owner, Manager,
+# Coordinator, Viewer) on the client side, each with customizable per-user
+# permissions.
+#
+# We add ClientMembership rather than breaking the OneToOne:
+#
+#   - The OneToOne `ClientProfile.user` still exists. That User is the
+#     Owner of the tenant.
+#   - Additional CLIENT Users (Manager/Coordinator/Viewer) link to the same
+#     ClientProfile through a ClientMembership row.
+#   - Permission checks go through membership.permissions, not the role
+#     alone — roles are defaults, individual permissions can be overridden.
+#
+# Zero breaking changes to existing queries. `scope_queryset_for_user`
+# resolves "which User owns the tenant this caller belongs to" via
+# ClientMembership so a Manager sees the same data as the Owner.
+
+
+class ClientTeamRoleChoices(models.TextChoices):
+    OWNER = "owner", "Owner"
+    MANAGER = "manager", "Manager"
+    COORDINATOR = "coordinator", "Coordinator"
+    VIEWER = "viewer", "Viewer"
+
+
+# Capability keys used across `ClientMembership.permissions` and the
+# `require_capability()` gate. Keep this list small — capabilities are
+# coarse ("can the user place orders?"), not fine-grained ACLs.
+CAPABILITY_KEYS: tuple[str, ...] = (
+    "financials",       # view invoices, amounts, payment status
+    "approvals",        # approve expenditures, orders, large decisions
+    "approve_designs",  # subset of approvals — just design mockups
+    "orders",           # place new orders or reorders
+    "invite",           # invite teammates to the portal
+    "customize",        # change other teammates' permissions
+)
+
+
+# Role defaults per spec §2.1. Apply these on create; each can be toggled
+# per-user after the fact.
+ROLE_DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
+    ClientTeamRoleChoices.OWNER: {
+        "financials": True,
+        "approvals": True,
+        "approve_designs": True,
+        "orders": True,
+        "invite": True,
+        "customize": True,
+    },
+    ClientTeamRoleChoices.MANAGER: {
+        "financials": True,
+        "approvals": True,
+        "approve_designs": True,
+        "orders": True,
+        "invite": True,
+        "customize": False,
+    },
+    ClientTeamRoleChoices.COORDINATOR: {
+        "financials": False,
+        "approvals": False,
+        "approve_designs": True,
+        "orders": False,
+        "invite": False,
+        "customize": False,
+    },
+    ClientTeamRoleChoices.VIEWER: {
+        "financials": False,
+        "approvals": False,
+        "approve_designs": False,
+        "orders": False,
+        "invite": False,
+        "customize": False,
+    },
+}
+
+
+def default_permissions_for(role: str) -> dict[str, bool]:
+    """Return a fresh copy of the default permission dict for a role."""
+    return dict(ROLE_DEFAULT_PERMISSIONS.get(role, ROLE_DEFAULT_PERMISSIONS[ClientTeamRoleChoices.VIEWER]))
+
+
+class ClientMembership(ModelMixin):
+    """Links a CLIENT User to a ClientProfile with a role + permission flags.
+
+    The Owner's membership also exists (seeded at ClientProfile create via
+    signal). Teammates get a row each. `unique_together` on (user, client)
+    keeps it one membership per person per tenant.
+    """
+
+    user = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="client_memberships",
+        limit_choices_to={"role": UserRoleChoices.CLIENT},
+    )
+    client = models.ForeignKey(
+        "client.ClientProfile",
+        on_delete=models.CASCADE,
+        related_name="memberships",
+    )
+    role = models.CharField(
+        max_length=16,
+        choices=ClientTeamRoleChoices.choices,
+        default=ClientTeamRoleChoices.VIEWER,
+    )
+    permissions = models.JSONField(
+        default=dict,
+        help_text="Per-capability overrides. Missing keys fall back to the role default.",
+    )
+    invited_by = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="client_memberships_invited",
+    )
+
+    class Meta:
+        unique_together = [("user", "client")]
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        label = self.client.company_name or self.client.user.name
+        return f"{self.user.name} @ {label} ({self.role})"
+
+    def effective_permissions(self) -> dict[str, bool]:
+        """Merge role defaults with per-user overrides. Overrides win."""
+        perms = default_permissions_for(self.role)
+        if isinstance(self.permissions, dict):
+            for key, value in self.permissions.items():
+                if key in CAPABILITY_KEYS:
+                    perms[key] = bool(value)
+        return perms
+
+    def has_capability(self, key: str) -> bool:
+        return bool(self.effective_permissions().get(key, False))
+
+    def save(self, *args, **kwargs):
+        # Seed role defaults on first save so downstream code sees a
+        # populated dict instead of `{}`.
+        if not self.permissions:
+            self.permissions = default_permissions_for(self.role)
+        super().save(*args, **kwargs)
+
+
+# Questions a lower-tier teammate routes to the billing/orders/approval
+# owner when Bravo redirects them. Surfaced to the target on their next
+# login, then archived when they respond or dismiss.
+class ClientFlaggedQuestion(ModelMixin):
+    RESOLVED = "resolved"
+    PENDING = "pending"
+    DISMISSED = "dismissed"
+
+    STATUS_CHOICES = (
+        (PENDING, "Pending"),
+        (RESOLVED, "Resolved"),
+        (DISMISSED, "Dismissed"),
+    )
+
+    client = models.ForeignKey(
+        "client.ClientProfile",
+        on_delete=models.CASCADE,
+        related_name="flagged_questions",
+    )
+    asked_by = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="flagged_questions_sent",
+    )
+    target = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="flagged_questions_received",
+        help_text="The teammate Bravo routed the question to.",
+    )
+    question = models.TextField()
+    capability = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Which capability the asker lacked (e.g. 'financials').",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=STATUS_CHOICES,
+        default=PENDING,
+    )
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["target", "status"]),
+            models.Index(fields=["client", "status"]),
+        ]
+
+    def __str__(self) -> str:
+        preview = (self.question or "")[:40]
+        return f"flag(asked_by={self.asked_by_id} → {self.target_id}): {preview}"
+
 
 class BrandKit(NameModelMixin):
     user = models.ForeignKey(
@@ -642,38 +940,111 @@ class ShipmentItem(ModelMixin):
     )
 
 
+# @receiver(post_save, sender=Order)
+# def add_task_on_order_update(
+#     sender: Any,
+#     instance: Order,
+#     created: bool,
+#     *args: Any,
+#     **kwargs: Any,
+# ):
+#     if created:
+#         assign_to_user = User.objects.filter(
+#             role=UserRoleChoices.PROJECT_MANAGER, is_active=True
+#         ).first()
+#         description = (
+#             (f"New Merchandise Order Received from client: {instance.client.name}")
+#             if instance.client
+#             else "New Merchandise Order Received"
+#         )
+#         task = Task.objects.create(
+#             project=instance.project,
+#             name="New Merchandise Order Received",
+#             description=description,
+#             status=TaskStatusChoices.PENDING,
+#             assignee=assign_to_user,
+#         )
+#         TaskTaggedObject.objects.create(
+#             name=f"Order: {instance.code}",
+#             task=task,
+#             content_object=instance,
+#         )
+#
+#     else:
+#         if instance._old_status != instance.status and hasattr(
+#             instance, f"on_set_status_{instance.status}"
+#         ):
+#             getattr(instance, f"on_set_status_{instance.status}")()
+
+
+@receiver(post_save, sender=ClientProfile)
+def seed_onboarding_checklist(
+    sender: Any,
+    instance: ClientProfile,
+    created: bool,
+    *args: Any,
+    **kwargs: Any,
+):
+    """Seed one OnboardingChecklist row when a ClientProfile is first created."""
+    if not created:
+        return
+    try:
+        OnboardingChecklist.objects.get_or_create(
+            client=instance,
+            defaults={"steps": default_onboarding_steps(is_one_off=instance.is_one_off)},
+        )
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.error("Failed to seed OnboardingChecklist for client %s: %s", instance.pk, exc)
+
+
+@receiver(post_save, sender=ClientProfile)
+def seed_owner_membership(
+    sender: Any,
+    instance: ClientProfile,
+    created: bool,
+    *args: Any,
+    **kwargs: Any,
+):
+    """Give the ClientProfile's linked User an Owner ClientMembership.
+
+    Phase 2 tenancy: every CLIENT User needs a membership row. The owner
+    user gets Owner role by default. Idempotent so re-saves don't create
+    duplicates.
+    """
+    if not created:
+        return
+    try:
+        ClientMembership.objects.get_or_create(
+            client=instance,
+            user=instance.user,
+            defaults={
+                "role": ClientTeamRoleChoices.OWNER,
+                "permissions": default_permissions_for(ClientTeamRoleChoices.OWNER),
+            },
+        )
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.error("Failed to seed Owner membership for client %s: %s", instance.pk, exc)
+
+
 @receiver(post_save, sender=Order)
-def add_task_on_order_update(
+def auto_complete_first_order_step(
     sender: Any,
     instance: Order,
     created: bool,
     *args: Any,
     **kwargs: Any,
 ):
-    if created:
-        assign_to_user = User.objects.filter(
-            role=UserRoleChoices.PROJECT_MANAGER, is_active=True
-        ).first()
-        description = (
-            (f"New Merchandise Order Received from client: {instance.client.name}")
-            if instance.client
-            else "New Merchandise Order Received"
-        )
-        task = Task.objects.create(
-            project=instance.project,
-            name="New Merchandise Order Received",
-            description=description,
-            status=TaskStatusChoices.PENDING,
-            assignee=assign_to_user,
-        )
-        TaskTaggedObject.objects.create(
-            name=f"Order: {instance.code}",
-            task=task,
-            content_object=instance,
-        )
-
-    else:
-        if instance._old_status != instance.status and hasattr(
-            instance, f"on_set_status_{instance.status}"
-        ):
-            getattr(instance, f"on_set_status_{instance.status}")()
+    """Auto-mark 'first_order' step done when a client's first Order is created."""
+    if not created or not instance.client:
+        return
+    try:
+        profile = getattr(instance.client, "client_profile", None)
+        if not profile:
+            return
+        checklist = getattr(profile, "onboarding", None)
+        if not checklist or checklist.is_complete:
+            return
+        if checklist.mark_step_done("first_order"):
+            checklist.save(update_fields=["steps", "is_complete", "completed_at", "updated_at"])
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.error("Failed to auto-complete first_order step: %s", exc)

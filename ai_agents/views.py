@@ -7,11 +7,13 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework import decorators, response, status
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
 from app.utils.views import BaseModelViewSet
 from ai_agents.models import Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage
 from ai_agents.serializers import (
+    BadgeApplyOptionSerializer,
     BadgeDetailSerializer,
     BadgeEscalateSerializer,
     BadgeListSerializer,
@@ -456,10 +458,12 @@ class BadgeViewSet(BaseModelViewSet):
     def get_queryset(self):
         qs = Badge.objects.select_related(
             "owner", "content_type", "escalated_to",
-        ).order_by("-created_at")
+        ).prefetch_related("routed_to").order_by("-created_at")
 
         user = self.request.user
-        # Managers see all badges; others see only their own
+        # Managers see all badges; others see only their own — including any
+        # badge they're routed to via the M2M (multi-user spec routes like
+        # "Routes to: Jana, Jacqueline").
         if user.role in [
             UserRoleChoices.SUPER_ADMIN,
             UserRoleChoices.ADMIN,
@@ -467,7 +471,9 @@ class BadgeViewSet(BaseModelViewSet):
             UserRoleChoices.PROJECT_MANAGER,
         ]:
             return qs
-        return qs.filter(Q(owner=user) | Q(escalated_to=user))
+        return qs.filter(
+            Q(owner=user) | Q(routed_to=user) | Q(escalated_to=user)
+        ).distinct()
 
     @extend_schema(
         description="Get badge count summary for the current user's nav avatar.",
@@ -478,16 +484,20 @@ class BadgeViewSet(BaseModelViewSet):
         """Badge count for nav avatar."""
         from django.db.models import Count, Case, When, IntegerField
 
+        # Include badges routed to this user (M2M) — matches the spec:
+        # "Multiple people can see the same badge."
+        # Use distinct counts so the M2M join doesn't multi-count the same
+        # badge once per row in routed_to.
         user_badges = Badge.objects.filter(
-            owner=request.user,
+            Q(owner=request.user) | Q(routed_to=request.user),
             resolved_at__isnull=True,
         )
         counts = user_badges.aggregate(
-            blocking=Count(Case(When(badge_type="blocking", then=1), output_field=IntegerField())),
-            warning=Count(Case(When(badge_type="warning", then=1), output_field=IntegerField())),
-            info=Count(Case(When(badge_type="info", then=1), output_field=IntegerField())),
-            bravo_can_help=Count(Case(When(badge_type="bravo", then=1), output_field=IntegerField())),
-            total=Count("id"),
+            blocking=Count("id", filter=Q(badge_type="blocking"), distinct=True),
+            warning=Count("id", filter=Q(badge_type="warning"), distinct=True),
+            info=Count("id", filter=Q(badge_type="info"), distinct=True),
+            bravo_can_help=Count("id", filter=Q(badge_type="bravo"), distinct=True),
+            total=Count("id", distinct=True),
         )
         counts["needs_attention"] = counts["blocking"] + counts["warning"]
         return response.Response(counts)
@@ -560,9 +570,9 @@ class BadgeViewSet(BaseModelViewSet):
     def digest(self, request):
         """Current user's badge digest (same format as morning digest)."""
         open_badges = list(Badge.objects.filter(
-            owner=request.user,
+            Q(owner=request.user) | Q(routed_to=request.user),
             resolved_at__isnull=True,
-        ).select_related("content_type").order_by("-badge_type", "-created_at"))
+        ).distinct().select_related("content_type").order_by("-badge_type", "-created_at"))
 
         # Also include escalated badges from others
         escalated = list(Badge.objects.filter(
@@ -586,6 +596,119 @@ class BadgeViewSet(BaseModelViewSet):
                 "bravo_can_help": len(bravo_can_help),
                 "low_priority": len(low_priority),
                 "total": len(needs_attention) + len(bravo_can_help) + len(low_priority),
+            },
+        })
+
+    @extend_schema(
+        description=(
+            "Apply one of the badge's resolution_options. The interactive "
+            "badge pattern: detect a gap, present 2-3 options, the user "
+            "picks one, the system handles the work atomically."
+        ),
+        request=BadgeApplyOptionSerializer,
+        responses={
+            200: BadgeDetailSerializer,
+            400: OpenApiResponse(description="Invalid option_key or args, or handler error"),
+        },
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="apply-option")
+    def apply_option(self, request, pk=None):
+        """Pick one of the multiple-choice options on this badge."""
+        from ai_agents.services.badge_actions import apply_option as dispatch
+
+        badge = self.get_object()
+        ser = BadgeApplyOptionSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+
+        success, result, error = dispatch(
+            badge,
+            ser.validated_data["option_key"],
+            ser.validated_data.get("args") or {},
+        )
+        if not success:
+            return response.Response(
+                {"error": error},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Refresh in case the handler resolved or mutated badge state.
+        badge.refresh_from_db()
+        data = BadgeDetailSerializer(badge).data
+        data["result"] = result
+        return response.Response(data)
+
+    @extend_schema(
+        description=(
+            "Gamification stats for the current user: resolved today, "
+            "streak, XP, open badge breakdown, resolution method split."
+        ),
+        responses={200: dict},
+    )
+    @decorators.action(detail=False, methods=["get"], url_path="gamification")
+    def gamification(self, request):
+        """Badge gamification stats for the current user."""
+        import datetime
+        from django.db.models import Count
+
+        user = request.user
+        today = timezone.localdate()
+
+        resolved_today_qs = Badge.objects.filter(
+            owner=user,
+            resolved_at__date=today,
+        )
+        resolved_today = resolved_today_qs.count()
+
+        by_method = resolved_today_qs.values("resolution_method").annotate(n=Count("id"))
+        method_map = {r["resolution_method"]: r["n"] for r in by_method}
+
+        total_resolved = Badge.objects.filter(owner=user, resolved_at__isnull=False).count()
+
+        user_open_qs = Badge.objects.filter(
+            Q(owner=user) | Q(routed_to=user),
+            resolved_at__isnull=True,
+        ).distinct()
+        open_count = user_open_qs.count()
+        flagged_count = user_open_qs.filter(escalated=True).count()
+
+        by_type = user_open_qs.values("badge_type").annotate(n=Count("id"))
+        type_map = {r["badge_type"]: r["n"] for r in by_type}
+
+        # Streak: consecutive days ending today with >=1 resolution owned by user
+        streak_days = 0
+        check_date = today
+        for _ in range(366):
+            if Badge.objects.filter(owner=user, resolved_at__date=check_date).exists():
+                streak_days += 1
+                check_date -= datetime.timedelta(days=1)
+            else:
+                break
+
+        level = max(1, min(20, (total_resolved // 10) + 1))
+        xp_weights = {"blocking": 20, "warning": 15, "info": 10, "bravo": 10}
+        xp_today = sum(
+            xp_weights.get(b.badge_type, 10)
+            for b in resolved_today_qs.only("badge_type")
+        )
+
+        return response.Response({
+            "resolved_today": resolved_today,
+            "open_count": open_count,
+            "flagged_count": flagged_count,
+            "total_resolved_ever": total_resolved,
+            "streak_days": streak_days,
+            "level": level,
+            "xp_today": xp_today,
+            "open_by_type": {
+                "blocking": type_map.get("blocking", 0),
+                "warning": type_map.get("warning", 0),
+                "info": type_map.get("info", 0),
+                "bravo": type_map.get("bravo", 0),
+            },
+            "resolved_by_method_today": {
+                "human": method_map.get("human", 0),
+                "bravo": method_map.get("bravo", 0),
+                "auto": method_map.get("auto", 0),
             },
         })
 
@@ -630,3 +753,178 @@ class BadgeViewSet(BaseModelViewSet):
         ).select_related("owner", "escalated_to").order_by("-created_at")
 
         return response.Response(BadgeListSerializer(badges, many=True).data)
+
+
+# ---------------------------------------------------------------------------
+# Client Portal — chip suggestions
+# ---------------------------------------------------------------------------
+
+
+class ClientChipsView(APIView):
+    """
+    `GET /api/v1/ai-agents/chips/`
+
+    Returns Bravo chat-bar suggestion chips tailored to the caller. CLIENT
+    users get persona-aware chips (driven by `services/client_chips.py`).
+    Staff users get role-aware chips (driven by `services/staff_chips.py`)
+    — Owner/PM/Design/Production/Warehouse/Photography each see different
+    starter chips plus dynamic chips for their open badges, overdue tasks,
+    and tasks due today.
+
+    Response (CLIENT):
+        {
+          "persona": "large_structured" | "growing_brand" | "solo_operator" | "hands_off",
+          "persona_reason": "short heuristic explanation",
+          "chips": [ ... ]
+        }
+
+    Response (staff):
+        {
+          "persona": null,
+          "persona_reason": "",
+          "role_group": "leadership" | "project_manager" | "design" | ...,
+          "chips": [ ... ]
+        }
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @extend_schema(
+        summary="Bravo chat-bar suggestion chips",
+        description=(
+            "Return 3-4 suggestion chips for the Bravo chat bar. CLIENT users "
+            "receive persona-aware chips (overdue invoices, new proposals). "
+            "Staff users receive role-aware chips for their own work — open "
+            "badges, overdue tasks, due today, plus role-group defaults."
+        ),
+    )
+    def get(self, request):
+        user = request.user
+
+        try:
+            limit = int(request.query_params.get("limit", 4))
+        except (TypeError, ValueError):
+            limit = 4
+
+        if getattr(user, "role", None) == UserRoleChoices.CLIENT:
+            from ai_agents.services.client_chips import get_chips as get_client_chips
+
+            payload = get_client_chips(user, limit=limit)
+        else:
+            from ai_agents.services.staff_chips import get_chips as get_staff_chips
+
+            payload = get_staff_chips(user, limit=limit)
+
+        return response.Response(payload)
+
+
+# ---------------------------------------------------------------------------
+# Client Portal — drawer bridge (Phase 3)
+# ---------------------------------------------------------------------------
+
+
+class SessionSystemMessageView(APIView):
+    """
+    `POST /api/v1/ai-agents/sessions/{session_id}/system-message/`
+
+    Drawer bridge. When the CLIENT portal does something outside the chat
+    surface — approves a design in a drawer, pays an invoice, downloads a
+    brief — the frontend calls this endpoint so the action is appended to
+    the conversation history as a `role=system` message. The Bravo thread
+    becomes the activity log.
+
+    Request body:
+        {
+          "content": "You approved the V2 mockup.",   # prose shown in chat
+          "kind":    "approval_recorded",              # optional analytics tag
+          "metadata": {"project_id": 42, "drawer": "design"}  # optional
+        }
+
+    Guardrails:
+        - CLIENT callers can only post into sessions they own.
+        - Staff callers can post into any session (for back-office actions).
+        - `content` is required and length-capped to 500 chars.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    MAX_CONTENT_CHARS = 500
+    ALLOWED_KINDS = {
+        "approval_recorded",
+        "approval_rejected",
+        "invoice_paid",
+        "file_downloaded",
+        "feedback_submitted",
+        "reorder_submitted",
+        "export_generated",
+        "other",
+    }
+
+    @extend_schema(
+        summary="Post a drawer-action confirmation into the Bravo thread",
+        description=(
+            "Writes a role=system message into the given BusinessSession so "
+            "drawer actions (approve design, pay invoice, download brief) "
+            "appear in the conversation activity log."
+        ),
+    )
+    def post(self, request, session_id: str):
+        user = request.user
+        content = (request.data.get("content") or "").strip()
+        kind = (request.data.get("kind") or "other").strip()
+        metadata = request.data.get("metadata") or {}
+
+        if not content:
+            return response.Response(
+                {"error": "content is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(content) > self.MAX_CONTENT_CHARS:
+            return response.Response(
+                {"error": f"content exceeds {self.MAX_CONTENT_CHARS} chars"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if kind not in self.ALLOWED_KINDS:
+            kind = "other"
+        if not isinstance(metadata, dict):
+            return response.Response(
+                {"error": "metadata must be an object"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        session = BusinessSession.objects.filter(session_id=session_id).first()
+        if session is None:
+            return response.Response(
+                {"error": "Session not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # CLIENT users can only post into their own sessions; staff unconstrained.
+        if getattr(user, "role", None) == UserRoleChoices.CLIENT:
+            if session.user_id != user.id:
+                return response.Response(
+                    {"error": "Not your session."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+        from ai_agents.session.business_manager import BusinessSessionManager
+
+        mgr = BusinessSessionManager(session_id=session.session_id)
+        mgr.get_or_create_session(user=user)
+
+        msg = mgr.save_message(
+            role=BusinessMessage.Role.SYSTEM,
+            content=content,
+            agent_name="drawer",
+            metadata={"kind": kind, **metadata},
+        )
+
+        return response.Response(
+            {
+                "success": True,
+                "message_id": msg.id,
+                "sequence_number": msg.sequence_number,
+                "kind": kind,
+            },
+            status=status.HTTP_201_CREATED,
+        )

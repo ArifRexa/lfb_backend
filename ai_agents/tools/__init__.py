@@ -19,6 +19,7 @@ from .project_tools import (
 from .task_tools import (
     CreateTaskTool,
     UpdateTaskTool,
+    DeleteTaskTool,
     GetTaskDetailsTool,
     UpdateTaskStatusTool,
     AssignTaskTool,
@@ -61,8 +62,10 @@ from .inventory_tools import (
 from .badge_tools import (
     GetBadgesTool,
     GetBadgeCountTool,
+    GetBadgeOptionsTool,
     CreateBadgeTool,
     ResolveBadgeTool,
+    ApplyBadgeOptionTool,
 )
 from .badge_extensions import (
     GetBlockingBadgesTool,
@@ -87,6 +90,8 @@ from .order_tools import (
     GetOrderDetailsTool,
     UpdateOrderStatusTool,
     GetOrderStatsTool,
+    GetCustomerOrderTaskTool,
+    CreateTaskFromCustomerOrderTool,
 )
 from .client_tools import (
     SearchClientsTool,
@@ -103,6 +108,10 @@ from .product_order_tools import (
     AddOrderItemTool as AddOrderItemToolV2,
 )
 from .smart_search_tool import SmartSearchTool
+from .onboarding_tools import (
+    GetOnboardingStatusTool,
+    CompleteOnboardingStepTool,
+)
 from .email_tools import (
     SearchEmailsTool,
     GetEmailDetailTool,
@@ -146,6 +155,17 @@ from .project_management_tools import (
     GetProjectStatsTool,
     GetClientProjectsTool,
     UpdateProjectCodeTool,
+    GetProjectTimeTrackingTool,
+    GetClientTimeTrackingTool,
+    GetBillableTasksTool,
+    GetTaskBillableStatusTool,
+)
+from ai_agents.vault.tools import (
+    VaultSearchTool,
+    VaultReadNoteTool,
+    VaultBacklinksTool,
+    VaultListByTagTool,
+    VaultListRecentTool,
 )
 from .project_task_extensions import (
     UpdateProjectHourlyRateTool,
@@ -159,8 +179,73 @@ from .project_task_extensions import (
     UpdateTaskPurchaseOrderTool,
     UpdateTaskShipmentTool,
     UpdateTaskBillingTool,
+    UpdateTaskCustomerOrderTool,
     UpdateTaskSectionTool,
     UpdateTaskIsBillableTool,
+    UpdateTaskIsTimerBillableTool,
+)
+# Client Portal Phase 3 — reorder, design feedback, timeline, export
+from .reorder_tools import ReorderPastOrderTool
+from .design_feedback_tools import SubmitDesignFeedbackTool
+from .timeline_tools import GetProjectTimelineTool
+from .export_tools import ExportProjectSummaryTool
+# Conversational task planner tools
+from .task_planner_tools import (
+    PrepareTaskPlanTool,
+    SetTaskPlanTasksTool,
+    CommitNextDraftTaskTool,
+    SkipDraftTaskTool,
+    GetTaskPlanStatusTool,
+)
+# Internal chat history (Owner / PM / Admin reading other users' Bravo chats)
+from .chat_history_tools import (
+    GetUserChatSessionsTool,
+    GetChatSessionMessagesTool,
+)
+# Address management tools
+from .address_tools import (
+    SearchAddressesTool,
+    GetAddressDetailsTool,
+    CreateAddressTool,
+    UpdateAddressTool,
+)
+# Shipment tools
+from .shipment_tools import (
+    ResolveShipmentContextTool,
+    CreateShipmentTool,
+    SearchShipmentsTool,
+    GetShipmentDetailsTool,
+    GetDelayedShipmentsTool,
+    GetShipmentSummaryTool,
+    UpdateShipmentTool,
+)
+# Quote management tools
+from .quote_tools import (
+    SearchQuotesTool,
+    GetQuoteDetailsTool,
+    CreateQuoteTool,
+    UpdateQuoteTool,
+    AddQuoteLineItemTool,
+    SendQuoteToClientTool,
+    ApproveQuoteTool,
+    RejectQuoteTool,
+    RequestQuoteRevisionTool,
+    ConvertQuoteToOrderTool,
+    DeleteQuoteTool,
+)
+# Quote management tools
+from .quote_tools import (
+    SearchQuotesTool,
+    GetQuoteDetailsTool,
+    CreateQuoteTool,
+    UpdateQuoteTool,
+    AddQuoteLineItemTool,
+    SendQuoteToClientTool,
+    ApproveQuoteTool,
+    RejectQuoteTool,
+    RequestQuoteRevisionTool,
+    ConvertQuoteToOrderTool,
+    DeleteQuoteTool,
 )
 
 
@@ -174,6 +259,7 @@ __all__ = [
     # Task tools
     "CreateTaskTool",
     "UpdateTaskTool",
+    "DeleteTaskTool",
     "GetTaskDetailsTool",
     "UpdateTaskStatusTool",
     "AssignTaskTool",
@@ -211,8 +297,10 @@ __all__ = [
     # Badge tools
     "GetBadgesTool",
     "GetBadgeCountTool",
+    "GetBadgeOptionsTool",
     "CreateBadgeTool",
     "ResolveBadgeTool",
+    "ApplyBadgeOptionTool",
     "GetBlockingBadgesTool",
     "GetBravoHelpBadgesTool",
     "EscalateBadgeTool",
@@ -239,6 +327,9 @@ __all__ = [
     "AddOrderItemToolV2",
     # Smart search
     "SmartSearchTool",
+    # Onboarding (WF16)
+    "GetOnboardingStatusTool",
+    "CompleteOnboardingStepTool",
     # Project Management tools (search, stats, queries)
     "SearchProjectsTool",
     "SearchProjectByCodeTool",
@@ -246,6 +337,10 @@ __all__ = [
     "GetProjectStatsTool",
     "GetClientProjectsTool",
     "UpdateProjectCodeTool",
+    "GetProjectTimeTrackingTool",
+    "GetClientTimeTrackingTool",
+    "GetBillableTasksTool",
+    "GetTaskBillableStatusTool",
     # Project/Task extension tools
     "UpdateProjectHourlyRateTool",
     "AddProjectAssigneeTool",
@@ -260,6 +355,7 @@ __all__ = [
     "UpdateTaskBillingTool",
     "UpdateTaskSectionTool",
     "UpdateTaskIsBillableTool",
+    "UpdateTaskIsTimerBillableTool",
     # Email tools
     "SearchEmailsTool",
     "GetEmailDetailTool",
@@ -298,4 +394,49 @@ __all__ = [
     "GetFirefliesStatisticsTool",
     "FindMeetingsByParticipantTool",
     "GetTodaysFirefliesMeetingsTool",
+    # Vault tools (universal — available to every agent)
+    "VaultSearchTool",
+    "VaultReadNoteTool",
+    "VaultBacklinksTool",
+    "VaultListByTagTool",
+    "VaultListRecentTool",
+    # Client Portal Phase 3 — reorder / design feedback / timeline / export
+    "ReorderPastOrderTool",
+    "SubmitDesignFeedbackTool",
+    "GetProjectTimelineTool",
+    "ExportProjectSummaryTool",
+    # Conversational task planner
+    "PrepareTaskPlanTool",
+    "SetTaskPlanTasksTool",
+    "CommitNextDraftTaskTool",
+    "SkipDraftTaskTool",
+    "GetTaskPlanStatusTool",
+    # Chat history (internal staff reading other users' chats)
+    "GetUserChatSessionsTool",
+    "GetChatSessionMessagesTool",
+    # Address management
+    "SearchAddressesTool",
+    "GetAddressDetailsTool",
+    "CreateAddressTool",
+    "UpdateAddressTool",
+    # Shipment tools
+    "ResolveShipmentContextTool",
+    "CreateShipmentTool",
+    "SearchShipmentsTool",
+    "GetShipmentDetailsTool",
+    "GetDelayedShipmentsTool",
+    "GetShipmentSummaryTool",
+    "UpdateShipmentTool",
+    # Quote tools
+    "SearchQuotesTool",
+    "GetQuoteDetailsTool",
+    "CreateQuoteTool",
+    "UpdateQuoteTool",
+    "AddQuoteLineItemTool",
+    "SendQuoteToClientTool",
+    "ApproveQuoteTool",
+    "RejectQuoteTool",
+    "RequestQuoteRevisionTool",
+    "ConvertQuoteToOrderTool",
+    "DeleteQuoteTool",
 ]

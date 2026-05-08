@@ -12,10 +12,12 @@ Conforms to the unified agent contract:
 
 import logging
 from datetime import date
+from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+from ai_agents.prompts.voice import get_voice_prompt
+from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
 
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -42,10 +44,13 @@ from ai_agents.tools import (
     GetClientProjectsTool,
     SearchProductsTool,
     RememberPreferenceTool,
+    SearchAddressesTool,
+    GetAddressDetailsTool,
 )
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 logger = logging.getLogger(__name__)
 
 
@@ -71,14 +76,17 @@ class ClientManagementAgent:
         model_name: str = "gpt-4o-mini",
         temperature: float = 0.3,
     ):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=False,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
-
+        # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
+        self.tools = self.tools + [
+            t for t in get_shared_tools_for_agent(self.agent_name)
+            if t.name not in {tool.name for tool in self.tools}
+        ]
     def _get_tools(self) -> list[BaseTool]:
         return [
             SmartSearchTool(),
@@ -90,6 +98,9 @@ class ClientManagementAgent:
             GetClientStatsTool(),
             GetClientProjectsTool(),
             SearchProductsTool(),
+            # Address lookup — resolve client addresses without leaving this agent
+            SearchAddressesTool(),
+            GetAddressDetailsTool(),
             RememberPreferenceTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
@@ -142,6 +153,11 @@ Client-Related Data:
 - get_client_projects: Get all projects for a specific client (by name or email). Use when user asks about a client's projects.
 - search_products: Search a client's product inventory by name, SKU, or category. Requires client_id from focus context or a previous lookup.
 
+Client Addresses:
+- search_addresses: Find a client's shipping/billing addresses. Always pass owner_type='client' and client_id (resolve client_id first via search_clients or get_client_details if only a name/email was given).
+- get_address_details: Get full details of a single address by ID.
+Use these when user asks "what address does this client have?", "find their shipping address", "does this client have a billing address?", etc.
+
 **Disambiguation Rules (IMPORTANT):**
 - When a tool returns "multiple_matches": true, you MUST present the list to the user and ask them to pick one. Never silently choose for them.
 - Example: "I found 3 clients matching 'John': 1) John Smith (JS001) 2) John Doe (JD002) 3) Johnny Ray (JR003). Which one did you mean?"
@@ -182,7 +198,7 @@ fields, ASK the user one clarifying question — do not route.
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
@@ -203,7 +219,7 @@ fields, ASK the user one clarifying question — do not route.
         messages.extend(tool_results)
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)
