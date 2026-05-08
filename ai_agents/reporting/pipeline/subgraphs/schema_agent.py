@@ -97,8 +97,10 @@ def check_schema_complete_node(state: SchemaAgentState) -> dict:
         f"Schema retrieved so far:\n{state['schema_context'][:8000]}"
     )
     try:
+        # max_tokens=300: structured output — bool + list + sentence.
+        # 300 (not 200) gives headroom for Anthropic's tool-call JSON wrapper (~80 token overhead).
         judgement: SchemaCompletenessJudgement = (
-            get_llm(fast=True).with_structured_output(SchemaCompletenessJudgement).invoke([
+            get_llm(fast=True, max_tokens=300).with_structured_output(SchemaCompletenessJudgement).invoke([
                 SystemMessage(content=_JUDGE_SYSTEM),
                 HumanMessage(content=prompt),
             ])

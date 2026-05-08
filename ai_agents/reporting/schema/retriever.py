@@ -38,7 +38,8 @@ def decompose_question(question: str) -> list[str]:
     Falls back to the original question if the call fails.
     """
     try:
-        result = get_llm(fast=True).with_structured_output(SubQueryDecomposition).invoke([
+        # max_tokens=300: list of 3-4 short strings + Anthropic tool-call wrapper overhead
+        result = get_llm(fast=True, max_tokens=300).with_structured_output(SubQueryDecomposition).invoke([
             SystemMessage(content=_DECOMPOSE_SYSTEM),
             HumanMessage(content=question),
         ])

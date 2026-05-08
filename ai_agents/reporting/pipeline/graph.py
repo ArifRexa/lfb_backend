@@ -2,26 +2,29 @@
 Outer NLReportingGraph — orchestrates the full NL-to-SQL reporting pipeline.
 
 Node sequence:
-  run_schema_agent → run_planner_agent → generate → validate
+  run_schema_agent → generate_cot → validate
        ↑ (repair loop via route_after_validate)
-  repair ←───────── validate (if error)
+  repair ←────────── validate (if error)
        ↓ (validated)
   dry_run → route_after_dry_run → execute → format → END
                       ↓ (EXPLAIN failed — try to repair once more)
                     repair
 
-Subgraph adapter nodes translate between the outer NLReportingState and the
-subgraph-specific state types (SchemaAgentState, PlannerAgentState).
+generate_cot replaces the old draft_plan → generate two-step sequence with a
+single chain-of-thought call that reasons then writes SQL — saves one full
+expensive-model call per request.
+
+The PlannerAgent subgraph is no longer wired into the graph; schema gap-filling
+is handled entirely by SchemaAgent's completeness check loop.
 """
 import logging
 from typing import Literal
 
 from langgraph.graph import StateGraph, START, END
 
-from .state import NLReportingState, SchemaAgentState, PlannerAgentState
+from .state import NLReportingState, SchemaAgentState
 from .subgraphs.schema_agent import schema_agent
-from .subgraphs.planner_agent import planner_agent
-from .nodes.generate_node import generate_node
+from .nodes.generate_cot_node import generate_cot_node
 from .nodes.validate_node import validate_node
 from .nodes.repair_node import repair_node
 from .nodes.dry_run_node import dry_run_node
@@ -62,29 +65,6 @@ def run_schema_agent(state: NLReportingState) -> dict:
         "expanded_tables": result.get("expanded_tables", []),
         "schema_context": ctx,
         "pipeline_stage": "schema_agent",
-    }
-
-
-def run_planner_agent(state: NLReportingState) -> dict:
-    """Invoke PlannerAgent subgraph and merge results into outer state."""
-    question = state["question"]
-    schema_chars = len(state.get("schema_context", ""))
-    logger.info("[planner_agent] START | question=%r schema_chars=%d", question[:120] if question else "", schema_chars)
-    subgraph_input: PlannerAgentState = {
-        "question": question,
-        "schema_context": state.get("schema_context", ""),
-        "sql_plan": "",
-        "gaps": [],
-        "gap_schema": "",
-        "plan_iterations": 0,
-    }
-    result = planner_agent.invoke(subgraph_input)
-    plan = result.get("sql_plan", "")
-    logger.info("[planner_agent] OK | plan_chars=%d plan_preview=%r", len(plan), plan[:100].replace("\n", " "))
-    return {
-        "sql_plan": plan,
-        "schema_context": result.get("schema_context", state.get("schema_context", "")),
-        "pipeline_stage": "planner_agent",
     }
 
 
@@ -141,23 +121,21 @@ def route_after_dry_run(
 def build_nl_reporting_graph():
     graph = StateGraph(NLReportingState)
 
-    # Adapter nodes for subgraphs
+    # Schema retrieval subgraph adapter
     graph.add_node("run_schema_agent", run_schema_agent)
-    graph.add_node("run_planner_agent", run_planner_agent)
 
     # SQL pipeline nodes
-    graph.add_node("generate", generate_node)
+    graph.add_node("generate_cot", generate_cot_node)
     graph.add_node("validate", validate_node)
     graph.add_node("repair", repair_node)
     graph.add_node("dry_run", dry_run_node)
     graph.add_node("execute", execute_node)
     graph.add_node("format", format_node)
 
-    # Edges
+    # Edges: schema → generate_cot (replaces schema → planner → generate)
     graph.add_edge(START, "run_schema_agent")
-    graph.add_edge("run_schema_agent", "run_planner_agent")
-    graph.add_edge("run_planner_agent", "generate")
-    graph.add_edge("generate", "validate")
+    graph.add_edge("run_schema_agent", "generate_cot")
+    graph.add_edge("generate_cot", "validate")
 
     graph.add_conditional_edges(
         "validate",

@@ -115,8 +115,9 @@ def format_node(state: NLReportingState) -> dict:
     )
 
     try:
+        # max_tokens=1_000: answer (≤500 tokens) + 3 follow-ups (≤150 tokens each)
         report: FormattedReport = (
-            get_llm(fast=True).with_structured_output(FormattedReport).invoke([
+            get_llm(fast=True, max_tokens=1_000).with_structured_output(FormattedReport).invoke([
                 SystemMessage(content=_FORMAT_SYSTEM),
                 HumanMessage(content=prompt),
             ])

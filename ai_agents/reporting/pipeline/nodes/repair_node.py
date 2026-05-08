@@ -64,7 +64,10 @@ def repair_node(state: NLReportingState) -> dict:
     )
 
     try:
-        response = get_llm(fast=False).invoke([
+        # fast=True: repair is a mechanical fix (wrong column name / missing alias).
+        # Haiku / gpt-4o-mini handles this well and saves up to 3 expensive calls.
+        # max_tokens=800: SQL output never exceeds ~500 tokens.
+        response = get_llm(fast=True, max_tokens=800).invoke([
             SystemMessage(content=_REPAIR_SYSTEM),
             HumanMessage(content=prompt),
         ])
