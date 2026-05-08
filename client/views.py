@@ -56,7 +56,11 @@ from client.serializers import (
     ShipmentSerializer,
 )
 from client.constants import ShipmentStatusChoices
-from client.integrations.shipstation import SHIPSTATION_TRACKING_STATUS_MAPPING
+from client.integrations.shipstation import (
+    SHIPSTATION_TRACKING_STATUS_MAPPING,
+    create_shipstation_shipment,
+    format_shipment_for_shipstation,
+)
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from client.serializers import OrderItemSerializer
@@ -621,9 +625,60 @@ class ShipmentViewSet(BaseModelViewSet):
     @decorators.action(detail=True, methods=["post"], url_path="create-shipment-at-shipstation")
     def create_shipment_at_shipstation(self, request, pk=None):
         shipment = self.get_object()
-        external_shipment_id = shipment.id
-        order_id = shipment.order_id
-        order = shipment.order
+        store_id = os.getenv("SHIPSTATION_STORE_ID")
+
+        if not store_id:
+            return Response(
+                {"detail": "SHIPSTATION_STORE_ID is not configured."},
+                status=400,
+            )
+
+        try:
+            shipment_data = format_shipment_for_shipstation(shipment)
+            shipment_data["store_id"] = store_id
+
+            response = create_shipstation_shipment(shipment_data)
+            if not response:
+                return Response(
+                    {"detail": "Failed to create shipment in ShipStation."},
+                    status=502,
+                )
+
+            update_fields = {"is_shipstation_order": True}
+            shipstation_shipment = None
+            if isinstance(response, dict) and response.get("shipments"):
+                shipstation_shipment = response["shipments"][0]
+
+            if shipstation_shipment and shipstation_shipment.get("shipment_id"):
+                update_fields["shipstation_shipment_id"] = shipstation_shipment[
+                    "shipment_id"
+                ]
+
+            Shipment.objects.filter(pk=shipment.pk).update(**update_fields)
+            shipment.is_shipstation_order = True
+            if "shipstation_shipment_id" in update_fields:
+                shipment.shipstation_shipment_id = update_fields[
+                    "shipstation_shipment_id"
+                ]
+
+            return Response(
+                {
+                    "detail": "Shipment created in ShipStation.",
+                    "shipment_id": shipment.pk,
+                    "shipstation_shipment_id": shipment.shipstation_shipment_id,
+                    "shipstation_response": response,
+                }
+            )
+        except Exception as exc:
+            logger.error(
+                "Error creating ShipStation shipment from action for shipment %s: %s",
+                shipment.pk,
+                exc,
+            )
+            return Response(
+                {"detail": "Error creating shipment in ShipStation."},
+                status=500,
+            )
 
 # Shipment tracking webhook view
 class ShipStationTrackingWebhookView(View):
