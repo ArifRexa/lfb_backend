@@ -429,29 +429,39 @@ class Shipment(ModelMixin):
         related_name="shipments",
         null=True,
         help_text="if shipment has order, `client` is taken from order",
+        blank=True,
     )
     ship_from_address = models.ForeignKey(
         Address,
         on_delete=models.SET_NULL,
         null=True,
         related_name="shipments_from",
+        blank=True,
     )
     ship_to_address = models.ForeignKey(
         Address,
         on_delete=models.SET_NULL,
         null=True,
         related_name="shipments_to",
+        blank=True,
     )
     return_to_address = models.ForeignKey(
         Address,
         on_delete=models.SET_NULL,
         null=True,
         related_name="return_shipments",
+        blank=True,
     )
     status_description = models.TextField(
         blank=True,
         default="",
         help_text="Additional details about the current status of the shipment",
+    )
+    recipient = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Recipient name imported from ShipStation CSV",
     )
 
     pending_at = models.DateTimeField(
@@ -477,6 +487,18 @@ class Shipment(ModelMixin):
         blank=True,
         default="",
         help_text="Shipping carrier or method (e.g. FedEx, UPS, USPS, DHL)",
+    )
+    service = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Shipment service imported from ShipStation CSV",
+    )
+    zone = models.CharField(
+        max_length=64,
+        blank=True,
+        default="",
+        help_text="Shipment zone imported from ShipStation CSV",
     )
 
     # ShipStation integration fields
