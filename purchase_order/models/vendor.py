@@ -1,5 +1,7 @@
 from django.db import models
+from django.db.models import F
 from app.utils.mixins.models import NameModelMixin
+from django.db.models.functions import Cast, Concat
 from purchase_order.constants import VendorTypeChoices
 
 
@@ -20,10 +22,24 @@ class Vendor(NameModelMixin):
         default=VendorTypeChoices.OTHER,
         choices=VendorTypeChoices.choices,
     )
+    code = models.GeneratedField(
+        expression=Concat(
+            models.Value("VN-"),
+            models.Func(
+                Cast(F("id"), output_field=models.CharField()),
+                models.Value(3),
+                models.Value("0"),
+                function="LPAD",
+                output_field=models.CharField(),
+            ),
+        ),
+        output_field=models.CharField(max_length=24),
+        db_persist=True
+    )
     lead_time_days = models.PositiveIntegerField(
         null=True,
         blank=True,
-        help_text="Number of days it typically takes for this vendor to fulfill an order."
+        help_text="Number of days it typically takes for this vendor to fulfill an order.",
     )
 
     path_place_order = models.CharField(
