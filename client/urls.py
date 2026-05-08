@@ -7,6 +7,7 @@ from client.views import (
     ClientViewSet,
     OrderItemViewSet,
     OrderViewSet,
+    ShippingReportViewSet,
     ShipmentViewSet,
     ShipStationTrackingWebhookView,
 )
@@ -18,6 +19,7 @@ router.register(r"brand-kits", BrandKitViewSet)
 router.register(r"orders", OrderViewSet)
 router.register(r"order-items", OrderItemViewSet)
 router.register(r"action-required-tasks", ActionRequiredTaskViewSet)
+router.register(r"shipping-reports", ShippingReportViewSet, basename="shipping-report")
 router.register(r"shipments", ShipmentViewSet)
 router.register(r"clients", ClientViewSet, basename="clients")
 urlpatterns = router.urls
