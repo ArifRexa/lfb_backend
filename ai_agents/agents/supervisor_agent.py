@@ -499,19 +499,17 @@ Rules:
             logger.error("Failed to load agent %s: %s", agent_name, e)
             return None
 
-    def generate_greeting(self) -> str:
-        """Generate initial greeting message."""
-        return (
-            "Hi there! I'm **Bravo**, your personal business assistant.\n\n"
-            "I'm here to help you manage your entire business workflow - from projects and tasks "
-            "to clients, orders, and emails. Just tell me what you need, and I'll take care of it!\n\n"
-            "Here are some things I can help you with:\n"
-            "- **Projects** - Create, search, and manage project requests\n"
-            "- **Tasks** - Create tasks, update status, generate task breakdowns\n"
-            "- **Clients** - Look up client info, update details, view history\n"
-            "- **Orders** - Create orders, track status, manage order items\n"
-            "- **Emails** - Search emails, view threads, check attachments, create projects from emails\n"
-            "- **Opportunities** - Log leads, qualify intake, convert to proposals or projects\n"
-            "- **Proposals** - Version proposals, check readiness, route for review, approve/reject\n\n"
-            "How can I help you today?"
-        )
+    def generate_greeting(self, name: str = "") -> str:
+        """Generate a short time-based greeting."""
+        from django.utils import timezone
+
+        hour = timezone.localtime(timezone.now()).hour
+        if 5 <= hour < 12:
+            period = "morning"
+        elif 12 <= hour < 17:
+            period = "afternoon"
+        else:
+            period = "evening"
+
+        name_part = f", {name}" if name else ""
+        return f"Good {period}{name_part}. How can I help?"
