@@ -47,15 +47,27 @@ TOOLS_REQUIRE_APPROVAL = [
     "convert_opportunity_to_proposal",
     "convert_opportunity_to_project",
     # Proposal write operations
+    "create_standalone_proposal",
     "create_proposal_version",
     "duplicate_proposal",
     "route_proposal_for_review",
+    "advance_proposal_status",
     "approve_proposal",
     "reject_proposal",
+    "push_proposal_to_qwilr",
+    "repush_proposal_to_qwilr",
+    "link_fireflies_transcript_to_proposal",
+    "mark_proposal_followed_up",
     # Purchase Order write operations
     "create_purchase_order",
+    "update_purchase_order",
     "update_purchase_order_status",
+    "receive_shipment_po",
+    "add_vendor_service_to_po",
     "create_vendor",
+    # Customer Order ↔ Task linking
+    "update_task_customer_order",
+    "create_task_from_customer_order",
     # Inventory write operations
     "create_stock_movement",
     # Handoff write operations
@@ -69,6 +81,7 @@ TOOLS_REQUIRE_APPROVAL = [
     # Badge write operations
     "create_badge",
     "resolve_badge",
+    "apply_badge_option",
     # Project/Task extension write operations
     "update_project_hourly_rate",
     "add_project_assignee",
@@ -82,6 +95,7 @@ TOOLS_REQUIRE_APPROVAL = [
     "update_task_billing",
     "update_task_section",
     "update_task_is_billable",
+    "update_task_is_timer_billable",
     # Inventory extension write operations
     "create_inventory_product",
     "update_product_pricing",
@@ -94,6 +108,11 @@ TOOLS_REQUIRE_APPROVAL = [
     "escalate_badge",
     "resolve_badges_bulk",
     "reassign_badge_owner",
+    # Onboarding (WF16) write operations
+    "complete_onboarding_step",
+    # Conversational task planner (per-task HITL approval)
+    "commit_next_draft_task",
+    "skip_draft_task",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -152,9 +171,14 @@ TOOLS_AUTO_APPROVE = [
     # Purchase Order read operations
     "search_purchase_orders",
     "get_purchase_order_details",
+    "prepopulate_purchase_order",
+    "suggest_vendor_type_and_list",
     "search_vendors",
     "get_vendor_details",
     "get_vendor_service_pricing",
+    "search_products",
+    # Customer Order ↔ Task read operations
+    "get_customer_order_task",
     # Inventory read operations
     "search_inventory_products",
     "get_inventory_product_details",
@@ -202,6 +226,10 @@ TOOLS_AUTO_APPROVE = [
     "get_badge_count",
     # Project/Task extension read operations
     "get_production_stage_by_purchase_order",
+    # Conversational task planner (read + setup; commit/skip are HITL-gated)
+    "prepare_task_plan",
+    "set_task_plan_tasks",
+    "get_task_plan_status",
     # Badge extension read operations
     "get_blocking_badges",
     "get_bravo_help_badges",
@@ -533,9 +561,66 @@ TOOL_FIELD_SCHEMAS = {
         "editable": {
             "order_date": {"type": "date", "required": True, "label": "Order Date"},
             "due_date": {"type": "date", "required": False, "label": "Expected Delivery"},
+            "ship_via": {"type": "text", "required": False, "label": "Ship Via (Carrier)"},
+            "unit_cost_override": {"type": "number", "required": False, "label": "Unit Cost (all items, $)"},
+            "shipping_cost": {"type": "number", "required": False, "label": "Shipping Cost ($)"},
+            "tax_amount": {"type": "number", "required": False, "label": "Tax Amount ($)"},
+            "attn_to": {"type": "text", "required": False, "label": "Attention To"},
             "message_to_vendor": {"type": "textarea", "required": False, "label": "Message to Vendor"},
         },
-        "read_only": ["vendor_id", "items"],
+        "read_only": ["vendor_id", "task_id"],
+    },
+    "update_purchase_order": {
+        "editable": {
+            "due_date": {"type": "date", "required": False, "label": "Expected Delivery"},
+            "ship_via": {"type": "text", "required": False, "label": "Ship Via (Carrier)"},
+            "tracking_number": {"type": "text", "required": False, "label": "Tracking Number"},
+            "shipping_cost": {"type": "number", "required": False, "label": "Shipping Cost ($)"},
+            "tax_amount": {"type": "number", "required": False, "label": "Tax Amount ($)"},
+            "attn_to": {"type": "text", "required": False, "label": "Attention To"},
+            "message_to_vendor": {"type": "textarea", "required": False, "label": "Message to Vendor"},
+            "status_description": {"type": "textarea", "required": False, "label": "Status Notes"},
+        },
+        "read_only": ["po_id"],
+    },
+    "receive_shipment_po": {
+        "editable": {
+            "items_received": {"type": "json", "required": True, "label": "Items Received"},
+        },
+        "read_only": ["po_id"],
+    },
+    "add_vendor_service_to_po": {
+        "editable": {
+            "rate": {"type": "number", "required": True, "label": "Rate (per unit)"},
+            "quantity": {"type": "number", "required": True, "label": "Quantity"},
+            "description": {"type": "textarea", "required": False, "label": "Description / Notes"},
+        },
+        "read_only": ["po_id", "vendor_service_id", "project_id"],
+    },
+    "update_task_customer_order": {
+        "editable": {
+            "customer_order_id": {"type": "number", "required": False, "label": "Customer Order ID (null to unlink)"},
+        },
+        "read_only": ["task_id"],
+    },
+    "create_task_from_customer_order": {
+        "editable": {
+            "task_name": {"type": "text", "required": False, "label": "Task Name (auto-generated if blank)"},
+            "priority": {
+                "type": "select",
+                "required": False,
+                "label": "Priority",
+                "options": [
+                    {"value": 1, "label": "Highest"},
+                    {"value": 2, "label": "High"},
+                    {"value": 3, "label": "Normal"},
+                    {"value": 4, "label": "Low"},
+                    {"value": 5, "label": "Lowest"},
+                ],
+            },
+            "due_at": {"type": "date", "required": False, "label": "Due Date"},
+        },
+        "read_only": ["order_id"],
     },
     "update_purchase_order_status": {
         "editable": {
@@ -615,6 +700,24 @@ TOOL_FIELD_SCHEMAS = {
     "resolve_badge": {
         "editable": {
             "resolution_note": {"type": "textarea", "required": False, "label": "Resolution Note"},
+        },
+        "read_only": ["badge_id"],
+    },
+    "apply_badge_option": {
+        # The args dict is option-specific (co_id, po_id, date, reason, days,
+        # etc.) so it's shown as a raw JSON editor. The real schema lives on
+        # the badge itself under resolution_options.args_schema.
+        "editable": {
+            "option_key": {
+                "type": "text",
+                "required": True,
+                "label": "Option Key",
+            },
+            "args": {
+                "type": "json",
+                "required": False,
+                "label": "Option Arguments",
+            },
         },
         "read_only": ["badge_id"],
     },
@@ -718,6 +821,20 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["task_id"],
     },
+    "update_task_is_timer_billable": {
+        "editable": {
+            "is_timer_billable": {
+                "type": "select",
+                "required": True,
+                "label": "Is Timer Billable",
+                "options": [
+                    {"value": True, "label": "Yes"},
+                    {"value": False, "label": "No"},
+                ],
+            },
+        },
+        "read_only": ["task_id"],
+    },
     # -- Inventory extension schemas --
     "create_inventory_product": {
         "editable": {
@@ -801,6 +918,66 @@ TOOL_FIELD_SCHEMAS = {
     "reassign_badge_owner": {
         "editable": {},
         "read_only": ["badge_id", "new_owner_id"],
+    },
+    # -- Conversational task planner --
+    # Mirrors create_task's editable surface so users see a familiar card
+    # per draft task. project_id / parent / depends_on are derived from the
+    # draft (not in args), so they don't appear here.
+    "commit_next_draft_task": {
+        "editable": {
+            "name": {
+                "type": "text",
+                "required": True,
+                "label": "Task Name",
+            },
+            "description": {
+                "type": "textarea",
+                "required": False,
+                "label": "Description",
+            },
+            "priority": {
+                "type": "select",
+                "required": True,
+                "label": "Priority",
+                "options": [
+                    {"value": 1, "label": "1 - Highest"},
+                    {"value": 2, "label": "2 - High"},
+                    {"value": 3, "label": "3 - Medium"},
+                    {"value": 4, "label": "4 - Low"},
+                    {"value": 5, "label": "5 - Lowest"},
+                ],
+            },
+            "due_at": {
+                "type": "date",
+                "required": False,
+                "label": "Due Date",
+            },
+            "role": {
+                "type": "select",
+                "required": False,
+                "label": "Assign to Role",
+                "options": [
+                    {"value": "", "label": "Unassigned"},
+                    {"value": "Designer", "label": "Designer"},
+                    {"value": "Junior Designer", "label": "Junior Designer"},
+                    {"value": "Project Manager", "label": "Project Manager"},
+                    {"value": "Production Lead", "label": "Production Lead"},
+                    {"value": "Junior Production", "label": "Junior Production"},
+                    {"value": "Photographer", "label": "Photographer"},
+                ],
+            },
+        },
+        "read_only": ["draft_id", "draft_task_id"],
+    },
+    "skip_draft_task": {
+        "editable": {
+            "reason": {
+                "type": "textarea",
+                "required": False,
+                "label": "Why skip this task? (optional)",
+            },
+        },
+        "read_only": ["draft_id", "draft_task_id"],
     },
 }
 

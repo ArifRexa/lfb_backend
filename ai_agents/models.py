@@ -773,6 +773,17 @@ class Badge(ModelMixin):
         related_name="escalated_badges",
     )
 
+    # Multi-user routing per spec ("Routes to: Jana, Jacqueline").
+    # `owner` stays the primary single-user owner for legacy code paths;
+    # `routed_to` lists every user who should see this badge in their queue.
+    # Resolves are visible to all routed users.
+    routed_to = models.ManyToManyField(
+        "user.User",
+        blank=True,
+        related_name="routed_badges",
+        help_text="All users who should see this badge (owner is included).",
+    )
+
     # Bravo suggestion (for BRAVO_CAN_HELP type)
     suggested_action = models.TextField(
         blank=True,

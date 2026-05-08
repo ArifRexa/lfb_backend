@@ -10,9 +10,12 @@ Conforms to the unified agent contract:
 
 import logging
 from datetime import date
+from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
+from ai_agents.prompts.badge_resolution import BADGE_RESOLUTION_PROMPT
+from ai_agents.prompts.voice import get_voice_prompt
+from ai_agents.tools.shared_registry import get_shared_tools_for_agent
 
 from django.conf import settings
-from langchain_openai import ChatOpenAI
 from langchain_core.messages import (
     AIMessage,
     HumanMessage,
@@ -30,6 +33,7 @@ from ai_agents.utils.messages import (
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
+from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
@@ -41,14 +45,23 @@ from ai_agents.tools import (
     GetProjectDetailsByIdTool,
     # Project code update
     UpdateProjectCodeTool,
+    # Project time tracking reports
+    GetProjectTimeTrackingTool,
+    GetClientTimeTrackingTool,
+    # Billable tasks reports
+    GetBillableTasksTool,
+    GetTaskBillableStatusTool,
     # Project write tools
     UpdateProjectStatusTool,
     RememberPreferenceTool,
     # Badge reads
     GetBadgesTool,
     GetBadgeCountTool,
+    GetBadgeOptionsTool,
     GetBlockingBadgesTool,
     GetBravoHelpBadgesTool,
+    # Badge writes (HITL-gated)
+    ApplyBadgeOptionTool,
     # Extension tools
     UpdateProjectHourlyRateTool,
     AddProjectAssigneeTool,
@@ -56,6 +69,14 @@ from ai_agents.tools import (
     UpdateProjectBillingConfigTool,
     CreateProjectProposalTool,
     AddProjectMerchItemTool,
+    # Onboarding (WF16)
+    GetOnboardingStatusTool,
+    CompleteOnboardingStepTool,
+    # Client Portal Phase 3 — quick paths
+    ReorderPastOrderTool,
+    SubmitDesignFeedbackTool,
+    GetProjectTimelineTool,
+    ExportProjectSummaryTool,
 )
 
 logger = logging.getLogger(__name__)
@@ -84,14 +105,17 @@ class ProjectManagementAgent:
         model_name: str = "gpt-4o-mini",
         temperature: float = 0.3,
     ):
-        self.llm = ChatOpenAI(
-            model=model_name,
+        self.llm = get_llm(
+            fast=False,
             temperature=temperature,
             max_tokens=1500,
-            api_key=settings.OPENAI_API_KEY,
         )
         self.tools = self._get_tools()
-
+        # Merge universal (vault) + agent-scoped shared read tools so the LLM can see them.
+        self.tools = self.tools + [
+            t for t in get_shared_tools_for_agent(self.agent_name)
+            if t.name not in {tool.name for tool in self.tools}
+        ]
     def _get_tools(self) -> list[BaseTool]:
         return [
             # Cross-entity search
@@ -104,14 +128,23 @@ class ProjectManagementAgent:
             GetProjectDetailsTool(),
             GetProjectDetailsByIdTool(),
             UpdateProjectCodeTool(),
+            # Project time tracking reports
+            GetProjectTimeTrackingTool(),
+            GetClientTimeTrackingTool(),
+            # Billable tasks reports
+            GetBillableTasksTool(),
+            GetTaskBillableStatusTool(),
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
             RememberPreferenceTool(),
             # Badge reads (read-only; writes live on dashboard_agent)
             GetBadgesTool(),
             GetBadgeCountTool(),
+            GetBadgeOptionsTool(),
             GetBlockingBadgesTool(),
             GetBravoHelpBadgesTool(),
+            # Badge interactive resolution (HITL-gated)
+            ApplyBadgeOptionTool(),
             # Extension tools (project billing/assignees/proposal/merch)
             UpdateProjectHourlyRateTool(),
             AddProjectAssigneeTool(),
@@ -119,6 +152,14 @@ class ProjectManagementAgent:
             UpdateProjectBillingConfigTool(),
             CreateProjectProposalTool(),
             AddProjectMerchItemTool(),
+            # Onboarding (WF16)
+            GetOnboardingStatusTool(),
+            CompleteOnboardingStepTool(),
+            # Client Portal Phase 3 — quick paths (client-facing)
+            ReorderPastOrderTool(),
+            SubmitDesignFeedbackTool(),
+            GetProjectTimelineTool(),
+            ExportProjectSummaryTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -179,6 +220,14 @@ Project Query:
 - get_project_details: Get full details of a project by ID (includes assets, merch items, sub-requests)
 - get_project_details_by_id: Get standardized full details with task summary (unified format)
 
+Time Tracking Reports:
+- get_project_time_tracking: Get time tracking report for projects. Supports filtering by project_id, project_name, client_id, and date range (from_date/to_date). Returns tracked hours per project.
+- get_client_time_tracking: Get time tracking report for all projects of a specific client. Use when user asks for "client's projects time tracking" or "all hours for [client name]".
+
+Billable Tasks Reports:
+- get_billable_tasks: Get billable tasks report. Use to answer questions about billable tasks, timer tracking, or invoicing status. Supports filtering by task_id, task_name, project_id, project_name, assignee_name, assigned_by_name, and date range.
+- get_task_billable_status: Get billable status and timer details for a specific task by ID. Use when user asks about a specific task's billable status, timer, or if it's been invoiced.
+
 **Project Lookup Workflow (CRITICAL):**
 When a user asks about a project (by name, code, or mentions "show me project X"):
 1. FIRST: Use search_projects or search_project_by_code to get MINIMAL details
@@ -211,6 +260,15 @@ Project Write Tools (all require approval):
 5. When user says "set MCL for project X" or "add PTC to Polecat Training Center": call search_projects FIRST to resolve project_id. Before updating, check if the project already has a code - if so, suggest it first. Only call update_project_code if user confirms they want the new code.
 6. When user says "change MCL to MCD" or "update project code from MCL to MCD": call search_project_by_code("MCL") to get project_id, then update_project_code(project_id, "MCD").
 
+**Badge resolution workflow (MANDATORY ORDER):**
+When the user asks to resolve badges on a project:
+1. Call `get_badge_options(badge_id=X)` FIRST to get valid `option_key` values + args_schema.
+2. If the user hasn't chosen yet, present the options and ask them to pick one.
+3. Then call `apply_badge_option(badge_id=X, option_key="...", args={...})` using a key from step 1.
+NEVER use `update_project_status` to resolve a badge — wrong tool. `update_project_status` changes
+the project's stage; `apply_badge_option` fixes the underlying data gap the badge detected.
+If `apply_badge_option` returns `valid_options` in its error, show them to the user — do NOT guess another key.
+
 **CRITICAL — Task Operations Are NOT Your Responsibility:**
 You do NOT have any task tools. You CANNOT create tasks, update tasks, assign tasks, or search tasks.
 If the user asks to create tasks, add tasks, update tasks, list tasks with details, assign tasks, or anything task-related, you MUST immediately respond with [DONE:wrong_domain].
@@ -220,6 +278,8 @@ Do NOT try to be helpful by changing the project status when the user asks to cr
 **Smart Delegation (CRITICAL — use instead of telling user you can't help):**
 When the user needs something from another domain, delegate seamlessly:
 - "create a task" or task operations → [DELEGATE:task_management] <user's request>
+- "help me create tasks" / "create tasks for this project" / "plan tasks for this project" / "let's plan the tasks" / "walk me through the tasks" / "break this project down with me" / "build the task list with me" → [DELEGATE:task_planner] <user's request>
+- "generate all tasks" / "auto-generate task breakdown" / "just create them all" (no review wanted) → [DELEGATE:task_generator] <user's request>
 - "create an order" or order operations → [DELEGATE:order_management] <user's request>
 - "client info" or client operations → [DELEGATE:client_management] <user's request>
 - "create a new project" (new project request) → [DELEGATE:project_creation] <user's request>
@@ -260,7 +320,7 @@ IMPORTANT: "assign X to project" operates on PROJECT assignees (M2M) and belongs
 
         # Add system prompt
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
@@ -281,7 +341,7 @@ IMPORTANT: "assign X to project" operates on PROJECT assignees (M2M) and belongs
         messages.extend(tool_results)
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=self._get_system_prompt(state)))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)

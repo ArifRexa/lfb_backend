@@ -17,6 +17,7 @@ from user.models import User
 from user.constants import UserRoleChoices
 from project.models import Project, Task
 from client.models import Order
+from ai_agents.tools._scope import get_acting_user, is_client, scope_queryset_for_user
 
 
 class SmartSearchInput(BaseModel):
@@ -200,6 +201,12 @@ class SmartSearchTool(BaseTool):
 
     def _search_clients(self, query: str, limit: int) -> List[Dict]:
         """Search for clients."""
+        # CLIENT users: the only "client" they can ever see is themselves.
+        # We return an empty list so the search result doesn't hint at any
+        # other org existing.
+        acting = get_acting_user()
+        if is_client(acting):
+            return []
         qs = (
             User.objects.filter(role=UserRoleChoices.CLIENT)
             .filter(
@@ -240,6 +247,7 @@ class SmartSearchTool(BaseTool):
         self, query: str, client_id: Optional[int], limit: int
     ) -> List[Dict]:
         qs = Project.objects.select_related("client", "work_type")
+        qs = scope_queryset_for_user(qs, client_path="client")
 
         search_q = (
             Q(name__icontains=query)
@@ -274,6 +282,7 @@ class SmartSearchTool(BaseTool):
         limit: int,
     ) -> List[Dict]:
         qs = Order.objects.select_related("client", "project")
+        qs = scope_queryset_for_user(qs, client_path="client")
 
         search_q = Q(client__name__icontains=query) | Q(project__name__icontains=query)
         if query.isdigit():
@@ -307,6 +316,7 @@ class SmartSearchTool(BaseTool):
         qs = Task.objects.select_related("project", "assignee").filter(
             parent__isnull=True
         )
+        qs = scope_queryset_for_user(qs, client_path="project__client")
 
         search_q = (
             Q(name__icontains=query)

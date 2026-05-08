@@ -281,6 +281,10 @@ class BadgeListSerializer(BaseModelSerializer):
         "escalated_to": UserBasicInfoSerializer,
     }
     parent_object_display = serializers.SerializerMethodField()
+    resolution_options = serializers.SerializerMethodField()
+    recommended_agent = serializers.SerializerMethodField()
+    remediation_hint = serializers.SerializerMethodField()
+    routed_to = serializers.SerializerMethodField()
 
     class Meta:
         model = Badge
@@ -290,6 +294,7 @@ class BadgeListSerializer(BaseModelSerializer):
             "description",
             "rule_key",
             "owner",
+            "routed_to",
             "resolved_at",
             "resolution_method",
             "escalated",
@@ -298,9 +303,29 @@ class BadgeListSerializer(BaseModelSerializer):
             "parent_object_display",
             "suggested_action",
             "suggested_tool",
+            "resolution_options",
+            "recommended_agent",
+            "remediation_hint",
         ]
         read_only_fields = fields
         ignore_always_exclude_fields = ["created_at"]
+
+    def get_routed_to(self, obj) -> list:
+        """Every user who should see this badge — primary owner first.
+
+        Spec: "Multiple people can see the same badge. When one person
+        resolves a shared critical badge, others get a Slack DM."
+        """
+        return [
+            {
+                "id": u.id,
+                "name": u.name,
+                "email": u.email,
+                "role": u.role,
+                "role_display": u.get_role_display() if hasattr(u, "get_role_display") else u.role,
+            }
+            for u in obj.routed_to.all()
+        ]
 
     def get_parent_object_display(self, obj) -> dict:
         ct = obj.content_type
@@ -310,6 +335,40 @@ class BadgeListSerializer(BaseModelSerializer):
             "id": obj.object_id,
             "str": str(obj.parent_object) if obj.parent_object else None,
         }
+
+    def get_resolution_options(self, obj) -> list:
+        """Multiple-choice options the user can pick to close the badge.
+
+        Computed from the rule registry at read time — no DB column. Empty
+        list for resolved badges and for legacy/manual badges whose rule has
+        no options configured."""
+        if obj.is_resolved:
+            return []
+        from ai_agents.services.badge_rules import get_options_for_rule
+
+        options = get_options_for_rule(obj.rule_key)
+        # Strip handler internals — frontend only needs key/label/args_schema.
+        return [
+            {
+                "key": opt["key"],
+                "label": opt["label"],
+                "args_schema": opt.get("args_schema", []),
+            }
+            for opt in options
+        ]
+
+    def get_recommended_agent(self, obj) -> str | None:
+        """Agent registry key the supervisor should delegate to if the user
+        wants Bravo to handle this badge. Used by FE 'Ask Bravo' buttons
+        and by the supervisor's handoff routing."""
+        from ai_agents.services.badge_rules import get_rule_metadata
+        return get_rule_metadata(obj.rule_key)["recommended_agent"]
+
+    def get_remediation_hint(self, obj) -> str | None:
+        """One-line action hint for the assignee or the LLM. Renders in
+        the badge tooltip / hover card on the frontend."""
+        from ai_agents.services.badge_rules import get_rule_metadata
+        return get_rule_metadata(obj.rule_key)["remediation_hint"]
 
 
 class BadgeDetailSerializer(BadgeListSerializer):
@@ -328,6 +387,16 @@ class BadgeResolveSerializer(serializers.Serializer):
         choices=BadgeResolutionMethod.choices,
         default=BadgeResolutionMethod.HUMAN,
     )
+
+
+class BadgeApplyOptionSerializer(serializers.Serializer):
+    """Payload for POST /badges/{id}/apply_option/.
+
+    The handler-specific fields ride inside ``args`` as a free-form dict —
+    they're validated against the option's args_schema by the dispatcher.
+    """
+    option_key = serializers.CharField()
+    args = serializers.DictField(required=False, default=dict)
 
 
 class BadgeEscalateSerializer(serializers.Serializer):

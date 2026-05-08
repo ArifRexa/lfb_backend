@@ -4,8 +4,10 @@ Badge Tools for AI Agents.
 Provides tools for agents to interact with the Badge system:
 - GetBadgesTool        — query badges by user/object/type (read-only)
 - GetBadgeCountTool    — badge count summary (read-only)
+- GetBadgeOptionsTool  — list the interactive resolution options on a badge (read-only)
 - CreateBadgeTool      — create a badge (requires HITL approval)
 - ResolveBadgeTool     — resolve a badge (requires HITL approval)
+- ApplyBadgeOptionTool — run one of a badge's resolution options (requires HITL approval)
 """
 
 from typing import Any, Dict, List, Optional, Type
@@ -13,6 +15,73 @@ from typing import Any, Dict, List, Optional, Type
 from asgiref.sync import sync_to_async
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
+
+from ai_agents.tools._scope import client_must, get_acting_user, is_client
+
+
+def _deny_client_badge_access() -> Optional[Dict[str, Any]]:
+    """Badges are an internal operations signal, not a client surface.
+
+    The client-facing equivalent is the persona-aware chips + alert banners
+    in the portal UI (see `services/client_chips.py`). Tools return empty
+    results for CLIENTs rather than erroring, so the agent can keep talking.
+    """
+    acting = get_acting_user()
+    if is_client(acting):
+        return {"count": 0, "badges": []}
+    return None
+
+
+# Aliases so the LLM can use natural-language object types and we still
+# resolve them to the right Django ContentType.
+_OBJECT_TYPE_ALIASES = {
+    "co": ("client", "order"),
+    "customer_order": ("client", "order"),
+    "client_order": ("client", "order"),
+    "po": ("purchase_order", "order"),
+    "purchase_order": ("purchase_order", "order"),
+    "vendor_order": ("purchase_order", "order"),
+    "invoice": ("billing", "bill"),
+    "bill": ("billing", "bill"),
+}
+
+
+def _resolve_object_types(value: str) -> List[Any]:
+    """Return one or more ContentType objects for a free-form ``object_type``.
+
+    Handles three forms:
+      • ``"app_label.model"`` (e.g. ``"client.order"``) → exact lookup
+      • alias keys above (e.g. ``"co"``, ``"customer_order"``) → exact lookup
+      • bare model name (e.g. ``"order"``) → may match multiple apps; we
+        return all of them so the caller can ``content_type__in=`` filter.
+
+    Returns ``[]`` if nothing matches; never raises.
+    """
+    from django.contrib.contenttypes.models import ContentType
+
+    if not value:
+        return []
+    raw = value.strip().lower()
+
+    # Alias form
+    if raw in _OBJECT_TYPE_ALIASES:
+        app, model = _OBJECT_TYPE_ALIASES[raw]
+        try:
+            return [ContentType.objects.get(app_label=app, model=model)]
+        except ContentType.DoesNotExist:
+            return []
+
+    # Qualified app_label.model form
+    if "." in raw:
+        app, _, model = raw.partition(".")
+        try:
+            return [ContentType.objects.get(app_label=app, model=model)]
+        except ContentType.DoesNotExist:
+            return []
+
+    # Bare model name — may match multiple apps (e.g. "order" → client.order
+    # AND purchase_order.order). Return all matches.
+    return list(ContentType.objects.filter(model=raw))
 
 
 # =============================================================================
@@ -22,10 +91,31 @@ from pydantic import BaseModel, Field
 
 class GetBadgesInput(BaseModel):
     user_id: Optional[int] = Field(default=None, description="Filter by badge owner user ID")
-    object_type: Optional[str] = Field(default=None, description="Filter by parent object type (e.g. 'project', 'task', 'order', 'bill')")
+    object_type: Optional[str] = Field(
+        default=None,
+        description=(
+            "Filter by parent object type. Use 'customer_order' or 'co' for "
+            "client.Order, 'purchase_order' or 'po' for purchase_order.Order, "
+            "or qualified 'app_label.model' (e.g. 'client.order'). Bare names "
+            "like 'order' will match BOTH apps."
+        ),
+    )
     object_id: Optional[int] = Field(default=None, description="Filter by parent object ID (requires object_type)")
     badge_type: Optional[str] = Field(default=None, description="Filter by badge type: 'blocking', 'warning', 'info', 'bravo'")
+    rule_key: Optional[str] = Field(
+        default=None,
+        description="Filter by exact rule_key (e.g. 'co_no_task', 'task_no_po', 'co_no_in_hands_date').",
+    )
+    description_contains: Optional[str] = Field(
+        default=None,
+        description=(
+            "Substring match against the badge description (case-insensitive). "
+            "Use this when the user describes the badge in their own words, "
+            "e.g. 'production task linked' or 'in-hands date'."
+        ),
+    )
     include_resolved: bool = Field(default=False, description="Include resolved badges (default: only open)")
+    limit: int = Field(default=25, description="Max number of badges to return (default 25, max 100).")
 
 
 class GetBadgesTool(BaseTool):
@@ -35,8 +125,23 @@ class GetBadgesTool(BaseTool):
     description: str = """
     Get badges (alerts for missing/wrong data). Returns a list of badges
     with their type, description, owner, and status.
-    Can filter by user, object, type, or resolved status.
-    Read-only.
+
+    Filters available:
+      • user_id              — owner of the badge
+      • object_type          — 'customer_order' / 'purchase_order' / 'project'
+                               / 'task' / 'bill' / 'shipment' / 'product' /
+                               'clientprofile' / 'vendor' / 'projectproposal'.
+                               Use 'co'/'po' shortcuts or 'app_label.model'.
+      • object_id            — pair with object_type to scope to one record
+      • badge_type           — 'blocking' | 'warning' | 'info' | 'bravo'
+      • rule_key             — exact rule key (e.g. 'co_no_task')
+      • description_contains — fuzzy substring match on the description text
+      • include_resolved     — set True to include closed badges in the result
+      • limit                — cap rows returned (default 25)
+
+    Read-only. If the bare object_type matches multiple apps (e.g. 'order'
+    matches both client.order and purchase_order.order), badges from BOTH
+    are returned — disambiguate with 'customer_order' / 'purchase_order'.
     """
     args_schema: Type[BaseModel] = GetBadgesInput
 
@@ -46,9 +151,15 @@ class GetBadgesTool(BaseTool):
         object_type: Optional[str] = None,
         object_id: Optional[int] = None,
         badge_type: Optional[str] = None,
+        rule_key: Optional[str] = None,
+        description_contains: Optional[str] = None,
         include_resolved: bool = False,
+        limit: int = 25,
     ) -> Dict[str, Any]:
-        return self._get_sync(user_id, object_type, object_id, badge_type, include_resolved)
+        return self._get_sync(
+            user_id, object_type, object_id, badge_type,
+            rule_key, description_contains, include_resolved, limit,
+        )
 
     async def _arun(self, **kwargs) -> Dict[str, Any]:
         return await sync_to_async(self._get_sync)(**kwargs)
@@ -59,38 +170,52 @@ class GetBadgesTool(BaseTool):
         object_type: Optional[str],
         object_id: Optional[int],
         badge_type: Optional[str],
+        rule_key: Optional[str],
+        description_contains: Optional[str],
         include_resolved: bool,
+        limit: int,
     ) -> Dict[str, Any]:
-        from django.contrib.contenttypes.models import ContentType
-
         from ai_agents.models import Badge
 
-        qs = Badge.objects.select_related("owner", "content_type", "escalated_to")
+        if (blocked := _deny_client_badge_access()):
+            return blocked
+
+        from django.db.models import Q
+
+        qs = Badge.objects.select_related(
+            "owner", "content_type", "escalated_to"
+        ).prefetch_related("routed_to")
 
         if not include_resolved:
             qs = qs.filter(resolved_at__isnull=True)
 
         if user_id:
-            qs = qs.filter(owner_id=user_id)
+            # Match owner OR routed_to (multi-user spec routing)
+            qs = qs.filter(Q(owner_id=user_id) | Q(routed_to__id=user_id)).distinct()
 
-        if object_type and object_id:
-            try:
-                ct = ContentType.objects.get(model=object_type)
-                qs = qs.filter(content_type=ct, object_id=object_id)
-            except ContentType.DoesNotExist:
-                return {"error": f"Unknown object type: {object_type}", "badges": []}
-        elif object_type:
-            try:
-                ct = ContentType.objects.get(model=object_type)
-                qs = qs.filter(content_type=ct)
-            except ContentType.DoesNotExist:
-                return {"error": f"Unknown object type: {object_type}", "badges": []}
+        if object_type:
+            cts = _resolve_object_types(object_type)
+            if not cts:
+                return {"error": f"Unknown object type: {object_type}", "badges": [], "count": 0}
+            qs = qs.filter(content_type__in=cts)
+            if object_id:
+                qs = qs.filter(object_id=object_id)
 
         if badge_type:
             qs = qs.filter(badge_type=badge_type)
 
+        if rule_key:
+            qs = qs.filter(rule_key=rule_key)
+
+        if description_contains:
+            qs = qs.filter(description__icontains=description_contains)
+
+        from ai_agents.services.badge_rules import get_rule_metadata
+
+        capped = max(1, min(int(limit or 25), 100))
         badges = []
-        for b in qs.order_by("-created_at")[:25]:
+        for b in qs.order_by("-created_at")[:capped]:
+            meta = get_rule_metadata(b.rule_key)
             badges.append({
                 "id": b.id,
                 "badge_type": b.badge_type,
@@ -98,6 +223,10 @@ class GetBadgesTool(BaseTool):
                 "rule_key": b.rule_key,
                 "owner": b.owner.name if b.owner else None,
                 "owner_id": b.owner_id,
+                "routed_to": [
+                    {"id": u.id, "name": u.name, "email": u.email}
+                    for u in b.routed_to.all()
+                ],
                 "object_type": b.content_type.model,
                 "object_id": b.object_id,
                 "resolved": b.is_resolved,
@@ -111,6 +240,11 @@ class GetBadgesTool(BaseTool):
                 "hours_open": round(b.hours_open, 1),
                 "suggested_action": b.suggested_action or None,
                 "suggested_tool": b.suggested_tool or None,
+                # Rule-driven routing hints — let the LLM know which agent
+                # owns this kind of fix and what to try first before
+                # falling back to apply_badge_option.
+                "recommended_agent": meta["recommended_agent"],
+                "remediation_hint": meta["remediation_hint"],
                 "created_at": str(b.created_at),
             })
 
@@ -148,9 +282,19 @@ class GetBadgeCountTool(BaseTool):
 
         from ai_agents.models import Badge
 
+        if is_client(get_acting_user()):
+            return {
+                "blocking": 0, "warning": 0, "info": 0,
+                "bravo_can_help": 0, "total": 0, "needs_attention": 0,
+            }
+
+        from django.db.models import Q
+
         qs = Badge.objects.filter(resolved_at__isnull=True)
         if user_id:
-            qs = qs.filter(owner_id=user_id)
+            qs = qs.filter(
+                Q(owner_id=user_id) | Q(routed_to__id=user_id)
+            ).distinct()
 
         counts = qs.aggregate(
             blocking=Count(Case(When(badge_type="blocking", then=1), output_field=IntegerField())),
@@ -207,14 +351,26 @@ class CreateBadgeTool(BaseTool):
         suggested_action: Optional[str] = None,
         suggested_tool: Optional[str] = None,
     ) -> Dict[str, Any]:
-        from django.contrib.contenttypes.models import ContentType
-
         from ai_agents.models import Badge
 
-        try:
-            ct = ContentType.objects.get(model=object_type)
-        except ContentType.DoesNotExist:
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
+
+        cts = _resolve_object_types(object_type)
+        if not cts:
             return {"success": False, "error": f"Unknown object type: {object_type}"}
+        if len(cts) > 1:
+            return {
+                "success": False,
+                "error": (
+                    f"Ambiguous object type '{object_type}' — matches "
+                    f"{', '.join(c.app_label + '.' + c.model for c in cts)}. "
+                    f"Use a qualified name like 'client.order' or "
+                    f"'purchase_order.order'."
+                ),
+            }
+        ct = cts[0]
 
         # Check for duplicate
         if Badge.objects.filter(
@@ -276,6 +432,10 @@ class ResolveBadgeTool(BaseTool):
     def _resolve_sync(self, badge_id: int, resolution_note: str) -> Dict[str, Any]:
         from ai_agents.models import Badge
 
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
+
         try:
             badge = Badge.objects.get(id=badge_id)
         except Badge.DoesNotExist:
@@ -290,4 +450,224 @@ class ResolveBadgeTool(BaseTool):
             "badge_id": badge.id,
             "description": badge.description,
             "resolution_method": "bravo",
+        }
+
+
+# =============================================================================
+# GET BADGE OPTIONS (read-only)
+# =============================================================================
+
+
+class GetBadgeOptionsInput(BaseModel):
+    badge_id: int = Field(description="ID of the badge whose options you want to list")
+
+
+class GetBadgeOptionsTool(BaseTool):
+    """List the interactive resolution options on a badge. Read-only.
+
+    This is the agent-side equivalent of reading the
+    ``resolution_options`` field on the badge REST payload. Call it
+    BEFORE apply_badge_option so you know which option keys are valid
+    and which arguments each one needs.
+    """
+
+    name: str = "get_badge_options"
+    description: str = (
+        "List the resolution options available on a badge. Each option is a "
+        "pre-defined multiple-choice action the user can pick to close the gap "
+        "(e.g. 'link_existing_co' with arg 'co_id', or 'defer_for_review'). "
+        "Returns option key + human-readable label + args_schema describing the "
+        "inputs each option needs. Read-only. Call this BEFORE apply_badge_option."
+    )
+    args_schema: Type[BaseModel] = GetBadgeOptionsInput
+
+    def _run(self, badge_id: int) -> Dict[str, Any]:
+        return self._get_sync(badge_id)
+
+    async def _arun(self, badge_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._get_sync)(badge_id)
+
+    def _get_sync(self, badge_id: int) -> Dict[str, Any]:
+        from ai_agents.models import Badge
+        from ai_agents.services.badge_rules import (
+            get_options_for_rule,
+            get_rule_metadata,
+        )
+
+        if is_client(get_acting_user()):
+            return {
+                "success": False,
+                "error": "Badge options aren't available from your portal.",
+                "count": 0,
+                "options": [],
+            }
+
+        try:
+            badge = Badge.objects.get(id=badge_id)
+        except Badge.DoesNotExist:
+            return {"success": False, "error": f"Badge {badge_id} not found"}
+
+        if badge.is_resolved:
+            return {
+                "success": True,
+                "badge_id": badge.id,
+                "resolved": True,
+                "options": [],
+                "message": "Badge is already resolved — no options available",
+            }
+
+        options = get_options_for_rule(badge.rule_key)
+        meta = get_rule_metadata(badge.rule_key)
+        parent = badge.parent_object
+        ct = badge.content_type
+        return {
+            "success": True,
+            "badge_id": badge.id,
+            "rule_key": badge.rule_key,
+            "description": badge.description,
+            "badge_type": badge.badge_type,
+            "resolved": False,
+            "count": len(options),
+            "options": [
+                {
+                    "key": opt["key"],
+                    "label": opt["label"],
+                    "args_schema": opt.get("args_schema", []),
+                }
+                for opt in options
+            ],
+            # Affected record — the destination agent uses this to decide
+            # which read/write tools to call.
+            "parent": {
+                "app": ct.app_label,
+                "model": ct.model,
+                "id": badge.object_id,
+                "str": str(parent) if parent else None,
+            },
+            # Routing hint: the agent registry key the dashboard should
+            # delegate to so the right specialist owns the fix end-to-end.
+            "recommended_agent": meta["recommended_agent"],
+            "remediation_hint": meta["remediation_hint"],
+            "delegation_message": (
+                f"Please resolve badge #{badge.id}: {badge.description}. "
+                f"Affected record: {ct.app_label}.{ct.model} #{badge.object_id}"
+                f"{(' (' + str(parent) + ')') if parent else ''}. "
+                f"Rule key: {badge.rule_key}. Use your tools to fix the "
+                f"underlying data — the badge will auto-resolve once the "
+                f"condition clears on save."
+            ),
+        }
+
+
+# =============================================================================
+# APPLY BADGE OPTION (requires HITL approval)
+# =============================================================================
+
+
+class ApplyBadgeOptionInput(BaseModel):
+    badge_id: int = Field(description="ID of the badge to resolve via an option")
+    option_key: str = Field(
+        description=(
+            "Option key from get_badge_options, e.g. 'link_existing_co', "
+            "'set_in_hands_date', 'defer_for_review', 'snooze_7d'"
+        )
+    )
+    args: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description=(
+            "Key/value map of arguments the option needs, e.g. "
+            "{'co_id': 42} for link_existing_co, {'date': '2026-05-15'} for "
+            "set_in_hands_date. Match the args_schema returned by "
+            "get_badge_options. Pass null or omit if the option needs no args."
+        ),
+    )
+
+
+class ApplyBadgeOptionTool(BaseTool):
+    """Apply a resolution option to a badge. Requires human approval.
+
+    Completes the interactive-badge loop: detect gap → present options →
+    user picks one → this tool executes the option atomically and
+    resolves the badge. The option handler performs the real-world
+    mutation (link FKs, set dates, cancel orders, etc.).
+    """
+
+    name: str = "apply_badge_option"
+    description: str = (
+        "Apply one of a badge's resolution options to close the underlying "
+        "gap and resolve the badge in a single atomic step. Examples: pick "
+        "'link_existing_co' with {'co_id': 42} to link a Task to a Client "
+        "Order; pick 'set_in_hands_date' with {'date': '2026-05-15'}; pick "
+        "'defer_for_review' to flag-and-dismiss. Always call get_badge_options "
+        "first to discover the valid option keys and their required args. "
+        "Requires human approval."
+    )
+    args_schema: Type[BaseModel] = ApplyBadgeOptionInput
+
+    def _run(
+        self,
+        badge_id: int,
+        option_key: str,
+        args: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return self._apply_sync(badge_id, option_key, args or {})
+
+    async def _arun(
+        self,
+        badge_id: int,
+        option_key: str,
+        args: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._apply_sync)(
+            badge_id, option_key, args or {}
+        )
+
+    def _apply_sync(
+        self,
+        badge_id: int,
+        option_key: str,
+        args: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        from ai_agents.models import Badge
+        from ai_agents.services.badge_actions import apply_option
+        from ai_agents.services.badge_rules import get_options_for_rule
+
+        denied = client_must()
+        if denied:
+            return {"success": False, "error": denied}
+
+        try:
+            badge = Badge.objects.get(id=badge_id)
+        except Badge.DoesNotExist:
+            return {"success": False, "error": f"Badge {badge_id} not found"}
+
+        success, result, error = apply_option(badge, option_key, args or {})
+        if not success:
+            # Surface the valid option keys + args schema so the LLM can
+            # self-correct without another round-trip to get_badge_options.
+            # (Prevents the "agent keeps guessing option_keys" failure mode.)
+            valid_options = [
+                {
+                    "key": o["key"],
+                    "label": o["label"],
+                    "args_schema": o.get("args_schema", []),
+                }
+                for o in get_options_for_rule(badge.rule_key)
+            ]
+            return {
+                "success": False,
+                "badge_id": badge_id,
+                "rule_key": badge.rule_key,
+                "option_key_attempted": option_key,
+                "error": error,
+                "valid_options": valid_options,
+            }
+
+        badge.refresh_from_db()
+        return {
+            "success": True,
+            "badge_id": badge.id,
+            "option_key": option_key,
+            "resolved": badge.is_resolved,
+            "result": result,
         }

@@ -1,4 +1,8 @@
+import logging
+
 from django.apps import AppConfig
+
+logger = logging.getLogger(__name__)
 
 
 class AiAgentsConfig(AppConfig):
@@ -7,5 +11,13 @@ class AiAgentsConfig(AppConfig):
     verbose_name = "AI Agents"
 
     def ready(self):
-        pass
-        # import ai_agents.signals  # noqa: F401
+        try:
+            import ai_agents.signals  # noqa: F401
+        except Exception:
+            logger.exception("Failed to import ai_agents.signals")
+
+        try:
+            from ai_agents.services.badge_rules import validate_rules_schema
+            validate_rules_schema()
+        except Exception:
+            logger.exception("Badge rules schema validation crashed")
