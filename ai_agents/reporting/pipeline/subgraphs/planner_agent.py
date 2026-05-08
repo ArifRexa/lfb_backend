@@ -102,7 +102,7 @@ def identify_gaps_node(state: PlannerAgentState) -> dict:
     logger.debug("[planner:gaps] START | iteration=%d", iterations)
     prompt = (
         f"Plan:\n{state['sql_plan']}\n\n"
-        f"Schema context available:\n{state['schema_context'][:3000]}"
+        f"Schema context available:\n{state['schema_context'][:8000]}"
     )
     try:
         analysis: GapAnalysis = (

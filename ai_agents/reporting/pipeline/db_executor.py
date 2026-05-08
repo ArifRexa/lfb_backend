@@ -30,6 +30,10 @@ def _get_connection():
         return default_conn
 
 
+_EXPLAIN_TIMEOUT_MS = 10_000   # 10 s — EXPLAIN itself should never hang
+_EXECUTE_TIMEOUT_MS = 30_000   # 30 s — hard cap on report queries
+
+
 def explain_query(sql: str) -> str:
     """
     Run EXPLAIN (no ANALYZE) to dry-run the query without executing it.
@@ -37,8 +41,20 @@ def explain_query(sql: str) -> str:
     """
     conn = _get_connection()
     with conn.cursor() as cursor:
-        cursor.execute(f"EXPLAIN {sql}")
-        rows = cursor.fetchall()
+        # SET statement_timeout at session level so it applies to the EXPLAIN;
+        # reset to 0 (unlimited) immediately after to leave the session clean.
+        try:
+            cursor.execute(f"SET statement_timeout = '{_EXPLAIN_TIMEOUT_MS}'")
+        except Exception:
+            pass
+        try:
+            cursor.execute(f"EXPLAIN {sql}")
+            rows = cursor.fetchall()
+        finally:
+            try:
+                cursor.execute("SET statement_timeout = 0")
+            except Exception:
+                pass
     return "\n".join(r[0] for r in rows)
 
 
@@ -65,6 +81,7 @@ def execute_query(sql: str) -> dict[str, Any]:
     with conn.cursor() as cursor:
         if can_set_read_only:
             cursor.execute("SET TRANSACTION READ ONLY")
+            cursor.execute(f"SET LOCAL statement_timeout = '{_EXECUTE_TIMEOUT_MS}'")
         try:
             cursor.execute(sql)
             columns = [desc[0] for desc in cursor.description] if cursor.description else []

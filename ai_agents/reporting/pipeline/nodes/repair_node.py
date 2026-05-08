@@ -60,7 +60,7 @@ def repair_node(state: NLReportingState) -> dict:
         f"Original question: {state.get('question', '')}\n\n"
         f"Broken SQL:\n{broken_sql}\n\n"
         f"Validation error: {validation_error}\n\n"
-        f"Schema context:\n{state.get('schema_context', '')[:2000]}"
+        f"Schema context:\n{state.get('schema_context', '')[:6000]}"
     )
 
     try:

@@ -94,7 +94,7 @@ def check_schema_complete_node(state: SchemaAgentState) -> dict:
 
     prompt = (
         f"Question: {state['question']}\n\n"
-        f"Schema retrieved so far:\n{state['schema_context'][:3000]}"
+        f"Schema retrieved so far:\n{state['schema_context'][:8000]}"
     )
     try:
         judgement: SchemaCompletenessJudgement = (

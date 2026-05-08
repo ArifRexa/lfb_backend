@@ -5,32 +5,158 @@ from ai_agents.agents.base import get_llm
 
 logger = logging.getLogger(__name__)
 
-# Example SQL queries shown in embeddings to help the LLM generate better SQL
+# Example SQL queries shown in embeddings to help the LLM generate better SQL.
+# All queries use VERIFIED column names from live model introspection.
+# Cover all 16 REPORTING_TABLES so every table has at least one reference pattern.
 _EXAMPLE_QUERIES: dict[str, str] = {
+    # ── Billing ──────────────────────────────────────────────────────────────
+    # billing_bill.status values: draft, approved, sent, paid, deposited, cancelled
+    # Outstanding AR = status IN ('approved', 'sent')
+    # Use bill_date for date filtering
     "billing_bill": (
-        "SELECT SUM(total_amount) FROM billing_bill "
-        "WHERE status='paid' AND bill_date >= '2026-01-01'"
+        "SELECT b.client_id, u.email AS client_email, "
+        "SUM(b.total_amount) AS total_invoiced "
+        "FROM billing_bill b "
+        "JOIN user_user u ON u.id = b.client_id "
+        "WHERE b.bill_date >= '2026-01-01' AND b.status IN ('sent', 'paid', 'deposited') "
+        "GROUP BY b.client_id, u.email ORDER BY total_invoiced DESC"
     ),
+    # billing_invoicecoline: revenue=amount, cost=unit_cost*quantity (both columns exist)
     "billing_invoicecoline": (
-        "SELECT SUM(amount) AS revenue, SUM(unit_cost * quantity) AS cost "
-        "FROM billing_invoicecoline WHERE invoice_id IN (...)"
+        "SELECT co.id AS order_id, u.email AS client, "
+        "SUM(cl.amount) AS revenue, "
+        "SUM(cl.unit_cost * cl.quantity) AS cost, "
+        "SUM(cl.amount) - SUM(cl.unit_cost * cl.quantity) AS gross_profit "
+        "FROM billing_invoicecoline cl "
+        "JOIN billing_bill b ON b.id = cl.invoice_id "
+        "JOIN client_order co ON co.id = cl.customer_order_id "
+        "JOIN user_user u ON u.id = co.client_id "
+        "WHERE b.bill_date >= '2026-01-01' "
+        "GROUP BY co.id, u.email ORDER BY revenue DESC"
     ),
+    "billing_invoiceproductlineitem": (
+        "SELECT p.name AS product, "
+        "SUM(li.quantity) AS qty_sold, "
+        "SUM(li.unit_price * li.quantity) AS revenue "
+        "FROM billing_invoiceproductlineitem li "
+        "JOIN inventory_product p ON p.id = li.product_id "
+        "JOIN billing_bill b ON b.id = li.invoice_id "
+        "WHERE b.bill_date >= '2026-01-01' "
+        "GROUP BY p.name ORDER BY revenue DESC"
+    ),
+    # billing_invoicepayment: cash actually received. Use created_at for payment date.
+    # NO paid_at column on this table — use created_at.
     "billing_invoicepayment": (
-        "SELECT invoice_id, SUM(amount) AS total_paid "
-        "FROM billing_invoicepayment GROUP BY invoice_id"
+        "SELECT SUM(p.amount) AS cash_collected "
+        "FROM billing_invoicepayment p "
+        "WHERE p.created_at >= '2026-05-01' AND p.created_at < '2026-06-01'"
     ),
-    "project_timetracker": (
-        "SELECT user_id, "
-        "EXTRACT(EPOCH FROM SUM(total_duration))/3600 AS hours_logged "
-        "FROM project_timetracker GROUP BY user_id"
-    ),
+    # ── Client orders ─────────────────────────────────────────────────────────
+    # client_order has NO total_amount column — totals come from billing_invoicecoline
+    # client_order.status: pending, confirmed, in_progress, in_delivery,
+    #   incomplete, delivered, billed, paid, cancelled
     "client_order": (
-        "SELECT client_id, COUNT(*) AS order_count "
-        "FROM client_order WHERE status='delivered' GROUP BY client_id"
+        "SELECT u.email AS client, COUNT(co.id) AS order_count "
+        "FROM client_order co "
+        "JOIN user_user u ON u.id = co.client_id "
+        "WHERE co.created_at >= '2026-01-01' "
+        "GROUP BY u.email ORDER BY order_count DESC"
     ),
+    "client_orderitem": (
+        "SELECT p.name AS product, "
+        "SUM(oi.quantity) AS total_qty "
+        "FROM client_orderitem oi "
+        "JOIN inventory_product p ON p.id = oi.product_id "
+        "GROUP BY p.name ORDER BY total_qty DESC"
+    ),
+    # ── Purchase orders ───────────────────────────────────────────────────────
+    # IMPORTANT: purchase_order_order has NO total_amount column.
+    # Spend totals must come from purchase_order_orderitem.amount
+    # purchase_order_vendor has lead_time_days as a direct stored integer column
     "purchase_order_order": (
-        "SELECT vendor_id, AVG(EXTRACT(EPOCH FROM (delivered_at - placed_at))/86400) AS avg_lead_days "
-        "FROM purchase_order_order WHERE delivered_at IS NOT NULL GROUP BY vendor_id"
+        "SELECT v.name AS vendor, COUNT(o.id) AS order_count, "
+        "AVG(EXTRACT(EPOCH FROM (o.delivered_at - o.placed_at)) / 86400) AS avg_lead_days "
+        "FROM purchase_order_order o "
+        "JOIN purchase_order_vendor v ON v.id = o.vendor_id "
+        "WHERE o.delivered_at IS NOT NULL "
+        "GROUP BY v.name ORDER BY avg_lead_days DESC"
+    ),
+    # Use purchase_order_orderitem.amount for all PO spend calculations
+    "purchase_order_orderitem": (
+        "SELECT v.name AS vendor, "
+        "SUM(oi.amount) AS total_spend, SUM(oi.quantity) AS total_qty "
+        "FROM purchase_order_orderitem oi "
+        "JOIN purchase_order_order o ON o.id = oi.order_id "
+        "JOIN purchase_order_vendor v ON v.id = o.vendor_id "
+        "WHERE o.order_date >= '2026-01-01' "
+        "GROUP BY v.name ORDER BY total_spend DESC"
+    ),
+    # purchase_order_vendor: lead_time_days is a stored column (not calculated)
+    "purchase_order_vendor": (
+        "SELECT v.name, v.lead_time_days, COUNT(o.id) AS total_orders "
+        "FROM purchase_order_vendor v "
+        "LEFT JOIN purchase_order_order o ON o.vendor_id = v.id "
+        "GROUP BY v.name, v.lead_time_days ORDER BY total_orders DESC"
+    ),
+    # ── Projects & tasks ──────────────────────────────────────────────────────
+    "project_project": (
+        "SELECT status, COUNT(*) AS count "
+        "FROM project_project GROUP BY status ORDER BY count DESC"
+    ),
+    # project_task.status: awaiting_approval, pending, in_progress, blocked,
+    #   paused, submitted, review, revisions_required, completed, cancelled, archived
+    # Use completed_at for task completion date (NOT updated_at)
+    "project_task": (
+        "SELECT u.email AS assignee, COUNT(t.id) AS tasks_completed "
+        "FROM project_task t "
+        "JOIN user_user u ON u.id = t.assignee_id "
+        "WHERE t.status = 'completed' AND t.completed_at >= '2026-05-01' "
+        "GROUP BY u.email ORDER BY tasks_completed DESC"
+    ),
+    # project_timetracker: use the date column (DateField) for period filtering
+    "project_timetracker": (
+        "SELECT u.email, u.name, "
+        "EXTRACT(EPOCH FROM SUM(tt.total_duration)) / 3600 AS hours_logged "
+        "FROM project_timetracker tt "
+        "JOIN user_user u ON u.id = tt.user_id "
+        "WHERE tt.date >= '2026-01-01' "
+        "GROUP BY u.email, u.name ORDER BY hours_logged DESC"
+    ),
+    # ── Inventory ─────────────────────────────────────────────────────────────
+    # inventory_product has alert_on_quantity (reorder threshold), NOT reorder_point.
+    # There is NO quantity_on_hand column on inventory_product.
+    # Current stock is in inventory_inventorylocation.quantity (sum per product).
+    "inventory_product": (
+        "SELECT p.name, p.alert_on_quantity AS reorder_threshold, "
+        "COALESCE(SUM(il.quantity), 0) AS current_stock "
+        "FROM inventory_product p "
+        "LEFT JOIN inventory_inventorylocation il ON il.product_id = p.id "
+        "GROUP BY p.name, p.alert_on_quantity "
+        "HAVING COALESCE(SUM(il.quantity), 0) < p.alert_on_quantity "
+        "ORDER BY current_stock ASC"
+    ),
+    # inventory_stockmovement: use performed_at for date filtering (NOT created_at)
+    # movement_type: adjustment, shipment_in, shipment_out
+    # quantity_delta: positive=stock added, negative=stock removed
+    "inventory_stockmovement": (
+        "SELECT p.name AS product, sm.movement_type, "
+        "SUM(sm.quantity_delta) AS net_quantity_change "
+        "FROM inventory_stockmovement sm "
+        "JOIN inventory_product p ON p.id = sm.product_id "
+        "WHERE sm.performed_at >= '2026-05-01' "
+        "GROUP BY p.name, sm.movement_type"
+    ),
+    # inventory_inventorylocation: quantity = current stock at that location
+    "inventory_inventorylocation": (
+        "SELECT p.name AS product, SUM(il.quantity) AS total_stock "
+        "FROM inventory_inventorylocation il "
+        "JOIN inventory_product p ON p.id = il.product_id "
+        "GROUP BY p.name ORDER BY total_stock DESC"
+    ),
+    # ── Users ─────────────────────────────────────────────────────────────────
+    "user_user": (
+        "SELECT role, COUNT(*) AS count "
+        "FROM user_user WHERE is_active = true GROUP BY role"
     ),
 }
 

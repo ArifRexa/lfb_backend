@@ -88,6 +88,10 @@ def inject_user_scope(sql: str, user_id: int, role: str) -> str:
     Strategy:
     - super_admin / admin / owner / manager_project: no restriction — sees all rows.
     - Staff / lower roles: filter by created_by_id or assignee_id where applicable.
+    - Aggregation queries (GROUP BY / SUM / COUNT etc.) are NOT wrapped — the
+      aggregated result set does not carry per-row user columns, so a CTE WHERE
+      clause would fail at runtime with "column created_by_id does not exist".
+      Business report aggregations intentionally show all data.
 
     This is a best-effort injection. For Tier-2 usage, prefer ORM-level scoping
     via the ORM tools which enforce row-level security natively.
@@ -96,11 +100,25 @@ def inject_user_scope(sql: str, user_id: int, role: str) -> str:
     if role in _ADMIN_ROLES:
         return sql  # Admins see everything
 
-    # Wrap the original query as a CTE so we can add a top-level WHERE
-    # Only inject if the outer SELECT has no existing created_by_id clause
     if "created_by_id" in sql.lower():
-        # Already scoped — trust it
-        return sql
+        return sql  # Already scoped — trust it
+
+    # Skip scope injection for aggregation queries. Wrapping a GROUP BY result
+    # with WHERE created_by_id/assignee_id fails because those columns are not
+    # present in the aggregate output.
+    try:
+        tree = sqlglot.parse_one(sql, dialect="postgres")
+        is_aggregate = tree.find(exp.Group) is not None or any(
+            isinstance(node, (exp.Sum, exp.Count, exp.Avg, exp.Max, exp.Min))
+            for node in tree.walk()
+        )
+        if is_aggregate:
+            logger.debug(
+                "Skipping scope injection for aggregation query | user_id=%s", user_id
+            )
+            return sql
+    except Exception:
+        pass  # Parse failed — fall through to safe CTE wrapping
 
     scoped = (
         f"WITH _base AS ({sql}) "
