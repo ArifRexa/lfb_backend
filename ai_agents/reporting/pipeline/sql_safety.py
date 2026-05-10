@@ -97,7 +97,7 @@ def inject_user_scope(sql: str, user_id: int, role: str) -> str:
     via the ORM tools which enforce row-level security natively.
     """
     _ADMIN_ROLES = {"super_admin", "admin", "owner", "manager_project"}
-    if role in _ADMIN_ROLES:
+    if role.lower() in _ADMIN_ROLES:
         return sql  # Admins see everything
 
     if "created_by_id" in sql.lower():

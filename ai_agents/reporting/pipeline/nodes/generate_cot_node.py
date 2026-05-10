@@ -75,6 +75,11 @@ KEY TABLE RELATIONSHIPS (use these exact FK column names):
 - project_timetracker.task_id → project_task.id
 - inventory_stockmovement.product_id → inventory_product.id
 - inventory_inventorylocation.product_id → inventory_product.id
+- quoting_quote.client_id → user_user.id
+- quoting_quote.project_id → project_project.id
+- quoting_quotelineitem.quote_id → quoting_quote.id
+- quoting_quotelineitem.product_id → inventory_product.id
+- quoting_quoteserviceline.quote_id → quoting_quote.id
 
 CRITICAL COLUMN FACTS — never guess, use only these:
 - billing_bill: total_amount, bill_date, status (draft/approved/sent/paid/deposited/cancelled). Outstanding AR = status IN ('approved','sent')
@@ -90,6 +95,13 @@ CRITICAL COLUMN FACTS — never guess, use only these:
 - inventory_inventorylocation: quantity = current stock at that location
 - inventory_stockmovement: quantity_delta (positive=in, negative=out), performed_at, movement_type: adjustment/shipment_in/shipment_out
 
+CRITICAL COLUMN FACTS — quoting tables:
+- quoting_quote: total, subtotal, status (draft/sent/approved/rejected/expired/converted), quote_date, expiry_date. Margin = total - SUM(line_total assembled_costs)
+- quoting_quotelineitem: line_total (unit_price×qty + one_time_fees), client_unit_price, assembled_cost (cost basis), quantity, category, blank_cost, print_cost, decoration_cost. Margin per line = line_total - (assembled_cost * quantity)
+- quoting_quoteserviceline: line_total, client_rate, vendor_rate (margin = client_rate - vendor_rate)
+- Conversion to order: quoting_quote.converted_order_id → client_order.id (NULL if not converted)
+- Quote revisions: quoting_quote.parent_quote_id → quoting_quote.id (revision chain)
+
 DATE COLUMN GUIDE — use the right column per table:
 - billing_bill → bill_date
 - billing_invoicepayment → created_at
@@ -98,6 +110,7 @@ DATE COLUMN GUIDE — use the right column per table:
 - project_task → completed_at (completion), created_at (creation)
 - project_timetracker → date (DateField)
 - inventory_stockmovement → performed_at
+- quoting_quote → quote_date (issue date), created_at (system creation)
 - all others → created_at
 """
 

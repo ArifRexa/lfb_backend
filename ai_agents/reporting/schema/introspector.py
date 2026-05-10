@@ -19,6 +19,9 @@ REPORTING_TABLES = {
     "inventory_stockmovement",
     "inventory_inventorylocation",
     "user_user",
+    "quoting_quote",
+    "quoting_quotelineitem",
+    "quoting_quoteserviceline",
 }
 
 
