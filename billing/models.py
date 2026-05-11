@@ -834,6 +834,7 @@ class InvoiceCOLine(ModelMixin):
     is_group = models.BooleanField(
         default=False, help_text="whether this is a group line"
     )
+    order = models.PositiveSmallIntegerField(default=0, help_text="ordering of CO lines in the invoice")
 
 
 class InvoiceCOLineItem(ModelMixin):
