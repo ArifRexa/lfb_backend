@@ -5,6 +5,7 @@ from .vendor import (
     VendorService,
     VendorServicePricing,
 )
+from .followup import VendorFollowup, VendorFollowUpAction
 
 __all__ = [
     "Order",
@@ -14,4 +15,6 @@ __all__ = [
     "PricingGroup",
     "VendorService",
     "VendorServicePricing",
+    "VendorFollowup",
+    "VendorFollowUpAction",
 ]

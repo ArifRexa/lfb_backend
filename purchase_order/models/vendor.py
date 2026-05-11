@@ -47,6 +47,29 @@ class Vendor(NameModelMixin):
         help_text="integration `cancel order` function path. i.e. for s&s: 'purchase_order.integrations.s_and_s_activewear:cancel_order'",
     )
 
+    followup_threshold_days = models.PositiveIntegerField(
+        default=2,
+        help_text="Days post-PO send to wait before follow-up",
+    )
+    followup_channel_preference = models.CharField(
+        max_length=10,
+        choices=[
+            ('email', 'Email reply-thread'),
+            ('phone', 'Phone call (Slack ping)'),
+            ('portal', 'Vendor portal'),
+        ],
+        default='email',
+    )
+    primary_contact_name = models.CharField(
+        max_length=255,
+        default="",
+        blank=True,
+    )
+    primary_contact_email = models.EmailField(
+        null=True,
+        blank=True,
+    )
+
 
 class VendorService(NameModelMixin):
     vendor = models.ForeignKey(
