@@ -433,7 +433,8 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
 
     async def _send_greeting(self):
         """Send initial greeting."""
-        greeting = self.orchestrator.generate_greeting()
+        first_name = await sync_to_async(lambda: self.user.name.split()[0] if self.user.name else "")()
+        greeting = self.orchestrator.generate_greeting(name=first_name)
 
         await sync_to_async(self.session_manager.save_message)(
             role="assistant",

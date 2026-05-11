@@ -187,6 +187,7 @@ staticfiles/*
 *.db.lock
 *.db
 uv.lock
+
 *.md
 !README.md
 !*/README.md

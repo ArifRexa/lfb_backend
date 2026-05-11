@@ -638,9 +638,9 @@ class AgentOrchestrator:
 
         self._processing = False
 
-    def generate_greeting(self) -> str:
+    def generate_greeting(self, name: str = "") -> str:
         """Generate initial greeting from the supervisor."""
-        return self.supervisor.generate_greeting()
+        return self.supervisor.generate_greeting(name=name)
 
     @property
     def is_cancelled(self) -> bool:

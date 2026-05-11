@@ -56,10 +56,12 @@ def get_llm(
                     "langchain-anthropic not installed. Run: uv sync"
                 ) from exc
 
+            from ai_agents.config import HAIKU_MODEL, SONNET_MODEL
+
             model = model_override or (
-                getattr(settings, "ANTHROPIC_MODEL_FAST", "claude-haiku-4-5")
+                getattr(settings, "ANTHROPIC_MODEL_FAST", HAIKU_MODEL)
                 if fast
-                else getattr(settings, "ANTHROPIC_MODEL", "claude-sonnet-4-5")
+                else getattr(settings, "ANTHROPIC_MODEL", SONNET_MODEL)
             )
             kwargs: Dict[str, Any] = {
                 "model": model,
@@ -87,10 +89,12 @@ def get_llm(
             "Neither ANTHROPIC_API_KEY nor OPENAI_API_KEY set. "
             "Configure LLM_PROVIDER and the matching key in .env"
         )
+    from ai_agents.config import OPENAI_MODEL, OPENAI_MODEL_FAST
+
     model = model_override or (
-        getattr(settings, "OPENAI_MODEL_FAST", "gpt-4o-mini")
+        getattr(settings, "OPENAI_MODEL_FAST", OPENAI_MODEL_FAST)
         if fast
-        else getattr(settings, "OPENAI_MODEL", "gpt-4o-mini")
+        else getattr(settings, "OPENAI_MODEL", OPENAI_MODEL)
     )
     return ChatOpenAI(
         model=model,
@@ -101,11 +105,15 @@ def get_llm(
 
 
 def get_opus_llm(temperature: float = 0.1, max_tokens: int = 8000) -> Any:
-    """Return the Opus model for complex action execution and proposal generation."""
-    from ai_agents.config import OPUS_MODEL
+    """Return the most powerful model for complex reasoning, provider-aware."""
+    from ai_agents.config import OPUS_MODEL, OPENAI_MODEL_OPUS
 
-    opus_model = getattr(settings, "ANTHROPIC_MODEL_OPUS", OPUS_MODEL)
-    return get_llm(temperature=temperature, max_tokens=max_tokens, model_override=opus_model)
+    provider = getattr(settings, "LLM_PROVIDER", "openai").lower()
+    if provider == "anthropic":
+        model = getattr(settings, "ANTHROPIC_MODEL_OPUS", OPUS_MODEL)
+    else:
+        model = getattr(settings, "OPENAI_MODEL_OPUS", OPENAI_MODEL_OPUS)
+    return get_llm(temperature=temperature, max_tokens=max_tokens, model_override=model)
 
 
 class BaseAgent(ABC):
@@ -279,10 +287,10 @@ class BaseAgent(ABC):
             messages = result.get("messages", [])
             output = ""
             if messages:
-                # The last message should be the AI's response
                 last_message = messages[-1]
                 if hasattr(last_message, "content"):
-                    output = last_message.content
+                    from ai_agents.utils.llm_content import coerce_to_text
+                    output = coerce_to_text(last_message.content)
                 elif isinstance(last_message, dict):
                     output = last_message.get("content", "")
 

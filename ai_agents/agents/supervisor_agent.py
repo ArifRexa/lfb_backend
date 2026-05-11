@@ -212,6 +212,19 @@ AGENT_REGISTRY = {
         ),
         "allowed_for_clients": True,
     },
+    "reporting": {
+        "class": "ai_agents.agents.reporting_agent.ReportingAgent",
+        "description": (
+            "Natural-language business reporting: revenue, margins, AR aging, task throughput, "
+            "time logged, vendor spend, inventory status, and any cross-domain analytics query. "
+            "Route here for questions like 'what's our margin this month', "
+            "'show me AR aging', 'how many tasks did the team complete last quarter', "
+            "'vendor lead times', 'inventory levels'. "
+            "Do NOT route here for single-record lookups or action requests — those go to the "
+            "dedicated management agents."
+        ),
+        "allowed_for_clients": False,
+    },
 }
 
 
@@ -386,6 +399,27 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:fireflies_management] -- Fireflies meeting queries, transcript search, participant lookup, meeting statistics
   Examples: "today's fireflies meetings", "meetings with steve.adams@adventuregear.com", "fireflies meeting stats", "what meetings did John attend", "details of yesterday's meeting"
 
+- [ROUTE:reporting] -- cross-table business analytics, aggregated metrics, and multi-period trend reports
+  ONLY for analytics/aggregate questions — NOT for single-record lookups (those go to their domain agent)
+  Examples:
+    Billing/revenue: "what did we bill HB in April", "total Q1 revenue", "revenue by client this quarter",
+      "how much have we billed Murphy YTD", "outstanding AR right now", "past-due invoices over 30 days",
+      "cash collected vs invoiced this month", "average invoice size for Creamery", "days sales outstanding",
+      "top 5 clients by revenue", "which clients grew >20% YoY", "April vs March revenue comparison"
+    Vendor/procurement: "which vendors had the longest lead times", "average lead time for S&S Activewear",
+      "vendor spend YTD ranked", "how many POs did we place last month", "POs that arrived late last quarter",
+      "compare Bluff City vs S&S costs for the same SKU", "vendor reliability scorecard"
+    Orders/production: "what's in production right now", "how many orders did we close last week",
+      "average order cycle time", "orders blocked on artwork", "production volume in units this month"
+    Inventory: "inventory value by client", "items below threshold", "stock-out risk by client",
+      "days of stock left for HB black tees", "sales velocity for HB hats", "SKUs sitting longest"
+    Tasks/time: "how many tasks did the team complete last month", "time logged per person",
+      "staff productivity report", "hours logged by user"
+    Quoting: "quote approval rate", "how many quotes did Jana send last month",
+      "quotes that became orders this quarter", "average margin on approved quotes"
+  DO NOT route here for: "show invoice #123", "find order CO-047", "check stock for product X",
+    "show PO 5142", "get client details" (those are single-record lookups — use domain agents)
+
 Rules:
 1. If the request matches a specialist, respond with ONLY [ROUTE:agent_name]
 2. Do NOT add any text before or after the route marker
@@ -478,19 +512,17 @@ Rules:
             logger.error("Failed to load agent %s: %s", agent_name, e)
             return None
 
-    def generate_greeting(self) -> str:
-        """Generate initial greeting message."""
-        return (
-            "Hi there! I'm **Bravo**, your personal business assistant.\n\n"
-            "I'm here to help you manage your entire business workflow - from projects and tasks "
-            "to clients, orders, and emails. Just tell me what you need, and I'll take care of it!\n\n"
-            "Here are some things I can help you with:\n"
-            "- **Projects** - Create, search, and manage project requests\n"
-            "- **Tasks** - Create tasks, update status, generate task breakdowns\n"
-            "- **Clients** - Look up client info, update details, view history\n"
-            "- **Orders** - Create orders, track status, manage order items\n"
-            "- **Emails** - Search emails, view threads, check attachments, create projects from emails\n"
-            "- **Opportunities** - Log leads, qualify intake, convert to proposals or projects\n"
-            "- **Proposals** - Version proposals, check readiness, route for review, approve/reject\n\n"
-            "How can I help you today?"
-        )
+    def generate_greeting(self, name: str = "") -> str:
+        """Generate a short time-based greeting."""
+        from django.utils import timezone
+
+        hour = timezone.localtime(timezone.now()).hour
+        if 5 <= hour < 12:
+            period = "morning"
+        elif 12 <= hour < 17:
+            period = "afternoon"
+        else:
+            period = "evening"
+
+        name_part = f", {name}" if name else ""
+        return f"Good {period}{name_part}. How can I help?"

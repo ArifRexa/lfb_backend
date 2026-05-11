@@ -51,6 +51,10 @@ from ai_agents.tools import (
     # Billable tasks reports
     GetBillableTasksTool,
     GetTaskBillableStatusTool,
+    # Task read tools (scoped — CLIENT sees only their project tasks)
+    SearchTasksTool,
+    GetTasksByProjectTool,
+    GetTaskDetailsTool,
     # Project write tools
     UpdateProjectStatusTool,
     RememberPreferenceTool,
@@ -134,6 +138,10 @@ class ProjectManagementAgent:
             # Billable tasks reports
             GetBillableTasksTool(),
             GetTaskBillableStatusTool(),
+            # Task read tools — CLIENT sees only their own project's tasks
+            SearchTasksTool(),
+            GetTasksByProjectTool(),
+            GetTaskDetailsTool(),
             # Project write (requires HITL approval)
             UpdateProjectStatusTool(),
             RememberPreferenceTool(),

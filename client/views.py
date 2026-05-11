@@ -17,6 +17,7 @@ from django.utils.dateparse import parse_date
 
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import (
     DurationField,
     F,
@@ -37,7 +38,8 @@ from rest_framework import decorators, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
-from rest_framework.viewsets import ViewSet
+from rest_framework.viewsets import GenericViewSet, ViewSet
+from app.utils.pagination import StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from client.filters import (
     BrandKitFilterSet,
@@ -54,7 +56,11 @@ from client.serializers import (
     ShipmentSerializer,
 )
 from client.constants import ShipmentStatusChoices
-from client.integrations.shipstation import SHIPSTATION_TRACKING_STATUS_MAPPING
+from client.integrations.shipstation import (
+    SHIPSTATION_TRACKING_STATUS_MAPPING,
+    create_shipstation_shipment,
+    format_shipment_for_shipstation,
+)
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from client.serializers import OrderItemSerializer
@@ -67,6 +73,9 @@ from user.models import User
 from user.serializers import UserBasicInfoSerializer
 from project.models.task import TimeTracker
 from django.utils.timezone import now
+
+from client.models import OrderItem as COItem, Order as COrder
+from purchase_order.models import Order as POrder, OrderVendorService as POService
 
 User = get_user_model()
 
@@ -88,6 +97,54 @@ class OrderViewSet(BaseModelViewSet):
         .all()
     )
     filterset_class = OrderFilterSet
+
+    def link_po_to_co(self, po_codes: list[int], co_id: int) -> dict:
+        updated_order_items = COItem.objects.filter(
+            purchase_order_items__order__code__in=po_codes
+        ).update(order_id=co_id)
+        updated_services = POService.objects.filter(order__code__in=po_codes).update(
+            customer_order_id=co_id
+        )
+        return {
+            "customer_order_id": co_id,
+            "purchase_order_codes": po_codes,
+            "updated_order_items": updated_order_items,
+            "updated_vendor_services": updated_services,
+        }
+
+    def parse_co_to_po(self, request) -> dict[int, list[int]]:
+        co_to_po = request.data.get("co_to_po")
+        if not isinstance(co_to_po, dict) or not co_to_po:
+            raise ValidationError(
+                {"co_to_po": "Provide a non-empty object mapping co_id to po_codes."}
+            )
+
+        parsed_mapping = {}
+        for raw_co_id, raw_po_codes in co_to_po.items():
+            try:
+                co_id = int(raw_co_id)
+            except (TypeError, ValueError):
+                raise ValidationError(
+                    {"co_to_po": f"Invalid customer order id: {raw_co_id}"}
+                )
+
+            if not isinstance(raw_po_codes, list) or not raw_po_codes:
+                raise ValidationError(
+                    {
+                        "co_to_po": (
+                            f"PO codes for customer order {co_id} must be a non-empty list."
+                        )
+                    }
+                )
+
+            try:
+                parsed_mapping[co_id] = [int(po_code) for po_code in raw_po_codes]
+            except (TypeError, ValueError):
+                raise ValidationError(
+                    {"co_to_po": f"PO codes for customer order {co_id} must be integers."}
+                )
+
+        return parsed_mapping
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -117,6 +174,23 @@ class OrderViewSet(BaseModelViewSet):
             ordered_column=["id"],
             filename=f"Orders-{timezone.now()}",
         )
+
+    @decorators.action(detail=False, methods=["post"], url_path="link-po-entries")
+    def link_po_entries(self, request):
+        co_to_po = self.parse_co_to_po(request)
+        results = []
+
+        with transaction.atomic():
+            for co_id, po_codes in co_to_po.items():
+                results.append(self.link_po_to_co(po_codes=po_codes, co_id=co_id))
+
+        return Response(
+            {
+                "message": "PO entries linked successfully.",
+                "results": results,
+            }
+        )
+
 
 
 class OrderItemViewSet(BaseModelViewSet):
@@ -346,6 +420,173 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
             return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
 
+
+class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
+    def get_shipstation_report_queryset(self, request):
+        qs = Shipment.objects.select_related("client", "order").filter(
+            is_shipstation_order=True
+        )
+
+        search = request.query_params.get("search", "").strip()
+        from_date = parse_date(request.query_params.get("from_date", ""))
+        to_date = parse_date(request.query_params.get("to_date", ""))
+
+        q = Q()
+
+        if client_id := request.query_params.get("client"):
+            q &= Q(client_id=client_id)
+
+        if order_id := request.query_params.get("order"):
+            q &= Q(order_id=order_id)
+
+        if status := request.query_params.get("status"):
+            q &= Q(status=status)
+
+        if ship_via := request.query_params.get("ship_via"):
+            q &= Q(ship_via__icontains=ship_via)
+
+        if from_date:
+            q &= Q(created_at__date__gte=from_date)
+
+        if to_date:
+            q &= Q(created_at__date__lte=to_date)
+
+        if search:
+            qs = qs.filter(
+                Q(tracking_number__icontains=search)
+                | Q(shipstation_shipment_id__icontains=search)
+                | Q(recipient__icontains=search)
+                | Q(order__code__icontains=search)
+                | Q(client__name__icontains=search)
+                | Q(service__icontains=search)
+            )
+
+        return qs.filter(q)
+
+    @decorators.action(
+        methods=["get"], detail=False, url_path="reports/shipstation-shipments"
+    )
+    def get_shipstation_shipments(self, request):
+        qs = list(
+            self.get_shipstation_report_queryset(request).values(
+                "id",
+                "tracking_number",
+                "shipstation_shipment_id",
+                "status",
+                "status_description",
+                "client_id",
+                "client__name",
+                "order_id",
+                "order__code",
+                "recipient",
+                "ship_via",
+                "service",
+                "zone",
+                "subtotal",
+                "tax_amount",
+                "amount",
+                "placed_at",
+                "delivered_at",
+                "created_at",
+            )
+        )
+        return Response(qs)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/shipstation-shipments/export/xlsx",
+    )
+    def export_shipstation_shipments(self, request):
+        qs = self.get_shipstation_report_queryset(request).values(
+            "id",
+            "tracking_number",
+            "shipstation_shipment_id",
+            "status",
+            "status_description",
+            "client_id",
+            "client__name",
+            "order_id",
+            "order__code",
+            "recipient",
+            "ship_via",
+            "service",
+            "zone",
+            "subtotal",
+            "tax_amount",
+            "amount",
+            "placed_at",
+            "delivered_at",
+            "created_at",
+        )
+        return ExportMixin.export_xlsx(
+            self,
+            request=request,
+            queryset=qs,
+            columns=[
+                "id",
+                "tracking_number",
+                "shipstation_shipment_id",
+                "status",
+                "status_description",
+                "client_id",
+                "client__name",
+                "order_id",
+                "order__code",
+                "recipient",
+                "ship_via",
+                "service",
+                "zone",
+                "subtotal",
+                "tax_amount",
+                "amount",
+                "placed_at",
+                "delivered_at",
+                "created_at",
+            ],
+            rename_columns={
+                "id": "Shipment ID",
+                "tracking_number": "Tracking Number",
+                "shipstation_shipment_id": "ShipStation Shipment ID",
+                "status": "Status",
+                "status_description": "Status Description",
+                "client_id": "Client ID",
+                "client__name": "Client Name",
+                "order_id": "Order ID",
+                "order__code": "Order Code",
+                "recipient": "Recipient",
+                "ship_via": "Ship Via",
+                "service": "Service",
+                "zone": "Zone",
+                "subtotal": "Subtotal",
+                "tax_amount": "Tax Amount",
+                "amount": "Total Amount",
+                "placed_at": "Placed At",
+                "delivered_at": "Delivered At",
+                "created_at": "Created At",
+            },
+            ordered_column=[
+                "id",
+                "tracking_number",
+                "shipstation_shipment_id",
+                "status",
+                "client_id",
+                "client__name",
+                "order_id",
+                "order__code",
+                "recipient",
+                "ship_via",
+                "service",
+                "zone",
+                "amount",
+                "placed_at",
+                "delivered_at",
+                "created_at",
+            ],
+            filename=f"ShipStation Shipments Report {now()}",
+        )
+
+
 class ShipmentViewSet(BaseModelViewSet):
     serializer_class = ShipmentSerializer
     queryset = (
@@ -380,6 +621,64 @@ class ShipmentViewSet(BaseModelViewSet):
             )
         return Response({"detail": "Webhook processed"})
 
+
+    @decorators.action(detail=True, methods=["post"], url_path="create-shipment-at-shipstation")
+    def create_shipment_at_shipstation(self, request, pk=None):
+        shipment = self.get_object()
+        store_id = os.getenv("SHIPSTATION_STORE_ID")
+
+        if not store_id:
+            return Response(
+                {"detail": "SHIPSTATION_STORE_ID is not configured."},
+                status=400,
+            )
+
+        try:
+            shipment_data = format_shipment_for_shipstation(shipment)
+            shipment_data["store_id"] = store_id
+
+            response = create_shipstation_shipment(shipment_data)
+            if not response:
+                return Response(
+                    {"detail": "Failed to create shipment in ShipStation."},
+                    status=502,
+                )
+
+            update_fields = {"is_shipstation_order": True}
+            shipstation_shipment = None
+            if isinstance(response, dict) and response.get("shipments"):
+                shipstation_shipment = response["shipments"][0]
+
+            if shipstation_shipment and shipstation_shipment.get("shipment_id"):
+                update_fields["shipstation_shipment_id"] = shipstation_shipment[
+                    "shipment_id"
+                ]
+
+            Shipment.objects.filter(pk=shipment.pk).update(**update_fields)
+            shipment.is_shipstation_order = True
+            if "shipstation_shipment_id" in update_fields:
+                shipment.shipstation_shipment_id = update_fields[
+                    "shipstation_shipment_id"
+                ]
+
+            return Response(
+                {
+                    "detail": "Shipment created in ShipStation.",
+                    "shipment_id": shipment.pk,
+                    "shipstation_shipment_id": shipment.shipstation_shipment_id,
+                    "shipstation_response": response,
+                }
+            )
+        except Exception as exc:
+            logger.error(
+                "Error creating ShipStation shipment from action for shipment %s: %s",
+                shipment.pk,
+                exc,
+            )
+            return Response(
+                {"detail": "Error creating shipment in ShipStation."},
+                status=500,
+            )
 
 # Shipment tracking webhook view
 class ShipStationTrackingWebhookView(View):

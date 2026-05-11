@@ -225,6 +225,217 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "inventory_management",
         None,
     ),
+    # Reporting / Analytics — aggregate & cross-table queries
+    # These must be listed BEFORE billing_management shortcuts so that
+    # analytics phrases ("margin", "AR aging", "revenue analysis") are
+    # captured here rather than falling to the lookup-only billing agent.
+
+    # ── Margin / profitability ───────────────────────────────────────────────
+    (
+        re.compile(r"\b(margin|profitability|gross\s+profit)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── AR aging ─────────────────────────────────────────────────────────────
+    (
+        re.compile(r"\bAR\s+aging\b|\baccounts?\s+receivable\s+aging\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Outstanding AR / balance aggregates ──────────────────────────────────
+    (
+        re.compile(r"\boutstanding\s+(AR|accounts?\s+receivable|balance)\b|\bAR\s+outstanding\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bwhat.+outstanding\b.*(AR|invoices?|balance|owe)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Revenue aggregates ───────────────────────────────────────────────────
+    (
+        re.compile(r"\brevenue\s+(analysis|breakdown|summary|per|by|this|last)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\btotal\s+revenue\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bQ[1-4]\s+revenue\b|\brevenue\s+(Q[1-4]|YTD|this\s+year|this\s+quarter|last\s+quarter)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── How much billed / what did we bill / total billed ───────────────────
+    (
+        re.compile(r"\bhow\s+much\s+(did\s+we\s+bill|was\s+billed|have\s+we\s+billed)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bwhat\s+(did\s+we|'s\s+our|was)\s+(total\s+)?(bill(ed)?|billing)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\btotal\s+(billed|billing|invoiced|collected)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bbilled\s+(this|last|YTD|in\s+[A-Z]|Q[1-4])\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Cash collected / DSO ─────────────────────────────────────────────────
+    (
+        re.compile(r"\bcash\s+collected\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bdays?\s+sales?\s+outstanding\b|\bDSO\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Past-due / overdue invoice aggregates ────────────────────────────────
+    (
+        re.compile(r"\bpast[\s-]due\s+invoices?\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\baverage\s+invoice\b|\binvoice\s+(average|size)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Time / hours ─────────────────────────────────────────────────────────
+    (
+        re.compile(r"\bhours?\s+(logged|tracked)\b|\btime\s+logged\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Vendor analytics ─────────────────────────────────────────────────────
+    (
+        re.compile(r"\bvendor\s+(lead\s+times?|spend|performance|reliability|scorecard|frequency)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\baverage\s+lead\s+time\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bspend\s+(YTD|ranked|by\s+vendor|per\s+vendor|this\s+year)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── PO aggregates ────────────────────────────────────────────────────────
+    (
+        re.compile(r"\bhow\s+many\s+POs?\b|\bhow\s+many\s+purchase\s+orders?\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bPOs?\s+(that\s+(arrived|were|are\s+still)|still\s+open|over\s+\$|frequency|awaiting\s+approval|arrived\s+late)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Task throughput / staff ───────────────────────────────────────────────
+    (
+        re.compile(r"\btask\s+(throughput|output|completion\s+rate)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bstaff\s+(productivity|output|performance)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Client analytics ─────────────────────────────────────────────────────
+    (
+        re.compile(r"\bclient\s+(order\s+history|billing\s+summary|revenue)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Order aggregates ─────────────────────────────────────────────────────
+    (
+        re.compile(r"\bhow\s+many\s+orders?\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\borders?\s+(blocked|on\s+hold|past\s+their|cycle\s+time|awaiting\s+PO|closed|completed)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\baverage\s+(order|cycle)\s+(time|cycle)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bproduction\s+(volume|throughput|cycle)\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Procurement spend ────────────────────────────────────────────────────
+    (
+        re.compile(r"\bprocurement\s+spend\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Inventory analytics ──────────────────────────────────────────────────
+    (
+        re.compile(r"\binventory\s+(value|turnover|by\s+client|utilization)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bbelow\s+(threshold|reorder\s+point)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bdays?\s+of\s+stock\b|\bstock[\s-]out\s+(risk|events?)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bsales?\s+velocity\b", re.I),
+        "reporting",
+        None,
+    ),
+    # ── Quote analytics ──────────────────────────────────────────────────────
+    (
+        re.compile(r"\bquote\s+(approval|acceptance|conversion)\s+rate\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bhow\s+many\s+quotes?\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bquotes?\s+(sent|pending\s+after|approved|rejected|stalled|that\s+became|became\s+orders?)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\bquote[\s-]to[\s-](order|ship|CO)\b", re.I),
+        "reporting",
+        None,
+    ),
+    (
+        re.compile(r"\baverage\s+(margin|time)\s+on\s+quotes?\b", re.I),
+        "reporting",
+        None,
+    ),
     # Billing management
     (
         re.compile(r"\b(search|find|show|list|get)\b.+\binvoices?\b", re.I),

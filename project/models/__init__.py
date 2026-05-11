@@ -26,6 +26,7 @@ from .task import (
     TaskRevision,
     TaskRevisionManager,
     TaskStatusTracking,
+    TimeTracker,
 )
 
 __all__ = [
@@ -58,4 +59,5 @@ __all__ = [
     "TaskRevision",
     "TaskRevisionManager",
     "TaskStatusTracking",
+    "TimeTracker",
 ]
