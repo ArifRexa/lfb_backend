@@ -202,3 +202,5 @@ cache
 
 graphify-out
 .kilo
+.pycache
+.cursor
