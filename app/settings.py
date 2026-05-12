@@ -313,6 +313,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.vault.pull_vault",
         "schedule": crontab(minute="*/5"),
     },
+    # Purchase Order: Scan stale vendor POs for follow-up (C19)
+    "scan-stale-vendor-pos": {
+        "task": "purchase_order.scan_stale_vendor_pos",
+        "schedule": crontab(hour=9, minute=0),  # Daily at 9:00 AM
+    },
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")

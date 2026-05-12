@@ -60,6 +60,12 @@ class Order(ModelMixin):
         null=True,
         blank=True,
     )
+    sent_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        editable=False,
+        help_text="When the PO was sent to the vendor",
+    )
     placed_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -71,6 +77,17 @@ class Order(ModelMixin):
     out_for_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
+
+    original_send_message_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Gmail message ID of the original PO send email for threading",
+    )
+    followup_attempts = models.PositiveIntegerField(
+        default=0,
+        help_text="Number of follow-up attempts made to vendor",
+    )
 
     ship_via = models.CharField(max_length=255, blank=True, default="")
     tracking_number = models.CharField(
@@ -131,6 +148,36 @@ class Order(ModelMixin):
             if item.received_quantity < item.quantity:
                 return False
         return True
+
+    @property
+    def po_number(self) -> str:
+        return f"PO-{self.code}"
+
+    def line_summary(self) -> str:
+        items = self.items.all()
+        if not items:
+            return "No items"
+        summary_parts = []
+        for item in items[:3]:
+            product_name = item.product.name[:20] if item.product else "Unknown"
+            summary_parts.append(f"{item.quantity}x {product_name}")
+        if len(items) > 3:
+            summary_parts.append(f"+{len(items) - 3} more")
+        return ", ".join(summary_parts)
+
+    @property
+    def days_since_sent(self) -> int:
+        if not self.sent_at:
+            return 0
+        return (timezone.now() - self.sent_at).days
+
+    @property
+    def total(self) -> Decimal:
+        total = Decimal("0")
+        for item in self.items.all():
+            if item.amount:
+                total += item.amount
+        return total
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
