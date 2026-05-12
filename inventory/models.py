@@ -198,6 +198,11 @@ class Product(ModelMixin):
         related_name="variants",
         db_index=True,
     )
+    order = models.PositiveSmallIntegerField(
+        default=0,
+        db_index=True,
+        help_text="Display order for variants under a parent product.",
+    )
     image = models.ImageField(upload_to="inventory/products", null=True, blank=True)
     sku = models.CharField(
         max_length=512,
@@ -261,7 +266,7 @@ class Product(ModelMixin):
     objects: ProductModelManager = ProductModelManager()
 
     class Meta:
-        ordering = ["name"]
+        ordering = ["order", "name"]
 
     def save(self, *args, **kwargs):
         instance = super().save(*args, **kwargs)

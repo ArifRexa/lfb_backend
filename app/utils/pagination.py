@@ -37,3 +37,11 @@ class StandardLimitOffsetPagination(LimitOffsetPagination):
 class StandardCursorPagination(CursorPagination):
     page_size = 20
     ordering = "name"
+
+
+class ProductVariantCursorPagination(CursorPagination):
+    page_size = 20
+    ordering = ("order", "id")
+
+    def get_ordering(self, request, queryset, view):
+        return ("order", "id")

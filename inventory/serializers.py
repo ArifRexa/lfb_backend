@@ -165,6 +165,11 @@ class StockMovementSerializer(BaseModelSerializer):
         raise APIException("update is disabled for stock movement")
 
 
+class ProductVariantOrderRowSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+    order = serializers.IntegerField(min_value=0, max_value=32767)
+
+
 class ProductVariantSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     location_qty_mismatch = serializers.IntegerField(read_only=True)
