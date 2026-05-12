@@ -623,9 +623,21 @@ def commit_draft_task(
                     due_at_raw, merged["draft_id"],
                 )
 
-        # Auto-assign by role (mirrors create_task behavior)
+        # Auto-assign: explicit role → infer from title/description → route_task
         from ai_agents.tools.task_tools import map_role_to_user
-        assignee = map_role_to_user(merged.get("role")) if merged.get("role") else None
+        from project.services.task_routing import infer_task_type, route_task
+        role_val = merged.get("role")
+        if role_val:
+            assignee = map_role_to_user(role_val)
+        else:
+            inferred_type = infer_task_type(merged["name"], merged.get("description") or "")
+            if inferred_type:
+                logger.debug(
+                    "[task_planner] inferred task_type=%s from name=%r", inferred_type, merged["name"]
+                )
+                assignee = route_task(inferred_type)
+            else:
+                assignee = None
 
         try:
             task = Task.objects.create(

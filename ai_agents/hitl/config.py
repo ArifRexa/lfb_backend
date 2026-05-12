@@ -246,6 +246,8 @@ TOOLS_AUTO_APPROVE = [
     # Badge extension read operations
     "get_blocking_badges",
     "get_bravo_help_badges",
+    # Task routing read operations (K5)
+    "check_team_availability",
 ]
 
 
