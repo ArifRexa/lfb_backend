@@ -424,7 +424,8 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
 class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
     def get_shipstation_report_queryset(self, request):
         qs = Shipment.objects.select_related("client", "order").filter(
-            is_shipstation_order=True
+            # is_shipstation_order=True
+            is_shipstation_order = False
         )
 
         search = request.query_params.get("search", "").strip()
@@ -700,7 +701,6 @@ class ShipStationTrackingWebhookView(View):
     """
 
     def post(self, request, *args, **kwargs):
-        print("hello world ")
         try:
             # Parse payload
             try:
