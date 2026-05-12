@@ -655,7 +655,6 @@ class ShipmentViewSet(BaseModelViewSet):
                 ]
 
             Shipment.objects.filter(pk=shipment.pk).update(**update_fields)
-            shipment.is_shipstation_order = True
             if "shipstation_shipment_id" in update_fields:
                 shipment.shipstation_shipment_id = update_fields[
                     "shipstation_shipment_id"
@@ -701,6 +700,7 @@ class ShipStationTrackingWebhookView(View):
     """
 
     def post(self, request, *args, **kwargs):
+        print("hello world ")
         try:
             # Parse payload
             try:
