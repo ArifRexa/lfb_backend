@@ -9,6 +9,7 @@ class VendorTypeChoices(TextChoices):
 
 class OrderStatusChoices(TextChoices):
     PENDING = "pending", "Pending"
+    SENT = "sent", "Sent"
     PLACED = "placed", "Placed"
     ACCEPTED = "accepted", "Accepted"
     IN_TRANSIT = "in_transit", "In Transit"

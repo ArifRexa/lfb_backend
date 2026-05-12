@@ -1363,6 +1363,35 @@ BADGE_RULES = {
             "timing": "periodic",
             "options": [REQUEST_VIA_BRAVO, OPEN_IN_EDITOR, DEFER_OPTION],
         },
+        {
+            "rule_key": "vendor_unreachable",
+            "spec_id": "C19",
+            "badge_type": "warning",
+            "description": "PO has had 2+ follow-ups with no vendor response",
+            "check": lambda obj: (
+                _is_po(obj)
+                and obj.followup_attempts >= 2
+                and obj.status == "sent"
+            ),
+            "owner_role": ["production_manager", "owner"],
+            "timing": "periodic",
+            "options": [
+                REQUEST_VIA_BRAVO,
+                {
+                    "key": "escalate_phone",
+                    "label": "Escalate: phone call",
+                    "handler": "request_via_bravo",
+                    "args_schema": [],
+                },
+                {
+                    "key": "alternate_vendor",
+                    "label": "Find alternate vendor",
+                    "handler": "request_via_bravo",
+                    "args_schema": [],
+                },
+                DEFER_OPTION,
+            ],
+        },
     ],
 
     # ===========================================================

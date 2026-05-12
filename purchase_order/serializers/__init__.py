@@ -4,6 +4,9 @@ __all__ = [
     "VendorSerializer",
     "OrderMiniSerializer",
     "VendorMiniSerializer",
+    "VendorFollowupSerializer",
+    "VendorFollowUpActionSerializer",
+    "VendorFollowUpActionListSerializer",
 ]
 
 
@@ -24,6 +27,20 @@ def __getattr__(name):
         mapping = {
             "VendorSerializer": VendorSerializer,
             "VendorMiniSerializer": VendorMiniSerializer,
+        }
+        return mapping[name]
+
+    if name in {"VendorFollowupSerializer", "VendorFollowUpActionSerializer", "VendorFollowUpActionListSerializer"}:
+        from .followup import (
+            VendorFollowUpActionListSerializer,
+            VendorFollowUpActionSerializer,
+            VendorFollowupSerializer,
+        )
+
+        mapping = {
+            "VendorFollowupSerializer": VendorFollowupSerializer,
+            "VendorFollowUpActionSerializer": VendorFollowUpActionSerializer,
+            "VendorFollowUpActionListSerializer": VendorFollowUpActionListSerializer,
         }
         return mapping[name]
 
