@@ -916,21 +916,28 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
         latest_timer = (
             TimeTracker.objects.filter(task_id=task_id, user=user)
-            .order_by("started_at")
+            .order_by("-is_active", "-started_at", "-id")
             .first()
         )
+        active_duration = timedelta(0)
+        if latest_timer and latest_timer.is_active and latest_timer.started_at:
+            active_duration = timezone.now() - latest_timer.started_at
+
+        current_duration = task_total_duration["user_task_only_duration"] + active_duration
+        total_duration = task_total_duration["all_total_duration"] + active_duration
+        user_total_duration = task_total_duration["user_total_duration"] + active_duration
 
         data = {
             "is_running": latest_timer.is_active if latest_timer else False,
             "started_at": latest_timer.started_at if latest_timer else None,
             "current_duration": str(
-                task_total_duration["user_task_only_duration"]
+                current_duration
             ),  # current duration is the duration of the task only, not the duration of the subtasks or revisions
             "total_duration": str(
-                task_total_duration["all_total_duration"]
+                total_duration
             ),  # total duration of the task and the subtasks and revisions
             "user_total_duration": str(
-                task_total_duration["user_total_duration"]
+                user_total_duration
             ),  # total duration of the task and the subtasks and revisions
         }
 
