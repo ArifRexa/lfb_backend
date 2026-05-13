@@ -331,12 +331,13 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         "user_wise_timer_elapsed_total_breakdown": UserWiseTimerElapsedTotalBreakdownSerializer,
         "active_timetracker_users": ActiveTaskTimeTrackerSerializer,
     }
-    # ordering = ["=due_at"]
+    ordering = ["order", "id"]
     ordering_fields = [
         "name",
         "created_at",
         "due_at",
         "priority",
+        "order",
     ]
     # audience_lookups = role_audience_lookups
 
