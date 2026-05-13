@@ -626,13 +626,14 @@ class ShipmentViewSet(BaseModelViewSet):
     @decorators.action(detail=True, methods=["post"], url_path="create-shipment-at-shipstation")
     def create_shipment_at_shipstation(self, request, pk=None):
         shipment = self.get_object()
-        # store_id = os.getenv("SHIPSTATION_STORE_ID")
-        # print("********* store id **********", store_id)
-        # if not store_id:
-        #     return Response(
-        #         {"detail": "SHIPSTATION_STORE_ID is not configured."},
-        #         status=400,
-        #     )
+        store_id = os.getenv("SHIPSTATION_STORE_ID")
+        print("store id ", store_id)
+        logger.info(f"shipping station store id {store_id}")
+        if not store_id:
+            return Response(
+                {"detail": "SHIPSTATION_STORE_ID is not configured."},
+                status=400,
+            )
 
         try:
             shipment_data = format_shipment_for_shipstation(shipment)
