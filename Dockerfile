@@ -41,7 +41,7 @@ RUN groupadd -g ${APP_GID} appuser \
 
 # Copy over system libs used at runtime (optional: keep runtime tiny)
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    curl \
+    curl git \
     libpq5 libmagic-dev \
     && rm -rf /var/lib/apt/lists/*
 

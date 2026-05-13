@@ -831,6 +831,10 @@ class GetClientTimeTrackingTool(BaseTool):
         limit: int = 50,
     ) -> Dict[str, Any]:
         """Execute client time tracking report query."""
+        denied = client_must()
+        if denied:
+            return {"error": denied}
+
         from datetime import timedelta
 
         from user.constants import UserRoleChoices
@@ -1178,8 +1182,8 @@ class GetTaskBillableStatusTool(BaseTool):
                 "project", "assignee", "assigned_by"
             ).get(id=task_id)
 
-            # Check if client owns the project
-            denied = client_owns(task, client_path="project")
+            # Check if client owns the project this task belongs to
+            denied = client_owns(task, client_path="project__client")
             if denied:
                 return {"error": f"Task with ID {task_id} not found"}
 

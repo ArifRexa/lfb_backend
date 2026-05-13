@@ -13,8 +13,10 @@ from __future__ import annotations
 
 from django.db import transaction
 
-from project.constants import OpportunityTypeChoices
+from project.constants import OpportunityTypeChoices, TaskTypeChoices
 from project.models import Project, Task, WorkType
+from project.services.task_routing import route_task
+
 
 
 # Proposal type → WorkType.Category. A WorkType within the chosen category
@@ -66,6 +68,8 @@ def _phase_task_description(phase: dict) -> str:
 
 
 def _build_tasks_from_merchandise(project, line_items: list[dict]) -> list[Task]:
+    # Route all merchandise tasks to production lead once (shared assignee across line items)
+    production_assignee = route_task(TaskTypeChoices.PRODUCTION)
     tasks: list[Task] = []
     for item in line_items:
         if not isinstance(item, dict):
@@ -81,21 +85,25 @@ def _build_tasks_from_merchandise(project, line_items: list[dict]) -> list[Task]
                 project=project,
                 name=task_name,
                 description=_merch_task_description(item),
+                assignee=production_assignee,
             )
         )
     return tasks
 
 
 def _build_tasks_from_phases(project, phases: list[dict]) -> list[Task]:
+    # Route each phase independently so load-balancing applies per task
     tasks: list[Task] = []
     for phase in phases:
         if not isinstance(phase, dict):
             continue
+        design_assignee = route_task(TaskTypeChoices.DESIGN)
         tasks.append(
             Task.objects.create(
                 project=project,
                 name=phase.get("name") or "Phase",
                 description=_phase_task_description(phase),
+                assignee=design_assignee,
             )
         )
     return tasks

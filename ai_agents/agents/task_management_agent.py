@@ -71,6 +71,7 @@ from ai_agents.tools import (
     GetBravoHelpBadgesTool,
     ApplyBadgeOptionTool,
 )
+from ai_agents.tools.task_routing_tools import CheckTeamAvailabilityTool
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +125,7 @@ class TaskManagementAgent:
             DeleteTaskTool(),
             UpdateTaskStatusTool(),
             AssignTaskTool(),
+            CheckTeamAvailabilityTool(),
             ToggleTaskTimerTool(),
             AddTaskCommentTool(),
             GetTaskTimerStatusTool(),

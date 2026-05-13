@@ -517,6 +517,22 @@ class BadgeViewSet(BaseModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        user = request.user
+        _manager_roles = [
+            UserRoleChoices.SUPER_ADMIN, UserRoleChoices.ADMIN,
+            UserRoleChoices.OWNER, UserRoleChoices.PROJECT_MANAGER,
+        ]
+        can_resolve = (
+            badge.owner_id == user.id
+            or badge.escalated_to_id == user.id
+            or user.role in _manager_roles
+        )
+        if not can_resolve:
+            return response.Response(
+                {"error": "Only the badge owner or a manager can resolve this badge."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         ser = BadgeResolveSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         badge.resolve(
@@ -665,9 +681,9 @@ class BadgeViewSet(BaseModelViewSet):
         total_resolved = Badge.objects.filter(owner=user, resolved_at__isnull=False).count()
 
         user_open_qs = Badge.objects.filter(
-            Q(owner=user) | Q(routed_to=user),
+            owner=user,
             resolved_at__isnull=True,
-        ).distinct()
+        )
         open_count = user_open_qs.count()
         flagged_count = user_open_qs.filter(escalated=True).count()
 

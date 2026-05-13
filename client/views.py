@@ -504,7 +504,8 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
 class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
     def get_shipstation_report_queryset(self, request):
         qs = Shipment.objects.select_related("client", "order").filter(
-            is_shipstation_order=True
+            # is_shipstation_order=True
+            is_shipstation_order = False
         )
 
         search = request.query_params.get("search", "").strip()
@@ -735,7 +736,6 @@ class ShipmentViewSet(BaseModelViewSet):
                 ]
 
             Shipment.objects.filter(pk=shipment.pk).update(**update_fields)
-            shipment.is_shipstation_order = True
             if "shipstation_shipment_id" in update_fields:
                 shipment.shipstation_shipment_id = update_fields[
                     "shipstation_shipment_id"

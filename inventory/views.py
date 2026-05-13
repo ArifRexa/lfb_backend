@@ -4,13 +4,18 @@ from django.db.models.functions import Coalesce
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from django.db.models.aggregates import Count
+from django.db import transaction
 from django.db.models import F, Q, IntegerField, Sum, Value, OuterRef, Subquery
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
 from rest_framework.exceptions import APIException
 from rest_framework.request import Request
-from app.utils.pagination import StandardCursorPagination, StandardPagination
+from app.utils.pagination import (
+    ProductVariantCursorPagination,
+    StandardCursorPagination,
+    StandardPagination,
+)
 from inventory.filters import (
     InventoryLocationFilterSet,
     ProductFilterSet,
@@ -28,6 +33,7 @@ from inventory.serializers import (
     ListProductSerializer,
     LocationSerializer,
     ProductSerializer,
+    ProductVariantOrderRowSerializer,
     StockMovementSerializer,
     ProductVariantSerializer,
 )
@@ -138,10 +144,10 @@ class ProductViewSet(BaseModelViewSet):
         return paginator.get_paginated_response(serializer.data)
 
     @decorators.action(
-        methods=["get"],
+        methods=["get", "patch"],
         detail=True,
         url_path="variants",
-        pagination_class=StandardCursorPagination,
+        pagination_class=ProductVariantCursorPagination,
     )
     @extend_schema(
         parameters=[
@@ -154,7 +160,59 @@ class ProductViewSet(BaseModelViewSet):
             )
         ]
     )
+    @extend_schema(
+        methods=["PATCH"],
+        request=ProductVariantOrderRowSerializer(many=True),
+        responses={200: ProductVariantSerializer(many=True)},
+    )
     def list_variants(self, request: Request, pk) -> Response:
+        if request.method == "PATCH":
+            parent_qs = self.filter_queryset(
+                Product.objects.filter(pk=pk, parent__isnull=True)
+            )
+            if not parent_qs.exists():
+                return Response(
+                    {"detail": "Parent product not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            row_serializer = ProductVariantOrderRowSerializer(
+                data=request.data, many=True
+            )
+            row_serializer.is_valid(raise_exception=True)
+            rows = row_serializer.validated_data
+            variant_ids = [row["id"] for row in rows]
+            if len(variant_ids) != len(set(variant_ids)):
+                return Response(
+                    {"detail": "Duplicate variant ids in payload."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            variants = list(
+                self.filter_queryset(Product.objects.filter(parent_id=pk))
+                .filter(id__in=variant_ids)
+                .only("id", "order")
+            )
+            if len(variants) != len(variant_ids):
+                return Response(
+                    {"detail": "One or more variants do not belong to this product."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            order_by_id = {row["id"]: row["order"] for row in rows}
+            for variant in variants:
+                variant.order = order_by_id[variant.id]
+            with transaction.atomic():
+                Product.objects.bulk_update(variants, ["order"])
+            updated = (
+                self.filter_queryset(
+                    Product.objects.with_mismatch_annotations()
+                    .select_related("client")
+                    .prefetch_related("inventory_locations")
+                )
+                .filter(id__in=variant_ids)
+                .order_by("order", "id")
+            )
+            out = ProductVariantSerializer(updated, many=True)
+            return Response(out.data, status=status.HTTP_200_OK)
+
         queryset = ProductVariantFilterSet(
             data=request.query_params,
             queryset=self.filter_queryset(
@@ -162,6 +220,7 @@ class ProductViewSet(BaseModelViewSet):
                 .select_related("client")
                 .prefetch_related("variants", "inventory_locations")
                 .filter(parent_id=pk)
+                .order_by("order", "id")
             ),
             request=request,
         ).qs
@@ -169,7 +228,7 @@ class ProductViewSet(BaseModelViewSet):
         paginator = (
             StandardPagination()
             if pagination_type == "page_number"
-            else StandardCursorPagination()
+            else ProductVariantCursorPagination()
         )
         page = paginator.paginate_queryset(queryset, request, view=self)
         serializer = self.get_serializer(page, many=True)
