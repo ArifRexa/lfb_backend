@@ -122,6 +122,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         # UserRoleChoices.JR_DESIGNER:
         # UserRoleChoices.JR_PRODUCTION:
     }
+    ordering = ["order", "id"]
     search_fields = ["name"]
     ordering_fields = [
         "id",
@@ -129,6 +130,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         "status",
         "created_at",
         "client",
+        "order",
     ]
 
     def get_queryset(self):
