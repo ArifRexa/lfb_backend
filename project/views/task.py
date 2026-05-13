@@ -873,7 +873,6 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
     @decorators.action(methods=["patch", "get", "post"], detail=True, url_path="status")
     def get_or_set_status(self, request, pk, *args, **kwargs):
-        print(self.request.method)
         if self.request.method in ["post", "patch", "put"]:
             serializer = self.get_serializer(
                 data=request.data, instance=self.get_object(), partial=True
@@ -905,11 +904,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 Sum(
                     "total_duration",
                     default=timedelta(0),
-                    filter=Q(
-                        user=user,
-                        task__parent=None,
-                        task__parent_version=None,
-                    ),
+                    filter=Q(user=user, task=task_id),
                 )
             ),
         )
@@ -923,9 +918,13 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         if latest_timer and latest_timer.is_active and latest_timer.started_at:
             active_duration = timezone.now() - latest_timer.started_at
 
-        current_duration = task_total_duration["user_task_only_duration"] + active_duration
+        current_duration = (
+            task_total_duration["user_task_only_duration"] + active_duration
+        )
         total_duration = task_total_duration["all_total_duration"] + active_duration
-        user_total_duration = task_total_duration["user_total_duration"] + active_duration
+        user_total_duration = (
+            task_total_duration["user_total_duration"] + active_duration
+        )
 
         data = {
             "is_running": latest_timer.is_active if latest_timer else False,
