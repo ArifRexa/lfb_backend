@@ -767,31 +767,40 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 invoice_task_line__isnull=True,
             )
             .alias(
-                total_elapsed_time=Subquery(
-                    TimeTracker.objects.filter(
-                        task_id=OuterRef("pk"), task__is_timer_billable=True
-                    )
-                    .values("task_id")
-                    .annotate(total=Sum("total_duration", default=timedelta(0)))
-                    .values("total")[:1]
+                total_elapsed_time=Coalesce(
+                    Subquery(
+                        TimeTracker.objects.filter(
+                            task_id=OuterRef("pk"), task__is_timer_billable=True
+                        )
+                        .values("task_id")
+                        .annotate(total=Sum("total_duration", default=timedelta(0)))
+                        .values("total")[:1]
+                    ),
+                    timedelta(0),
                 ),
-                total_subtask_elapsed_time=Subquery(
-                    TimeTracker.objects.filter(
-                        task__parent_id=OuterRef("pk"),
-                        task__parent__is_timer_billable=True,
-                    )
-                    .values("task__parent_id")
-                    .annotate(total=Sum("total_duration", default=timedelta(0)))
-                    .values("total")[:1]
+                total_subtask_elapsed_time=Coalesce(
+                    Subquery(
+                        TimeTracker.objects.filter(
+                            task__parent_id=OuterRef("pk"),
+                            task__parent__is_timer_billable=True,
+                        )
+                        .values("task__parent_id")
+                        .annotate(total=Sum("total_duration", default=timedelta(0)))
+                        .values("total")[:1]
+                    ),
+                    timedelta(0),
                 ),
-                total_revision_elapsed_time=Subquery(
-                    TimeTracker.objects.filter(
-                        task__parent_version_id=OuterRef("pk"),
-                        task__parent_version__is_timer_billable=True,
-                    )
-                    .values("task__parent_version_id")
-                    .annotate(total=Sum("total_duration", default=timedelta(0)))
-                    .values("total")[:1]
+                total_revision_elapsed_time=Coalesce(
+                    Subquery(
+                        TimeTracker.objects.filter(
+                            task__parent_version_id=OuterRef("pk"),
+                            task__parent_version__is_timer_billable=True,
+                        )
+                        .values("task__parent_version_id")
+                        .annotate(total=Sum("total_duration", default=timedelta(0)))
+                        .values("total")[:1]
+                    ),
+                    timedelta(0),
                 ),
                 total_duration=F("total_elapsed_time")
                 + F("total_subtask_elapsed_time")
