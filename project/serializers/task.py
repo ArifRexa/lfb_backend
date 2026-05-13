@@ -148,7 +148,9 @@ class TaskSerializer(BaseModelSerializer):
     def representor_serializers(self):
         from billing.serializers import BillMiniSerializer
         from client.serializers import OrderMiniSerializer as COMiniSerializer
-        from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
+        from purchase_order.serializers.order import (
+            OrderMiniSerializer as POMiniSerializer,
+        )
 
         return {
             "assignee": UserBasicInfoSerializer,
@@ -448,7 +450,6 @@ class TimeTrackerSerializer(BaseModelSerializer):
         return obj.total_minutes()
 
 
-
 class TaskProjectUsersSerializer(BaseModelSerializer):
     """serializer to represent the associated users of a task"""
 
@@ -462,11 +463,13 @@ class TaskProjectUsersSerializer(BaseModelSerializer):
         model = Task
         fields = ["id", "name", "status", "assigned_by", "assignee", "project"]
 
+
 class UserWiseTimerElapsedTotalBreakdownSerializer(serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     name = serializers.CharField(read_only=True)
     total_duration = serializers.DurationField(read_only=True)
     total_minutes = serializers.SerializerMethodField()
+    timer_breakdown = serializers.ListField(child=serializers.DictField())
 
     def get_total_minutes(self, obj):
         total_duration = obj.get("total_duration") if isinstance(obj, dict) else None

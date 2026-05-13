@@ -1011,10 +1011,19 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                     | Q(time_trackers__task__parent=pk)
                     | Q(time_trackers__task__parent_version=pk),
                     default=timedelta(0),
-                )
+                ),
+                timer_breakdown=ArrayAgg(
+                    JSONObject(
+                        date=F("time_trackers__date"),
+                        total_duration=F("time_trackers__total_duration"),
+                    ),
+                    filter=Q(time_trackers__task_id=pk)
+                    | Q(time_trackers__task__parent=pk)
+                    | Q(time_trackers__task__parent_version=pk),
+                ),
             )
             .filter(total_duration__gt=timedelta(0))
-            .values("id", "name", "total_duration")
+            .values("id", "name", "total_duration", "timer_breakdown")
             .order_by("-total_duration")
         )
 
