@@ -120,7 +120,7 @@ def propose_vendor_followup(po: Order):
     contact_name = vendor.primary_contact_name or "there"
     body = f"""Hi {contact_name},
 
-Following up on {po.po_number} sent {po.sent_at.date()}. We haven't received confirmation yet — could you confirm receipt and provide an estimated ship date?
+Following up on {po.po_number} placed {po.placed_at.date()}. We haven't received confirmation yet — could you confirm receipt and provide an estimated ship date?
 
 Items: {po.line_summary()}
 Total: ${po.total}
@@ -168,13 +168,13 @@ def scan_stale_vendor_pos():
     created_count = 0
 
     for po in stale_pos:
-        if not po.sent_at:
+        if not po.placed_at:
             continue
 
         threshold = po.vendor.followup_threshold_days or 2
-        days_since_sent = (today - po.sent_at.date()).days
+        days_since_placed = (today - po.placed_at.date()).days
 
-        if days_since_sent < threshold:
+        if days_since_placed < threshold:
             continue
 
         recent_followup = VendorFollowup.objects.filter(
