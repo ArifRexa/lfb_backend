@@ -198,7 +198,7 @@ class Product(ModelMixin):
         related_name="variants",
         db_index=True,
     )
-    order = models.PositiveSmallIntegerField(
+    order = models.PositiveIntegerField(
         default=0,
         db_index=True,
         help_text="Display order for variants under a parent product.",

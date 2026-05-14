@@ -51,6 +51,16 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.AlterField(
+            model_name='project',
+            name='order',
+            field=models.PositiveIntegerField(default=0, help_text='Order of the project in the list'),
+        ),
+        migrations.AlterField(
+            model_name='task',
+            name='order',
+            field=models.PositiveIntegerField(default=0, help_text='Order of the task in the list'),
+        ),
         migrations.RunPython(
             backfill_order,
             reverse_code=migrations.RunPython.noop,
