@@ -495,3 +495,8 @@ class ActiveTaskTimeTrackerSerializer(serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     name = serializers.CharField(read_only=True)
     tasks = ActiveTaskTimeTrackerTaskSerializer(many=True, read_only=True)
+
+
+class TaskOrderRowSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+    order = serializers.IntegerField(min_value=0)
