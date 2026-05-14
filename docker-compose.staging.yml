@@ -56,6 +56,7 @@ services:
     volumes:
       - staging_staticfiles_data:/app/staticfiles
       - staging_mediafiles_data:/app/mediafiles
+      - /home/ubuntu/lfb-vault:/home/ubuntu/lfb-vault
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -69,6 +70,7 @@ services:
       CHANNEL_REDIS_DB: 1
       MEILISEARCH_URL: http://meilisearch_staging:7700
       REDIS_CACHE_URL: redis://redis_staging:6379
+      VAULT_PATH: /home/ubuntu/lfb-vault
     ports:
       - "8075:8000"
     healthcheck:
@@ -91,6 +93,7 @@ services:
     volumes:
       - staging_mediafiles_data:/app/mediafiles
       - staging_staticfiles_data:/app/staticfiles
+      - /home/ubuntu/lfb-vault:/home/ubuntu/lfb-vault
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -104,6 +107,7 @@ services:
       CHANNEL_REDIS_DB: 1
       MEILISEARCH_URL: http://meilisearch_staging:7700
       REDIS_CACHE_URL: redis://redis_staging:6379
+      VAULT_PATH: /home/ubuntu/lfb-vault
     networks:
       - lfb_staging_network
 
@@ -115,6 +119,7 @@ services:
     volumes:
       - staging_mediafiles_data:/app/mediafiles
       - staging_staticfiles_data:/app/staticfiles
+      - /home/ubuntu/lfb-vault:/home/ubuntu/lfb-vault
     depends_on:
       redis_staging:
         condition: service_healthy
@@ -128,6 +133,7 @@ services:
       CHANNEL_REDIS_DB: 1
       MEILISEARCH_URL: http://meilisearch_staging:7700
       REDIS_CACHE_URL: redis://redis_staging:6379
+      VAULT_PATH: /home/ubuntu/lfb-vault
     networks:
       - lfb_staging_network
 

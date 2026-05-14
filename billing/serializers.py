@@ -439,6 +439,11 @@ class InvoiceSerializer(BaseModelSerializer):
         frontend sees one PO with multiple groups.
         """
         data = super().to_representation(instance)
+
+        co_lines = data.get("customer_order_lines") or []
+        if co_lines:
+            data["customer_order_lines"] = sorted(co_lines, key=lambda x: x.get("order", 0))
+
         po_lines = data.get("purchase_order_lines") or []
         if not po_lines:
             return data
@@ -900,6 +905,7 @@ class InvoiceSerializer(BaseModelSerializer):
                 "cost_tax",
                 "is_active",
                 "is_group",
+                "order",
             ],
         )
         for item in line_item_links:

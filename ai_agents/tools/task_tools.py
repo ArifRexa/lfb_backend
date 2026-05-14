@@ -140,16 +140,8 @@ class CreateTaskTool(BaseTool):
     ) -> Dict[str, Any]:
         """For manual synchronous calls"""
         return self._create_task_sync(
-            project_id,
-            name,
-            description,
-            priority,
-            due_at,
-            status,
-            parent_task_id,
-            depends_on_task_id,
-            dependent_status,
-            role,
+            project_id, name, description, priority, due_at,
+            status, parent_task_id, depends_on_task_id, dependent_status, role,
         )
 
     async def _arun(
@@ -167,16 +159,8 @@ class CreateTaskTool(BaseTool):
     ) -> Dict[str, Any]:
         """For async calls (agent / async API view)"""
         return await sync_to_async(self._create_task_sync)(
-            project_id,
-            name,
-            description,
-            priority,
-            due_at,
-            status,
-            parent_task_id,
-            depends_on_task_id,
-            dependent_status,
-            role,
+            project_id, name, description, priority, due_at,
+            status, parent_task_id, depends_on_task_id, dependent_status, role,
         )
 
     def _create_task_sync(
@@ -232,10 +216,18 @@ class CreateTaskTool(BaseTool):
                         "error": f"Invalid due_at format: {due_at}. Use ISO format (YYYY-MM-DD HH:MM:SS)"
                     }
 
-            # Auto-assign based on role if provided
+            # Auto-assign: explicit role → inference from title/description → route_task
             assignee = None
             if role:
                 assignee = map_role_to_user(role)
+            else:
+                from project.services.task_routing import infer_task_type, route_task
+                inferred_type = infer_task_type(name, description)
+                if inferred_type:
+                    logger.debug(
+                        "[CreateTaskTool] inferred task_type=%s from name=%r", inferred_type, name
+                    )
+                    assignee = route_task(inferred_type)
 
             # Create task with enforced awaiting_approval status
             task = Task.objects.create(
@@ -248,8 +240,8 @@ class CreateTaskTool(BaseTool):
                 parent=parent_task,
                 depends_on=depends_on_task,
                 dependent_status=dependent_status or "completed",
-                assignee=assignee,  # Auto-assign if role provided
-                is_ai_generated=True,  # Mark as AI-generated
+                assignee=assignee,
+                is_ai_generated=True,
             )
 
             result = {

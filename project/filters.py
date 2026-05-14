@@ -375,6 +375,7 @@ class TaskSearchFilter(SearchFilter):
                 | Q(sim__gte=self.min_similarity)
                 | Q(name__icontains=q)
                 | Q(desc_text__icontains=q)
+                | Q(id__icontains=q)
             )
         )
         return queryset.order_by("-rank", "-sim")

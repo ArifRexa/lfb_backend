@@ -32,6 +32,9 @@ from .task_tools import (
     GetPendingTasksTool,
     GetOverdueTasksTool,
 )
+from .task_routing_tools import (
+    CheckTeamAvailabilityTool,
+)
 from .slack_tools import (
     GetSlackMessagesTool,
     SendSlackMessageTool,
@@ -271,6 +274,7 @@ __all__ = [
     "GetTaskStatsTool",
     "GetPendingTasksTool",
     "GetOverdueTasksTool",
+    "CheckTeamAvailabilityTool",
     # Slack tools
     "GetSlackMessagesTool",
     "SendSlackMessageTool",

@@ -156,8 +156,10 @@ class TaskReportViewSet(ExportMixin):
 
         if search:
             qs = qs.filter(
-                Q(name__icontains=search) | Q(project__name__icontains=search)
-                | Q(assignee__name__icontains=search) | Q(assigned_by__name__icontains=search)
+                Q(name__icontains=search)
+                | Q(project__name__icontains=search)
+                | Q(assignee__name__icontains=search)
+                | Q(assigned_by__name__icontains=search)
             )
 
         return qs.filter(q)
@@ -871,7 +873,6 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
     @decorators.action(methods=["patch", "get", "post"], detail=True, url_path="status")
     def get_or_set_status(self, request, pk, *args, **kwargs):
-        print(self.request.method)
         if self.request.method in ["post", "patch", "put"]:
             serializer = self.get_serializer(
                 data=request.data, instance=self.get_object(), partial=True
@@ -882,6 +883,64 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         instance = Task.objects.filter(id=pk).values("id", "status").first()
         print(instance)
         return response.Response(self.get_serializer(instance).data)
+
+    def _get_timer_status(self, task_id: int, user: User):
+        """Get the timer status for a task
+        `current_duration` is the duration of the task only, not the duration of the subtasks or revisions
+        `total_duration` is the total duration of the task and the subtasks and revisions
+        `user_total_duration` is the total duration of the task and the subtasks and revisions for the user
+        """
+
+        task_total_duration = TimeTracker.objects.filter(
+            Q(task_id=task_id)
+            | Q(task__parent=task_id)
+            | Q(task__parent_version=task_id)
+        ).aggregate(
+            user_total_duration=Sum(
+                "total_duration", default=timedelta(0), filter=Q(user=user)
+            ),
+            all_total_duration=(Sum("total_duration", default=timedelta(0))),
+            user_task_only_duration=(
+                Sum(
+                    "total_duration",
+                    default=timedelta(0),
+                    filter=Q(user=user, task=task_id),
+                )
+            ),
+        )
+
+        latest_timer = (
+            TimeTracker.objects.filter(task_id=task_id, user=user)
+            .order_by("-is_active", "-started_at", "-id")
+            .first()
+        )
+        active_duration = timedelta(0)
+        if latest_timer and latest_timer.is_active and latest_timer.started_at:
+            active_duration = timezone.now() - latest_timer.started_at
+
+        current_duration = (
+            task_total_duration["user_task_only_duration"] + active_duration
+        )
+        total_duration = task_total_duration["all_total_duration"] + active_duration
+        user_total_duration = (
+            task_total_duration["user_total_duration"] + active_duration
+        )
+
+        data = {
+            "is_running": latest_timer.is_active if latest_timer else False,
+            "started_at": latest_timer.started_at if latest_timer else None,
+            "current_duration": str(
+                current_duration
+            ),  # current duration is the duration of the task only, not the duration of the subtasks or revisions
+            "total_duration": str(
+                total_duration
+            ),  # total duration of the task and the subtasks and revisions
+            "user_total_duration": str(
+                user_total_duration
+            ),  # total duration of the task and the subtasks and revisions
+        }
+
+        return data
 
     @extend_schema(tags=["Task Timer"])
     @decorators.action(methods=["post"], detail=True, url_path="start-timer")
@@ -898,23 +957,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         )
         tracker.start()
 
-        user_total_duration = (
-            TimeTracker.objects.filter(
-                task=task,
-                user=request.user,
-            ).aggregate(total=Sum("total_duration"))["total"]
-            or timedelta()
-        )
-
         return response.Response(
             {
                 "message": "Timer Started",
-                "is_running": task.is_timer_running,
-                "started_at": task.timer_started_at,
-                "total_duration": str(task.timer_elapsed),
-                "current_duration": 0,
-                "combined_duration": str(task.timer_elapsed),
-                "user_total_duration": str(user_total_duration),
+                **self._get_timer_status(task_id=pk, user=request.user),
             }
         )
 
@@ -935,23 +981,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         if tracker:
             tracker.stop()
 
-        user_total_duration = (
-            TimeTracker.objects.filter(
-                task=task,
-                user=request.user,
-            ).aggregate(total=Sum("total_duration"))["total"]
-            or timedelta()
-        )
-
         return response.Response(
             {
                 "message": "Timer Stopped",
-                "is_running": task.is_timer_running,
-                "started_at": task.timer_started_at,
-                "total_duration": str(task.timer_elapsed),
-                "current_duration": 0,
-                "combined_duration": str(task.timer_elapsed),
-                "user_total_duration": str(user_total_duration),
+                **self._get_timer_status(task_id=pk, user=request.user),
             }
         )
 
@@ -960,37 +993,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
     )
     @decorators.action(methods=["get"], detail=True, url_path="timer-status")
     def timer_status(self, request, pk, *args, **kwargs):
-        task: Task = Task.objects.get(id=pk)
-        now = timezone.now()
-        current_duration = timedelta()
-
-        if task.is_timer_running and task.timer_started_at:
-            current_duration = now - task.timer_started_at
-
-        combined_duration = task.timer_elapsed + current_duration
-        user_total_duration = (
-            TimeTracker.objects.filter(
-                task=task,
-                user=request.user,
-            ).aggregate(total=Sum("total_duration"))["total"]
-            or timedelta()
-        )
-
-        user_current_duration = timedelta()
-        if task.is_timer_running and task.timer_started_at:
-            user_current_duration = now - task.timer_started_at
-
-        return response.Response(
-            {
-                "is_running": task.is_timer_running,
-                "started_at": task.timer_started_at,
-                "total_duration": str(task.timer_elapsed),
-                "current_duration": str(current_duration),
-                "combined_duration": str(combined_duration),
-                "user_total_duration": str(user_total_duration),
-                "user_current_duration": str(user_current_duration),
-            }
-        )
+        return response.Response(self._get_timer_status(task_id=pk, user=request.user))
 
     @extend_schema(tags=["Task Timer"])
     @decorators.action(
@@ -999,21 +1002,29 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         url_path="user-wise-timer-elapsed-total-breakdown",
     )
     def user_wise_timer_elapsed_total_breakdown(self, request, pk, *args, **kwargs):
-        related_task_ids = Task.objects.filter(Q(id=pk) | Q(parent_id=pk)).values_list(
-            "id", flat=True
-        )
 
         qs = (
-            User.objects.filter(time_trackers__task_id__in=related_task_ids)
-            .annotate(
+            User.objects.annotate(
                 total_duration=Sum(
                     "time_trackers__total_duration",
-                    filter=Q(time_trackers__task_id__in=related_task_ids),
+                    filter=Q(time_trackers__task_id=pk)
+                    | Q(time_trackers__task__parent=pk)
+                    | Q(time_trackers__task__parent_version=pk),
                     default=timedelta(0),
                 ),
+                timer_breakdown=ArrayAgg(
+                    JSONObject(
+                        date=F("time_trackers__date"),
+                        total_duration=F("time_trackers__total_duration"),
+                    ),
+                    filter=Q(time_trackers__task_id=pk)
+                    | Q(time_trackers__task__parent=pk)
+                    | Q(time_trackers__task__parent_version=pk),
+                ),
             )
-            .values("id", "name", "total_duration")
-            .order_by("name", "id")
+            .filter(total_duration__gt=timedelta(0))
+            .values("id", "name", "total_duration", "timer_breakdown")
+            .order_by("-total_duration")
         )
 
         page = self.paginate_queryset(qs)
@@ -1124,12 +1135,14 @@ class ArchivedTaskViewSet(TaskViewSet):
         task = self.get_object()
 
         project = Project._base_manager.get(pk=task.project_id)
-        if project.status == 'archived':
+        if project.status == "archived":
             return response.Response(
-                {"detail": "Cannot unarchive task because the associated project is archived."},
+                {
+                    "detail": "Cannot unarchive task because the associated project is archived."
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        
+
         task.status = TaskStatusChoices.PENDING
         task.archived_at = None
         task.save(update_fields=["status", "archived_at"])

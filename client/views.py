@@ -34,7 +34,8 @@ from django.db.models import (
     Subquery,
 )
 from django.db.models.functions import Coalesce, Extract, Round
-from rest_framework import decorators, viewsets
+from drf_spectacular.utils import OpenApiExample, extend_schema, inline_serializer
+from rest_framework import decorators, serializers, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
@@ -98,54 +99,6 @@ class OrderViewSet(BaseModelViewSet):
     )
     filterset_class = OrderFilterSet
 
-    def link_po_to_co(self, po_codes: list[int], co_id: int) -> dict:
-        updated_order_items = COItem.objects.filter(
-            purchase_order_items__order__code__in=po_codes
-        ).update(order_id=co_id)
-        updated_services = POService.objects.filter(order__code__in=po_codes).update(
-            customer_order_id=co_id
-        )
-        return {
-            "customer_order_id": co_id,
-            "purchase_order_codes": po_codes,
-            "updated_order_items": updated_order_items,
-            "updated_vendor_services": updated_services,
-        }
-
-    def parse_co_to_po(self, request) -> dict[int, list[int]]:
-        co_to_po = request.data.get("co_to_po")
-        if not isinstance(co_to_po, dict) or not co_to_po:
-            raise ValidationError(
-                {"co_to_po": "Provide a non-empty object mapping co_id to po_codes."}
-            )
-
-        parsed_mapping = {}
-        for raw_co_id, raw_po_codes in co_to_po.items():
-            try:
-                co_id = int(raw_co_id)
-            except (TypeError, ValueError):
-                raise ValidationError(
-                    {"co_to_po": f"Invalid customer order id: {raw_co_id}"}
-                )
-
-            if not isinstance(raw_po_codes, list) or not raw_po_codes:
-                raise ValidationError(
-                    {
-                        "co_to_po": (
-                            f"PO codes for customer order {co_id} must be a non-empty list."
-                        )
-                    }
-                )
-
-            try:
-                parsed_mapping[co_id] = [int(po_code) for po_code in raw_po_codes]
-            except (TypeError, ValueError):
-                raise ValidationError(
-                    {"co_to_po": f"PO codes for customer order {co_id} must be integers."}
-                )
-
-        return parsed_mapping
-
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
         queryset = self.filter_queryset(self.get_queryset()).annotate(
@@ -175,14 +128,141 @@ class OrderViewSet(BaseModelViewSet):
             filename=f"Orders-{timezone.now()}",
         )
 
+    @extend_schema(
+        operation_id="link_po_entries_to_customer_orders",
+        summary="Link Purchase Orders to Customer Orders",
+        description=(
+            "Bulk-link Purchase Orders to Customer Orders.\n\n"
+            "The request body itself is a mapping of `customer_order_id` (object "
+            "key, accepts int or numeric string) to a non-empty list of PO `code`s.\n\n"
+            "For each (CO, [POs]) pair this endpoint:\n"
+            "- Updates `OrderItem.order_id` on every customer order item whose "
+            "linked PO item belongs to one of the given PO codes.\n"
+            "- Updates `OrderVendorService.customer_order_id` on every vendor "
+            "service whose PO has one of the given codes.\n\n"
+            "All updates run inside a single atomic transaction."
+        ),
+        request=inline_serializer(
+            name="LinkPOEntriesRequest",
+            fields={
+                "<customer_order_id>": serializers.ListField(
+                    child=serializers.IntegerField(),
+                    min_length=1,
+                    help_text=(
+                        "Non-empty list of Purchase Order codes for this customer "
+                        "order. The field name is the customer order id."
+                    ),
+                ),
+            },
+        ),
+        responses={
+            200: {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string"},
+                    "results": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "customer_order_id": {"type": "integer"},
+                                "purchase_order_codes": {
+                                    "type": "array",
+                                    "items": {"type": "integer"},
+                                },
+                                "updated_order_items": {
+                                    "type": "integer",
+                                    "description": "Number of OrderItem rows updated.",
+                                },
+                                "updated_vendor_services": {
+                                    "type": "integer",
+                                    "description": "Number of OrderVendorService rows updated.",
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+            400: {"description": "Invalid or empty co-to-po payload."},
+        },
+        examples=[
+            OpenApiExample(
+                "Link multiple POs to multiple COs",
+                value={
+                    "72": [5061, 5170],
+                    "134": [5137],
+                    "169": [5119, 5174],
+                },
+                request_only=True,
+            ),
+            OpenApiExample(
+                "Successful response",
+                value={
+                    "message": "PO entries linked successfully.",
+                    "results": [
+                        {
+                            "customer_order_id": 72,
+                            "purchase_order_codes": [5061, 5170],
+                            "updated_order_items": 7,
+                            "updated_vendor_services": 2,
+                        },
+                        {
+                            "customer_order_id": 134,
+                            "purchase_order_codes": [5137],
+                            "updated_order_items": 3,
+                            "updated_vendor_services": 1,
+                        },
+                    ],
+                },
+                response_only=True,
+            ),
+        ],
+    )
     @decorators.action(detail=False, methods=["post"], url_path="link-po-entries")
     def link_po_entries(self, request):
-        co_to_po = self.parse_co_to_po(request)
-        results = []
+        co_to_po = request.data
+        if not isinstance(co_to_po, dict) or not co_to_po:
+            raise ValidationError(
+                "Provide a non-empty object mapping customer_order_id to PO codes."
+            )
 
+        results = []
         with transaction.atomic():
-            for co_id, po_codes in co_to_po.items():
-                results.append(self.link_po_to_co(po_codes=po_codes, co_id=co_id))
+            for raw_co_id, raw_po_codes in co_to_po.items():
+                try:
+                    co_id = int(raw_co_id)
+                except (TypeError, ValueError):
+                    raise ValidationError(
+                        f"Invalid customer order id: {raw_co_id}"
+                    )
+
+                if not isinstance(raw_po_codes, list) or not raw_po_codes:
+                    raise ValidationError(
+                        f"PO codes for customer order {co_id} must be a non-empty list."
+                    )
+
+                try:
+                    po_codes = [int(po_code) for po_code in raw_po_codes]
+                except (TypeError, ValueError):
+                    raise ValidationError(
+                        f"PO codes for customer order {co_id} must be integers."
+                    )
+
+                updated_order_items = COItem.objects.filter(
+                    purchase_order_items__order__code__in=po_codes
+                ).update(order_id=co_id)
+                updated_services = POService.objects.filter(
+                    order__code__in=po_codes
+                ).update(customer_order_id=co_id)
+
+                results.append(
+                    {
+                        "customer_order_id": co_id,
+                        "purchase_order_codes": po_codes,
+                        "updated_order_items": updated_order_items,
+                        "updated_vendor_services": updated_services,
+                    }
+                )
 
         return Response(
             {
@@ -424,7 +504,8 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
 class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
     def get_shipstation_report_queryset(self, request):
         qs = Shipment.objects.select_related("client", "order").filter(
-            is_shipstation_order=True
+            # is_shipstation_order=True
+            is_shipstation_order = False
         )
 
         search = request.query_params.get("search", "").strip()
@@ -626,7 +707,8 @@ class ShipmentViewSet(BaseModelViewSet):
     def create_shipment_at_shipstation(self, request, pk=None):
         shipment = self.get_object()
         store_id = os.getenv("SHIPSTATION_STORE_ID")
-
+        print("store id ", store_id)
+        logger.info(f"shipping station store id {store_id}")
         if not store_id:
             return Response(
                 {"detail": "SHIPSTATION_STORE_ID is not configured."},
@@ -635,7 +717,7 @@ class ShipmentViewSet(BaseModelViewSet):
 
         try:
             shipment_data = format_shipment_for_shipstation(shipment)
-            shipment_data["store_id"] = store_id
+            # shipment_data["store_id"] = store_id
 
             response = create_shipstation_shipment(shipment_data)
             if not response:
@@ -655,7 +737,6 @@ class ShipmentViewSet(BaseModelViewSet):
                 ]
 
             Shipment.objects.filter(pk=shipment.pk).update(**update_fields)
-            shipment.is_shipstation_order = True
             if "shipstation_shipment_id" in update_fields:
                 shipment.shipstation_shipment_id = update_fields[
                     "shipstation_shipment_id"

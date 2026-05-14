@@ -1,5 +1,6 @@
 from django.db.models import (
     Case,
+    CharField,
     Count,
     DecimalField,
     F,
@@ -10,7 +11,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Cast, Coalesce, Concat
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
@@ -130,6 +131,13 @@ class OrderViewSet(BaseModelViewSet):
             ),
         ).annotate(
             total=F("items_total") + F("vendor_services_total"),
+        ).annotate(
+            name=Concat(
+                Cast(F("vendor__code"), output_field=CharField()),
+                Value(".USR-", output_field=CharField()),
+                Cast(F("sale_order__client__id"), output_field=CharField()),
+                output_field=CharField(),
+            )
         )
 
         return ExportMixin.export_xlsx(
@@ -144,6 +152,7 @@ class OrderViewSet(BaseModelViewSet):
                 "due_date",
                 "items_count",
                 "total",
+                "name",
             ],
             rename_columns={
                 "id": "ID",
@@ -153,11 +162,9 @@ class OrderViewSet(BaseModelViewSet):
                 "due_date": "Due Date",
                 "items_count": "Items Count",
                 "total": "Total",
+                "name": "Name",
             },
-            ordered_column=[
-                "id",
-                "vendor__name"
-            ],
+            ordered_column=["id", "vendor__name"],
             filename=f"Purchase Orders-{timezone.now()}",
         )
 

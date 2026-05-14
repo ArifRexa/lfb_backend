@@ -366,3 +366,17 @@ class ProposalVersionStatusChoices(models.TextChoices):
     APPROVED = "approved", "Approved by Client"
     REJECTED = "rejected", "Rejected by Client"
     SUPERSEDED = "superseded", "Superseded by New Version"
+
+
+class TaskTypeChoices(models.TextChoices):
+    """
+    Routing category for a task. Drives automatic assignee selection via route_task().
+    Null on existing tasks — routing only fires when task_type is explicitly set.
+    """
+    PRODUCTION   = "production",   "Production"
+    PHOTOGRAPHY  = "photography",  "Photography"
+    VIDEO_EDIT   = "video_edit",   "Video Edit"
+    WAREHOUSE    = "warehouse",    "Warehouse"
+    DESIGN       = "design",       "Design"
+    SOCIAL_POST  = "social_post",  "Social Post"
+    SYSTEM       = "system",       "System"

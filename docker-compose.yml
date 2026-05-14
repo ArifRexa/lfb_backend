@@ -75,6 +75,7 @@ services:
     volumes:
       - staticfiles_data:/app/staticfiles
       - mediafiles_data:/app/mediafiles
+      - /home/ubuntu/lfb-vault:/opt/lfb-vault:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -135,6 +136,7 @@ services:
     volumes:
       - mediafiles_data:/app/mediafiles
       - staticfiles_data:/app/staticfiles
+      - /home/ubuntu/lfb-vault:/opt/lfb-vault:ro
     depends_on:
       redis:
         condition: service_healthy
