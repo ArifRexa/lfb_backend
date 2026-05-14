@@ -1612,6 +1612,7 @@ class AgentOrchestrator:
             )
 
         pending_ids = []
+        approval_payloads = []
 
         for tc in write_calls:
             tool_name = tc["name"]
@@ -1633,7 +1634,7 @@ class AgentOrchestrator:
             )(tool_name, tool_args, session=session, focus=focus)
             summary = self.hitl_manager.generate_summary(tool_name, tool_args)
 
-            await self.callbacks.on_approval_request(
+            approval_payloads.append(
                 {
                     "approval_id": str(operation.id),
                     "tool_name": tool_name,
@@ -1658,6 +1659,9 @@ class AgentOrchestrator:
                     }
                 )
 
+        # Save _pending_context BEFORE firing on_approval_request callbacks so that
+        # any synchronous auto-approval (e.g. in tests) that calls process_approval
+        # immediately finds the correct agent_name and tool context.
         await sync_to_async(self.session_manager.update_metadata)(
             _pending_context={
                 "read_results": serialized_read_results,
@@ -1668,6 +1672,9 @@ class AgentOrchestrator:
                 "ai_content": coerce_to_text(ai_message.content) if ai_message else "",
             }
         )
+
+        for payload in approval_payloads:
+            await self.callbacks.on_approval_request(payload)
 
         await self.callbacks.on_status("awaiting_approval")
 

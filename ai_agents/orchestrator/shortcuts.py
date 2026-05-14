@@ -33,6 +33,38 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "task_management",
         None,
     ),
+    # Quote management — must come before order management so "create a quote"
+    # doesn't fall through to the generic order shortcut.
+    (
+        re.compile(r"\b(create|build|make|draft|new)\b.+\bquote\b", re.I),
+        "quote_management",
+        "create_quote",
+    ),
+    (
+        re.compile(r"\bquote\s+for\b", re.I),
+        "quote_management",
+        "create_quote",
+    ),
+    (
+        re.compile(r"\bprice\s+(up\s+)?(an?\s+)?order\s+for\b", re.I),
+        "quote_management",
+        "create_quote",
+    ),
+    (
+        re.compile(r"\b(search|find|show|list|get)\b.+\bquotes?\b", re.I),
+        "quote_management",
+        None,
+    ),
+    (
+        re.compile(r"\bQT-\d+\b", re.I),
+        "quote_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(send|approve|reject|convert)\b.+\bquote\b", re.I),
+        "quote_management",
+        None,
+    ),
     # Client management
     (
         re.compile(r"\b(create|add|new)\b.+\bclient\b", re.I),
