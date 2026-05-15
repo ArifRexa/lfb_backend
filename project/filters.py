@@ -455,3 +455,24 @@ class TimeTrackerFilterSet(BaseModelFilterSet):
     class Meta:
         model = TimeTracker
         fields = ["user", "task", "date", "is_active"]
+
+
+class BillableTaskReportFilterSet(BaseModelFilterSet):
+    created_at = filters.DateFromToRangeFilter()
+    updated_at = filters.DateFromToRangeFilter()
+
+    timer_date_range = filters.DateFromToRangeFilter()
+
+    class Meta:
+        model = Task
+        fields = [
+            "project",
+            "assignee",
+            "assigned_by",
+            "created_at",
+            "updated_at",
+            "is_billable",
+            "is_timer_billable",
+            "status",
+            "timer_date_range",
+        ]

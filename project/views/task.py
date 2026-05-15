@@ -1,11 +1,12 @@
+import datetime
 from datetime import timedelta
 
-from django.db.models import Count, F, Q, Sum, Value
+from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max
 
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.expressions import ArraySubquery
 from django.db.models import Count, F, OuterRef, Q, Sum, Value
-from django.db.models.functions import JSONObject
+from django.db.models.functions import JSONObject, Extract, Round
 
 from django.utils.dateparse import parse_date, parse_duration
 from django.utils import timezone
@@ -26,6 +27,7 @@ from app.utils import format_duration_hhmmday, format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.filters import (
+    BillableTaskReportFilterSet,
     TaskAssetFilterSet,
     TaskFilterSet,
     TaskSearchFilter,
@@ -123,67 +125,76 @@ role_audience_lookups = {
 
 
 class TaskReportViewSet(ExportMixin):
-    report_querysets = {
-        "get_billable_tasks": Task.objects.filter(is_billable=True).values(
-            "id",
-            "name",
-            "project_id",
-            "project__name",
-            "assignee__name",
-            "invoice_task_line__invoice_id",
-        )
-    }
+    report_querysets = {"get_billable_tasks": Task.objects.filter(is_billable=True)}
 
     def get_billable_tasks_report_queryset(self, request):
-        qs = Task.objects.filter(is_billable=True)
+        time_tracker_subq = (
+            TimeTracker.objects.filter(
+                Q(task_id=OuterRef("id"))
+                | Q(task__parent_id=OuterRef("id"))
+                | Q(task__parent_version_id=OuterRef("id")),
+            )
+            .annotate(
+                cumulative_duration=Sum(
+                    "total_duration", default=datetime.timedelta(0)
+                ),
+                min_timer_date=Min("date"),
+                max_timer_date=Max("date"),
+            )
+            .values("cumulative_duration", "min_timer_date", "max_timer_date")[:1]
+        )
+        qs = (
+            Task.objects.filter(parent__isnull=True, parent_version__isnull=True)
+            .annotate(
+                cumulative_duration=Subquery(
+                    time_tracker_subq.values("cumulative_duration")
+                ),
+                cumulative_duration_hr=(
+                    ExpressionWrapper(
+                        Extract("cumulative_duration", "epoch"),
+                        output_field=FloatField(),
+                    )
+                ),
+                min_timer_date=Subquery(time_tracker_subq.values("min_timer_date")),
+                max_timer_date=Subquery(time_tracker_subq.values("max_timer_date")),
+                project_name=F("project__name"),
+                assignee_name=F("assignee__name"),
+                assigned_by_name=F("assigned_by__name"),
+                invoice_id=F("invoice_task_line__invoice_id"),
+                client_name=F("project__client__name"),
+            )
+            .values(
+                "id",
+                "name",
+                "is_timer_billable",
+                "cumulative_duration",
+                "min_timer_date",
+                "max_timer_date",
+                "created_at",
+                "updated_at",
+                "status",
+                "timer_elapsed",
+                "invoice_id",
+                "project_name",
+                "assignee_name",
+                "assigned_by_name",
+                "project_id",
+                "client_name",
+                "due_at",
+            )
+        )
+        qs = BillableTaskReportFilterSet(request.query_params, queryset=qs).qs
         search = request.query_params.get("search", "").strip()
-        from_date = parse_date(request.query_params.get("from_date", ""))
-        to_date = parse_date(request.query_params.get("to_date", ""))
-
-        q = Q()
-
-        if client_id := request.query_params.get("client"):
-            q &= Q(project__client_id=client_id)
-
-        if project_id := request.query_params.get("project"):
-            q &= Q(project_id=project_id)
-
-        if from_date:
-            q &= Q(created_at__date__gte=from_date)
-
-        if to_date:
-            q &= Q(created_at__date__lte=to_date)
 
         if search:
-            qs = qs.filter(
-                Q(name__icontains=search)
-                | Q(project__name__icontains=search)
-                | Q(assignee__name__icontains=search)
-                | Q(assigned_by__name__icontains=search)
-            )
+            qs = qs.filter(Q(name__icontains=search) | Q(id__icontains=search))
 
-        return qs.filter(q)
+        return qs.filter()
 
     @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
     def get_billable_tasks(self, request):
-        qs = list(
-            self.get_billable_tasks_report_queryset(request).values(
-                "id",
-                "name",
-                "project_id",
-                "project__name",
-                "assignee__name",
-                "assigned_by__name",
-                "created_at",
-                "invoice_task_line__invoice_id",
-                "timer_elapsed",
-            )
-        )
-
-        for item in qs:
-            item["timer_elapsed"] = format_duration_hhmmday(item.get("timer_elapsed"))
-
-        return response.Response(qs)
+        qs = self.paginate_queryset(self.get_billable_tasks_report_queryset(request))
+        return self.get_paginated_response(qs)
 
     @decorators.action(
         methods=["get"],
@@ -881,7 +892,6 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
             serializer.save()
             return response.Response(serializer.data)
         instance = Task.objects.filter(id=pk).values("id", "status").first()
-        print(instance)
         return response.Response(self.get_serializer(instance).data)
 
     def _get_timer_status(self, task_id: int, user: User):
@@ -911,7 +921,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
         latest_timer = (
             TimeTracker.objects.filter(task_id=task_id, user=user)
-            .order_by("-is_active", "-started_at", "-id")
+            .order_by("-date", "-id")
             .first()
         )
         active_duration = timedelta(0)
