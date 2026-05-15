@@ -12,7 +12,7 @@ from django.contrib.postgres.search import (
 )
 
 
-from app.utils.filters import BaseModelFilterSet
+from app.utils.filters import BaseModelFilterSet, FloatRangeFilter
 from billing.models import BillStatusChoices
 from rest_framework.filters import SearchFilter
 from project.constants import (
@@ -460,8 +460,13 @@ class TimeTrackerFilterSet(BaseModelFilterSet):
 class BillableTaskReportFilterSet(BaseModelFilterSet):
     created_at = filters.DateFromToRangeFilter()
     updated_at = filters.DateFromToRangeFilter()
+    due_at = filters.DateFromToRangeFilter()
+    status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
+
+    client = filters.NumberFilter(field_name="project__client")
 
     timer_date_range = filters.DateFromToRangeFilter()
+    cumulative_hours = FloatRangeFilter(field_name="cumulative_hours")
 
     class Meta:
         model = Task
@@ -471,8 +476,11 @@ class BillableTaskReportFilterSet(BaseModelFilterSet):
             "assigned_by",
             "created_at",
             "updated_at",
+            "due_at",
             "is_billable",
             "is_timer_billable",
             "status",
             "timer_date_range",
+            "cumulative_hours",
+            "client",
         ]

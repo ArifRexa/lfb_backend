@@ -5,8 +5,8 @@ from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max
 
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Count, F, OuterRef, Q, Sum, Value
-from django.db.models.functions import JSONObject, Extract, Round
+from django.db.models import Count, F, IntegerField, OuterRef, Q, Sum, Value
+from django.db.models.functions import JSONObject, Extract, Round, Coalesce
 
 from django.utils.dateparse import parse_date, parse_duration
 from django.utils import timezone
@@ -14,6 +14,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, request, response, status
+from rest_framework.filters import OrderingFilter
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db import IntegrityError
 from django.db import transaction
@@ -132,13 +133,12 @@ BILLABLE_TASK_EXPORT_COLUMNS = [
     "id",
     "name",
     "is_timer_billable",
-    "cumulative_duration",
+    "cumulative_hours",
     "min_timer_date",
     "max_timer_date",
     "created_at",
     "updated_at",
     "status",
-    "timer_elapsed",
     "invoice_id",
     "project_name",
     "assignee_name",
@@ -152,7 +152,7 @@ BILLABLE_TASK_EXPORT_RENAME_COLUMNS = {
     "id": "Task ID",
     "name": "Task Name",
     "is_timer_billable": "Billable",
-    "cumulative_duration": "Tracked Duration",
+    "cumulative_hours": "Tracked Hours",
     "min_timer_date": "First Tracked Date",
     "max_timer_date": "Last Tracked Date",
     "created_at": "Created At",
@@ -168,16 +168,119 @@ BILLABLE_TASK_EXPORT_RENAME_COLUMNS = {
     "due_at": "Due At",
 }
 
+BILLABLE_TASK_PDF_RENAME_COLUMNS = {
+    **BILLABLE_TASK_EXPORT_RENAME_COLUMNS,
+    "id": "ID",
+    "name": "Task",
+    "cumulative_hours": "Hours",
+    "min_timer_date": "First Track",
+    "max_timer_date": "Last Track",
+    "created_at": "Created",
+    "updated_at": "Updated",
+    "invoice_id": "Invoice",
+    "project_name": "Project",
+    "project_id": "Proj ID",
+    "client_name": "Client",
+    "due_at": "Due",
+}
+
+BILLABLE_TASK_PDF_TABLE_SECTIONS = [
+    {
+        "title": "Task & tracking",
+        "columns": [
+            "id",
+            "name",
+            "is_timer_billable",
+            "cumulative_hours",
+            "min_timer_date",
+            "max_timer_date",
+            "status",
+            "invoice_id",
+        ],
+    },
+    {
+        "title": "Project & assignment",
+        "columns": [
+            "id",
+            "project_name",
+            "assignee_name",
+            "assigned_by_name",
+            "project_id",
+            "client_name",
+            "created_at",
+            "updated_at",
+            "due_at",
+        ],
+    },
+]
+
 
 class TaskReportViewSet(ExportMixin):
     report_querysets = {"get_billable_tasks": Task.objects.filter(is_billable=True)}
+    billable_task_report_ordering = ["-created_at", "id"]
+    billable_task_report_ordering_fields = BILLABLE_TASK_EXPORT_COLUMNS
+
+    @staticmethod
+    def _billable_task_time_tracker_filter(outer_ref="id"):
+        return TimeTracker.objects.filter(
+            Q(task_id=OuterRef(outer_ref))
+            | Q(task__parent_id=OuterRef(outer_ref))
+            | Q(task__parent_version_id=OuterRef(outer_ref)),
+        )
+
+    @staticmethod
+    def _billable_task_related_task_ids_subquery():
+        return Task.objects.filter(
+            Q(id=OuterRef(OuterRef("id")))
+            | Q(parent_id=OuterRef(OuterRef("id")))
+            | Q(parent_version_id=OuterRef(OuterRef("id"))),
+        ).values("id")
+
+    @staticmethod
+    def _billable_task_cumulative_duration_subquery():
+        return (
+            TimeTracker.objects.filter(
+                task_id__in=Subquery(
+                    TaskReportViewSet._billable_task_related_task_ids_subquery()
+                )
+            )
+            .order_by()
+            .values(_group=Value(1, output_field=IntegerField()))
+            .annotate(
+                total=Sum("total_duration", default=datetime.timedelta(0)),
+            )
+            .values("total")[:1]
+        )
+
+    def _order_billable_tasks_report_queryset(self, request, qs):
+        ordering_view = type(
+            "BillableTaskReportOrderingView",
+            (),
+            {
+                "ordering": self.billable_task_report_ordering,
+                "ordering_fields": self.billable_task_report_ordering_fields,
+            },
+        )()
+        return OrderingFilter().filter_queryset(request, qs, ordering_view)
 
     @staticmethod
     def _format_billable_task_export_value(col, value):
-        if col in ("timer_elapsed", "cumulative_duration") and value not in (None, ""):
-            return format_duration_hhmmday(value)
         if col == "is_timer_billable" and value is not None:
             return "Yes" if value else "No"
+        return value
+
+    @staticmethod
+    def _format_billable_task_pdf_value(col, value):
+        if value is None or value == "":
+            return value
+        if col in (
+            "created_at",
+            "updated_at",
+            "due_at",
+            "min_timer_date",
+            "max_timer_date",
+        ) and isinstance(value, (datetime.datetime, datetime.date)):
+            return value.strftime("%Y-%m-%d")
         return value
 
     def _billable_tasks_export_kwargs(self, request):
@@ -192,35 +295,37 @@ class TaskReportViewSet(ExportMixin):
         }
 
     def get_billable_tasks_report_queryset(self, request):
-        time_tracker_subq = (
-            TimeTracker.objects.filter(
-                Q(task_id=OuterRef("id"))
-                | Q(task__parent_id=OuterRef("id"))
-                | Q(task__parent_version_id=OuterRef("id")),
-            )
-            .annotate(
-                cumulative_duration=Sum(
-                    "total_duration", default=datetime.timedelta(0)
-                ),
-                min_timer_date=Min("date"),
-                max_timer_date=Max("date"),
-            )
-            .values("cumulative_duration", "min_timer_date", "max_timer_date")[:1]
-        )
+        time_trackers = self._billable_task_time_tracker_filter()
+        cumulative_duration_subq = self._billable_task_cumulative_duration_subquery()
         qs = (
-            Task.objects.filter(parent__isnull=True, parent_version__isnull=True)
+            Task.objects.filter(
+                parent__isnull=True,
+                parent_version__isnull=True,
+                is_timer_billable=True,
+            )
             .annotate(
-                cumulative_duration=Subquery(
-                    time_tracker_subq.values("cumulative_duration")
-                ),
-                cumulative_duration_hr=(
-                    ExpressionWrapper(
-                        Extract("cumulative_duration", "epoch"),
-                        output_field=FloatField(),
+                cumulative_hours=(
+                    Round(
+                        Coalesce(
+                            ExpressionWrapper(
+                                Extract(
+                                    Subquery(cumulative_duration_subq),
+                                    "epoch",
+                                )
+                                / Value(3600.0),
+                                output_field=FloatField(),
+                            ),
+                            0.0,
+                        ),
+                        2,
                     )
                 ),
-                min_timer_date=Subquery(time_tracker_subq.values("min_timer_date")),
-                max_timer_date=Subquery(time_tracker_subq.values("max_timer_date")),
+                min_timer_date=Subquery(
+                    time_trackers.order_by("date").values("date")[:1]
+                ),
+                max_timer_date=Subquery(
+                    time_trackers.order_by("-date").values("date")[:1]
+                ),
                 project_name=F("project__name"),
                 assignee_name=F("assignee__name"),
                 assigned_by_name=F("assigned_by__name"),
@@ -231,13 +336,12 @@ class TaskReportViewSet(ExportMixin):
                 "id",
                 "name",
                 "is_timer_billable",
-                "cumulative_duration",
+                "cumulative_hours",
                 "min_timer_date",
                 "max_timer_date",
                 "created_at",
                 "updated_at",
                 "status",
-                "timer_elapsed",
                 "invoice_id",
                 "project_name",
                 "assignee_name",
@@ -253,7 +357,7 @@ class TaskReportViewSet(ExportMixin):
         if search:
             qs = qs.filter(Q(name__icontains=search) | Q(id__icontains=search))
 
-        return qs.filter()
+        return self._order_billable_tasks_report_queryset(request, qs)
 
     @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
     def get_billable_tasks(self, request):
@@ -276,10 +380,17 @@ class TaskReportViewSet(ExportMixin):
         url_path="reports/billable-tasks/export/pdf",
     )
     def export_billable_tasks_pdf(self, request):
+        kwargs = self._billable_tasks_export_kwargs(request)
+        kwargs["rename_columns"] = BILLABLE_TASK_PDF_RENAME_COLUMNS
+        kwargs["format_types"] = [
+            self._format_billable_task_export_value,
+            self._format_billable_task_pdf_value,
+        ]
+        kwargs["table_sections"] = BILLABLE_TASK_PDF_TABLE_SECTIONS
         return self.export_pdf(
             template_name="project/billable_task.html",
             title="Billable Tasks Report",
-            **self._billable_tasks_export_kwargs(request),
+            **kwargs,
         )
 
 

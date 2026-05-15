@@ -364,6 +364,23 @@ class ExportMixin:
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response
 
+    @staticmethod
+    def _slice_export_table_sections(headers, rows, col_order, table_sections):
+        sections = []
+        for section in table_sections:
+            section_cols = [c for c in section["columns"] if c in col_order]
+            if not section_cols:
+                continue
+            indices = [col_order.index(c) for c in section_cols]
+            sections.append(
+                {
+                    "title": section.get("title", ""),
+                    "headers": [headers[i] for i in indices],
+                    "rows": [[row[i] for i in indices] for row in rows],
+                }
+            )
+        return sections
+
     def export_pdf(
         self,
         request,
@@ -375,6 +392,7 @@ class ExportMixin:
         format_types: list | None = None,
         filename: str = "",
         title: str = "",
+        table_sections: list | None = None,
         extra_context: dict | None = None,
         *args,
         **kwargs,
@@ -402,13 +420,23 @@ class ExportMixin:
         if not rows:
             return HttpResponse("No data to export", status=204)
 
+        col_order = [c for c in ordered_column if c in columns] + [
+            c for c in columns if c not in ordered_column
+        ]
         context = {
             "title": title or self.get_export_file_name(),
             "generated_at": timezone.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "headers": headers,
-            "rows": rows,
             **(extra_context or {}),
         }
+        if table_sections:
+            context["table_sections"] = self._slice_export_table_sections(
+                headers, rows, col_order, table_sections
+            )
+            if not context["table_sections"]:
+                return HttpResponse("No data to export", status=204)
+        else:
+            context["headers"] = headers
+            context["rows"] = rows
         try:
             from xhtml2pdf import pisa
         except ImportError:

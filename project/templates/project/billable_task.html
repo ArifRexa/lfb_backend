@@ -6,11 +6,11 @@
     <style>
         @page {
             size: A4 landscape;
-            margin: 1.2cm;
+            margin: 0.8cm;
         }
         body {
             font-family: Helvetica, Arial, sans-serif;
-            font-size: 9px;
+            font-size: 8px;
             color: #1e293b;
         }
         h1 {
@@ -20,23 +20,43 @@
         .meta {
             font-size: 9px;
             color: #64748b;
-            margin-bottom: 14px;
+            margin-bottom: 10px;
+        }
+        .section-title {
+            font-size: 10px;
+            font-weight: 600;
+            margin: 12px 0 6px 0;
+            color: #334155;
+        }
+        .section-title:first-of-type {
+            margin-top: 0;
         }
         table {
             width: 100%;
             border-collapse: collapse;
+            table-layout: fixed;
+            margin-bottom: 4px;
         }
         th {
             background: #f1f5f9;
             text-align: left;
-            padding: 6px 8px;
+            padding: 4px 5px;
             border: 1px solid #cbd5e1;
             font-weight: 600;
+            font-size: 8px;
+            line-height: 1.2;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
+            vertical-align: bottom;
         }
         td {
-            padding: 5px 8px;
+            padding: 3px 5px;
             border: 1px solid #e2e8f0;
             vertical-align: top;
+            font-size: 8px;
+            line-height: 1.25;
+            word-wrap: break-word;
+            overflow-wrap: break-word;
         }
         tr:nth-child(even) td {
             background: #f8fafc;
@@ -46,23 +66,48 @@
 <body>
     <h1>{{ title }}</h1>
     <p class="meta">Generated {{ generated_at }}</p>
-    <table>
-        <thead>
-            <tr>
-                {% for header in headers %}
-                <th>{{ header }}</th>
+
+    {% if table_sections %}
+        {% for section in table_sections %}
+        {% if section.title %}<p class="section-title">{{ section.title }}</p>{% endif %}
+        <table>
+            <thead>
+                <tr>
+                    {% for header in section.headers %}
+                    <th style="width: {% widthratio 100 section.headers|length 1 %}%;">{{ header }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in section.rows %}
+                <tr>
+                    {% for cell in row %}
+                    <td>{{ cell }}</td>
+                    {% endfor %}
+                </tr>
                 {% endfor %}
-            </tr>
-        </thead>
-        <tbody>
-            {% for row in rows %}
-            <tr>
-                {% for cell in row %}
-                <td>{{ cell }}</td>
+            </tbody>
+        </table>
+        {% endfor %}
+    {% else %}
+        <table>
+            <thead>
+                <tr>
+                    {% for header in headers %}
+                    <th style="width: {% widthratio 100 headers|length 1 %}%;">{{ header }}</th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in rows %}
+                <tr>
+                    {% for cell in row %}
+                    <td>{{ cell }}</td>
+                    {% endfor %}
+                </tr>
                 {% endfor %}
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+            </tbody>
+        </table>
+    {% endif %}
 </body>
 </html>
