@@ -14,7 +14,8 @@ from rest_framework import decorators, response, status
 from rest_framework import parsers
 from rest_framework.parsers import MultiPartParser
 from django.utils import timezone
-
+from django.db import transaction
+from rest_framework.response import Response
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.filters import (
@@ -53,6 +54,7 @@ from project.serializers import (
     ProjectStatusUpdateSerializer,
     TaskSerializer,
     ProjectAdditionalFeeSerializer,
+    ProjectOrderRowSerializer,
 )
 from project.serializers.project import (
     ProjectMerchItemSerializer,
@@ -122,6 +124,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         # UserRoleChoices.JR_DESIGNER:
         # UserRoleChoices.JR_PRODUCTION:
     }
+    ordering = ["order", "id"]
     search_fields = ["name"]
     ordering_fields = [
         "id",
@@ -129,6 +132,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         "status",
         "created_at",
         "client",
+        "order",
     ]
 
     def get_queryset(self):
@@ -597,6 +601,38 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
             status=status.HTTP_201_CREATED, data={"message": "Success"}
         )
 
+    @decorators.action(detail=False, methods=["patch"], url_path="reorder")
+    @transaction.atomic
+    def reorder(self, request):
+        serializer = ProjectOrderRowSerializer(data=request.data, many=True)
+
+        serializer.is_valid(raise_exception=True)
+
+        payload = serializer.validated_data
+
+        project_map = {
+            project.id: project
+            for project in Project.objects.filter(id__in=[x["id"] for x in payload])
+        }
+
+        updated_projects = []
+
+        for item in payload:
+            project = project_map[item["id"]]
+            project.order = item["order"]
+
+            updated_projects.append(project)
+
+        Project.objects.bulk_update(updated_projects, ["order"])
+
+        updated_queryset = Project.objects.filter(
+            id__in=[project.id for project in updated_projects]
+        ).order_by("order")
+
+        response_serializer = ProjectSerializer(updated_queryset, many=True)
+
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
+
 
 class ProjectProposalViewSet(BaseModelViewSet):
     queryset = ProjectProposal.objects.select_related("project")
@@ -617,7 +653,6 @@ class ArchivedProjectViewSet(ProjectViewSet):
         .all()
     )
     http_method_names = ["get", "patch"]
-
 
     @decorators.action(methods=["patch"], detail=True, url_path="unarchive")
     def unarchive(self, request, pk=None, *args, **kwargs):

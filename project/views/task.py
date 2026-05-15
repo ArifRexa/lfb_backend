@@ -16,6 +16,8 @@ from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_sche
 from rest_framework import decorators, request, response, status
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db import IntegrityError
+from django.db import transaction
+from rest_framework.response import Response
 
 from app.utils.filters import (
     AudienceFilter,
@@ -64,6 +66,7 @@ from project.serializers.task import (
     TaskStatusTrackingSerializer,
     TimeTrackerSerializer,
     UserWiseTimerElapsedTotalBreakdownSerializer,
+    TaskOrderRowSerializer,
 )
 from user.models import User
 from user.constants import UserRoleChoices
@@ -80,6 +83,7 @@ from django.db.models import (
     Sum,
     Value,
     When,
+    PositiveIntegerField,
 )
 
 from project.models import (
@@ -342,12 +346,13 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
         "user_wise_timer_elapsed_total_breakdown": UserWiseTimerElapsedTotalBreakdownSerializer,
         "active_timetracker_users": ActiveTaskTimeTrackerSerializer,
     }
-    # ordering = ["=due_at"]
+    ordering = ["order", "id"]
     ordering_fields = [
         "name",
         "created_at",
         "due_at",
         "priority",
+        "order",
     ]
     # audience_lookups = role_audience_lookups
 
@@ -404,6 +409,38 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
                 },
                 status=status.HTTP_409_CONFLICT,
             )
+
+    @decorators.action(detail=False, methods=["patch"], url_path="reorder")
+    @transaction.atomic
+    def reorder(self, request):
+        serializer = TaskOrderRowSerializer(data=request.data, many=True)
+
+        serializer.is_valid(raise_exception=True)
+
+        payload = serializer.validated_data
+
+        task_map = {
+            task.id: task
+            for task in Task.objects.filter(id__in=[x["id"] for x in payload])
+        }
+
+        updated_tasks = []
+
+        for item in payload:
+            task = task_map[item["id"]]
+            task.order = item["order"]
+
+            updated_tasks.append(task)
+
+        Task.objects.bulk_update(updated_tasks, ["order"])
+
+        updated_queryset = Task.objects.filter(
+            id__in=[task.id for task in updated_tasks]
+        ).order_by("order")
+
+        response_serializer = TaskSerializer(updated_queryset, many=True)
+
+        return Response(response_serializer.data, status=status.HTTP_200_OK)
 
     @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
     def running_task_list(self, request, pk=None):

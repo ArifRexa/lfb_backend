@@ -193,6 +193,7 @@ class Project(ModelMixin):
     hourly_rate = models.DecimalField(
         max_digits=16, decimal_places=2, default=Decimal(0)
     )
+    order = models.PositiveIntegerField(default=0, help_text="Order of the project in the list")
     objects: ProjectModelManager = ProjectModelManager()
 
     def generate_code(self):
