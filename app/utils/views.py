@@ -1,8 +1,9 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 import io
 import json
 from typing import Literal
 from django.db.models import Q, QuerySet
+from django.template.loader import render_to_string
 from drf_spectacular.types import OpenApiTypes
 from rest_framework import response, viewsets, generics, decorators
 from drf_spectacular.utils import extend_schema
@@ -193,6 +194,66 @@ class ExportMixin:
         self.url_path = url_path
         self.custom_queryset = queryset
 
+    @staticmethod
+    def get_export_columns(request, default_columns: list) -> list:
+        raw = request.query_params.get("fields", "").strip()
+        if not raw:
+            return list(default_columns)
+        default_set = set(default_columns)
+        return [f.strip() for f in raw.split(",") if f.strip() in default_set]
+
+    @staticmethod
+    def _serialize_export_value(value):
+        if value is None:
+            return ""
+        if isinstance(value, datetime):
+            return value.strftime("%Y-%m-%d %H:%M:%S")
+        if isinstance(value, date):
+            return value.strftime("%Y-%m-%d")
+        if isinstance(value, timedelta):
+            return str(value)
+        return value
+
+    @staticmethod
+    def prepare_export_rows(
+        queryset,
+        columns: list,
+        rename_columns: dict | None = None,
+        ordered_column: list | None = None,
+        format_types: list | None = None,
+    ):
+        rename_columns = rename_columns or {}
+        ordered_column = ordered_column or []
+        format_types = format_types or []
+        data = list(queryset.values(*columns))
+        if not data:
+            return [], []
+
+        if format_types:
+            for row in data:
+                for formatter in format_types:
+                    if callable(formatter):
+                        for col in columns:
+                            if col in row:
+                                row[col] = formatter(col, row[col])
+
+        col_order = ordered_column or columns
+        if ordered_column:
+            col_order = [c for c in ordered_column if c in columns] + [
+                c for c in columns if c not in ordered_column
+            ]
+
+        headers = [rename_columns.get(col, col) for col in col_order]
+        rows = []
+        for row in data:
+            rows.append(
+                [
+                    ExportMixin._serialize_export_value(row.get(col))
+                    for col in col_order
+                ]
+            )
+        return headers, rows
+
     def get_export_file_name(self):
         now = timezone.now()
         try:
@@ -217,6 +278,14 @@ class ExportMixin:
         **kwargs,
     ):
         queryset = queryset if queryset else self.filter_queryset(self.get_queryset())
+        columns = self.get_export_columns(request, columns)
+        if ordered_column:
+            ordered_column = [c for c in ordered_column if c in columns] + [
+                c for c in columns if c not in ordered_column
+            ]
+        rename_columns = {
+            k: v for k, v in (rename_columns or {}).items() if k in columns
+        }
         data = list(queryset.values(*columns))
         rename_columns = rename_columns or {}
         ordered_column = ordered_column or []
@@ -292,5 +361,69 @@ class ExportMixin:
             bytes_io.getvalue(),
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
+
+    def export_pdf(
+        self,
+        request,
+        queryset: QuerySet | None = None,
+        template_name: str = "",
+        columns: list | None = None,
+        rename_columns: dict | None = None,
+        ordered_column: list | None = None,
+        format_types: list | None = None,
+        filename: str = "",
+        title: str = "",
+        extra_context: dict | None = None,
+        *args,
+        **kwargs,
+    ):
+        queryset = queryset if queryset else self.filter_queryset(self.get_queryset())
+        columns = self.get_export_columns(request, columns or [])
+        if not columns:
+            return HttpResponse("No columns to export", status=400)
+
+        ordered_column = ordered_column or columns
+        ordered_column = [c for c in ordered_column if c in columns] + [
+            c for c in columns if c not in ordered_column
+        ]
+        rename_columns = {
+            k: v for k, v in (rename_columns or {}).items() if k in columns
+        }
+
+        headers, rows = self.prepare_export_rows(
+            queryset,
+            columns=columns,
+            rename_columns=rename_columns,
+            ordered_column=ordered_column,
+            format_types=format_types,
+        )
+        if not rows:
+            return HttpResponse("No data to export", status=204)
+
+        context = {
+            "title": title or self.get_export_file_name(),
+            "generated_at": timezone.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "headers": headers,
+            "rows": rows,
+            **(extra_context or {}),
+        }
+        try:
+            from xhtml2pdf import pisa
+        except ImportError:
+            return HttpResponse(
+                "PDF export requires xhtml2pdf. Run: uv sync",
+                status=503,
+            )
+
+        html = render_to_string(template_name, context)
+        pdf_buffer = io.BytesIO()
+        pdf_status = pisa.CreatePDF(html, dest=pdf_buffer, encoding="utf-8")
+        if pdf_status.err:
+            return HttpResponse("Failed to generate PDF", status=500)
+
+        filename = f"{filename or self.get_export_file_name()}.pdf"
+        response = HttpResponse(pdf_buffer.getvalue(), content_type="application/pdf")
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         return response

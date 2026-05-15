@@ -128,8 +128,68 @@ role_audience_lookups = {
 }
 
 
+BILLABLE_TASK_EXPORT_COLUMNS = [
+    "id",
+    "name",
+    "is_timer_billable",
+    "cumulative_duration",
+    "min_timer_date",
+    "max_timer_date",
+    "created_at",
+    "updated_at",
+    "status",
+    "timer_elapsed",
+    "invoice_id",
+    "project_name",
+    "assignee_name",
+    "assigned_by_name",
+    "project_id",
+    "client_name",
+    "due_at",
+]
+
+BILLABLE_TASK_EXPORT_RENAME_COLUMNS = {
+    "id": "Task ID",
+    "name": "Task Name",
+    "is_timer_billable": "Billable",
+    "cumulative_duration": "Tracked Duration",
+    "min_timer_date": "First Tracked Date",
+    "max_timer_date": "Last Tracked Date",
+    "created_at": "Created At",
+    "updated_at": "Updated At",
+    "status": "Status",
+    "timer_elapsed": "Total Elapsed Time",
+    "invoice_id": "Invoice Code",
+    "project_name": "Project Name",
+    "assignee_name": "Assignee",
+    "assigned_by_name": "Assigned By",
+    "project_id": "Project ID",
+    "client_name": "Client Name",
+    "due_at": "Due At",
+}
+
+
 class TaskReportViewSet(ExportMixin):
     report_querysets = {"get_billable_tasks": Task.objects.filter(is_billable=True)}
+
+    @staticmethod
+    def _format_billable_task_export_value(col, value):
+        if col in ("timer_elapsed", "cumulative_duration") and value not in (None, ""):
+            return format_duration_hhmmday(value)
+        if col == "is_timer_billable" and value is not None:
+            return "Yes" if value else "No"
+        return value
+
+    def _billable_tasks_export_kwargs(self, request):
+        return {
+            "request": request,
+            "queryset": self.get_billable_tasks_report_queryset(request),
+            "columns": BILLABLE_TASK_EXPORT_COLUMNS,
+            "rename_columns": BILLABLE_TASK_EXPORT_RENAME_COLUMNS,
+            "ordered_column": BILLABLE_TASK_EXPORT_COLUMNS,
+            "format_types": [self._format_billable_task_export_value],
+            "filename": f"Billable Tasks Report {timezone.now()}",
+        }
 
     def get_billable_tasks_report_queryset(self, request):
         time_tracker_subq = (
@@ -205,76 +265,21 @@ class TaskReportViewSet(ExportMixin):
         detail=False,
         url_path="reports/billable-tasks/export/xlsx",
     )
-    def export_project_time_tracking(self, request):
-        def format_elapsed_time(col, value):
-            if col != "timer_elapsed" or value in (None, ""):
-                return value
-            return format_duration_hhmmday(value)
-
-        qs = self.get_billable_tasks_report_queryset(request)
+    def export_billable_tasks_xlsx(self, request):
         return ExportMixin.export_xlsx(
-            self,
-            request=request,
-            queryset=qs,
-            columns=[
-                "id",
-                "name",
-                "is_timer_billable",
-                "cumulative_duration",
-                "min_timer_date",
-                "max_timer_date",
-                "created_at",
-                "updated_at",
-                "status",
-                "timer_elapsed",
-                "invoice_id",
-                "project_name",
-                "assignee_name",
-                "assigned_by_name",
-                "project_id",
-                "client_name",
-                "due_at",
-            ],
-            rename_columns={
-                "id": "Task ID",
-                "name": "Task Name",
-                "is_timer_billable": "Billable",
-                "cumulative_duration": "Tracked Duration",
-                "min_timer_date": "First Tracked Date",
-                "max_timer_date": "Last Tracked Date",
-                "created_at": "Created At",
-                "updated_at": "Updated At",
-                "status": "Status",
-                "timer_elapsed": "Total Elapsed Time",
-                "invoice_id": "Invoice Code",
-                "project_name": "Project Name",
-                "assignee_name": "Assignee",
-                "assigned_by_name": "Assigned By",
-                "project_id": "Project ID",
-                "client_name": "Client Name",
-                "due_at": "Due At",
-            },
-            ordered_column=[
-                "id",
-                "name",
-                "is_timer_billable",
-                "cumulative_duration",
-                "min_timer_date",
-                "max_timer_date",
-                "created_at",
-                "updated_at",
-                "status",
-                "timer_elapsed",
-                "invoice_id",
-                "project_name",
-                "assignee_name",
-                "assigned_by_name",
-                "project_id",
-                "client_name",
-                "due_at",
-            ],
-            format_types=[format_elapsed_time],
-            filename=f"Billable Tasks Report {timezone.now()}",
+            self, **self._billable_tasks_export_kwargs(request)
+        )
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/billable-tasks/export/pdf",
+    )
+    def export_billable_tasks_pdf(self, request):
+        return self.export_pdf(
+            template_name="project/billable_task.html",
+            title="Billable Tasks Report",
+            **self._billable_tasks_export_kwargs(request),
         )
 
 
