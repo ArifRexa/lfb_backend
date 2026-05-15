@@ -36,4 +36,8 @@ urlpatterns = [
         r"v1/quoting/",
         include("quoting.urls", namespace="v1:quoting"),
     ),
+    re_path(
+        r"^public/proposals/",
+        include("quoting.urls_public", namespace="public:proposals"),
+    ),
 ]

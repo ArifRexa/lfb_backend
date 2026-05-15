@@ -19,6 +19,7 @@ QUOTE LIFECYCLE:
                                 → expired (auto via celery)
 """
 
+import uuid
 from decimal import Decimal, ROUND_HALF_UP
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -56,6 +57,20 @@ class CostComponentChoices(models.TextChoices):
     DECORATION_COST = "decoration_cost", "Decoration Cost (Embroidery, DTG)"
     ITEM_COST = "item_cost", "Total Item Cost (Giveaways, Misc)"
 
+
+class ProposalTemplateTypeChoices(models.TextChoices):
+    QUOTE = "quote", "Quote"
+    PROPOSAL = "proposal", "Proposal"
+    EMAIL = "email", "Email"
+    CUSTOM = "custom", "Custom"
+
+
+class ProposalStatusChoices(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    SENT = "sent", "Sent"
+    APPROVED = "approved", "Approved"
+    REJECTED = "rejected", "Rejected"
+    REVISION = "revision", "Revision Requested"
 
 # ============================================================
 # PricingRule — Configurable composite pricing formula
@@ -407,3 +422,131 @@ class QuoteServiceLine(ModelMixin):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class ProposalTemplate(models.Model):
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    template_type = models.CharField(
+        max_length=32,
+        choices=ProposalTemplateTypeChoices.choices,
+        default=ProposalTemplateTypeChoices.PROPOSAL,
+        db_index=True,
+    )
+    thumbnail = models.ImageField(
+        upload_to="quoting/proposal_templates/thumbnails/",
+        null=True,
+        blank=True,
+    )
+    html_design = models.TextField(blank=True, default="")
+    json_design = models.JSONField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="proposal_templates",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return self.name
+
+
+class Proposal(ModelMixin):
+    quote = models.ForeignKey(
+        Quote,
+        on_delete=models.CASCADE,
+        related_name="proposals",
+    )
+    client_email = models.EmailField()
+    rendered_html = models.TextField()
+    public_token = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=ProposalStatusChoices.choices,
+        default=ProposalStatusChoices.DRAFT,
+    )
+    revision_comment = models.TextField(blank=True, null=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Proposal {self.pk} ({self.status}) — {self.client_email}"
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in {
+            ProposalStatusChoices.APPROVED,
+            ProposalStatusChoices.REJECTED,
+        }
+
+    def can_send(self) -> bool:
+        return self.status == ProposalStatusChoices.DRAFT
+
+    def can_approve(self) -> bool:
+        if self.status == ProposalStatusChoices.APPROVED:
+            return False
+        if self.status == ProposalStatusChoices.REJECTED:
+            return False
+        return self.status in {
+            ProposalStatusChoices.SENT,
+            ProposalStatusChoices.REVISION,
+        }
+
+    def can_reject(self) -> bool:
+        if self.status == ProposalStatusChoices.REJECTED:
+            return False
+        if self.status == ProposalStatusChoices.APPROVED:
+            return False
+        return self.status in {
+            ProposalStatusChoices.SENT,
+            ProposalStatusChoices.REVISION,
+        }
+
+    def can_request_revision(self) -> bool:
+        return self.status == ProposalStatusChoices.SENT
+
+    def mark_sent(self):
+        if not self.can_send():
+            raise ValueError(f"Cannot send proposal in '{self.status}' status.")
+        self.status = ProposalStatusChoices.SENT
+        self.sent_at = timezone.now()
+
+    def mark_approved(self):
+        if not self.can_approve():
+            raise ValueError(self._action_error("approve"))
+        self.status = ProposalStatusChoices.APPROVED
+        self.approved_at = timezone.now()
+
+    def mark_rejected(self):
+        if not self.can_reject():
+            raise ValueError(self._action_error("reject"))
+        self.status = ProposalStatusChoices.REJECTED
+        self.rejected_at = timezone.now()
+
+    def mark_revision_requested(self, comment: str):
+        if not self.can_request_revision():
+            raise ValueError(
+                "Revision can only be requested after the proposal has been sent."
+            )
+        self.status = ProposalStatusChoices.REVISION
+        self.revision_comment = comment
+
+    def _action_error(self, action: str) -> str:
+        if self.status == ProposalStatusChoices.APPROVED:
+            return "Proposal is already approved."
+        if self.status == ProposalStatusChoices.REJECTED:
+            return "Proposal is already rejected."
+        if self.status == ProposalStatusChoices.DRAFT:
+            return f"Cannot {action} a proposal that has not been sent."
+        return f"Cannot {action} proposal in '{self.status}' status."

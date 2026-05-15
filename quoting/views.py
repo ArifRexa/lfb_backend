@@ -13,17 +13,37 @@ from drf_spectacular.utils import (
     OpenApiResponse,
 )
 
+from django.db import transaction
+from rest_framework.permissions import AllowAny
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+
 from quoting.models import (
-    Quote, QuoteLineItem, QuoteServiceLine,
-    PricingRule, ShippingMarkupRule, QuoteStatusChoices,
+    Quote,
+    QuoteLineItem,
+    QuoteServiceLine,
+    PricingRule,
+    ShippingMarkupRule,
+    QuoteStatusChoices,
+    Proposal,
+    ProposalTemplate,
 )
 from quoting.serializers import (
-    QuoteSerializer, QuoteListSerializer,
-    QuoteLineItemSerializer, QuoteServiceLineSerializer,
-    PricingRuleSerializer, ShippingMarkupRuleSerializer,
-    PriceCalcRequestSerializer, ShippingCalcRequestSerializer,
+    QuoteSerializer,
+    QuoteListSerializer,
+    QuoteLineItemSerializer,
+    QuoteServiceLineSerializer,
+    PricingRuleSerializer,
+    ShippingMarkupRuleSerializer,
+    PriceCalcRequestSerializer,
+    ShippingCalcRequestSerializer,
+    ProposalSerializer,
+    ProposalListSerializer,
+    ProposalRevisionSerializer,
+    ProposalTemplateSerializer,
+    ProposalTemplateListSerializer,
 )
 from quoting.services.pricing_engine import QuoteConverter
+from quoting.services.email_service import send_proposal_email
 
 
 @extend_schema_view(
@@ -296,3 +316,139 @@ class PricingRuleViewSet(viewsets.ModelViewSet):
 class ShippingMarkupRuleViewSet(viewsets.ModelViewSet):
     queryset = ShippingMarkupRule.objects.all()
     serializer_class = ShippingMarkupRuleSerializer
+
+
+class ProposalTemplateViewSet(viewsets.ModelViewSet):
+    queryset = ProposalTemplate.objects.select_related("created_by")
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_fields = ["template_type", "created_by"]
+    search_fields = ["name", "description"]
+    ordering_fields = ["created_at", "name"]
+    ordering = ["-created_at"]
+
+    def get_serializer_class(self):
+        if self.action == "list":
+            return ProposalTemplateListSerializer
+        return ProposalTemplateSerializer
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+
+@extend_schema_view(
+    send=extend_schema(
+        request=None,
+        responses={
+            200: ProposalSerializer,
+            400: OpenApiResponse(description="Cannot send proposal in current status"),
+        },
+    ),
+)
+class ProposalViewSet(viewsets.ModelViewSet):
+    queryset = Proposal.objects.select_related("quote", "quote__client")
+    http_method_names = ["get", "post", "head", "options"]
+
+    def get_serializer_class(self):
+        if self.action == "list":
+            return ProposalListSerializer
+        return ProposalSerializer
+
+    @action(detail=True, methods=["post"])
+    def send(self, request, pk=None):
+        proposal = self.get_object()
+        if not proposal.can_send():
+            return Response(
+                {"error": f"Cannot send proposal in '{proposal.status}' status."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not proposal.rendered_html.strip():
+            return Response(
+                {"error": "Proposal has no rendered HTML to send."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        proposal_id = proposal.pk
+        try:
+            with transaction.atomic():
+                proposal.mark_sent()
+                proposal.save(update_fields=["status", "sent_at", "updated_at"])
+
+                def _send_email():
+                    send_proposal_email(
+                        Proposal.objects.select_related("quote").get(pk=proposal_id)
+                    )
+
+                transaction.on_commit(_send_email)
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ProposalSerializer(proposal).data)
+
+
+@extend_schema_view(
+    approve=extend_schema(
+        request=None,
+        responses={
+            200: ProposalSerializer,
+            400: OpenApiResponse(description="Invalid proposal status for approve"),
+        },
+    ),
+    reject=extend_schema(
+        request=None,
+        responses={
+            200: ProposalSerializer,
+            400: OpenApiResponse(description="Invalid proposal status for reject"),
+        },
+    ),
+    revision=extend_schema(
+        request=ProposalRevisionSerializer,
+        responses={
+            200: ProposalSerializer,
+            400: OpenApiResponse(description="Invalid proposal status for revision"),
+        },
+    ),
+)
+class PublicProposalViewSet(viewsets.GenericViewSet):
+    """
+    Public client actions on a proposal via public_token.
+    """
+    queryset = Proposal.objects.select_related("quote", "quote__client")
+    serializer_class = ProposalSerializer
+    lookup_field = "public_token"
+    lookup_url_kwarg = "public_token"
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @action(detail=True, methods=["post", "get"])
+    def approve(self, request, public_token=None):
+        proposal = self.get_object()
+        try:
+            with transaction.atomic():
+                proposal.mark_approved()
+                proposal.save()
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ProposalSerializer(proposal, context={"request": request}).data)
+
+    @action(detail=True, methods=["post", "get"])
+    def reject(self, request, public_token=None):
+        proposal = self.get_object()
+        try:
+            with transaction.atomic():
+                proposal.mark_rejected()
+                proposal.save()
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ProposalSerializer(proposal, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def revision(self, request, public_token=None):
+        proposal = self.get_object()
+        ser = ProposalRevisionSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        try:
+            with transaction.atomic():
+                proposal.mark_revision_requested(ser.validated_data["comment"])
+                proposal.save()
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ProposalSerializer(proposal, context={"request": request}).data)

@@ -608,6 +608,10 @@ BRAVO_COST_LIMITS = {
 EMAIL_BACKEND = "app.utils.backends.email.GmailBackend"
 DEFAULT_FROM_EMAIL = "scout@wearelfb.com"
 APP_FRONTEND_BASE_URL = os.getenv("APP_FRONTEND_BASE_URL", "lfb.new901.io")
+PROPOSAL_PUBLIC_API_BASE_URL = env.str(
+    "PROPOSAL_PUBLIC_API_BASE_URL",
+    "http://localhost:8000",
+)
 
 
 CACHES = {

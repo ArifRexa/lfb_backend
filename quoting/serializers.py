@@ -5,12 +5,16 @@ from user.models import User, Address
 from project.models import Project
 from inventory.models import Product
 from purchase_order.models import Vendor, VendorService
+from quoting.services.proposal_public_urls import get_public_action_urls
 from quoting.models import (
     Quote,
     QuoteLineItem,
     QuoteServiceLine,
     PricingRule,
     ShippingMarkupRule,
+    Proposal,
+    ProposalStatusChoices,
+    ProposalTemplate,
 )
 
 
@@ -453,3 +457,138 @@ class PriceCalcRequestSerializer(serializers.Serializer):
 
 class ShippingCalcRequestSerializer(serializers.Serializer):
     actual_cost = serializers.DecimalField(max_digits=16, decimal_places=2)
+
+
+class ProposalTemplateSerializer(serializers.ModelSerializer):
+    created_by = UserMiniSerializer(read_only=True)
+    thumbnail_url = serializers.SerializerMethodField()
+    template_type_display = serializers.CharField(
+        source="get_template_type_display",
+        read_only=True,
+    )
+
+    class Meta:
+        model = ProposalTemplate
+        fields = [
+            "id",
+            "name",
+            "description",
+            "template_type",
+            "template_type_display",
+            "thumbnail",
+            "thumbnail_url",
+            "html_design",
+            "json_design",
+            "created_by",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_by", "created_at"]
+
+    def get_thumbnail_url(self, obj):
+        if not obj.thumbnail:
+            return None
+        request = self.context.get("request")
+        if request:
+            return request.build_absolute_uri(obj.thumbnail.url)
+        return obj.thumbnail.url
+
+
+class ProposalTemplateListSerializer(serializers.ModelSerializer):
+    created_by_name = serializers.CharField(source="created_by.name", read_only=True)
+    thumbnail_url = serializers.SerializerMethodField()
+    template_type_display = serializers.CharField(
+        source="get_template_type_display",
+        read_only=True,
+    )
+
+    class Meta:
+        model = ProposalTemplate
+        fields = [
+            "id",
+            "name",
+            "description",
+            "template_type",
+            "template_type_display",
+            "thumbnail_url",
+            "created_by",
+            "created_by_name",
+            "created_at",
+        ]
+
+    def get_thumbnail_url(self, obj):
+        if not obj.thumbnail:
+            return None
+        request = self.context.get("request")
+        if request:
+            return request.build_absolute_uri(obj.thumbnail.url)
+        return obj.thumbnail.url
+
+
+class ProposalSerializer(serializers.ModelSerializer):
+    quote_code = serializers.CharField(source="quote.code", read_only=True)
+    action_urls = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Proposal
+        fields = [
+            "id",
+            "quote",
+            "quote_code",
+            "client_email",
+            "rendered_html",
+            "public_token",
+            "action_urls",
+            "status",
+            "revision_comment",
+            "approved_at",
+            "rejected_at",
+            "sent_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "quote",
+            "public_token",
+            "action_urls",
+            "status",
+            "revision_comment",
+            "approved_at",
+            "rejected_at",
+            "sent_at",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_action_urls(self, obj):
+        return get_public_action_urls(obj.public_token)
+
+    def validate(self, attrs):
+        if self.instance and self.instance.status != ProposalStatusChoices.DRAFT:
+            if "rendered_html" in attrs and attrs["rendered_html"] != self.instance.rendered_html:
+                raise serializers.ValidationError(
+                    {"rendered_html": "Proposal HTML cannot be changed after it has been sent."}
+                )
+        return attrs
+
+
+class ProposalListSerializer(serializers.ModelSerializer):
+    quote_code = serializers.CharField(source="quote.code", read_only=True)
+
+    class Meta:
+        model = Proposal
+        fields = [
+            "id",
+            "quote",
+            "quote_code",
+            "client_email",
+            "status",
+            "sent_at",
+            "approved_at",
+            "rejected_at",
+            "created_at",
+        ]
+
+
+class ProposalRevisionSerializer(serializers.Serializer):
+    comment = serializers.CharField(allow_blank=False, trim_whitespace=True)
