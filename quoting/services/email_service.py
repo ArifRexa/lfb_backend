@@ -14,5 +14,5 @@ def send_proposal_email(proposal: Proposal) -> None:
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=[proposal.client_email],
     )
-    email.attach_alternative(proposal.rendered_html, "text/html")
+    email.attach_alternative(proposal.html_design, "text/html")
     email.send(fail_silently=False)

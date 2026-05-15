@@ -26,11 +26,13 @@ from django.db import models
 from django.db.models import F, Sum
 from django.utils import timezone
 from app.utils.mixins.models import ModelMixin
+from project.models.catalog import MerchItem
 
 
 # ============================================================
 # Choices
 # ============================================================
+
 
 class QuoteStatusChoices(models.TextChoices):
     DRAFT = "draft", "Draft"
@@ -58,13 +60,6 @@ class CostComponentChoices(models.TextChoices):
     ITEM_COST = "item_cost", "Total Item Cost (Giveaways, Misc)"
 
 
-class ProposalTemplateTypeChoices(models.TextChoices):
-    QUOTE = "quote", "Quote"
-    PROPOSAL = "proposal", "Proposal"
-    EMAIL = "email", "Email"
-    CUSTOM = "custom", "Custom"
-
-
 class ProposalStatusChoices(models.TextChoices):
     DRAFT = "draft", "Draft"
     SENT = "sent", "Sent"
@@ -72,9 +67,11 @@ class ProposalStatusChoices(models.TextChoices):
     REJECTED = "rejected", "Rejected"
     REVISION = "revision", "Revision Requested"
 
+
 # ============================================================
 # PricingRule — Configurable composite pricing formula
 # ============================================================
+
 
 class PricingRule(ModelMixin):
     """
@@ -92,33 +89,46 @@ class PricingRule(ModelMixin):
 
     name = models.CharField(max_length=128)
     category = models.CharField(
-        max_length=64, unique=True, db_index=True,
+        max_length=64,
+        unique=True,
+        db_index=True,
         help_text="Must match Product.category values. e.g. 'shirts', 'hoodies', 'hats'",
     )
     description = models.TextField(default="", blank=True)
     formula_display = models.CharField(
-        max_length=255, default="", blank=True,
+        max_length=255,
+        default="",
+        blank=True,
         help_text="Human-readable formula for UI, e.g. 'blank + print + tagging + $4.00'",
     )
 
     # Components that feed into the formula
     cost_components = ArrayField(
-        base_field=models.CharField(max_length=32, choices=CostComponentChoices.choices),
-        default=list, blank=True,
+        base_field=models.CharField(
+            max_length=32, choices=CostComponentChoices.choices
+        ),
+        default=list,
+        blank=True,
         help_text="Which cost fields are used. Empty for fixed_price/price_range.",
     )
 
     # Margin
     margin_type = models.CharField(max_length=32, choices=MarginTypeChoices.choices)
     margin_value = models.DecimalField(
-        max_digits=16, decimal_places=4, default=Decimal("0.00"),
+        max_digits=16,
+        decimal_places=4,
+        default=Decimal("0.00"),
         help_text="fixed_margin: flat $ (e.g. 4.00). percent_margin: decimal (e.g. 0.40). "
         "fixed_price: the price. price_range: ignored.",
     )
 
     # Price range bounds (price_range type only)
-    price_min = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
-    price_max = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    price_min = models.DecimalField(
+        max_digits=16, decimal_places=2, null=True, blank=True
+    )
+    price_max = models.DecimalField(
+        max_digits=16, decimal_places=2, null=True, blank=True
+    )
 
     # Cost basis
     use_baseline_cost = models.BooleanField(
@@ -146,17 +156,30 @@ class PricingRule(ModelMixin):
             return self.margin_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         if self.margin_type == MarginTypeChoices.PRICE_RANGE:
-            price = range_price if range_price is not None else (self.price_min or Decimal("0"))
-            clamped = max(self.price_min or Decimal("0"), min(self.price_max or Decimal("9999"), price))
+            price = (
+                range_price
+                if range_price is not None
+                else (self.price_min or Decimal("0"))
+            )
+            clamped = max(
+                self.price_min or Decimal("0"),
+                min(self.price_max or Decimal("9999"), price),
+            )
             return clamped.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        assembled = sum(component_costs.get(c, Decimal("0")) for c in self.cost_components)
+        assembled = sum(
+            component_costs.get(c, Decimal("0")) for c in self.cost_components
+        )
 
         if self.margin_type == MarginTypeChoices.FIXED_MARGIN:
-            return (assembled + self.margin_value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            return (assembled + self.margin_value).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
 
         if self.margin_type == MarginTypeChoices.PERCENT_MARGIN:
-            return (assembled * (1 + self.margin_value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            return (assembled * (1 + self.margin_value)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
 
         return assembled.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -172,8 +195,12 @@ class ShippingMarkupRule(ModelMixin):
     """Shipping: actual_cost × (1 + percentage) + flat_fee. Default: 15% + $2."""
 
     name = models.CharField(max_length=128, default="Default Shipping Markup")
-    percentage_markup = models.DecimalField(max_digits=5, decimal_places=4, default=Decimal("0.1500"))
-    flat_fee = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("2.00"))
+    percentage_markup = models.DecimalField(
+        max_digits=5, decimal_places=4, default=Decimal("0.1500")
+    )
+    flat_fee = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("2.00")
+    )
     is_active = models.BooleanField(default=True)
 
     def calculate(self, actual_cost: Decimal) -> Decimal:
@@ -189,6 +216,7 @@ class ShippingMarkupRule(ModelMixin):
 # Quote
 # ============================================================
 
+
 class Quote(ModelMixin):
     _old_status = ""
 
@@ -198,33 +226,65 @@ class Quote(ModelMixin):
             self._old_status = self.status
 
     client = models.ForeignKey(
-        "user.User", on_delete=models.CASCADE,
-        limit_choices_to={"role": "client"}, related_name="quotes",
+        "user.User",
+        on_delete=models.CASCADE,
+        limit_choices_to={"role": "client"},
+        related_name="quotes",
     )
     project = models.ForeignKey(
-        "project.Project", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="quotes",
+        "project.Project",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="quotes",
     )
     prepared_by = models.ForeignKey(
-        "user.User", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="prepared_quotes",
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prepared_quotes",
     )
 
     code = models.CharField(max_length=32, unique=True, blank=True)
     title = models.CharField(max_length=512, default="", blank=True)
     notes = models.TextField(default="", blank=True, help_text="Internal notes")
-    client_message = models.TextField(default="", blank=True, help_text="Shown to client")
+    client_message = models.TextField(
+        default="", blank=True, help_text="Shown to client"
+    )
 
     # Financials
-    subtotal = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    shipping_estimate = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="Client-facing shipping (with markup)")
-    shipping_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="Actual carrier cost")
-    tax_rate = models.DecimalField(max_digits=5, decimal_places=4, default=Decimal("0.0000"))
-    tax_amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    total = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
+    subtotal = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    shipping_estimate = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Client-facing shipping (with markup)",
+    )
+    shipping_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Actual carrier cost",
+    )
+    tax_rate = models.DecimalField(
+        max_digits=5, decimal_places=4, default=Decimal("0.0000")
+    )
+    tax_amount = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    total = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
 
     # Status
-    status = models.CharField(max_length=32, choices=QuoteStatusChoices.choices, default=QuoteStatusChoices.DRAFT)
+    status = models.CharField(
+        max_length=32,
+        choices=QuoteStatusChoices.choices,
+        default=QuoteStatusChoices.DRAFT,
+    )
     quote_date = models.DateField(default=timezone.now)
     expiry_date = models.DateField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
@@ -234,21 +294,30 @@ class Quote(ModelMixin):
 
     # Conversion
     converted_order = models.ForeignKey(
-        "client.Order", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="source_quote",
+        "client.Order",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="source_quote",
     )
 
     # Versioning
     version = models.PositiveIntegerField(default=1)
     parent_quote = models.ForeignKey(
-        "self", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="revisions",
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="revisions",
     )
 
     # Ship-to for shipping estimation
     ship_to_address = models.ForeignKey(
-        "user.Address", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="+",
+        "user.Address",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
     )
 
     class Meta:
@@ -266,7 +335,9 @@ class Quote(ModelMixin):
         if not self.code:
             self.code = self.generate_code()
         if not self.expiry_date:
-            self.expiry_date = (self.quote_date or timezone.now().date()) + timezone.timedelta(days=30)
+            self.expiry_date = (
+                self.quote_date or timezone.now().date()
+            ) + timezone.timedelta(days=30)
         if self.pk and self.status != self._old_status:
             ts = f"{self.status}_at"
             if hasattr(self, ts) and not getattr(self, ts):
@@ -284,7 +355,9 @@ class Quote(ModelMixin):
         for sl in self.service_lines.all():
             svc_total += sl.line_total
         self.subtotal = item_total + svc_total
-        self.tax_amount = (self.subtotal * self.tax_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        self.tax_amount = (self.subtotal * self.tax_rate).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
         self.total = self.subtotal + self.shipping_estimate + self.tax_amount
         self.save(update_fields=["subtotal", "tax_amount", "total", "updated_at"])
 
@@ -293,11 +366,33 @@ class Quote(ModelMixin):
 # QuoteLineItem — stores component costs + calculated price
 # ============================================================
 
+
 class QuoteLineItem(ModelMixin):
-    quote = models.ForeignKey(Quote, on_delete=models.CASCADE, related_name="line_items")
-    product = models.ForeignKey("inventory.Product", on_delete=models.SET_NULL, null=True, blank=True, related_name="quote_line_items")
-    vendor = models.ForeignKey("purchase_order.Vendor", on_delete=models.SET_NULL, null=True, blank=True, related_name="quote_line_items")
-    pricing_rule = models.ForeignKey(PricingRule, on_delete=models.SET_NULL, null=True, blank=True, related_name="+", help_text="Rule used at quote time (audit trail)")
+    quote = models.ForeignKey(
+        Quote, on_delete=models.CASCADE, related_name="line_items"
+    )
+    product = models.ForeignKey(
+        "inventory.Product",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="quote_line_items",
+    )
+    vendor = models.ForeignKey(
+        "purchase_order.Vendor",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="quote_line_items",
+    )
+    pricing_rule = models.ForeignKey(
+        PricingRule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Rule used at quote time (audit trail)",
+    )
 
     # Description
     description = models.CharField(max_length=512)
@@ -310,25 +405,80 @@ class QuoteLineItem(ModelMixin):
     quantity = models.PositiveIntegerField(default=1)
 
     # Cost components (all nullable — only relevant ones populated per rule)
-    blank_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Blank garment cost/unit")
-    print_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Print/screen cost/unit")
-    tagging_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Tagging cost/unit")
-    decoration_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Embroidery/DTG cost/unit")
-    item_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Total item cost (giveaways)")
+    blank_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Blank garment cost/unit",
+    )
+    print_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Print/screen cost/unit",
+    )
+    tagging_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Tagging cost/unit",
+    )
+    decoration_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Embroidery/DTG cost/unit",
+    )
+    item_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Total item cost (giveaways)",
+    )
 
     # Price range selection
-    range_price = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Jana's selected price within range")
+    range_price = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Jana's selected price within range",
+    )
 
     # One-time fee overrides: {"Prototype Fee": 100.00}
     fee_overrides = models.JSONField(default=dict, blank=True)
 
     # Calculated fields
-    assembled_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="Sum of components before margin")
-    client_unit_price = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="Final per-unit price client sees")
+    assembled_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Sum of components before margin",
+    )
+    client_unit_price = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Final per-unit price client sees",
+    )
     is_price_override = models.BooleanField(default=False)
-    override_price = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
-    one_time_fee_total = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    line_total = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="(unit_price × qty) + one_time_fees")
+    override_price = models.DecimalField(
+        max_digits=16, decimal_places=2, null=True, blank=True
+    )
+    one_time_fee_total = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    line_total = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="(unit_price × qty) + one_time_fees",
+    )
 
     class Meta:
         ordering = ["created_at"]
@@ -338,7 +488,13 @@ class QuoteLineItem(ModelMixin):
 
     def get_component_costs(self) -> dict:
         costs = {}
-        for field in ["blank_cost", "print_cost", "tagging_cost", "decoration_cost", "item_cost"]:
+        for field in [
+            "blank_cost",
+            "print_cost",
+            "tagging_cost",
+            "decoration_cost",
+            "item_cost",
+        ]:
             val = getattr(self, field)
             if val is not None:
                 costs[field] = val
@@ -346,41 +502,49 @@ class QuoteLineItem(ModelMixin):
 
     def calculate_price(self):
         components = self.get_component_costs()
-        
+
         # Ensure pricing rule is set
         if not self.pricing_rule:
-            rule = PricingRule.objects.filter(category=self.category, is_active=True).first()
+            rule = PricingRule.objects.filter(
+                category=self.category, is_active=True
+            ).first()
             if rule:
                 self.pricing_rule = rule
-        
+
         # Calculate assembled_cost using only components specified in the pricing rule
         if self.pricing_rule and self.pricing_rule.cost_components:
             self.assembled_cost = sum(
-                components.get(c, Decimal("0")) 
+                components.get(c, Decimal("0"))
                 for c in self.pricing_rule.cost_components
             )
         else:
             # Fallback: sum all available components (for fixed_price or price_range rules with no components)
-            self.assembled_cost = sum(components.values()) if components else Decimal("0.00")
-        
+            self.assembled_cost = (
+                sum(components.values()) if components else Decimal("0.00")
+            )
+
         # Calculate client unit price
         if self.is_price_override and self.override_price is not None:
             self.client_unit_price = self.override_price
         elif self.pricing_rule:
-            self.client_unit_price = self.pricing_rule.calculate_unit_price(components, self.range_price)
+            self.client_unit_price = self.pricing_rule.calculate_unit_price(
+                components, self.range_price
+            )
         else:
             self.client_unit_price = Decimal("0.00")
-        
+
         # Calculate one-time fees
         if self.pricing_rule:
-            self.one_time_fee_total = self.pricing_rule.calculate_one_time_fees(self.fee_overrides or {})
+            self.one_time_fee_total = self.pricing_rule.calculate_one_time_fees(
+                self.fee_overrides or {}
+            )
         else:
             self.one_time_fee_total = Decimal("0.00")
-        
+
         # Calculate line total
-        self.line_total = (self.client_unit_price * self.quantity + self.one_time_fee_total).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        self.line_total = (
+            self.client_unit_price * self.quantity + self.one_time_fee_total
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     def save(self, *args, **kwargs):
         self.calculate_price()
@@ -391,16 +555,33 @@ class QuoteLineItem(ModelMixin):
 # QuoteServiceLine — vendor services (screen printing, etc.)
 # ============================================================
 
+
 class QuoteServiceLine(ModelMixin):
-    quote = models.ForeignKey(Quote, on_delete=models.CASCADE, related_name="service_lines")
-    vendor_service = models.ForeignKey("purchase_order.VendorService", on_delete=models.SET_NULL, null=True, blank=True)
+    quote = models.ForeignKey(
+        Quote, on_delete=models.CASCADE, related_name="service_lines"
+    )
+    vendor_service = models.ForeignKey(
+        "purchase_order.VendorService", on_delete=models.SET_NULL, null=True, blank=True
+    )
     description = models.CharField(max_length=512)
     quantity = models.PositiveIntegerField(default=1)
-    vendor_rate = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    client_rate = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    markup_method = models.CharField(max_length=32, choices=MarginTypeChoices.choices, default=MarginTypeChoices.PERCENT_MARGIN)
-    markup_value = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal("0.00"))
-    line_total = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
+    vendor_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    client_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    markup_method = models.CharField(
+        max_length=32,
+        choices=MarginTypeChoices.choices,
+        default=MarginTypeChoices.PERCENT_MARGIN,
+    )
+    markup_value = models.DecimalField(
+        max_digits=16, decimal_places=4, default=Decimal("0.00")
+    )
+    line_total = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
 
     def save(self, *args, **kwargs):
         if self.markup_method == MarginTypeChoices.FIXED_MARGIN:
@@ -427,11 +608,8 @@ class QuoteServiceLine(ModelMixin):
 class ProposalTemplate(models.Model):
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
-    template_type = models.CharField(
-        max_length=32,
-        choices=ProposalTemplateTypeChoices.choices,
-        default=ProposalTemplateTypeChoices.PROPOSAL,
-        db_index=True,
+    merch_items = models.ManyToManyField(
+        MerchItem, related_name="proposal_templates", blank=False
     )
     thumbnail = models.ImageField(
         upload_to="quoting/proposal_templates/thumbnails/",

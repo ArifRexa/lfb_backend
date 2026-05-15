@@ -51,14 +51,14 @@ class ProposalTemplateAdmin(admin.ModelAdmin):
     list_display = [
         "id",
         "name",
-        "template_type",
         "created_by",
         "created_at",
     ]
-    list_filter = ["template_type", "created_at"]
-    search_fields = ["name", "description"]
+    list_filter = ["merch_items", "created_at"]
+    search_fields = ["name", "description", "merch_items__name"]
     readonly_fields = ["created_at"]
     raw_id_fields = ["created_by"]
+    filter_horizontal = ["merch_items"]
     list_select_related = ["created_by"]
 
 

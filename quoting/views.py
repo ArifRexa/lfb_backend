@@ -91,9 +91,9 @@ from quoting.services.email_service import send_proposal_email
     ),
 )
 class QuoteViewSet(viewsets.ModelViewSet):
-    queryset = Quote.objects.select_related("client", "prepared_by", "project").prefetch_related(
-        "line_items", "line_items__pricing_rule", "service_lines"
-    )
+    queryset = Quote.objects.select_related(
+        "client", "prepared_by", "project"
+    ).prefetch_related("line_items", "line_items__pricing_rule", "service_lines")
     serializer_class = QuoteSerializer
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_fields = ["status", "client", "project"]
@@ -108,8 +108,14 @@ class QuoteViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def send_to_client(self, request, pk=None):
         quote = self.get_object()
-        if quote.status not in [QuoteStatusChoices.DRAFT, QuoteStatusChoices.PENDING_REVIEW]:
-            return Response({"error": f"Cannot send quote in '{quote.status}' status"}, status=status.HTTP_400_BAD_REQUEST)
+        if quote.status not in [
+            QuoteStatusChoices.DRAFT,
+            QuoteStatusChoices.PENDING_REVIEW,
+        ]:
+            return Response(
+                {"error": f"Cannot send quote in '{quote.status}' status"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         quote.status = QuoteStatusChoices.SENT
         quote.save()
         return Response(QuoteSerializer(quote).data)
@@ -118,7 +124,10 @@ class QuoteViewSet(viewsets.ModelViewSet):
     def approve(self, request, pk=None):
         quote = self.get_object()
         if quote.status != QuoteStatusChoices.SENT:
-            return Response({"error": f"Cannot approve quote in '{quote.status}' status"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": f"Cannot approve quote in '{quote.status}' status"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         quote.status = QuoteStatusChoices.APPROVED
         quote.save()
         return Response(QuoteSerializer(quote).data)
@@ -142,11 +151,13 @@ class QuoteViewSet(viewsets.ModelViewSet):
         quote = self.get_object()
         try:
             result = QuoteConverter.convert_to_order(quote)
-            return Response({
-                "quote_code": result["quote"].code,
-                "client_order_id": result["client_order"].pk,
-                "purchase_order_ids": [po.pk for po in result["purchase_orders"]],
-            })
+            return Response(
+                {
+                    "quote_code": result["quote"].code,
+                    "client_order_id": result["client_order"].pk,
+                    "purchase_order_ids": [po.pk for po in result["purchase_orders"]],
+                }
+            )
         except (ValueError, ValidationError) as e:
             if isinstance(e, ValidationError):
                 detail = e.message_dict if hasattr(e, "message_dict") else e.messages
@@ -158,14 +169,19 @@ class QuoteViewSet(viewsets.ModelViewSet):
     def create_revision(self, request, pk=None):
         original = self.get_object()
         new_quote = Quote.objects.create(
-            client=original.client, project=original.project,
-            prepared_by=original.prepared_by, title=original.title,
-            notes=original.notes, client_message=original.client_message,
-            tax_rate=original.tax_rate, shipping_cost=original.shipping_cost,
+            client=original.client,
+            project=original.project,
+            prepared_by=original.prepared_by,
+            title=original.title,
+            notes=original.notes,
+            client_message=original.client_message,
+            tax_rate=original.tax_rate,
+            shipping_cost=original.shipping_cost,
             shipping_estimate=original.shipping_estimate,
             ship_to_address=original.ship_to_address,
             status=QuoteStatusChoices.DRAFT,
-            version=original.version + 1, parent_quote=original,
+            version=original.version + 1,
+            parent_quote=original,
         )
         for li in original.line_items.all():
             li.pk = None
@@ -199,7 +215,9 @@ class QuoteViewSet(viewsets.ModelViewSet):
                     "margin_per_unit": serializers.CharField(),
                 },
             ),
-            400: OpenApiResponse(description="No active pricing rule found for category"),
+            400: OpenApiResponse(
+                description="No active pricing rule found for category"
+            ),
         },
     )
     @action(detail=False, methods=["post"])
@@ -208,28 +226,45 @@ class QuoteViewSet(viewsets.ModelViewSet):
         ser = PriceCalcRequestSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
-        rule = PricingRule.objects.filter(category=d["category"], is_active=True).first()
+        rule = PricingRule.objects.filter(
+            category=d["category"], is_active=True
+        ).first()
         if not rule:
-            return Response({"error": f"No pricing rule for category '{d['category']}'"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": f"No pricing rule for category '{d['category']}'"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        components = {k: d[k] for k in ["blank_cost", "print_cost", "tagging_cost", "decoration_cost", "item_cost"] if d.get(k)}
+        components = {
+            k: d[k]
+            for k in [
+                "blank_cost",
+                "print_cost",
+                "tagging_cost",
+                "decoration_cost",
+                "item_cost",
+            ]
+            if d.get(k)
+        }
         assembled = sum(components.values())
         unit_price = rule.calculate_unit_price(components, d.get("range_price"))
         qty = d["quantity"]
         fees = rule.calculate_one_time_fees()
 
-        return Response({
-            "category": d["category"],
-            "rule_name": rule.name,
-            "formula": rule.formula_display,
-            "assembled_cost": str(assembled),
-            "client_unit_price": str(unit_price),
-            "quantity": qty,
-            "line_subtotal": str(unit_price * qty),
-            "one_time_fees": str(fees),
-            "line_total": str(unit_price * qty + fees),
-            "margin_per_unit": str(unit_price - assembled),
-        })
+        return Response(
+            {
+                "category": d["category"],
+                "rule_name": rule.name,
+                "formula": rule.formula_display,
+                "assembled_cost": str(assembled),
+                "client_unit_price": str(unit_price),
+                "quantity": qty,
+                "line_subtotal": str(unit_price * qty),
+                "one_time_fees": str(fees),
+                "line_total": str(unit_price * qty + fees),
+                "margin_per_unit": str(unit_price - assembled),
+            }
+        )
 
     @extend_schema(
         operation_id="quote_calculate_shipping",
@@ -256,12 +291,16 @@ class QuoteViewSet(viewsets.ModelViewSet):
         if rule:
             client_cost = rule.calculate(actual)
         else:
-            client_cost = (actual * Decimal("1.15") + Decimal("2.00")).quantize(Decimal("0.01"))
-        return Response({
-            "actual_cost": str(actual),
-            "client_cost": str(client_cost),
-            "markup_amount": str(client_cost - actual),
-        })
+            client_cost = (actual * Decimal("1.15") + Decimal("2.00")).quantize(
+                Decimal("0.01")
+            )
+        return Response(
+            {
+                "actual_cost": str(actual),
+                "client_cost": str(client_cost),
+                "markup_amount": str(client_cost - actual),
+            }
+        )
 
 
 class QuoteLineItemViewSet(viewsets.ModelViewSet):
@@ -319,10 +358,12 @@ class ShippingMarkupRuleViewSet(viewsets.ModelViewSet):
 
 
 class ProposalTemplateViewSet(viewsets.ModelViewSet):
-    queryset = ProposalTemplate.objects.select_related("created_by")
+    queryset = ProposalTemplate.objects.select_related("created_by").prefetch_related(
+        "merch_items"
+    )
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
-    filterset_fields = ["template_type", "created_by"]
+    filterset_fields = ["merch_items", "created_by"]
     search_fields = ["name", "description"]
     ordering_fields = ["created_at", "name"]
     ordering = ["-created_at"]
@@ -362,9 +403,9 @@ class ProposalViewSet(viewsets.ModelViewSet):
                 {"error": f"Cannot send proposal in '{proposal.status}' status."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if not proposal.rendered_html.strip():
+        if not proposal.html_design.strip():
             return Response(
-                {"error": "Proposal has no rendered HTML to send."},
+                {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         proposal_id = proposal.pk
@@ -411,6 +452,7 @@ class PublicProposalViewSet(viewsets.GenericViewSet):
     """
     Public client actions on a proposal via public_token.
     """
+
     queryset = Proposal.objects.select_related("quote", "quote__client")
     serializer_class = ProposalSerializer
     lookup_field = "public_token"

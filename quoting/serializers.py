@@ -5,6 +5,7 @@ from user.models import User, Address
 from project.models import Project
 from inventory.models import Product
 from purchase_order.models import Vendor, VendorService
+from project.models.catalog import MerchItem
 from quoting.services.proposal_public_urls import get_public_action_urls
 from quoting.models import (
     Quote,
@@ -459,13 +460,22 @@ class ShippingCalcRequestSerializer(serializers.Serializer):
     actual_cost = serializers.DecimalField(max_digits=16, decimal_places=2)
 
 
+class MerchItemMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MerchItem
+        fields = ["id", "name"]
+
+
 class ProposalTemplateSerializer(serializers.ModelSerializer):
+    merch_items = MerchItemMiniSerializer(many=True, read_only=True)
+    merch_item_ids = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=MerchItem.objects.all(),
+        source="merch_items",
+        write_only=True,
+    )
     created_by = UserMiniSerializer(read_only=True)
     thumbnail_url = serializers.SerializerMethodField()
-    template_type_display = serializers.CharField(
-        source="get_template_type_display",
-        read_only=True,
-    )
 
     class Meta:
         model = ProposalTemplate
@@ -473,8 +483,8 @@ class ProposalTemplateSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
-            "template_type",
-            "template_type_display",
+            "merch_items",
+            "merch_item_ids",
             "thumbnail",
             "thumbnail_url",
             "html_design",
@@ -483,6 +493,18 @@ class ProposalTemplateSerializer(serializers.ModelSerializer):
             "created_at",
         ]
         read_only_fields = ["id", "created_by", "created_at"]
+
+    def validate(self, attrs):
+        merch_items = attrs.get("merch_items")
+        if self.instance is None and not merch_items:
+            raise serializers.ValidationError(
+                {"merch_item_ids": "At least one merch item is required."}
+            )
+        if merch_items is not None and not merch_items:
+            raise serializers.ValidationError(
+                {"merch_item_ids": "At least one merch item is required."}
+            )
+        return attrs
 
     def get_thumbnail_url(self, obj):
         if not obj.thumbnail:
@@ -494,12 +516,9 @@ class ProposalTemplateSerializer(serializers.ModelSerializer):
 
 
 class ProposalTemplateListSerializer(serializers.ModelSerializer):
+    merch_items = MerchItemMiniSerializer(many=True, read_only=True)
     created_by_name = serializers.CharField(source="created_by.name", read_only=True)
     thumbnail_url = serializers.SerializerMethodField()
-    template_type_display = serializers.CharField(
-        source="get_template_type_display",
-        read_only=True,
-    )
 
     class Meta:
         model = ProposalTemplate
@@ -507,8 +526,7 @@ class ProposalTemplateListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
-            "template_type",
-            "template_type_display",
+            "merch_items",
             "thumbnail_url",
             "created_by",
             "created_by_name",
@@ -566,11 +584,17 @@ class ProposalSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         if self.instance and self.instance.status != ProposalStatusChoices.DRAFT:
             errors = {}
-            if "html_design" in attrs and attrs["html_design"] != self.instance.html_design:
+            if (
+                "html_design" in attrs
+                and attrs["html_design"] != self.instance.html_design
+            ):
                 errors["html_design"] = (
                     "Proposal HTML cannot be changed after it has been sent."
                 )
-            if "json_design" in attrs and attrs.get("json_design") != self.instance.json_design:
+            if (
+                "json_design" in attrs
+                and attrs.get("json_design") != self.instance.json_design
+            ):
                 errors["json_design"] = (
                     "Proposal design cannot be changed after it has been sent."
                 )
