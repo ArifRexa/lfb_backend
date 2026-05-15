@@ -461,7 +461,8 @@ class Proposal(ModelMixin):
         related_name="proposals",
     )
     client_email = models.EmailField()
-    rendered_html = models.TextField()
+    html_design = models.TextField(blank=True, default="")
+    json_design = models.JSONField(null=True, blank=True)
     public_token = models.UUIDField(
         default=uuid.uuid4,
         unique=True,

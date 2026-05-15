@@ -535,8 +535,8 @@ class ProposalSerializer(serializers.ModelSerializer):
             "quote",
             "quote_code",
             "client_email",
-            "rendered_html",
-            "public_token",
+            "html_design",
+            "json_design",
             "action_urls",
             "status",
             "revision_comment",
@@ -565,10 +565,17 @@ class ProposalSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         if self.instance and self.instance.status != ProposalStatusChoices.DRAFT:
-            if "rendered_html" in attrs and attrs["rendered_html"] != self.instance.rendered_html:
-                raise serializers.ValidationError(
-                    {"rendered_html": "Proposal HTML cannot be changed after it has been sent."}
+            errors = {}
+            if "html_design" in attrs and attrs["html_design"] != self.instance.html_design:
+                errors["html_design"] = (
+                    "Proposal HTML cannot be changed after it has been sent."
                 )
+            if "json_design" in attrs and attrs.get("json_design") != self.instance.json_design:
+                errors["json_design"] = (
+                    "Proposal design cannot be changed after it has been sent."
+                )
+            if errors:
+                raise serializers.ValidationError(errors)
         return attrs
 
 
