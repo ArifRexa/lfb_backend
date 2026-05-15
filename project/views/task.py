@@ -29,6 +29,16 @@ from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils import format_duration_hhmmday, format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
+from project.pdf_branding import (
+    LFB_COMPANY_ADDRESS,
+    LFB_COMPANY_EMAIL,
+    LFB_COMPANY_NAME,
+    LFB_COMPANY_PHONE,
+    LFB_COMPANY_WEBSITE,
+    format_lfb_readable_date,
+    format_lfb_readable_datetime,
+    lfb_logo_data_uri,
+)
 from project.filters import (
     BillableTaskReportFilterSet,
     TaskAssetFilterSet,
@@ -168,50 +178,12 @@ BILLABLE_TASK_EXPORT_RENAME_COLUMNS = {
     "due_at": "Due At",
 }
 
-BILLABLE_TASK_PDF_RENAME_COLUMNS = {
-    **BILLABLE_TASK_EXPORT_RENAME_COLUMNS,
-    "id": "ID",
-    "name": "Task",
-    "cumulative_hours": "Hours",
-    "min_timer_date": "First Track",
-    "max_timer_date": "Last Track",
-    "created_at": "Created",
-    "updated_at": "Updated",
-    "invoice_id": "Invoice",
-    "project_name": "Project",
-    "project_id": "Proj ID",
-    "client_name": "Client",
-    "due_at": "Due",
-}
-
-BILLABLE_TASK_PDF_TABLE_SECTIONS = [
-    {
-        "title": "Task & tracking",
-        "columns": [
-            "id",
-            "name",
-            "is_timer_billable",
-            "cumulative_hours",
-            "min_timer_date",
-            "max_timer_date",
-            "status",
-            "invoice_id",
-        ],
-    },
-    {
-        "title": "Project & assignment",
-        "columns": [
-            "id",
-            "project_name",
-            "assignee_name",
-            "assigned_by_name",
-            "project_id",
-            "client_name",
-            "created_at",
-            "updated_at",
-            "due_at",
-        ],
-    },
+BILLABLE_TASK_PDF_HEADERS = [
+    "Tracking Period",
+    "Task Name",
+    "Project Name",
+    "Client Name",
+    "Tracked Hours",
 ]
 
 
@@ -270,18 +242,42 @@ class TaskReportViewSet(ExportMixin):
         return value
 
     @staticmethod
-    def _format_billable_task_pdf_value(col, value):
-        if value is None or value == "":
-            return value
-        if col in (
-            "created_at",
-            "updated_at",
-            "due_at",
+    def _format_billable_task_pdf_date(value):
+        return format_lfb_readable_date(value)
+
+    @classmethod
+    def _format_billable_task_tracking_period(cls, min_date, max_date):
+        first = cls._format_billable_task_pdf_date(min_date)
+        last = cls._format_billable_task_pdf_date(max_date)
+        if first and last:
+            return first if first == last else f"{first} - {last}"
+        return first or last or "—"
+
+    @classmethod
+    def prepare_billable_task_pdf_rows(cls, queryset):
+        rows = []
+        for row in queryset.values(
             "min_timer_date",
             "max_timer_date",
-        ) and isinstance(value, (datetime.datetime, datetime.date)):
-            return value.strftime("%Y-%m-%d")
-        return value
+            "name",
+            "project_name",
+            "client_name",
+            "cumulative_hours",
+        ):
+            hours = row["cumulative_hours"]
+            rows.append(
+                [
+                    cls._format_billable_task_tracking_period(
+                        row["min_timer_date"],
+                        row["max_timer_date"],
+                    ),
+                    row["name"] or "",
+                    row["project_name"] or "",
+                    row["client_name"] or "",
+                    "" if hours is None else hours,
+                ]
+            )
+        return BILLABLE_TASK_PDF_HEADERS, rows
 
     def _billable_tasks_export_kwargs(self, request):
         return {
@@ -380,17 +376,23 @@ class TaskReportViewSet(ExportMixin):
         url_path="reports/billable-tasks/export/pdf",
     )
     def export_billable_tasks_pdf(self, request):
-        kwargs = self._billable_tasks_export_kwargs(request)
-        kwargs["rename_columns"] = BILLABLE_TASK_PDF_RENAME_COLUMNS
-        kwargs["format_types"] = [
-            self._format_billable_task_export_value,
-            self._format_billable_task_pdf_value,
-        ]
-        kwargs["table_sections"] = BILLABLE_TASK_PDF_TABLE_SECTIONS
+        queryset = self.get_billable_tasks_report_queryset(request)
+        headers, rows = self.prepare_billable_task_pdf_rows(queryset)
         return self.export_pdf(
+            request=request,
             template_name="project/billable_task.html",
             title="Billable Tasks Report",
-            **kwargs,
+            filename=f"Billable Tasks Report {timezone.now()}",
+            prepared_export=(headers, rows),
+            extra_context={
+                "generated_at": format_lfb_readable_datetime(),
+                "logo_data_uri": lfb_logo_data_uri(),
+                "company_name": LFB_COMPANY_NAME,
+                "company_address": LFB_COMPANY_ADDRESS,
+                "company_email": LFB_COMPANY_EMAIL,
+                "company_phone": LFB_COMPANY_PHONE,
+                "company_website": LFB_COMPANY_WEBSITE,
+            },
         )
 
 

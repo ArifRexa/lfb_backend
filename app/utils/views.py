@@ -393,48 +393,56 @@ class ExportMixin:
         filename: str = "",
         title: str = "",
         table_sections: list | None = None,
+        prepared_export: tuple[list, list] | None = None,
         extra_context: dict | None = None,
         *args,
         **kwargs,
     ):
-        queryset = queryset if queryset else self.filter_queryset(self.get_queryset())
-        columns = self.get_export_columns(request, columns or [])
-        if not columns:
-            return HttpResponse("No columns to export", status=400)
-
-        ordered_column = ordered_column or columns
-        ordered_column = [c for c in ordered_column if c in columns] + [
-            c for c in columns if c not in ordered_column
-        ]
-        rename_columns = {
-            k: v for k, v in (rename_columns or {}).items() if k in columns
-        }
-
-        headers, rows = self.prepare_export_rows(
-            queryset,
-            columns=columns,
-            rename_columns=rename_columns,
-            ordered_column=ordered_column,
-            format_types=format_types,
-        )
-        if not rows:
-            return HttpResponse("No data to export", status=204)
-
-        col_order = [c for c in ordered_column if c in columns] + [
-            c for c in columns if c not in ordered_column
-        ]
         context = {
             "title": title or self.get_export_file_name(),
             "generated_at": timezone.now().strftime("%Y-%m-%d %H:%M:%S"),
             **(extra_context or {}),
         }
-        if table_sections:
-            context["table_sections"] = self._slice_export_table_sections(
-                headers, rows, col_order, table_sections
-            )
-            if not context["table_sections"]:
-                return HttpResponse("No data to export", status=204)
+
+        if prepared_export:
+            headers, rows = prepared_export
         else:
+            queryset = (
+                queryset if queryset else self.filter_queryset(self.get_queryset())
+            )
+            columns = self.get_export_columns(request, columns or [])
+            if not columns:
+                return HttpResponse("No columns to export", status=400)
+
+            ordered_column = ordered_column or columns
+            ordered_column = [c for c in ordered_column if c in columns] + [
+                c for c in columns if c not in ordered_column
+            ]
+            rename_columns = {
+                k: v for k, v in (rename_columns or {}).items() if k in columns
+            }
+
+            headers, rows = self.prepare_export_rows(
+                queryset,
+                columns=columns,
+                rename_columns=rename_columns,
+                ordered_column=ordered_column,
+                format_types=format_types,
+            )
+            col_order = [c for c in ordered_column if c in columns] + [
+                c for c in columns if c not in ordered_column
+            ]
+            if table_sections:
+                context["table_sections"] = self._slice_export_table_sections(
+                    headers, rows, col_order, table_sections
+                )
+                if not context["table_sections"]:
+                    return HttpResponse("No data to export", status=204)
+
+        if not rows:
+            return HttpResponse("No data to export", status=204)
+
+        if not context.get("table_sections"):
             context["headers"] = headers
             context["rows"] = rows
         try:
