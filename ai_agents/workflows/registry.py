@@ -989,6 +989,105 @@ WORKFLOW_REGISTRY = {
         "confirm_required": False,
         "allowed_roles": _ALL_INTERNAL_ROLES,
     },
+    # ─────────────────────────────────────────────
+    # CLIENT PORTAL WORKFLOWS
+    # ─────────────────────────────────────────────
+    "request_revision": {
+        "id": "request_revision",
+        "name": "Request Revision",
+        "type": "guided_write",
+        "agent": "project_management",
+        "triggers": [
+            "request revision",
+            "request a revision",
+            "i need changes",
+            "need changes on",
+            "please make changes",
+            "revise this",
+            "revise my project",
+            "i have feedback",
+            "can you make changes",
+            "please update the design",
+        ],
+        "required_entities": ["project_id", "revision_notes"],
+        "optional_entities": ["project_code"],
+        "steps": [
+            {
+                "name": "resolve_project_for_revision",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_portal_handlers.resolve_project_for_revision",
+            },
+            {
+                "name": "collect_revision_details",
+                "type": "llm",
+                "description": (
+                    "If the project wasn't identified or revision notes are missing, "
+                    "ask the client which project they're referring to and what changes they need."
+                ),
+            },
+            {
+                "name": "confirm_revision_request",
+                "type": "hitl",
+                "description": "Client reviews the revision request details before submitting",
+            },
+            {
+                "name": "execute_request_revision",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_portal_handlers.execute_request_revision",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": [UserRoleChoices.CLIENT],
+    },
+    "approve_deliverable": {
+        "id": "approve_deliverable",
+        "name": "Approve Quote or Proposal",
+        "type": "guided_write",
+        "agent": "project_management",
+        "triggers": [
+            "approve the quote",
+            "approve quote",
+            "i approve the quote",
+            "accept the quote",
+            "approve the proposal",
+            "approve proposal",
+            "i approve the proposal",
+            "accept the proposal",
+            "looks good, proceed",
+            "looks good proceed",
+            "let's move forward",
+            "let's proceed",
+        ],
+        "required_entities": ["deliverable_type", "deliverable_id"],
+        "optional_entities": ["notes"],
+        "steps": [
+            {
+                "name": "load_deliverable_for_approval",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_portal_handlers.load_deliverable_for_approval",
+            },
+            {
+                "name": "collect_missing_details",
+                "type": "llm",
+                "description": (
+                    "If the deliverable type or ID is missing, ask the client "
+                    "whether they want to approve a quote or proposal and which one."
+                ),
+            },
+            {
+                "name": "confirm_approval",
+                "type": "hitl",
+                "description": "Client confirms they want to approve, optionally adding notes",
+            },
+            {
+                "name": "execute_approve_deliverable",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_portal_handlers.execute_approve_deliverable",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": [UserRoleChoices.CLIENT],
+    },
 }
 
 

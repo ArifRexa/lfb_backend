@@ -70,6 +70,7 @@ from ai_agents.tools.proposal_skill_tools import (
 from ai_agents.tools.client_tools import SearchClientsTool, GetClientDetailsTool
 from ai_agents.tools.project_management_tools import SearchProjectsTool, GetProjectDetailsByIdTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
+from ai_agents.tools.client_write_tools import ClientApproveProposalTool
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
@@ -136,6 +137,8 @@ class ProposalAgent:
             SearchClientsTool(),
             GetClientDetailsTool(),
             RememberPreferenceTool(),
+            # Client portal — client-side proposal approval (HITL-gated)
+            ClientApproveProposalTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:

@@ -52,6 +52,13 @@ from .catalog_tools import (
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
+from .client_inventory_tools import GetClientInventoryTool
+from .client_portal_tools import GetTaskProgressTool, GetRecentActivityTool
+from .client_write_tools import (
+    ClientApproveQuoteTool,
+    ClientApproveProposalTool,
+    RequestRevisionTool,
+)
 from .fireflies_tools import (
     SearchFirefliesMeetingsTool,
     GetFirefliesMeetingDetailsTool,

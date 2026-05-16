@@ -82,6 +82,15 @@ from ai_agents.tools import (
     GetProjectTimelineTool,
     ExportProjectSummaryTool,
 )
+from ai_agents.tools.catalog_tools import (
+    GetWorkTypesTool,
+    GetMerchItemsTool,
+    GetDecorationMethodsTool,
+    GetDeliveryMethodsTool,
+)
+from ai_agents.tools.client_inventory_tools import GetClientInventoryTool
+from ai_agents.tools.client_portal_tools import GetTaskProgressTool, GetRecentActivityTool
+from ai_agents.tools.client_write_tools import RequestRevisionTool
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +177,18 @@ class ProjectManagementAgent:
             SubmitDesignFeedbackTool(),
             GetProjectTimelineTool(),
             ExportProjectSummaryTool(),
+            # LFB catalog — what LFB offers (read-only, global data)
+            GetWorkTypesTool(),
+            GetMerchItemsTool(),
+            GetDecorationMethodsTool(),
+            GetDeliveryMethodsTool(),
+            # Client inventory — own products + global LFB products (scoped)
+            GetClientInventoryTool(),
+            # Client portal — activity feed and task progress (scoped, counts only)
+            GetTaskProgressTool(),
+            GetRecentActivityTool(),
+            # Client portal write (HITL-gated)
+            RequestRevisionTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:

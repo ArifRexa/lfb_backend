@@ -43,6 +43,7 @@ from ai_agents.tools.client_tools import SearchClientsTool, GetClientDetailsTool
 from ai_agents.tools.project_management_tools import SearchProjectsTool, GetProjectDetailsByIdTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
 from ai_agents.tools.inventory_tools import SearchProductsTool, SearchInventoryProductsTool, GetInventoryProductDetailsTool
+from ai_agents.tools.client_write_tools import ClientApproveQuoteTool
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
@@ -99,6 +100,8 @@ class QuoteAgent:
             SearchInventoryProductsTool(),
             GetInventoryProductDetailsTool(),
             RememberPreferenceTool(),
+            # Client portal — client-side quote approval (HITL-gated)
+            ClientApproveQuoteTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:

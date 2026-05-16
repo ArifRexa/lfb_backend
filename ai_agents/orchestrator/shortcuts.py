@@ -731,6 +731,74 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "slack_management",
         None,
     ),
+    # Client portal — revision requests
+    (
+        re.compile(r"\b(request|need|want|asking\s+for)\b.+\brevision\b", re.I),
+        "project_management",
+        "request_revision",
+    ),
+    (
+        re.compile(r"\b(revise|i\s+have\s+feedback)\b.+\bproject\b", re.I),
+        "project_management",
+        "request_revision",
+    ),
+    (
+        re.compile(r"\bi\s+need\s+(some\s+)?changes\b", re.I),
+        "project_management",
+        "request_revision",
+    ),
+    (
+        re.compile(r"\bplease\s+make\s+(some\s+)?changes\b", re.I),
+        "project_management",
+        "request_revision",
+    ),
+    # Client portal — approve_deliverable workflow (ambiguous/polite phrases only)
+    # Note: "approve the quote" → quote_management (has ClientApproveQuoteTool)
+    #       "I approve the proposal" → proposal_management (has ClientApproveProposalTool)
+    #       These ambiguous phrases need the guided workflow to clarify
+    (
+        re.compile(r"\baccept\s+the\s+(quote|proposal)\b", re.I),
+        "project_management",
+        "approve_deliverable",
+    ),
+    (
+        re.compile(r"\blooks\s+good[,.]?\s*(proceed|go\s+ahead|move\s+forward)?\b", re.I),
+        "project_management",
+        "approve_deliverable",
+    ),
+    (
+        re.compile(r"\blet.s\s+(proceed|move\s+forward|go\s+ahead)\b", re.I),
+        "project_management",
+        "approve_deliverable",
+    ),
+    # Client portal — inventory reads (my qualifier → project_management before inventory_management)
+    (
+        re.compile(r"\b(show|see|list|get)\b.+\bmy\s+(inventory|products?|stock)\b", re.I),
+        "project_management",
+        None,
+    ),
+    # Client portal — LFB catalog reads
+    (
+        re.compile(r"\bwhat\s+(types?|kind)?\s*(of\s+)?(projects?|work|services?)\b.+(lfb|you|bravo)\b", re.I),
+        "project_management",
+        None,
+    ),
+    (
+        re.compile(r"\bwhat\s+(do\s+you|can\s+you|does\s+lfb)\b.*(do|offer|make|design)\b", re.I),
+        "project_management",
+        None,
+    ),
+    # Client portal — activity and progress
+    (
+        re.compile(r"\b(what.s\s+happening|any\s+updates?|recent\s+activity)\b", re.I),
+        "project_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(how\s+is|what.s\s+the\s+(progress|status))\b.+\bproject\b", re.I),
+        "project_management",
+        None,
+    ),
 ]
 
 
