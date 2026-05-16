@@ -35,7 +35,7 @@ from project.pdf_branding import (
     LFB_COMPANY_NAME,
     LFB_COMPANY_PHONE,
     LFB_COMPANY_WEBSITE,
-    format_lfb_readable_date,
+    format_lfb_date_range,
     format_lfb_readable_datetime,
     lfb_logo_data_uri,
 )
@@ -187,7 +187,7 @@ BILLABLE_TASK_PDF_HEADERS = [
 ]
 
 
-class TaskReportViewSet(ExportMixin):
+class TaskReportMixin(ExportMixin):
     report_querysets = {"get_billable_tasks": Task.objects.filter(is_billable=True)}
     billable_task_report_ordering = ["-created_at", "id"]
     billable_task_report_ordering_fields = BILLABLE_TASK_EXPORT_COLUMNS
@@ -213,7 +213,7 @@ class TaskReportViewSet(ExportMixin):
         return (
             TimeTracker.objects.filter(
                 task_id__in=Subquery(
-                    TaskReportViewSet._billable_task_related_task_ids_subquery()
+                    TaskReportMixin._billable_task_related_task_ids_subquery()
                 )
             )
             .order_by()
@@ -242,16 +242,8 @@ class TaskReportViewSet(ExportMixin):
         return value
 
     @staticmethod
-    def _format_billable_task_pdf_date(value):
-        return format_lfb_readable_date(value)
-
-    @classmethod
-    def _format_billable_task_tracking_period(cls, min_date, max_date):
-        first = cls._format_billable_task_pdf_date(min_date)
-        last = cls._format_billable_task_pdf_date(max_date)
-        if first and last:
-            return first if first == last else f"{first} - {last}"
-        return first or last or "—"
+    def _format_billable_task_tracking_period(min_date, max_date):
+        return format_lfb_date_range(min_date, max_date) or "—"
 
     @classmethod
     def prepare_billable_task_pdf_rows(cls, queryset):
@@ -396,7 +388,7 @@ class TaskReportViewSet(ExportMixin):
         )
 
 
-class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
+class TaskViewSet(BaseModelViewSet, TaskReportMixin):
     queryset = (
         Task.objects.select_related(
             "parent",
