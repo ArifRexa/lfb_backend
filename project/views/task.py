@@ -209,6 +209,43 @@ class TaskReportMixin(ExportMixin):
         ).values("id")
 
     @staticmethod
+    def _billable_project_tasks_filter():
+        return Task.objects.filter(
+            project_id=OuterRef("pk"),
+            parent__isnull=True,
+            parent_version__isnull=True,
+            is_timer_billable=True,
+        )
+
+    @classmethod
+    def _billable_project_min_timer_date_subquery(cls):
+        time_trackers = cls._billable_task_time_tracker_filter("id")
+        return (
+            cls._billable_project_tasks_filter()
+            .annotate(
+                task_min=Subquery(time_trackers.order_by("date").values("date")[:1])
+            )
+            .filter(task_min__isnull=False)
+            .order_by("task_min")
+            .values("task_min")[:1]
+        )
+
+    @classmethod
+    def _billable_project_max_timer_date_subquery(cls):
+        time_trackers = cls._billable_task_time_tracker_filter("id")
+        return (
+            cls._billable_project_tasks_filter()
+            .annotate(
+                task_max=Subquery(
+                    time_trackers.order_by("-date").values("date")[:1]
+                )
+            )
+            .filter(task_max__isnull=False)
+            .order_by("-task_max")
+            .values("task_max")[:1]
+        )
+
+    @staticmethod
     def _billable_task_cumulative_duration_subquery():
         return (
             TimeTracker.objects.filter(
@@ -377,6 +414,8 @@ class TaskReportMixin(ExportMixin):
             filename=f"Billable Tasks Report {timezone.now()}",
             prepared_export=(headers, rows),
             extra_context={
+                "report_title": "BILLABLE TASKS",
+                "column_widths": ["16%", "20%", "18%", "30%", "16%"],
                 "generated_at": format_lfb_readable_datetime(),
                 "logo_data_uri": lfb_logo_data_uri(),
                 "company_name": LFB_COMPANY_NAME,

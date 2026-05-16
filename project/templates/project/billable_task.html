@@ -99,32 +99,43 @@
         }
 
         .data-table thead th {
-            font-size: 9pt;
+            font-size: 8pt;
             font-weight: bold;
             text-align: left;
-            padding: 8pt 5pt;
+            padding: 3pt 4pt;
             border: none;
             border-bottom: 1px solid #888;
             background: #f3ebe3;
             color: #1a1a1a;
             vertical-align: bottom;
-            word-wrap: break-word;
-            line-height: 1.3;
+            line-height: 1.15;
+            overflow: hidden;
         }
 
         .data-table tbody td {
-            font-size: 9pt;
-            padding: 5pt 5pt;
+            font-size: 8pt;
+            padding: 2pt 4pt;
             border: none;
             border-bottom: 1px solid #ddd;
-            vertical-align: top;
-            word-wrap: break-word;
-            line-height: 1.35;
+            vertical-align: middle;
+            line-height: 1.2;
             color: #222;
+        }
+
+        .data-table .col-period,
+        .data-table .col-hours {
+            white-space: nowrap;
+        }
+
+        .data-table .col-client {
+            word-wrap: normal;
+            overflow-wrap: normal;
+            word-break: normal;
         }
 
         .data-table .col-hours {
             text-align: right;
+            white-space: nowrap;
         }
     </style>
 </head>
@@ -140,7 +151,7 @@
                 <p class="company-detail">{{ company_website }}</p>
             </td>
             <td style="width: 40%;" class="title-cell">
-                <p class="report-title">BILLABLE TASKS</p>
+                <p class="report-title">{{ report_title|default:"BILLABLE TASKS" }}</p>
             </td>
             <td style="width: 24%;" class="logo-wrap">
                 {% if logo_data_uri %}
@@ -154,8 +165,11 @@
         <thead>
             <tr>
                 {% for header in headers %}
-                <th style="width: {% cycle '24%' '28%' '17%' '19%' '12%' %}%;" {% if forloop.last %} class="col-hours"
-                    {% endif %}>{{ header }}</th>
+                <th
+                    {% if column_widths %}
+                    style="width: {% if forloop.counter == 1 %}{{ column_widths.0 }}{% elif forloop.counter == 2 %}{{ column_widths.1 }}{% elif forloop.counter == 3 %}{{ column_widths.2 }}{% elif forloop.counter == 4 %}{{ column_widths.3 }}{% else %}{{ column_widths.4 }}{% endif %};"
+                    {% endif %}
+                    class="{% if forloop.first %}col-period{% elif header == 'Client Name' %}col-client{% elif forloop.last %}col-hours{% endif %}">{{ header }}</th>
                 {% endfor %}
             </tr>
         </thead>
@@ -163,8 +177,12 @@
             {% for row in rows %}
             <tr>
                 {% for cell in row %}
-                <td{% if forloop.last %} class="col-hours" {% endif %}>{{ cell }}</td>
-                    {% endfor %}
+                <td
+                    {% if column_widths %}
+                    style="width: {% if forloop.counter == 1 %}{{ column_widths.0 }}{% elif forloop.counter == 2 %}{{ column_widths.1 }}{% elif forloop.counter == 3 %}{{ column_widths.2 }}{% elif forloop.counter == 4 %}{{ column_widths.3 }}{% else %}{{ column_widths.4 }}{% endif %};"
+                    {% endif %}
+                    class="{% if forloop.first %}col-period{% elif forloop.last %}col-hours{% elif 'Status' in headers and forloop.counter == 3 %}col-client{% elif 'Status' not in headers and forloop.counter == 4 %}col-client{% endif %}">{{ cell }}</td>
+                {% endfor %}
             </tr>
             {% endfor %}
         </tbody>
