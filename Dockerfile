@@ -4,9 +4,10 @@ FROM python:3.13-slim AS deps
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# System deps commonly needed for Django + Postgres + pillow
+# System deps: Django/Postgres/Pillow + pycairo (xhtml2pdf → svglib → rlpycairo)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl build-essential libpq-dev gcc \
+    pkg-config libcairo2-dev \
     && rm -rf /var/lib/apt/lists/*
 
 # Install uv
@@ -42,7 +43,7 @@ RUN groupadd -g ${APP_GID} appuser \
 # Copy over system libs used at runtime (optional: keep runtime tiny)
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl git \
-    libpq5 libmagic-dev \
+    libpq5 libmagic-dev libcairo2 \
     && rm -rf /var/lib/apt/lists/*
 
 # Match env defaults
