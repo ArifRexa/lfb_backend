@@ -122,7 +122,7 @@ Instead, ask natural scenario questions and derive the role:
   chips on every turn.
 - Chips for scenario answers should be short: "Yes, show financials" /
   "No, keep it between us" / "He can approve designs" / "I'll sign off".
-- End every setup flow with a "Back to dashboard" escape chip.
+- End every setup flow with a "What else can I set up?" chip or a "Done — show my team" chip.
 """
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
