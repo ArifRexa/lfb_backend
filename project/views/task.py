@@ -214,7 +214,6 @@ class TaskReportMixin(ExportMixin):
             project_id=OuterRef("pk"),
             parent__isnull=True,
             parent_version__isnull=True,
-            is_timer_billable=True,
         )
 
     @classmethod
@@ -236,9 +235,7 @@ class TaskReportMixin(ExportMixin):
         return (
             cls._billable_project_tasks_filter()
             .annotate(
-                task_max=Subquery(
-                    time_trackers.order_by("-date").values("date")[:1]
-                )
+                task_max=Subquery(time_trackers.order_by("-date").values("date")[:1])
             )
             .filter(task_max__isnull=False)
             .order_by("-task_max")
@@ -260,6 +257,15 @@ class TaskReportMixin(ExportMixin):
             )
             .values("total")[:1]
         )
+
+    def _apply_billable_task_report_filters(self, request, qs):
+        backend = DjangoFilterBackend()
+        filter_view = type(
+            "BillableTaskReportFilterView",
+            (),
+            {"filterset_class": BillableTaskReportFilterSet},
+        )()
+        return backend.filter_queryset(request, qs, filter_view)
 
     def _order_billable_tasks_report_queryset(self, request, qs):
         ordering_view = type(
@@ -326,7 +332,6 @@ class TaskReportMixin(ExportMixin):
             Task.objects.filter(
                 parent__isnull=True,
                 parent_version__isnull=True,
-                is_timer_billable=True,
             )
             .annotate(
                 cumulative_hours=(
@@ -376,7 +381,7 @@ class TaskReportMixin(ExportMixin):
                 "due_at",
             )
         )
-        qs = BillableTaskReportFilterSet(request.query_params, queryset=qs).qs
+        qs = self._apply_billable_task_report_filters(request, qs)
         search = request.query_params.get("search", "").strip()
 
         if search:
@@ -384,7 +389,12 @@ class TaskReportMixin(ExportMixin):
 
         return self._order_billable_tasks_report_queryset(request, qs)
 
-    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/billable-tasks",
+        filterset_class=BillableTaskReportFilterSet,
+    )
     def get_billable_tasks(self, request):
         qs = self.paginate_queryset(self.get_billable_tasks_report_queryset(request))
         return self.get_paginated_response(qs)
