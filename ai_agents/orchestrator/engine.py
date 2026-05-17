@@ -440,6 +440,17 @@ class AgentOrchestrator:
                     await self._route_to_agent(agent_name, user_message, state)
                     return
 
+            # CLIENT fast-path: skip supervisor entirely, go straight to
+            # the dedicated client portal agent. Saves 1 LLM call per message.
+            if (
+                getattr(settings, "USE_WORKFLOW_ENGINE", False)
+                and self.user is not None
+                and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
+            ):
+                logger.debug("CLIENT user fast-path → client_portal")
+                await self._route_to_agent("client_portal", user_message, state)
+                return
+
             # Planner path: multi-domain queries get a plan + executor
             if getattr(settings, "BRAVO_USE_PLANNER", False):
                 from ai_agents.orchestrator.engine_planner import maybe_run_planner

@@ -48,10 +48,19 @@ logger = logging.getLogger(__name__)
 # call `scope_queryset_for_user` / `client_must` / `client_owns`.
 #
 AGENT_REGISTRY = {
+    # Dedicated client portal agent — the ONLY general-purpose agent for
+    # CLIENT-role users. All client read + write capability lives here.
+    # Specialized wizards (project_intake, client_team_onboarding) stay
+    # separate because they own multi-turn conversation flows.
+    "client_portal": {
+        "class": "ai_agents.agents.client_agent.ClientAgent",
+        "description": "All client-facing queries: projects, orders, quotes, proposals, revision requests, approvals, LFB portfolio, inventory",
+        "allowed_for_clients": True,
+    },
     "project_management": {
         "class": "ai_agents.agents.project_management_agent.ProjectManagementAgent",
         "description": "Project queries, lookups, and statistics",
-        "allowed_for_clients": True,
+        "allowed_for_clients": False,
     },
     "task_management": {
         "class": "ai_agents.agents.task_management_agent.TaskManagementAgent",
@@ -127,14 +136,14 @@ AGENT_REGISTRY = {
     "proposal_management": {
         "class": "ai_agents.agents.proposal_agent.ProposalAgent",
         "description": "Proposal lifecycle: versions, readiness, review routing, approval/rejection",
-        # Read-only access for clients to their own proposals is safe (scoped
-        # by client FK). Any write is still HITL-gated and client_must()-blocked.
-        "allowed_for_clients": True,
+        # Client proposal access is now served by client_portal agent.
+        "allowed_for_clients": False,
     },
     "quote_management": {
         "class": "ai_agents.agents.quote_agent.QuoteAgent",
         "description": "Quote lifecycle: create quotes with line items, pricing, send to client, approve/reject, convert to orders",
-        "allowed_for_clients": True,
+        # Client quote access is now served by client_portal agent.
+        "allowed_for_clients": False,
     },
     "vendor_management": {
         "class": "ai_agents.agents.vendor_agent.VendorAgent",
@@ -154,7 +163,8 @@ AGENT_REGISTRY = {
     "billing_management": {
         "class": "ai_agents.agents.billing_agent.BillingAgent",
         "description": "Invoice lookup, billing summary, payable bills, payment tracking",
-        "allowed_for_clients": True,
+        # Client billing/invoice queries are now served by client_portal agent.
+        "allowed_for_clients": False,
     },
     "handoff_management": {
         "class": "ai_agents.agents.handoff_agent.HandoffAgent",

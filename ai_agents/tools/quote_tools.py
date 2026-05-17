@@ -36,7 +36,8 @@ class SearchQuotesInput(BaseModel):
     """Input schema for SearchQuotesTool."""
 
     query: str = Field(
-        description="Search query - can be quote code, title, or client name"
+        default="",
+        description="Search query - quote code, title, or client name. Pass '' to list all."
     )
     status: Optional[str] = Field(
         default=None,
@@ -59,13 +60,13 @@ class SearchQuotesTool(BaseTool):
     """
     args_schema: Type[BaseModel] = SearchQuotesInput
 
-    def _run(self, query: str, status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
+    def _run(self, query: str = "", status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
         return self._search_quotes_sync(query, status, min(limit, 20))
 
-    async def _arun(self, query: str, status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
+    async def _arun(self, query: str = "", status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
         return await sync_to_async(self._search_quotes_sync)(query, status, min(limit, 20))
 
-    def _search_quotes_sync(self, query: str, status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
+    def _search_quotes_sync(self, query: str = "", status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
         """Execute quote search."""
         queryset = Quote.objects.select_related('client', 'project', 'prepared_by')
         queryset = scope_queryset_for_user(queryset, client_path="client")
