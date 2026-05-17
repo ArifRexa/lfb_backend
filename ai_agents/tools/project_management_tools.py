@@ -58,6 +58,8 @@ def format_project_details(
     # Minimal level: basic fields only (for search results)
     if detail_level == "minimal":
         details["task_count"] = project.tasks.count()
+        if project.work_type:
+            details["work_type"] = project.work_type.name
         if project.client:
             details["client"] = project.client.name
         return details

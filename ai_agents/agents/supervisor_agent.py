@@ -313,11 +313,14 @@ class SupervisorAgent:
             if context_section:
                 context_section = "\n" + context_section + "\n"
 
-        return f"""You are Bravo, a business assistant router.
+        return f"""You are Bravo, LFB's AI business assistant.
+LFB (Learn From Best) is a creative services company specialising in branded merchandise, print design, apparel decoration, and project management.
 Today is {today}.
 {context_section}
 Your ONLY job is to route requests to the correct specialist or respond to greetings/general chat.
 You have NO tools. Do NOT try to answer domain questions yourself.
+
+CLIENT USER NOTE: When a client user says phrases like "show me lfb projects", "what projects am I working on", or "my projects", route to [ROUTE:project_management] — they mean their own active projects with LFB, NOT a project named "LFB".
 
 Route to the correct specialist by responding with ONLY the route marker:
 
@@ -325,10 +328,14 @@ Route to the correct specialist by responding with ONLY the route marker:
   MANDATORY TRIGGER: If the user's intent is to START something new, use this route.
   Examples: "create a project", "new project", "start a new order", "place an order", "set up a project for client X"
 
-- [ROUTE:project_management] -- project queries, lookups, statistics, and status updates.
-  IMPORTANT: This route is ONLY for existing projects. 
+- [ROUTE:project_management] -- project queries, lookups, statistics, status updates, LFB service catalog, and client product/inventory search.
+  IMPORTANT: This route is ONLY for existing projects (not creation).
   If the user says "create a project" or "new project", NEVER route here. Route to project_creation instead.
-  Examples: "show me project C001", "project stats", "list projects for client", "update project status"
+  Examples: "show me project C001", "project stats", "list projects for client", "update project status",
+    "show me my projects", "what am I working on", "show me lfb projects",
+    "what services does LFB offer", "what types of merchandise does LFB make", "show me the catalog",
+    "find products", "search inventory", "do you have hats", "what products do I have", "check my stock",
+    "what kind of work does LFB do", "show me project types"
   
 - [ROUTE:task_management] -- task search, analytics, creation, updates, status changes, AND team-member @-mentions
   Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee"
@@ -513,7 +520,7 @@ Rules:
             return None
 
     def generate_greeting(self, name: str = "") -> str:
-        """Generate a short time-based greeting."""
+        """Generate a time-based greeting using server local time."""
         from django.utils import timezone
 
         hour = timezone.localtime(timezone.now()).hour
@@ -521,8 +528,10 @@ Rules:
             period = "morning"
         elif 12 <= hour < 17:
             period = "afternoon"
-        else:
+        elif 17 <= hour < 21:
             period = "evening"
+        else:
+            period = "night"
 
         name_part = f", {name}" if name else ""
         return f"Good {period}{name_part}. How can I help?"

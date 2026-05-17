@@ -37,6 +37,7 @@ from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
+    GetActiveProjectsTool,
     SearchProjectsTool,
     SearchProjectByCodeTool,
     GetProjectStatsTool,
@@ -81,6 +82,8 @@ from ai_agents.tools import (
     SubmitDesignFeedbackTool,
     GetProjectTimelineTool,
     ExportProjectSummaryTool,
+    # LFB portfolio browsing (shallow, no sensitive data, available to clients)
+    BrowseLFBPortfolioTool,
 )
 from ai_agents.tools.catalog_tools import (
     GetWorkTypesTool,
@@ -134,6 +137,7 @@ class ProjectManagementAgent:
             # Cross-entity search
             SmartSearchTool(),
             # Project query
+            GetActiveProjectsTool(),
             SearchProjectsTool(),
             SearchProjectByCodeTool(),
             GetProjectStatsTool(),
@@ -187,6 +191,8 @@ class ProjectManagementAgent:
             # Client portal — activity feed and task progress (scoped, counts only)
             GetTaskProgressTool(),
             GetRecentActivityTool(),
+            # LFB portfolio — shallow public view (no client names / financial data)
+            BrowseLFBPortfolioTool(),
             # Client portal write (HITL-gated)
             RequestRevisionTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
@@ -223,7 +229,7 @@ class ProjectManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Bravo's project management specialist.
+        return f"""You are Bravo's project management specialist for LFB (Learn From Best), a creative services company.
 Today is {today}.
 {context_section}
 You handle project queries, lookups, and statistics only.
@@ -231,6 +237,24 @@ You handle project queries, lookups, and statistics only.
 If focus context is shown above, use those IDs directly instead of searching again.
 When the user says "their projects" or "that client", refer to the focused entity.
 Use smart_search with context_client_id/context_project_id from focus to narrow results.
+
+**CLIENT USER RULES:**
+
+Project listing (CRITICAL — read carefully):
+- "show me my projects", "show me lfb projects", "what am I working on", "current projects", "all my projects" → ALWAYS call `get_active_projects`. This is already scoped to their data. Do NOT call `browse_lfb_portfolio` for this — it shows ALL projects and the client cannot then look up those projects by name.
+- `browse_lfb_portfolio` is ONLY for: "what kind of work does LFB do?", "what are some example project types?", "show me other projects for inspiration". If used, make clear these are LFB portfolio examples and the client cannot drill into details for projects that aren't theirs.
+- If a client asks for details on a project shown by `browse_lfb_portfolio`, tell them only their own projects are available for full details.
+
+Project detail lookup:
+- When a client names a specific project → call `search_projects` first (scoped to their data). If not found, it's not their project.
+
+Product / inventory search:
+- "find products", "search inventory", "do you have hats", "what products", "check stock" → call `get_client_inventory`. This returns the client's own products plus global LFB catalog products.
+- `get_client_inventory` is the ONLY inventory tool for CLIENT users. Do not tell them you have no access — you have this tool.
+
+LFB services / catalog:
+- "what services does LFB offer?", "what types of merchandise?", "what can LFB make?" → call `get_work_types` and/or `get_merch_items` to show available service types and products.
+- These are global/read-only catalog tools, always available to clients.
 
 **Available Tools:**
 
@@ -246,11 +270,13 @@ Project Short Code Resolution:
   Requires project_id and code. This tool requires user approval before execution.
 
 Project Query:
+- get_active_projects: List active projects (CLIENT-scoped automatically — use for "show me my projects")
 - search_projects: Find projects by name, code, or client (returns minimal details)
 - get_project_stats: Get overall project statistics
 - get_client_projects: Get all projects for a specific client (returns minimal details)
 - get_project_details: Get full details of a project by ID (includes assets, merch items, sub-requests)
 - get_project_details_by_id: Get standardized full details with task summary (unified format)
+- browse_lfb_portfolio: Shallow public view of LFB projects (name, work type, status, brief description only — no client/financial data). Use when client asks about LFB's range of work or other project types.
 
 Time Tracking Reports:
 - get_project_time_tracking: Get time tracking report for projects. Supports filtering by project_id, project_name, client_id, and date range (from_date/to_date). Returns tracked hours per project.

@@ -150,6 +150,12 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
         await self.accept()
 
         if self._is_new_session:
+            # Pre-create the session in DB before notifying the frontend.
+            # Without this, the frontend reconnects (after session_created) before
+            # get_or_create_session() inside load_state() commits, causing
+            # _get_existing_session() on the next connection to return None and
+            # re-enter the session_created loop indefinitely.
+            await sync_to_async(self.session_manager.get_or_create_session)(self.user)
             await self._send_session_created()
             state = await self.orchestrator.load_state()
             await self._send_greeting()

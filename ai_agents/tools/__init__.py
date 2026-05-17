@@ -199,6 +199,7 @@ from .reorder_tools import ReorderPastOrderTool
 from .design_feedback_tools import SubmitDesignFeedbackTool
 from .timeline_tools import GetProjectTimelineTool
 from .export_tools import ExportProjectSummaryTool
+from .project_tools import BrowseLFBPortfolioTool
 # Conversational task planner tools
 from .task_planner_tools import (
     PrepareTaskPlanTool,

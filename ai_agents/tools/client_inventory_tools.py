@@ -65,19 +65,23 @@ def _safe_product_dict(product: Product, *, is_own: bool) -> Dict[str, Any]:
 class GetClientInventoryTool(BaseTool):
     name: str = "get_client_inventory"
     description: str = """
-    Get inventory products for the current client.
+    Search or list inventory products for the current client.
 
     Returns two groups:
     - The client's own products (branded/stored merch tied to their account)
     - Global LFB products available to all clients (pass include_global=True)
 
-    Use this when the client asks about their inventory, stock levels, their products,
-    or what items LFB has available for them.
+    Use this when a client:
+    - Asks to search products: "do you have hats?", "find t-shirts", "search inventory for mugs"
+    - Asks about their stock: "what products do I have?", "show my inventory"
+    - Wants to see available LFB products: "what items can I order?", "show me your products"
 
+    Pass search= to filter by product name, SKU, brand, or category.
+    This is the ONLY inventory tool for CLIENT users.
     Does NOT expose cost prices, supplier names, or internal ops data.
 
     Returns: List of products with id, name, sku, category, brand, colors,
-    quantity, unit_price, is_own (True = client's product), and variants[].
+    quantity, unit_price, is_own (True = client's own product), and variants[].
     """
     args_schema: Type[BaseModel] = GetClientInventoryInput
 
