@@ -420,11 +420,11 @@ class TaskReportMixin(ExportMixin):
         return self.export_pdf(
             request=request,
             template_name="project/billable_task.html",
-            title="Billable Tasks Report",
-            filename=f"Billable Tasks Report {timezone.now()}",
+            title="Tasks Report",
+            filename=f"Tasks Report {timezone.now()}",
             prepared_export=(headers, rows),
             extra_context={
-                "report_title": "BILLABLE TASKS",
+                "report_title": "TASKS REPORT",
                 "column_widths": ["16%", "20%", "18%", "30%", "16%"],
                 "generated_at": format_lfb_readable_datetime(),
                 "logo_data_uri": lfb_logo_data_uri(),
