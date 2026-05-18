@@ -151,7 +151,12 @@
         <thead>
             <tr>
                 {% for header in headers %}
-                <th>{{ header }}</th>
+                <th
+                    {% if column_widths %}
+                    style="width: {% if forloop.counter == 1 %}{{ column_widths.0 }}{% elif forloop.counter == 2 %}{{ column_widths.1 }}{% elif forloop.counter == 3 %}{{ column_widths.2 }}{% elif forloop.counter == 4 %}{{ column_widths.3 }}{% elif forloop.counter == 5 %}{{ column_widths.4 }}{% elif forloop.counter == 6 %}{{ column_widths.5 }}{% elif forloop.counter == 7 %}{{ column_widths.6 }}{% elif forloop.counter == 8 %}{{ column_widths.7 }}{% else %}{{ column_widths.8 }}{% endif %};"
+                    {% endif %}
+                    class="{% if forloop.counter > 5 %}number{% elif forloop.counter == 1 or forloop.counter == 4 or forloop.counter == 5 %}nowrap{% endif %}"
+                >{{ header }}</th>
                 {% endfor %}
             </tr>
         </thead>
@@ -159,7 +164,11 @@
             {% for row in rows %}
             <tr>
                 {% for cell in row %}
-                <td class="{% if forloop.counter > 5 %}number{% elif forloop.counter == 1 or forloop.counter == 4 or forloop.counter == 5 %}nowrap{% endif %}">{{ cell }}</td>
+                <td
+                    {% if column_widths %}
+                    style="width: {% if forloop.counter == 1 %}{{ column_widths.0 }}{% elif forloop.counter == 2 %}{{ column_widths.1 }}{% elif forloop.counter == 3 %}{{ column_widths.2 }}{% elif forloop.counter == 4 %}{{ column_widths.3 }}{% elif forloop.counter == 5 %}{{ column_widths.4 }}{% elif forloop.counter == 6 %}{{ column_widths.5 }}{% elif forloop.counter == 7 %}{{ column_widths.6 }}{% elif forloop.counter == 8 %}{{ column_widths.7 }}{% else %}{{ column_widths.8 }}{% endif %};"
+                    {% endif %}
+                    class="{% if forloop.counter > 5 %}number{% elif forloop.counter == 1 or forloop.counter == 4 or forloop.counter == 5 %}nowrap{% endif %}">{{ cell }}</td>
                 {% endfor %}
             </tr>
             {% endfor %}
