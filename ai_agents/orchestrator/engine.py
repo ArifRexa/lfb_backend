@@ -386,10 +386,24 @@ class AgentOrchestrator:
                 return
 
             # If a domain agent is active, delegate directly (all roles).
+            # Exception: if the client is in client_portal but expresses a
+            # project creation intent, transfer to project_intake so the guided
+            # wizard starts instead of the portal trying to handle it.
             if (
                 current_agent_name != "supervisor"
                 and current_agent_name in AGENT_REGISTRY
             ):
+                if (
+                    current_agent_name == "client_portal"
+                    and self._is_project_creation_intent(user_message)
+                ):
+                    logger.debug(
+                        "CLIENT in client_portal expressed project creation intent "
+                        "— transferring to project_intake"
+                    )
+                    await self._route_to_agent("project_intake", user_message, state)
+                    return
+
                 logger.debug("Continuing with active agent: %s", current_agent_name)
                 self.active_agent = await sync_to_async(self.supervisor.get_agent)(
                     current_agent_name
