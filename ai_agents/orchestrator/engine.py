@@ -385,13 +385,7 @@ class AgentOrchestrator:
             if self._cancelled:
                 return
 
-            # --- NEW UNIFIED ROUTER PATH ---
-            if getattr(settings, "BRAVO_NEW_ROUTER", False):
-                if await self._route_via_llm_router(user_message, state, current_agent_name):
-                    return
-                # Router declined / fell through → continue to legacy path below
-
-            # If a domain agent is active, delegate directly
+            # If a domain agent is active, delegate directly (all roles).
             if (
                 current_agent_name != "supervisor"
                 and current_agent_name in AGENT_REGISTRY
@@ -416,8 +410,6 @@ class AgentOrchestrator:
             # agent. Both wrap the same underlying conversation; the intake
             # variant just locks client_id to the caller.
             if self._is_project_creation_intent(user_message):
-                from user.constants import UserRoleChoices
-
                 is_client_user = (
                     self.user is not None
                     and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
@@ -429,6 +421,23 @@ class AgentOrchestrator:
                 await self._route_to_agent(intake_agent, user_message, state)
                 return
 
+            # CLIENT fast-path: skip supervisor and all LLM routers entirely.
+            # Must come before BRAVO_NEW_ROUTER so the LLM router never fires
+            # for CLIENT users (it doesn't know about client_portal).
+            if (
+                self.user is not None
+                and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
+            ):
+                logger.debug("CLIENT user fast-path → client_portal")
+                await self._route_to_agent("client_portal", user_message, state)
+                return
+
+            # --- NEW UNIFIED ROUTER PATH (staff only — CLIENT already handled above) ---
+            if getattr(settings, "BRAVO_NEW_ROUTER", False):
+                if await self._route_via_llm_router(user_message, state, current_agent_name):
+                    return
+                # Router declined / fell through → continue to legacy path below
+
             # Shortcut routing: try regex shortcuts before supervisor
             if getattr(settings, "USE_WORKFLOW_ENGINE", False):
                 from ai_agents.orchestrator.shortcuts import match_shortcut
@@ -439,17 +448,6 @@ class AgentOrchestrator:
                     logger.debug("Shortcut routing to %s", agent_name)
                     await self._route_to_agent(agent_name, user_message, state)
                     return
-
-            # CLIENT fast-path: skip supervisor entirely, go straight to
-            # the dedicated client portal agent. Saves 1 LLM call per message.
-            if (
-                getattr(settings, "USE_WORKFLOW_ENGINE", False)
-                and self.user is not None
-                and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
-            ):
-                logger.debug("CLIENT user fast-path → client_portal")
-                await self._route_to_agent("client_portal", user_message, state)
-                return
 
             # Planner path: multi-domain queries get a plan + executor
             if getattr(settings, "BRAVO_USE_PLANNER", False):
