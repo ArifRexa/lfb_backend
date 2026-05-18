@@ -633,10 +633,10 @@ class ProposalTemplate(models.Model):
 
 
 class Proposal(ModelMixin):
-    quote = models.ForeignKey(
+    quote = models.OneToOneField(
         Quote,
         on_delete=models.CASCADE,
-        related_name="proposals",
+        related_name="proposal",
     )
     client_email = models.EmailField()
     html_design = models.TextField(blank=True, default="")

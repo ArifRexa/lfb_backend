@@ -217,6 +217,30 @@ class QuoteServiceLineSerializer(serializers.ModelSerializer):
         ]
 
 
+class QuoteNestedProposalSerializer(serializers.ModelSerializer):
+    """Proposal nested on quote responses (omits large html/json fields)."""
+
+    action_urls = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Proposal
+        fields = [
+            "id",
+            "client_email",
+            "status",
+            "action_urls",
+            "revision_comment",
+            "approved_at",
+            "rejected_at",
+            "sent_at",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_action_urls(self, obj):
+        return get_public_action_urls(obj.public_token)
+
+
 class QuoteSerializer(serializers.ModelSerializer):
     client = UserMiniSerializer(read_only=True)
     client_id = serializers.PrimaryKeyRelatedField(
@@ -269,6 +293,7 @@ class QuoteSerializer(serializers.ModelSerializer):
         source="prepared_by.name", read_only=True, default=""
     )
     total_margin = serializers.SerializerMethodField()
+    proposal = serializers.SerializerMethodField()
 
     class Meta:
         model = Quote
@@ -309,6 +334,7 @@ class QuoteSerializer(serializers.ModelSerializer):
             "service_lines",
             "service_lines_data",
             "total_margin",
+            "proposal",
             "created_at",
             "updated_at",
         ]
@@ -326,6 +352,14 @@ class QuoteSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_proposal(self, obj):
+        try:
+            return QuoteNestedProposalSerializer(
+                obj.proposal, context=self.context
+            ).data
+        except Proposal.DoesNotExist:
+            return None
 
     @transaction.atomic
     def create(self, validated_data):
@@ -404,6 +438,7 @@ class QuoteListSerializer(serializers.ModelSerializer):
     line_items = QuoteLineItemSerializer(many=True, read_only=True)
     service_lines = QuoteServiceLineSerializer(many=True, read_only=True)
     item_count = serializers.SerializerMethodField()
+    proposal = serializers.SerializerMethodField()
 
     class Meta:
         model = Quote
@@ -423,11 +458,20 @@ class QuoteListSerializer(serializers.ModelSerializer):
             "quote_date",
             "expiry_date",
             "item_count",
+            "proposal",
             "created_at",
         ]
 
     def get_item_count(self, obj):
         return obj.line_items.count()
+
+    def get_proposal(self, obj):
+        try:
+            return QuoteNestedProposalSerializer(
+                obj.proposal, context=self.context
+            ).data
+        except Proposal.DoesNotExist:
+            return None
 
 
 # --- Utility serializers for calculate endpoints ---
@@ -543,6 +587,7 @@ class ProposalTemplateListSerializer(serializers.ModelSerializer):
 
 
 class ProposalSerializer(serializers.ModelSerializer):
+    quote = serializers.PrimaryKeyRelatedField(queryset=Quote.objects.all())
     quote_code = serializers.CharField(source="quote.code", read_only=True)
     action_urls = serializers.SerializerMethodField()
 
@@ -566,7 +611,6 @@ class ProposalSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
-            "quote",
             "public_token",
             "action_urls",
             "status",
@@ -578,10 +622,20 @@ class ProposalSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance is not None:
+            self.fields["quote"].read_only = True
+
     def get_action_urls(self, obj):
         return get_public_action_urls(obj.public_token)
 
     def validate(self, attrs):
+        quote = attrs.get("quote") or (self.instance.quote if self.instance else None)
+        if self.instance is None and quote and Proposal.objects.filter(quote=quote).exists():
+            raise serializers.ValidationError(
+                {"quote": "This quote already has a proposal."}
+            )
         if self.instance and self.instance.status != ProposalStatusChoices.DRAFT:
             errors = {}
             if (

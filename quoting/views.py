@@ -92,7 +92,7 @@ from quoting.services.email_service import send_proposal_email
 )
 class QuoteViewSet(viewsets.ModelViewSet):
     queryset = Quote.objects.select_related(
-        "client", "prepared_by", "project"
+        "client", "prepared_by", "project", "proposal"
     ).prefetch_related("line_items", "line_items__pricing_rule", "service_lines")
     serializer_class = QuoteSerializer
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
@@ -388,6 +388,10 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
 )
 class ProposalViewSet(viewsets.ModelViewSet):
     queryset = Proposal.objects.select_related("quote", "quote__client")
+    filter_backends = [DjangoFilterBackend, OrderingFilter]
+    filterset_fields = ["quote", "status"]
+    ordering_fields = ["created_at"]
+    ordering = ["-created_at"]
     http_method_names = ["get", "post", "head", "options"]
 
     def get_serializer_class(self):
