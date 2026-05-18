@@ -211,6 +211,18 @@ SALES_REPORT_PDF_HEADERS = [
     "Total",
 ]
 
+SALES_REPORT_PDF_COLUMN_WIDTHS = [
+    "10%",
+    "18%",
+    "8%",
+    "9%",
+    "9%",
+    "11%",
+    "11%",
+    "12%",
+    "12%",
+]
+
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -1131,7 +1143,7 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
         return response.Response()
 
 
-class SalesReport(viewsets.GenericViewSet, ExportMixin):
+class SalesReportView(viewsets.GenericViewSet, ExportMixin):
     @staticmethod
     def _bill_code_expression(field_name="id"):
         return Concat(
@@ -1325,6 +1337,7 @@ class SalesReport(viewsets.GenericViewSet, ExportMixin):
             prepared_export=(headers, rows),
             extra_context={
                 "report_title": "SALES REPORT",
+                "column_widths": SALES_REPORT_PDF_COLUMN_WIDTHS,
                 "generated_at": format_lfb_readable_datetime(),
                 "logo_data_uri": lfb_logo_data_uri(),
                 "company_name": LFB_COMPANY_NAME,
