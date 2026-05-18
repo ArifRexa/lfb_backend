@@ -148,7 +148,8 @@ class OrderManagementAgent:
         if not focus.get("order") and agent_context.get("order_id"):
             focus.setdefault("order", {"id": agent_context["order_id"]})
 
-        context_section = format_focus_for_prompt(focus)
+        user_context = state.get("user_context", [])
+        context_section = format_focus_for_prompt(focus, user_context=user_context)
         if context_section:
             context_section = "\n" + context_section + "\n"
 

@@ -756,6 +756,20 @@ class AgentOrchestrator:
 
         await sync_to_async(self.session_manager.update_current_agent)(agent_name)
 
+        # For project intake/creation, record the message index where the intake
+        # conversation starts. This lets the inner project manager filter out prior
+        # messages from other agents (e.g. client_portal) so the LLM only sees its
+        # own Q&A and cannot mistake an intent message for a project confirmation.
+        if agent_name in ("project_intake", "project_creation"):
+            ctx = dict(state.get("agent_context") or {})
+            if "intake_start_idx" not in ctx:
+                ctx["intake_start_idx"] = len(state.get("messages", []))
+                await sync_to_async(self.session_manager.update_metadata)(
+                    agent_context=ctx
+                )
+                state = dict(state)
+                state["agent_context"] = ctx
+
         decision = await sync_to_async(self.active_agent.get_llm_decision)(
             user_message, state
         )
@@ -2020,8 +2034,10 @@ class AgentOrchestrator:
 
         # Vendor / cost / SKU redaction for CLIENT users (defense in depth,
         # even though every agent prompt says not to mention these). No-op
-        # for non-CLIENT callers.
-        content = redact_for_client(content, self.user)
+        # for non-CLIENT callers. Run via sync_to_async so the internal ORM
+        # vendor lookup doesn't raise SynchronousOnlyOperation from this
+        # async context.
+        content = await sync_to_async(redact_for_client)(content, self.user)
 
         # Parse the BravoReply envelope BEFORE save/emit so the JSON fence
         # is stripped from history and from every downstream interactive

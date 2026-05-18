@@ -114,6 +114,10 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             self._is_new_session = True
         else:
             existing_session = await self._get_existing_session(url_session_id)
+            if existing_session is False:
+                # Session exists but belongs to another user — reject before accepting
+                await self.close(code=4003)
+                return
             if existing_session:
                 if existing_session.is_deleted:
                     await self.accept()
@@ -123,6 +127,7 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
                 self.session_id = url_session_id
                 self._is_new_session = False
             else:
+                # Session not found — create a fresh one
                 self.session_id = url_session_id
                 self._is_new_session = True
 
@@ -169,8 +174,15 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             else:
                 await self._send_greeting()
 
-    async def _get_existing_session(self, session_id: str) -> BusinessSession | None:
-        """Check if session exists and user has access."""
+    async def _get_existing_session(self, session_id: str) -> "BusinessSession | None | bool":
+        """
+        Check if a session exists and belongs to this user.
+
+        Returns:
+          - BusinessSession: found and owned by this user — proceed
+          - None: not found — caller should create a new session
+          - False: found but owned by someone else — caller must close 4003
+        """
         try:
             session = await sync_to_async(
                 BusinessSession.objects.filter(session_id=session_id)
@@ -181,21 +193,16 @@ class BusinessAssistantConsumer(AsyncWebsocketConsumer):
             if not session:
                 return None
 
-            user_role = await sync_to_async(lambda: self.user.role)()
-            # Owners/admins may attach to any session for support purposes.
-            # CLIENTs can only attach to their own sessions — never another
-            # client's, and never a staff session.
             if session.user_id == self.user.id:
                 return session
-            if user_role in [
-                UserRoleChoices.SUPER_ADMIN,
-                UserRoleChoices.ADMIN,
-                UserRoleChoices.OWNER,
-                UserRoleChoices.PROJECT_MANAGER,
-            ]:
-                return session
 
-            return None
+            # Session exists but belongs to another user — signal forbidden
+            logger.warning(
+                "User %s attempted to join session %s owned by user %s",
+                self.user.id, session_id, session.user_id,
+            )
+            return False
+
         except Exception as e:
             logger.error("Error fetching session %s: %s", session_id, e)
             return None

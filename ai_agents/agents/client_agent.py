@@ -30,7 +30,6 @@ from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.agents.base import get_llm
 
 # LFB info / catalog (no scoping needed — public read)
-from ai_agents.tools.project_tools import BrowseLFBPortfolioTool
 from ai_agents.tools.catalog_tools import (
     GetWorkTypesTool,
     GetMerchItemsTool,
@@ -110,7 +109,6 @@ class ClientAgent:
     def _get_tools(self) -> list[BaseTool]:
         return [
             # LFB info / catalog (public read — no scoping)
-            BrowseLFBPortfolioTool(),
             GetWorkTypesTool(),
             GetMerchItemsTool(),
             GetDecorationMethodsTool(),
@@ -157,7 +155,8 @@ class ClientAgent:
         today = date.today().strftime("%B %d, %Y")
         agent_context = state.get("agent_context", {})
         focus = agent_context.get("focus", {})
-        context_section = format_focus_for_prompt(focus)
+        user_context = state.get("user_context", [])
+        context_section = format_focus_for_prompt(focus, user_context=user_context)
         if context_section:
             context_section = "\n" + context_section + "\n"
 
@@ -171,14 +170,14 @@ ORIENTATION (for new clients asking "what is this?" or "how does this work?")
 ────────────────────────────────────────
 LFB is a branded merchandise and design services company. We handle everything from custom apparel and promotional products to logo design, print materials, and more. This portal lets you:
 
-1. **Discover** what LFB offers — browse our portfolio and service catalog
+1. **Discover** what LFB offers — browse our service catalog and capabilities
 2. **Start a new project** — just say "I want to start a new project" and you'll be guided step by step
 3. **Track your projects** — see status, timeline, task progress, and recent activity
 4. **Review deliverables** — read quotes and proposals sent to you, then approve or request changes
 5. **Manage billing** — view your invoices and payment history
 6. **Reorder** — repeat a past order with adjustments
 
-If this is your first time, a great starting point: "What services does LFB offer?" or "Show me some examples of LFB's work."
+If this is your first time, a great starting point: "What services does LFB offer?" or "What decoration methods are available?"
 
 ────────────────────────────────────────
 WHAT YOU CAN HELP WITH
@@ -189,7 +188,6 @@ WHAT YOU CAN HELP WITH
 - Merch items available (apparel, hats, bags, drinkware, etc.) → use get_merch_items
 - Decoration methods (embroidery, screen print, DTG, laser engraving) → use get_decoration_methods
 - Delivery options → use get_delivery_methods
-- Sample projects and portfolio → use browse_lfb_portfolio
 - LFB processes, turnaround times, FAQs → use vault_search
 
 **Starting a new project:**

@@ -274,6 +274,17 @@ class GetQuoteDetailsTool(BaseTool):
                 "percent": str(margin_percent.quantize(__import__('decimal').Decimal("0.01"))),
             }
 
+        # Populate session focus so any agent invoked next knows which quote
+        # (and optionally which client/project) is being discussed.
+        ctx_update: Dict[str, Any] = {
+            "quote": {"id": quote.id, "code": quote.code, "status": quote.status},
+        }
+        if quote.client:
+            ctx_update["client"] = {"id": quote.client.id, "name": quote.client.name}
+        if quote.project:
+            ctx_update["project"] = {"id": quote.project.id, "name": quote.project.name}
+        result["_context_update"] = ctx_update
+
         return result
 
 

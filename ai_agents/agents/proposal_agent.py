@@ -145,7 +145,8 @@ class ProposalAgent:
         today = date.today().strftime("%B %d, %Y")
         agent_context = state.get("agent_context", {})
         focus = agent_context.get("focus", {})
-        context_section = format_focus_for_prompt(focus)
+        user_context = state.get("user_context", [])
+        context_section = format_focus_for_prompt(focus, user_context=user_context)
         if context_section:
             context_section = "\n" + context_section + "\n"
 

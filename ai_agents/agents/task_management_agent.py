@@ -156,6 +156,7 @@ class TaskManagementAgent:
         today = date.today().strftime("%B %d, %Y")
         agent_context = state.get("agent_context", {})
         focus = agent_context.get("focus", {})
+        user_context = state.get("user_context", [])
 
         # Backward compat: check old-style flat fields
         if not focus.get("project") and agent_context.get("project_id"):
@@ -170,7 +171,7 @@ class TaskManagementAgent:
         if not focus.get("task") and agent_context.get("task_id"):
             focus.setdefault("task", {"id": agent_context["task_id"]})
 
-        context_section = format_focus_for_prompt(focus)
+        context_section = format_focus_for_prompt(focus, user_context=user_context)
         if context_section:
             context_section = "\n" + context_section + "\n"
 

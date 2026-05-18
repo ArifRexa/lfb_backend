@@ -226,14 +226,10 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "proposal_management",
         None,
     ),
-    # Client portal — inventory reads with "my" qualifier (must come before
-    # the generic inventory_management shortcut so it wins for CLIENT users)
-    (
-        re.compile(r"\b(show|see|list|get)\b.+\bmy\s+(inventory|products?|stock)\b", re.I),
-        "client_portal",
-        None,
-    ),
     # Inventory management
+    # Note: CLIENT users never reach shortcuts (they fast-path to client_portal),
+    # so no client_portal entry is needed here — it was dead code for clients
+    # and routed staff to the wrong agent.
     (
         re.compile(r"\b(check|show|get)\b.+\b(stock|inventory)\b", re.I),
         "inventory_management",
