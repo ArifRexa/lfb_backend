@@ -1,8 +1,9 @@
+from project.models import Project
 from django.contrib.auth import get_user_model
 from django.db.models import F, Q
 from django_filters import rest_framework as filters
 
-from app.utils.filters import BaseModelFilterSet
+from app.utils.filters import BaseModelFilterSet, FloatRangeFilter
 from client.models import BrandKit, Order, OrderItem, Shipment
 from user.models import ClientUser
 
@@ -63,3 +64,22 @@ class ShipmentFilterSet(BaseModelFilterSet):
     class Meta:
         model = Shipment
         fields = ["tracking_number", "order", "client"]
+
+
+class ClientProjectTimeTrackingReportFilterSet(BaseModelFilterSet):
+    updated_at = filters.DateFromToRangeFilter()
+    cumulative_hours = FloatRangeFilter(field_name="cumulative_hours")
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
+    status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
+
+    class Meta:
+        model = Project
+        fields = [
+            "client",
+            "status",
+            "id",
+            "name",
+            "created_at",
+            "updated_at",
+            "cumulative_hours",
+        ]
