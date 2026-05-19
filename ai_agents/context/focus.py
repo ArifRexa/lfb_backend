@@ -145,33 +145,49 @@ def format_user_context_for_prompt(user_context: list) -> str:
 def _render_entity(entity_type: str, data: dict) -> str:
     """Render a single focus entity as a compact string."""
     if entity_type == "client":
-        parts = [f"ID: {data['id']}", f"Name: {data['name']}"]
+        parts = []
+        if data.get("id"):
+            parts.append(f"ID: {data['id']}")
+        if data.get("name"):
+            parts.append(f"Name: {data['name']}")
         if data.get("code"):
             parts.append(f"Code: {data['code']}")
-        return f"  Client: {', '.join(parts)}"
+        return f"  Client: {', '.join(parts)}" if parts else ""
     elif entity_type == "project":
-        parts = [f"ID: {data['id']}", f"Name: {data['name']}"]
+        parts = []
+        if data.get("id"):
+            parts.append(f"ID: {data['id']}")
+        if data.get("name"):
+            parts.append(f"Name: {data['name']}")
+        elif data.get("code"):
+            pass  # code added below
         if data.get("code"):
             parts.append(f"Code: {data['code']}")
         if data.get("status"):
             parts.append(f"Status: {data['status']}")
         if data.get("client_name"):
             parts.append(f"Client: {data['client_name']}")
-        return f"  Project: {', '.join(parts)}"
+        return f"  Project: {', '.join(parts)}" if parts else ""
     elif entity_type == "order":
-        parts = [f"ID: {data['id']}"]
+        parts = []
+        if data.get("id"):
+            parts.append(f"ID: {data['id']}")
         if data.get("code"):
             parts.append(f"Code: {data['code']}")
         if data.get("status"):
             parts.append(f"Status: {data['status']}")
-        return f"  Order: {', '.join(parts)}"
+        return f"  Order: {', '.join(parts)}" if parts else ""
     elif entity_type == "task":
-        parts = [f"ID: {data['id']}", f"Name: {data['name']}"]
+        parts = []
+        if data.get("id"):
+            parts.append(f"ID: {data['id']}")
+        if data.get("name"):
+            parts.append(f"Name: {data['name']}")
         if data.get("status"):
             parts.append(f"Status: {data['status']}")
         if data.get("project_code"):
             parts.append(f"Project: {data['project_code']}")
-        return f"  Task: {', '.join(parts)}"
+        return f"  Task: {', '.join(parts)}" if parts else ""
     return ""
 
 
@@ -272,6 +288,17 @@ def format_focus_for_prompt(
     badge_section = format_badges_for_prompt(badges or [])
 
     parts = []
+
+    # Handoff context — show first so agent reads it before deciding on tools
+    handoff_summary = focus.get("_handoff_summary")
+    handoff_from = focus.get("_handoff_from")
+    if handoff_summary:
+        header = f"**Handoff from {handoff_from}:**" if handoff_from else "**Handoff context:**"
+        parts.append(
+            f"{header}\n{handoff_summary}\n"
+            "Use the entities above and this summary — do NOT re-fetch data you already have."
+        )
+
     if confirmed_lines:
         parts.append("**Current Focus (this session):**\n" + "\n".join(confirmed_lines))
     if seeded_lines:

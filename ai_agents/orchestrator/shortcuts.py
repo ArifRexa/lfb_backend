@@ -138,6 +138,20 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "shipment_management",
         None,
     ),
+    # Invoice creation — must come BEFORE order shortcut so "create the invoice
+    # for that order" routes to billing, not order_management.
+    (
+        re.compile(r"\b(create|send|generate|make|draft)\b.+\binvoice\b", re.I),
+        "billing_management",
+        None,
+    ),
+    # Billing status — explicitly route to billing so "billing status for X"
+    # doesn't fall through to project_management.
+    (
+        re.compile(r"\bbilling\s+status\b", re.I),
+        "billing_management",
+        None,
+    ),
     # Order management
     (re.compile(r"\b(create|add|new)\b.+\border\b", re.I), "order_management", None),
     (
@@ -781,7 +795,7 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         None,
     ),
     (
-        re.compile(r"\bwhat\s+(do\s+you|can\s+you|does\s+lfb)\b.*(do|offer|make|design)\b", re.I),
+        re.compile(r"\bwhat\s+(do\s+you|can\s+you|does\s+lfb)\b.*(offer|make|design|handle|build)\b", re.I),
         "client_portal",
         None,
     ),

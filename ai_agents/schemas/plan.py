@@ -1,7 +1,7 @@
 """Pydantic schemas for the Bravo planner/executor."""
 
 from typing import List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class IntentClassification(BaseModel):
@@ -46,8 +46,25 @@ class ExecutionPlan(BaseModel):
     )
 
 
+class ExtractedEntities(BaseModel):
+    """Named entities extracted from the user message by the router."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_code: Optional[str] = Field(default=None, description="e.g. 'C001', 'P-042'")
+    project_name: Optional[str] = Field(default=None, description="Free-text project name if mentioned")
+    client_name: Optional[str] = Field(default=None, description="Company or person name")
+    order_code: Optional[str] = Field(default=None, description="e.g. 'SO-089'")
+    task_code: Optional[str] = Field(default=None, description="e.g. 'T-12'")
+    quote_code: Optional[str] = Field(default=None, description="e.g. 'QT-07'")
+    filter: Optional[str] = Field(default=None, description="e.g. 'overdue', 'pending', 'approved'")
+    action_type: Optional[str] = Field(default=None, description="list/create/update/delete/show/summarise")
+
+
 class RouterDecision(BaseModel):
     """Unified router output — ONE decision per user turn."""
+
+    model_config = ConfigDict(extra="forbid")
 
     action: Literal["route", "plan", "answer"] = Field(
         description=(
@@ -66,4 +83,11 @@ class RouterDecision(BaseModel):
     )
     reasoning: str = Field(
         description="One sentence explaining the choice. Shown in logs, not to user."
+    )
+    extracted: Optional[ExtractedEntities] = Field(
+        default=None,
+        description=(
+            "Named entities found in the message. Null if nothing useful found. "
+            "Never invent values."
+        ),
     )
