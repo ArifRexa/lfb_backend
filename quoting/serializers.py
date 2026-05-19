@@ -6,7 +6,6 @@ from project.models import Project
 from inventory.models import Product
 from purchase_order.models import Vendor, VendorService
 from project.models.catalog import MerchItem
-from quoting.services.proposal_public_urls import get_public_action_urls
 from quoting.models import (
     Quote,
     QuoteLineItem,
@@ -218,15 +217,13 @@ class QuoteServiceLineSerializer(serializers.ModelSerializer):
 
 
 class QuoteNestedProposalSerializer(serializers.ModelSerializer):
-    action_urls = serializers.SerializerMethodField()
-
     class Meta:
         model = Proposal
         fields = [
             "id",
+            "public_token",
             "client_email",
             "status",
-            "action_urls",
             "revision_comment",
             "approved_at",
             "rejected_at",
@@ -234,9 +231,18 @@ class QuoteNestedProposalSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-
-    def get_action_urls(self, obj):
-        return get_public_action_urls(obj.public_token)
+        read_only_fields = [
+            "id",
+            "public_token",
+            "client_email",
+            "status",
+            "revision_comment",
+            "approved_at",
+            "rejected_at",
+            "sent_at",
+            "created_at",
+            "updated_at",
+        ]
 
 
 class QuoteSerializer(serializers.ModelSerializer):
@@ -587,18 +593,17 @@ class ProposalTemplateListSerializer(serializers.ModelSerializer):
 class ProposalSerializer(serializers.ModelSerializer):
     quote = serializers.PrimaryKeyRelatedField(queryset=Quote.objects.all())
     quote_code = serializers.CharField(source="quote.code", read_only=True)
-    action_urls = serializers.SerializerMethodField()
 
     class Meta:
         model = Proposal
         fields = [
             "id",
+            "public_token",
             "quote",
             "quote_code",
             "client_email",
             "html_design",
             "json_design",
-            "action_urls",
             "status",
             "revision_comment",
             "approved_at",
@@ -610,7 +615,6 @@ class ProposalSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "public_token",
-            "action_urls",
             "status",
             "revision_comment",
             "approved_at",
@@ -624,9 +628,6 @@ class ProposalSerializer(serializers.ModelSerializer):
         super().__init__(*args, **kwargs)
         if self.instance is not None:
             self.fields["quote"].read_only = True
-
-    def get_action_urls(self, obj):
-        return get_public_action_urls(obj.public_token)
 
     def validate(self, attrs):
         quote = attrs.get("quote") or (self.instance.quote if self.instance else None)
