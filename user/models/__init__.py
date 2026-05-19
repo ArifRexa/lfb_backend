@@ -118,6 +118,16 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     payment_terms_days = models.PositiveIntegerField(default=30)
     code = models.CharField(unique=True, max_length=10, null=True, blank=True)
 
+    company = models.ForeignKey(
+        "client.Company",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="users",
+        help_text="Company this client belongs to",
+        verbose_name="Company",
+    )
+
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username", "name"]

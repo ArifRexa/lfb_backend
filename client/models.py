@@ -36,6 +36,14 @@ USER_MODEL = "user.User"
 logger = logging.getLogger(__name__)
 
 
+class Company(NameModelMixin):
+    logo = models.ImageField(upload_to="company/logos/", blank=True, null=True)
+    phones = ArrayField(models.CharField(max_length=15), blank=True, null=True)
+    address = models.TextField(blank=True, default="")
+    website = models.URLField(blank=True, null=True)
+    email = models.EmailField(unique=True, blank=True, null=True)
+
+
 class ClientProfile(ModelMixin):
     user = models.OneToOneField(
         CLIENT_USER_MODEL,
@@ -90,16 +98,70 @@ def default_onboarding_steps(is_one_off: bool = False):
     The remaining five are owner-assigned tasks tracked until done.
     """
     steps = [
-        {"key": "client_record", "label": "Client record created", "owner": "system", "status": "done", "blocking": False},
-        {"key": "primary_contact", "label": "Primary contact added", "owner": "system", "status": "done", "blocking": False},
-        {"key": "billing_terms", "label": "Billing terms set (Net 30 default)", "owner": "system", "status": "done", "blocking": False},
-        {"key": "billing_address", "label": "Billing address collected", "owner": "sophia", "status": "pending", "blocking": True},
-        {"key": "preferred_vendor", "label": "Preferred vendor set", "owner": "jana", "status": "pending", "blocking": False},
-        {"key": "first_order", "label": "First order received", "owner": "system", "status": "pending", "blocking": False},
+        {
+            "key": "client_record",
+            "label": "Client record created",
+            "owner": "system",
+            "status": "done",
+            "blocking": False,
+        },
+        {
+            "key": "primary_contact",
+            "label": "Primary contact added",
+            "owner": "system",
+            "status": "done",
+            "blocking": False,
+        },
+        {
+            "key": "billing_terms",
+            "label": "Billing terms set (Net 30 default)",
+            "owner": "system",
+            "status": "done",
+            "blocking": False,
+        },
+        {
+            "key": "billing_address",
+            "label": "Billing address collected",
+            "owner": "sophia",
+            "status": "pending",
+            "blocking": True,
+        },
+        {
+            "key": "preferred_vendor",
+            "label": "Preferred vendor set",
+            "owner": "jana",
+            "status": "pending",
+            "blocking": False,
+        },
+        {
+            "key": "first_order",
+            "label": "First order received",
+            "owner": "system",
+            "status": "pending",
+            "blocking": False,
+        },
     ]
     if not is_one_off:
-        steps.insert(4, {"key": "brand_kit", "label": "Brand kit uploaded", "owner": "michael", "status": "pending", "blocking": False})
-        steps.insert(5, {"key": "portal_activated", "label": "Client portal activated", "owner": "sophia", "status": "pending", "blocking": False})
+        steps.insert(
+            4,
+            {
+                "key": "brand_kit",
+                "label": "Brand kit uploaded",
+                "owner": "michael",
+                "status": "pending",
+                "blocking": False,
+            },
+        )
+        steps.insert(
+            5,
+            {
+                "key": "portal_activated",
+                "label": "Client portal activated",
+                "owner": "sophia",
+                "status": "pending",
+                "blocking": False,
+            },
+        )
     return steps
 
 
@@ -176,12 +238,12 @@ class ClientTeamRoleChoices(models.TextChoices):
 # `require_capability()` gate. Keep this list small — capabilities are
 # coarse ("can the user place orders?"), not fine-grained ACLs.
 CAPABILITY_KEYS: tuple[str, ...] = (
-    "financials",       # view invoices, amounts, payment status
-    "approvals",        # approve expenditures, orders, large decisions
+    "financials",  # view invoices, amounts, payment status
+    "approvals",  # approve expenditures, orders, large decisions
     "approve_designs",  # subset of approvals — just design mockups
-    "orders",           # place new orders or reorders
-    "invite",           # invite teammates to the portal
-    "customize",        # change other teammates' permissions
+    "orders",  # place new orders or reorders
+    "invite",  # invite teammates to the portal
+    "customize",  # change other teammates' permissions
 )
 
 
@@ -225,7 +287,11 @@ ROLE_DEFAULT_PERMISSIONS: dict[str, dict[str, bool]] = {
 
 def default_permissions_for(role: str) -> dict[str, bool]:
     """Return a fresh copy of the default permission dict for a role."""
-    return dict(ROLE_DEFAULT_PERMISSIONS.get(role, ROLE_DEFAULT_PERMISSIONS[ClientTeamRoleChoices.VIEWER]))
+    return dict(
+        ROLE_DEFAULT_PERMISSIONS.get(
+            role, ROLE_DEFAULT_PERMISSIONS[ClientTeamRoleChoices.VIEWER]
+        )
+    )
 
 
 class ClientMembership(ModelMixin):
@@ -991,10 +1057,14 @@ def seed_onboarding_checklist(
     try:
         OnboardingChecklist.objects.get_or_create(
             client=instance,
-            defaults={"steps": default_onboarding_steps(is_one_off=instance.is_one_off)},
+            defaults={
+                "steps": default_onboarding_steps(is_one_off=instance.is_one_off)
+            },
         )
     except Exception as exc:  # pragma: no cover — defensive
-        logger.error("Failed to seed OnboardingChecklist for client %s: %s", instance.pk, exc)
+        logger.error(
+            "Failed to seed OnboardingChecklist for client %s: %s", instance.pk, exc
+        )
 
 
 @receiver(post_save, sender=ClientProfile)
@@ -1023,7 +1093,9 @@ def seed_owner_membership(
             },
         )
     except Exception as exc:  # pragma: no cover — defensive
-        logger.error("Failed to seed Owner membership for client %s: %s", instance.pk, exc)
+        logger.error(
+            "Failed to seed Owner membership for client %s: %s", instance.pk, exc
+        )
 
 
 @receiver(post_save, sender=Order)
@@ -1045,6 +1117,8 @@ def auto_complete_first_order_step(
         if not checklist or checklist.is_complete:
             return
         if checklist.mark_step_done("first_order"):
-            checklist.save(update_fields=["steps", "is_complete", "completed_at", "updated_at"])
+            checklist.save(
+                update_fields=["steps", "is_complete", "completed_at", "updated_at"]
+            )
     except Exception as exc:  # pragma: no cover — defensive
         logger.error("Failed to auto-complete first_order step: %s", exc)
