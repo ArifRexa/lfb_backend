@@ -66,6 +66,8 @@ class ProposalStatusChoices(models.TextChoices):
     APPROVED = "approved", "Approved"
     REJECTED = "rejected", "Rejected"
     REVISION = "revision", "Revision Requested"
+    EXPIRED = "expired", "Expired"
+    CONVERTED = "converted", "Converted to Order"
 
 
 # ============================================================
@@ -633,6 +635,16 @@ class ProposalTemplate(models.Model):
 
 
 class Proposal(ModelMixin):
+    PROPOSAL_TO_QUOTE_STATUS = {
+        ProposalStatusChoices.DRAFT: QuoteStatusChoices.DRAFT,
+        ProposalStatusChoices.SENT: QuoteStatusChoices.SENT,
+        ProposalStatusChoices.APPROVED: QuoteStatusChoices.APPROVED,
+        ProposalStatusChoices.REJECTED: QuoteStatusChoices.REJECTED,
+        ProposalStatusChoices.REVISION: QuoteStatusChoices.REVISION_REQUESTED,
+        ProposalStatusChoices.EXPIRED: QuoteStatusChoices.EXPIRED,
+        ProposalStatusChoices.CONVERTED: QuoteStatusChoices.CONVERTED,
+    }
+
     quote = models.OneToOneField(
         Quote,
         on_delete=models.CASCADE,
@@ -667,12 +679,40 @@ class Proposal(ModelMixin):
         return self.status in {
             ProposalStatusChoices.APPROVED,
             ProposalStatusChoices.REJECTED,
+            ProposalStatusChoices.EXPIRED,
+            ProposalStatusChoices.CONVERTED,
         }
 
+    @property
+    def is_converted(self) -> bool:
+        if self.status == ProposalStatusChoices.CONVERTED:
+            return True
+        return self.quote.status == QuoteStatusChoices.CONVERTED
+
+    @property
+    def is_expired(self) -> bool:
+        if self.status == ProposalStatusChoices.EXPIRED:
+            return True
+        quote = self.quote
+        if quote.status == QuoteStatusChoices.EXPIRED:
+            return True
+        if (
+            quote.expiry_date
+            and quote.expiry_date < timezone.now().date()
+            and quote.status
+            in (QuoteStatusChoices.SENT, QuoteStatusChoices.REVISION_REQUESTED)
+        ):
+            return True
+        return False
+
     def can_send(self) -> bool:
-        return self.status == ProposalStatusChoices.DRAFT
+        return self.status == ProposalStatusChoices.DRAFT and not (
+            self.is_expired or self.is_converted
+        )
 
     def can_approve(self) -> bool:
+        if self.is_expired or self.is_converted:
+            return False
         if self.status == ProposalStatusChoices.APPROVED:
             return False
         if self.status == ProposalStatusChoices.REJECTED:
@@ -683,6 +723,8 @@ class Proposal(ModelMixin):
         }
 
     def can_reject(self) -> bool:
+        if self.is_expired or self.is_converted:
+            return False
         if self.status == ProposalStatusChoices.REJECTED:
             return False
         if self.status == ProposalStatusChoices.APPROVED:
@@ -693,35 +735,73 @@ class Proposal(ModelMixin):
         }
 
     def can_request_revision(self) -> bool:
+        if self.is_expired or self.is_converted:
+            return False
         return self.status == ProposalStatusChoices.SENT
+
+    def sync_quote_status(self):
+        quote_status = self.PROPOSAL_TO_QUOTE_STATUS.get(self.status)
+        if quote_status is None:
+            return
+        quote = self.quote
+        if quote.status in (QuoteStatusChoices.CONVERTED, QuoteStatusChoices.EXPIRED):
+            return
+        if quote.status == quote_status:
+            return
+        quote.status = quote_status
+        quote.save()
 
     def mark_sent(self):
         if not self.can_send():
             raise ValueError(f"Cannot send proposal in '{self.status}' status.")
         self.status = ProposalStatusChoices.SENT
         self.sent_at = timezone.now()
+        self.sync_quote_status()
 
     def mark_approved(self):
         if not self.can_approve():
             raise ValueError(self._action_error("approve"))
         self.status = ProposalStatusChoices.APPROVED
         self.approved_at = timezone.now()
+        self.sync_quote_status()
 
     def mark_rejected(self):
         if not self.can_reject():
             raise ValueError(self._action_error("reject"))
         self.status = ProposalStatusChoices.REJECTED
         self.rejected_at = timezone.now()
+        self.sync_quote_status()
 
     def mark_revision_requested(self, comment: str):
         if not self.can_request_revision():
+            if self.is_converted:
+                raise ValueError("This proposal has been converted to an order.")
+            if self.is_expired:
+                raise ValueError("This proposal has expired.")
             raise ValueError(
                 "Revision can only be requested after the proposal has been sent."
             )
         self.status = ProposalStatusChoices.REVISION
         self.revision_comment = comment
+        self.sync_quote_status()
+
+    @classmethod
+    def mark_converted_for_quote(cls, quote):
+        try:
+            proposal = quote.proposal
+        except cls.DoesNotExist:
+            return None
+        if proposal.status == ProposalStatusChoices.CONVERTED:
+            return proposal
+        proposal.status = ProposalStatusChoices.CONVERTED
+        proposal.save(update_fields=["status", "updated_at"])
+        return proposal
 
     def _action_error(self, action: str) -> str:
+        if self.is_converted:
+            return "This proposal has been converted to an order."
+        if self.is_expired:
+            return "This proposal has expired."
         if self.status == ProposalStatusChoices.APPROVED:
             return "Proposal is already approved."
         if self.status == ProposalStatusChoices.REJECTED:

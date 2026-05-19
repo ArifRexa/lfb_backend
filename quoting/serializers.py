@@ -218,8 +218,6 @@ class QuoteServiceLineSerializer(serializers.ModelSerializer):
 
 
 class QuoteNestedProposalSerializer(serializers.ModelSerializer):
-    """Proposal nested on quote responses (omits large html/json fields)."""
-
     action_urls = serializers.SerializerMethodField()
 
     class Meta:

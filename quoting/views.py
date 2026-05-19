@@ -392,7 +392,7 @@ class ProposalViewSet(viewsets.ModelViewSet):
     filterset_fields = ["quote", "status"]
     ordering_fields = ["created_at"]
     ordering = ["-created_at"]
-    http_method_names = ["get", "post", "head", "options"]
+    http_method_names = ["get", "post", "patch","head", "options"]
 
     def get_serializer_class(self):
         if self.action == "list":
