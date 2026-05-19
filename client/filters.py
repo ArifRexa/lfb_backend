@@ -4,7 +4,7 @@ from django.db.models import F, Q
 from django_filters import rest_framework as filters
 
 from app.utils.filters import BaseModelFilterSet, FloatRangeFilter
-from client.models import BrandKit, Order, OrderItem, Shipment
+from client.models import BrandKit, Company, Order, OrderItem, Shipment
 from user.models import ClientUser
 
 User = get_user_model()
@@ -14,6 +14,12 @@ class BrandKitFilterSet(BaseModelFilterSet):
     class Meta:
         model = BrandKit
         fields = ["user", "tone", "design_style"]
+
+
+class CompanyFilterSet(BaseModelFilterSet):
+    class Meta:
+        model = Company
+        fields = ["email", "website"]
 
 
 class OrderFilterSet(BaseModelFilterSet):
