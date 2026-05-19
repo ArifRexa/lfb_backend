@@ -593,6 +593,12 @@ class ProposalTemplateListSerializer(serializers.ModelSerializer):
 class ProposalSerializer(serializers.ModelSerializer):
     quote = serializers.PrimaryKeyRelatedField(queryset=Quote.objects.all())
     quote_code = serializers.CharField(source="quote.code", read_only=True)
+    password = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_blank=True,
+        trim_whitespace=False,
+    )
 
     class Meta:
         model = Proposal
@@ -609,6 +615,8 @@ class ProposalSerializer(serializers.ModelSerializer):
             "approved_at",
             "rejected_at",
             "sent_at",
+            "is_password_protected",
+            "password",
             "created_at",
             "updated_at",
         ]
@@ -655,6 +663,60 @@ class ProposalSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(errors)
         return attrs
 
+    def _configure_password(self, proposal: Proposal, validated_data: dict) -> str | None:
+        password_provided = "password" in validated_data
+        password = validated_data.pop("password", None) if password_provided else None
+        is_protected = validated_data.get(
+            "is_password_protected",
+            proposal.is_password_protected,
+        )
+        proposal.is_password_protected = is_protected
+
+        if not is_protected:
+            proposal.password_hash = ""
+            return None
+
+        if password_provided and password:
+            proposal.set_proposal_password(password)
+            return None
+
+        if proposal.password_hash:
+            return None
+
+        generated = proposal.generate_password()
+        proposal.set_proposal_password(generated)
+        return generated
+
+    def create(self, validated_data):
+        proposal = Proposal()
+        generated = self._configure_password(proposal, validated_data)
+        for attr, value in validated_data.items():
+            setattr(proposal, attr, value)
+        proposal.save()
+        if generated:
+            proposal._generated_password = generated
+        return proposal
+
+    def update(self, instance, validated_data):
+        generated = self._configure_password(instance, validated_data)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        if generated:
+            instance._generated_password = generated
+        return instance
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        generated = getattr(instance, "_generated_password", None)
+        if generated:
+            data["password"] = generated
+        return data
+
+
+class ProposalPasswordVerifySerializer(serializers.Serializer):
+    password = serializers.CharField(trim_whitespace=False)
+
 
 class ProposalListSerializer(serializers.ModelSerializer):
     quote_code = serializers.CharField(source="quote.code", read_only=True)
@@ -667,6 +729,7 @@ class ProposalListSerializer(serializers.ModelSerializer):
             "quote_code",
             "client_email",
             "status",
+            "is_password_protected",
             "sent_at",
             "approved_at",
             "rejected_at",

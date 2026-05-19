@@ -17,6 +17,8 @@ from drf_spectacular.utils import (
 from django.db import transaction
 from rest_framework.permissions import AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.views import APIView
+from django.shortcuts import get_object_or_404
 
 from quoting.models import (
     Quote,
@@ -40,6 +42,7 @@ from quoting.serializers import (
     ProposalSerializer,
     ProposalListSerializer,
     ProposalRevisionSerializer,
+    ProposalPasswordVerifySerializer,
     ProposalTemplateSerializer,
     ProposalTemplateListSerializer,
 )
@@ -413,11 +416,18 @@ class ProposalViewSet(viewsets.ModelViewSet):
                 {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        proposal_password = None
+        if proposal.is_password_protected and not proposal.password_hash:
+            proposal_password = proposal.generate_password()
+            proposal.set_proposal_password(proposal_password)
         proposal_id = proposal.pk
         try:
             with transaction.atomic():
                 proposal.mark_sent()
-                proposal.save(update_fields=["status", "sent_at", "updated_at"])
+                update_fields = ["status", "sent_at", "updated_at"]
+                if proposal.is_password_protected:
+                    update_fields.append("password_hash")
+                proposal.save(update_fields=update_fields)
 
                 def _send_email():
                     send_proposal_email(
@@ -427,6 +437,8 @@ class ProposalViewSet(viewsets.ModelViewSet):
                 transaction.on_commit(_send_email)
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if proposal_password:
+            proposal._generated_password = proposal_password
         return Response(ProposalSerializer(proposal).data)
 
 
@@ -509,3 +521,34 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response(self.get_serializer(proposal).data)
+
+
+@extend_schema(
+    request=ProposalPasswordVerifySerializer,
+    responses={
+        200: inline_serializer(
+            name="ProposalPasswordVerifyResponse",
+            fields={"valid": serializers.BooleanField()},
+        ),
+        400: OpenApiResponse(description="Invalid password or proposal not protected"),
+        404: OpenApiResponse(description="Proposal not found"),
+    },
+)
+class PublicProposalVerifyPasswordView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request, public_token):
+        proposal = get_object_or_404(Proposal, public_token=public_token)
+        if not proposal.is_password_protected:
+            return Response({"valid": True})
+
+        serializer = ProposalPasswordVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if proposal.check_proposal_password(serializer.validated_data["password"]):
+            return Response({"valid": True})
+
+        return Response(
+            {"valid": False, "error": "Invalid password."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
