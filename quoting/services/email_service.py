@@ -13,7 +13,6 @@ def send_proposal_email(proposal: Proposal) -> None:
     if not host_user or not host_password:
         raise ImproperlyConfigured(
             "Set PROPOSAL_EMAIL_HOST_USER and PROPOSAL_EMAIL_HOST_PASSWORD in .env "
-            "(Gmail App Password: https://myaccount.google.com/apppasswords)."
         )
     if not from_email:
         raise ImproperlyConfigured(

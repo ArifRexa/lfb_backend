@@ -1,10 +1,13 @@
-from rest_framework.routers import DefaultRouter
+from django.urls import path
 
 from quoting.views import PublicProposalViewSet
 
 app_name = "quoting_public"
 
-router = DefaultRouter()
-router.register(r"", PublicProposalViewSet, basename="public-proposal")
-
-urlpatterns = router.urls
+urlpatterns = [
+    path(
+        "<uuid:public_token>/",
+        PublicProposalViewSet.as_view({"get": "retrieve", "post": "retrieve"}),
+        name="public-proposal-detail",
+    ),
+]

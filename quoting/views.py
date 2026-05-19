@@ -10,6 +10,7 @@ from drf_spectacular.utils import (
     extend_schema,
     extend_schema_view,
     inline_serializer,
+    OpenApiParameter,
     OpenApiResponse,
 )
 
@@ -430,71 +431,81 @@ class ProposalViewSet(viewsets.ModelViewSet):
 
 
 @extend_schema_view(
-    approve=extend_schema(
-        request=None,
-        responses={
-            200: ProposalSerializer,
-            400: OpenApiResponse(description="Invalid proposal status for approve"),
-        },
-    ),
-    reject=extend_schema(
-        request=None,
-        responses={
-            200: ProposalSerializer,
-            400: OpenApiResponse(description="Invalid proposal status for reject"),
-        },
-    ),
-    revision=extend_schema(
+    retrieve=extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="action",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=["approve", "reject", "revision"],
+                description=(
+                    "Client action. GET to read the proposal. "
+                    "Use approve or reject via GET or POST. "
+                    'Use revision via POST with body {"comment": "..."}.'
+                ),
+            ),
+        ],
         request=ProposalRevisionSerializer,
         responses={
             200: ProposalSerializer,
-            400: OpenApiResponse(description="Invalid proposal status for revision"),
+            400: OpenApiResponse(description="Invalid or missing action / proposal status"),
+            405: OpenApiResponse(description="Revision must be submitted via POST"),
         },
     ),
 )
-class PublicProposalViewSet(viewsets.GenericViewSet):
-    """
-    Public client actions on a proposal via public_token.
-    """
-
+class PublicProposalViewSet(viewsets.ModelViewSet):
     queryset = Proposal.objects.select_related("quote", "quote__client")
     serializer_class = ProposalSerializer
     lookup_field = "public_token"
     lookup_url_kwarg = "public_token"
     permission_classes = [AllowAny]
     authentication_classes = []
+    http_method_names = ["get", "post", "head", "options"]
 
-    @action(detail=True, methods=["post", "get"])
-    def approve(self, request, public_token=None):
+    def retrieve(self, request, *args, **kwargs):
         proposal = self.get_object()
+        action = request.query_params.get("action")
+        serializer = self.get_serializer(proposal)
+
+        if request.method == "GET" and not action:
+            return Response(serializer.data)
+
+        if request.method == "POST" and not action:
+            return Response(
+                {"error": "Missing required query parameter: action"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if action == "revision" and request.method != "POST":
+            return Response(
+                {"error": "Revision must be submitted via POST with a comment body."},
+                status=status.HTTP_405_METHOD_NOT_ALLOWED,
+            )
+
+        if action not in ("approve", "reject", "revision"):
+            return Response(
+                {
+                    "error": (
+                        f"Invalid action '{action}'. "
+                        "Must be one of: approve, reject, revision."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         try:
             with transaction.atomic():
-                proposal.mark_approved()
+                if action == "approve":
+                    proposal.mark_approved()
+                elif action == "reject":
+                    proposal.mark_rejected()
+                else:
+                    revision = ProposalRevisionSerializer(data=request.data)
+                    revision.is_valid(raise_exception=True)
+                    proposal.mark_revision_requested(revision.validated_data["comment"])
                 proposal.save()
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(ProposalSerializer(proposal, context={"request": request}).data)
 
-    @action(detail=True, methods=["post", "get"])
-    def reject(self, request, public_token=None):
-        proposal = self.get_object()
-        try:
-            with transaction.atomic():
-                proposal.mark_rejected()
-                proposal.save()
-        except ValueError as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(ProposalSerializer(proposal, context={"request": request}).data)
-
-    @action(detail=True, methods=["post"])
-    def revision(self, request, public_token=None):
-        proposal = self.get_object()
-        ser = ProposalRevisionSerializer(data=request.data)
-        ser.is_valid(raise_exception=True)
-        try:
-            with transaction.atomic():
-                proposal.mark_revision_requested(ser.validated_data["comment"])
-                proposal.save()
-        except ValueError as exc:
-            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(ProposalSerializer(proposal, context={"request": request}).data)
+        return Response(self.get_serializer(proposal).data)
