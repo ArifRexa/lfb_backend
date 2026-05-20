@@ -7,6 +7,7 @@ ADD TO: quoting/tasks.py
 import logging
 from celery import shared_task
 from django.utils import timezone
+from quoting.services.email_service import send_proposal_email
 
 logger = logging.getLogger(__name__)
 
@@ -54,3 +55,10 @@ def expire_old_quotes():
         "expired_quote_count": expired_quote_count,
         "expired_proposal_count": expired_proposal_count,
     }
+
+@shared_task(name="quoting.tasks.send_proposal_email")
+def send_proposal_email_task(proposal_id: int):
+    from quoting.models import Proposal
+
+    proposal = Proposal.objects.select_related("quote").get(pk=proposal_id)
+    send_proposal_email(proposal)

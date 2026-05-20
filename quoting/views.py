@@ -47,7 +47,7 @@ from quoting.serializers import (
     ProposalTemplateListSerializer,
 )
 from quoting.services.pricing_engine import QuoteConverter
-from quoting.services.email_service import send_proposal_email
+from quoting.tasks import send_proposal_email_task
 
 
 @extend_schema_view(
@@ -416,29 +416,16 @@ class ProposalViewSet(viewsets.ModelViewSet):
                 {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        proposal_password = None
-        if proposal.is_password_protected and not proposal.password_hash:
-            proposal_password = proposal.generate_password()
-            proposal.set_proposal_password(proposal_password)
         proposal_id = proposal.pk
         try:
             with transaction.atomic():
                 proposal.mark_sent()
-                update_fields = ["status", "sent_at", "updated_at"]
-                if proposal.is_password_protected:
-                    update_fields.append("password_hash")
-                proposal.save(update_fields=update_fields)
-
-                def _send_email():
-                    send_proposal_email(
-                        Proposal.objects.select_related("quote").get(pk=proposal_id)
-                    )
-
-                transaction.on_commit(_send_email)
+                proposal.save(update_fields=["status", "sent_at", "updated_at"])
+                transaction.on_commit(
+                    lambda: send_proposal_email_task.delay(proposal_id)
+                )
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        if proposal_password:
-            proposal._generated_password = proposal_password
         return Response(ProposalSerializer(proposal).data)
 
 
