@@ -156,6 +156,128 @@ WORKFLOW_REGISTRY = {
         "allowed_roles": _ALL_INTERNAL_ROLES,
     },
     # -------------------------------------------------------------------------
+    # Quote Workflows
+    # -------------------------------------------------------------------------
+    "create_quote": {
+        "id": "create_quote",
+        "name": "Create Quote",
+        "type": "guided_write",
+        "agent": "quote_management",
+        "triggers": [
+            "create a quote",
+            "create quote",
+            "new quote",
+            "build a quote",
+            "make a quote",
+            "quote for",
+            "price up an order",
+            "price this order",
+            "draft a quote",
+        ],
+        "required_entities": ["client"],
+        "optional_entities": [
+            "title",
+            "project_id",
+            "line_items",
+            "service_lines",
+            "notes",
+            "client_message",
+            "tax_rate",
+            "shipping_cost",
+        ],
+        "steps": [
+            {
+                "name": "resolve_client",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.quote_handlers.resolve_client_for_quote",
+                "description": "Resolve client User from client_name, client_email, or client_id",
+            },
+            {
+                "name": "gather_quote_context",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.quote_handlers.gather_quote_context",
+                "description": (
+                    "Load client profile (billing/tax settings), last 5 quotes with cost breakdowns, "
+                    "product inventory matches, and active vendor services so Bravo can pre-fill "
+                    "cost suggestions and prompt the user to confirm or correct them."
+                ),
+            },
+            {
+                "name": "collect_quote_items",
+                "type": "llm",
+                "description": (
+                    "Ask user for: quote title (or auto-generate), line items "
+                    "(description, category, quantity, color, vendor_name), service lines "
+                    "(description, hours, rate_per_hour), notes, tax_rate. "
+                    "Identify category from product type: "
+                    "shirts/hoodies/hats/giveaways/socks/spices_domestic/spices_lv."
+                ),
+            },
+            {
+                "name": "resolve_products_for_items",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.quote_handlers.resolve_products_for_items",
+                "description": (
+                    "Auto-search inventory catalog for each line item by description/SKU/brand. "
+                    "High-confidence single matches are auto-linked. "
+                    "Ambiguous items have top-5 candidates stored in draft_payload['product_candidates'] "
+                    "for the confirm_products step to present."
+                ),
+            },
+            {
+                "name": "confirm_products",
+                "type": "llm",
+                "description": (
+                    "Present draft_payload['product_candidates'] to the user. "
+                    "For items with candidates: show top 3 options with name, SKU, brand. "
+                    "Ask user to confirm one, reject all (leave product unlinked), or search differently. "
+                    "Use search_inventory_products tool if user wants to search for something specific. "
+                    "After confirmation, store product_id in collected_entities['line_items'][i]['product_id']. "
+                    "Skip entirely if all_products_resolved=True."
+                ),
+            },
+            {
+                "name": "load_pricing_context",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.quote_handlers.load_pricing_context",
+                "description": "Load PricingRules from DB; identify missing cost components per item",
+            },
+            {
+                "name": "collect_missing_costs",
+                "type": "llm",
+                "description": (
+                    "Check draft_payload['missing_components']. "
+                    "For each item with missing costs, ask the user in ONE message. "
+                    "shirts → blank_cost, print_cost, tagging_cost. "
+                    "hoodies → blank_cost, decoration_cost. "
+                    "giveaways → item_cost. "
+                    "hats/socks → range_price (pick within price_min–price_max). "
+                    "spices → no costs needed (fixed price). "
+                    "Skip this step entirely if all_costs_present=True."
+                ),
+            },
+            {
+                "name": "compute_and_preview",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.quote_handlers.compute_and_preview",
+                "description": "Apply pricing rules; compute unit prices and line totals; build preview card",
+            },
+            {
+                "name": "confirm_quote",
+                "type": "hitl",
+                "description": "User confirms the priced quote preview before it is written to the database",
+            },
+            {
+                "name": "execute_create_quote",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.quote_handlers.execute_create_quote",
+                "description": "Write Quote + QuoteLineItems + QuoteServiceLines atomically; call recalculate_totals()",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
+    # -------------------------------------------------------------------------
     # Opportunity Workflows
     # -------------------------------------------------------------------------
     "create_opportunity": {
@@ -866,6 +988,105 @@ WORKFLOW_REGISTRY = {
         ],
         "confirm_required": False,
         "allowed_roles": _ALL_INTERNAL_ROLES,
+    },
+    # ─────────────────────────────────────────────
+    # CLIENT PORTAL WORKFLOWS
+    # ─────────────────────────────────────────────
+    "request_revision": {
+        "id": "request_revision",
+        "name": "Request Revision",
+        "type": "guided_write",
+        "agent": "project_management",
+        "triggers": [
+            "request revision",
+            "request a revision",
+            "i need changes",
+            "need changes on",
+            "please make changes",
+            "revise this",
+            "revise my project",
+            "i have feedback",
+            "can you make changes",
+            "please update the design",
+        ],
+        "required_entities": ["project_id", "revision_notes"],
+        "optional_entities": ["project_code"],
+        "steps": [
+            {
+                "name": "resolve_project_for_revision",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_portal_handlers.resolve_project_for_revision",
+            },
+            {
+                "name": "collect_revision_details",
+                "type": "llm",
+                "description": (
+                    "If the project wasn't identified or revision notes are missing, "
+                    "ask the client which project they're referring to and what changes they need."
+                ),
+            },
+            {
+                "name": "confirm_revision_request",
+                "type": "hitl",
+                "description": "Client reviews the revision request details before submitting",
+            },
+            {
+                "name": "execute_request_revision",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_portal_handlers.execute_request_revision",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": [UserRoleChoices.CLIENT],
+    },
+    "approve_deliverable": {
+        "id": "approve_deliverable",
+        "name": "Approve Quote or Proposal",
+        "type": "guided_write",
+        "agent": "project_management",
+        "triggers": [
+            "approve the quote",
+            "approve quote",
+            "i approve the quote",
+            "accept the quote",
+            "approve the proposal",
+            "approve proposal",
+            "i approve the proposal",
+            "accept the proposal",
+            "looks good, proceed",
+            "looks good proceed",
+            "let's move forward",
+            "let's proceed",
+        ],
+        "required_entities": ["deliverable_type", "deliverable_id"],
+        "optional_entities": ["notes"],
+        "steps": [
+            {
+                "name": "load_deliverable_for_approval",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_portal_handlers.load_deliverable_for_approval",
+            },
+            {
+                "name": "collect_missing_details",
+                "type": "llm",
+                "description": (
+                    "If the deliverable type or ID is missing, ask the client "
+                    "whether they want to approve a quote or proposal and which one."
+                ),
+            },
+            {
+                "name": "confirm_approval",
+                "type": "hitl",
+                "description": "Client confirms they want to approve, optionally adding notes",
+            },
+            {
+                "name": "execute_approve_deliverable",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.client_portal_handlers.execute_approve_deliverable",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": [UserRoleChoices.CLIENT],
     },
 }
 

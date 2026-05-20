@@ -1,8 +1,16 @@
 from datetime import timedelta
 from decimal import Decimal
+import json
 import logging
 import os
 from urllib.parse import urljoin
+from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
+
+
+from django.contrib.postgres.aggregates import ArrayAgg
+from django.contrib.postgres.aggregates import ArrayAgg, JSONBAgg
+from user.constants import UserRoleChoices
+from user.models import User
 
 from django.core.cache import cache
 from django.db import transaction
@@ -18,6 +26,7 @@ from django.db.models import (
     Q,
     Subquery,
     Sum,
+    Count,
     Value,
     When,
     QuerySet,
@@ -92,6 +101,15 @@ from billing.serializers import (
 )
 from client.models import OrderItem
 from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
+from project.pdf_branding import (
+    LFB_COMPANY_ADDRESS,
+    LFB_COMPANY_EMAIL,
+    LFB_COMPANY_NAME,
+    LFB_COMPANY_PHONE,
+    LFB_COMPANY_WEBSITE,
+    format_lfb_readable_datetime,
+    lfb_logo_data_uri,
+)
 from project.models import Project
 from project.models.task import Task, TimeTracker
 from purchase_order.constants import VendorTypeChoices
@@ -103,6 +121,107 @@ from purchase_order.models import (
 )
 from purchase_order.views.order import OrderVendorServiceSerializer
 from django.contrib.postgres.aggregates import ArrayAgg
+
+
+SALES_REPORT_EXPORT_COLUMNS = [
+    "client_id",
+    "client_name",
+    "bill_id",
+    "bill_code",
+    "bill_name",
+    "status",
+    "subtotal",
+    "tax_type",
+    "tax_value",
+    "taxable_amount",
+    "tax_total",
+    "discount_type",
+    "discount_value",
+    "discount_total",
+    "total_amount",
+    "bill_date",
+    "due_date",
+    "is_mailed",
+    "mailed_at",
+    "draft_at",
+    "approved_at",
+    "sent_at",
+    "paid_at",
+    "deposited_at",
+    "cancelled_at",
+    "source",
+    "qbo_id",
+    "project_id",
+    "project_code",
+    "project_name",
+    "order_id",
+    "order_code",
+    "created_at",
+    "updated_at",
+    "notes",
+]
+
+SALES_REPORT_EXPORT_RENAME_COLUMNS = {
+    "client_id": "Client ID",
+    "client_name": "Client Name",
+    "bill_id": "Bill ID",
+    "bill_code": "Bill Code",
+    "bill_name": "Bill Name",
+    "status": "Status",
+    "subtotal": "Subtotal",
+    "tax_type": "Tax Type",
+    "tax_value": "Tax Value",
+    "taxable_amount": "Taxable Amount",
+    "tax_total": "Tax Total",
+    "discount_type": "Discount Type",
+    "discount_value": "Discount Value",
+    "discount_total": "Discount Total",
+    "total_amount": "Total Amount",
+    "bill_date": "Bill Date",
+    "due_date": "Due Date",
+    "is_mailed": "Mailed",
+    "mailed_at": "Mailed At",
+    "draft_at": "Draft At",
+    "approved_at": "Approved At",
+    "sent_at": "Sent At",
+    "paid_at": "Paid At",
+    "deposited_at": "Deposited At",
+    "cancelled_at": "Cancelled At",
+    "source": "Source",
+    "qbo_id": "QBO ID",
+    "project_id": "Project ID",
+    "project_code": "Project Code",
+    "project_name": "Project Name",
+    "order_id": "Order ID",
+    "order_code": "Order Code",
+    "created_at": "Created At",
+    "updated_at": "Updated At",
+    "notes": "Notes",
+}
+
+SALES_REPORT_PDF_HEADERS = [
+    "Bill Code",
+    "Client Name",
+    "Status",
+    "Bill Date",
+    "Due Date",
+    "Subtotal",
+    "Tax",
+    "Discount",
+    "Total",
+]
+
+SALES_REPORT_PDF_COLUMN_WIDTHS = [
+    "10%",
+    "18%",
+    "8%",
+    "9%",
+    "9%",
+    "11%",
+    "11%",
+    "12%",
+    "12%",
+]
 
 
 # Supported file extensions for invoice extraction
@@ -1022,3 +1141,209 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
         finally:
             qbLogInstance.save()
         return response.Response()
+
+
+class SalesReportView(viewsets.GenericViewSet, ExportMixin):
+    @staticmethod
+    def _bill_code_expression(field_name="id"):
+        return Concat(
+            Value("INV-"),
+            Func(
+                Cast(F(field_name), output_field=CharField()),
+                Value(5),
+                Value("0"),
+                function="LPAD",
+                output_field=CharField(),
+            ),
+        )
+
+    @staticmethod
+    def _format_sales_report_export_value(col, value):
+        if col == "is_mailed" and value is not None:
+            return "Yes" if value else "No"
+        return value
+
+    @staticmethod
+    def _serialize_bill_data(value):
+        return json.dumps(value, default=str)
+
+    def _apply_sales_report_filters(self, request, qs, bill_prefix="bills__"):
+        client = request.query_params.get("client")
+        status_param = request.query_params.get("status")
+        bill_date_from = request.query_params.get("bill_date_from")
+        bill_date_to = request.query_params.get("bill_date_to")
+        due_date_from = request.query_params.get("due_date_from")
+        due_date_to = request.query_params.get("due_date_to")
+        search = request.query_params.get("search", "").strip()
+
+        if client:
+            qs = qs.filter(id=client) if bill_prefix else qs.filter(client_id=client)
+        if status_param:
+            qs = qs.filter(**{f"{bill_prefix}status": status_param})
+        if bill_date_from:
+            qs = qs.filter(**{f"{bill_prefix}bill_date__gte": bill_date_from})
+        if bill_date_to:
+            qs = qs.filter(**{f"{bill_prefix}bill_date__lte": bill_date_to})
+        if due_date_from:
+            qs = qs.filter(**{f"{bill_prefix}due_date__gte": due_date_from})
+        if due_date_to:
+            qs = qs.filter(**{f"{bill_prefix}due_date__lte": due_date_to})
+        if search:
+            search_query = (
+                Q(name__icontains=search)
+                | Q(**{f"{bill_prefix}name__icontains": search})
+                | Q(**{f"{bill_prefix}id__icontains": search})
+                | Q(**{f"{bill_prefix}project__name__icontains": search})
+                | Q(**{f"{bill_prefix}order__code__icontains": search})
+            )
+            if not bill_prefix:
+                search_query |= Q(client__name__icontains=search)
+            qs = qs.filter(search_query)
+        return qs
+
+    def get_invoice_report_queryset(self, request):
+        qs = User.objects.filter(role=UserRoleChoices.CLIENT)
+        qs = self._apply_sales_report_filters(request, qs, bill_prefix="bills__")
+        qs = qs.filter(bills__isnull=False)
+        qs = (
+            qs
+            .values("id", "name")
+            .annotate(
+                bills_count=Count("bills", filter=Q(bills__isnull=False), distinct=True),
+                subtotal=Sum("bills__subtotal", filter=Q(bills__isnull=False)),
+                tax_total=Sum("bills__tax_total", filter=Q(bills__isnull=False)),
+                discount_total=Sum(
+                    "bills__discount_total", filter=Q(bills__isnull=False)
+                ),
+                total_amount=Sum("bills__total_amount", filter=Q(bills__isnull=False)),
+                bills_data=JSONBAgg(
+                    JSONObject(
+                        id=F("bills__id"),
+                        code=self._bill_code_expression("bills__id"),
+                        name=F("bills__name"),
+                        status=F("bills__status"),
+                        subtotal=F("bills__subtotal"),
+                        tax_type=F("bills__tax_type"),
+                        tax_value=F("bills__tax_value"),
+                        taxable_amount=F("bills__taxable_amount"),
+                        tax_total=F("bills__tax_total"),
+                        discount_type=F("bills__discount_type"),
+                        discount_value=F("bills__discount_value"),
+                        discount_total=F("bills__discount_total"),
+                        amount=F("bills__total_amount"),
+                        bill_date=F("bills__bill_date"),
+                        due_date=F("bills__due_date"),
+                        notes=F("bills__notes"),
+                        is_mailed=F("bills__is_mailed"),
+                        mailed_at=F("bills__mailed_at"),
+                        draft_at=F("bills__draft_at"),
+                        approved_at=F("bills__approved_at"),
+                        sent_at=F("bills__sent_at"),
+                        paid_at=F("bills__paid_at"),
+                        deposited_at=F("bills__deposited_at"),
+                        cancelled_at=F("bills__cancelled_at"),
+                        source=F("bills__source"),
+                        qbo_id=F("bills__qbo_id"),
+                        project_id=F("bills__project_id"),
+                        project_code=F("bills__project__code"),
+                        project_name=F("bills__project__name"),
+                        order_id=F("bills__order_id"),
+                        order_code=F("bills__order__code"),
+                        created_at=F("bills__created_at"),
+                        updated_at=F("bills__updated_at"),
+                    ),
+                    filter=Q(bills__isnull=False),
+                )
+            )
+            .order_by("name", "id")
+        )
+        return qs
+
+    def get_sales_report_export_queryset(self, request):
+        qs = Invoice.objects.select_related("client", "project", "order").all()
+        qs = self._apply_sales_report_filters(request, qs, bill_prefix="")
+        return qs.annotate(
+            client_name=F("client__name"),
+            bill_id=F("id"),
+            bill_code=self._bill_code_expression("id"),
+            bill_name=F("name"),
+            project_code=F("project__code"),
+            project_name=F("project__name"),
+            order_code=F("order__code"),
+        ).order_by("client_name", "bill_date", "id")
+
+    def _sales_report_export_kwargs(self, request):
+        return {
+            "request": request,
+            "queryset": self.get_sales_report_export_queryset(request),
+            "columns": SALES_REPORT_EXPORT_COLUMNS,
+            "rename_columns": SALES_REPORT_EXPORT_RENAME_COLUMNS,
+            "ordered_column": SALES_REPORT_EXPORT_COLUMNS,
+            "format_types": [self._format_sales_report_export_value],
+            "filename": f"Sales Report {timezone.now()}",
+        }
+
+    @classmethod
+    def prepare_sales_report_pdf_rows(cls, queryset):
+        rows = []
+        for row in queryset.values(*SALES_REPORT_EXPORT_COLUMNS):
+            rows.append(
+                [
+                    row["bill_code"] or "",
+                    row["client_name"] or "",
+                    row["status"] or "",
+                    row["bill_date"] or "",
+                    row["due_date"] or "",
+                    row["subtotal"] or "",
+                    row["tax_total"] or "",
+                    row["discount_total"] or "",
+                    row["total_amount"] or "",
+                ]
+            )
+        return SALES_REPORT_PDF_HEADERS, rows
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/sales",
+    )
+    def get_sales_report(self, request):
+        qs = self.paginate_queryset(self.get_invoice_report_queryset(request))
+        return self.get_paginated_response(qs)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/sales/export/xlsx",
+    )
+    def export_sales_report_xlsx(self, request):
+        return ExportMixin.export_xlsx(
+            self, **self._sales_report_export_kwargs(request)
+        )
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/sales/export/pdf",
+    )
+    def export_sales_report_pdf(self, request):
+        queryset = self.get_sales_report_export_queryset(request)
+        headers, rows = self.prepare_sales_report_pdf_rows(queryset)
+        return self.export_pdf(
+            request=request,
+            template_name="billing/sales_report.html",
+            title="Sales Report",
+            filename=f"Sales Report {timezone.now()}",
+            prepared_export=(headers, rows),
+            extra_context={
+                "report_title": "SALES REPORT",
+                "column_widths": SALES_REPORT_PDF_COLUMN_WIDTHS,
+                "generated_at": format_lfb_readable_datetime(),
+                "logo_data_uri": lfb_logo_data_uri(),
+                "company_name": LFB_COMPANY_NAME,
+                "company_address": LFB_COMPANY_ADDRESS,
+                "company_email": LFB_COMPANY_EMAIL,
+                "company_phone": LFB_COMPANY_PHONE,
+                "company_website": LFB_COMPANY_WEBSITE,
+            },
+        )

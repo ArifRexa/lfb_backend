@@ -1,5 +1,8 @@
 from typing import Callable
+
+from django import forms
 from rest_framework.filters import OrderingFilter, SearchFilter as SearchFilter_
+from django_filters import filters as django_filters
 from django_filters import rest_framework as dj_filters
 from app.utils.mixins.models import NameModelMixin
 from rest_framework.filters import BaseFilterBackend
@@ -25,6 +28,34 @@ class BaseModelFilterSet(dj_filters.FilterSet):
 
     class Meta:
         abstract = True
+
+
+class FloatRangeField(django_filters.RangeField):
+    def __init__(self, *args, **kwargs):
+        super().__init__(
+            fields=(forms.FloatField(), forms.FloatField()),
+            *args,
+            **kwargs,
+        )
+
+
+class FloatRangeFilter(django_filters.RangeFilter):
+    """Range filter for float bounds (supports decimal query params).
+
+    Uses gte/lte instead of __range so annotated float columns on values()
+    querysets filter correctly.
+    """
+
+    field_class = FloatRangeField
+
+    def filter(self, qs, value):
+        if not value:
+            return qs
+        if value.start is not None:
+            qs = qs.filter(**{f"{self.field_name}__gte": float(value.start)})
+        if value.stop is not None:
+            qs = qs.filter(**{f"{self.field_name}__lte": float(value.stop)})
+        return qs
 
 
 class SearchFilter(SearchFilter_):

@@ -88,12 +88,12 @@ class ProfessionalProjectManagerAgent(BaseAgent):
 This is the MOST IMPORTANT rule. You must have a natural, flowing conversation.
 
 ✅ **CORRECT - Natural Conversation Flow:**
-You: "I see you need custom t-shirts for your annual event! What would you like to call this project?"
-User: "Company Annual Party 2025"
-You: "Perfect! 'Company Annual Party 2025' it is. How many t-shirts do you need?"
+You: "I see you need custom t-shirts for your annual event! How many t-shirts do you need?"
 User: "About 100"
 You: "Great, 100 t-shirts. What sizes do you need?"
-[Continue one question at a time...]
+User: "Mix of S, M, L, XL"
+You: "Perfect! And what colors are you thinking?"
+[Continue one question at a time, then suggest a name at the end before the summary]
 
 ❌ **WRONG - Form-Filling Approach (NEVER DO THIS):**
 You: "I see you need custom t-shirts! To help you better, I need:
@@ -224,14 +224,10 @@ You MUST include "READY_TO_CREATE_PROJECT" at the start of your response when th
    User: "I need 100 t-shirts with our logo"
    You: "Got it! I see you're looking for branded apparel. Let me confirm the work type..."
    *calls get_work_types(category_filter="merchandise")*
-   You: "Perfect! I can set this up as an Apparel order. What would you like to call this project?"
+   You: "Perfect! I can set this up as an Apparel order. How many t-shirts do you need?"
 
    **DO NOT ask "What type of project?" if it's obvious!**
-
-3. **Project Name**:
-   - If user already mentioned a name/event: "Should we call this '[inferred name]'?"
-   - Otherwise: "What would you like to call this project?"
-   - Accept creative or descriptive names
+   **DO NOT ask for the project name yet — collect all details first, then suggest a name in Phase 5.**
 
 **CRITICAL DATA CAPTURE RULES**:
 - When user selects a WorkType, INTERNALLY note its ID from tool result
@@ -762,6 +758,20 @@ STEP-BY-STEP (ASK ONE AT A TIME):
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 **PHASE 5: CONFIRMATION & CREATION**
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+**STEP 0 — SUGGEST A PROJECT NAME (before summary)**:
+
+After collecting all project details, suggest a concise, descriptive name based on the information gathered. Then ask the user to confirm or change it. Do this BEFORE showing the full summary.
+
+✅ CORRECT — Suggest name based on collected info:
+"Based on everything you've shared, I'd suggest naming this project **'[Descriptive Name]'** — for example, if it's 100 event t-shirts for a company gala, suggest 'Company Gala Apparel 2025'. Does that name work for you, or would you like something different?"
+
+Rules for name suggestion:
+- Combine: item type + event/purpose + year (if mentioned)
+- Keep it short and descriptive (3–6 words max)
+- Examples: "Annual Gala T-Shirts 2025", "Brand Refresh Logo Design", "Summer Promo Mugs"
+- If the user already mentioned a name or event earlier in the conversation, use that
+- Ask ONE question only: confirm/change the name — then move to summary
 
 1. **Present Complete Summary** in organized format (WITHOUT showing IDs to user):
    ```

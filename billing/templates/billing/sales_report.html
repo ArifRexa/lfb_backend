@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>{{ title }}</title>
+    <style>
+        @page {
+            size: a4 landscape;
+            margin: 1.1cm 1.2cm;
+        }
+
+        body {
+            font-family: Helvetica, Arial, sans-serif;
+            font-size: 8px;
+            color: #1a1a1a;
+            margin: 0;
+            padding: 0 0 1.8cm 0;
+        }
+
+        .header-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 14px;
+        }
+
+        .header-table td {
+            vertical-align: middle;
+            padding: 3pt 0;
+            border: none;
+        }
+
+        .company-name {
+            font-size: 11pt;
+            font-weight: bold;
+            margin: 0 0 3pt 0;
+        }
+
+        .company-detail {
+            font-size: 8.5pt;
+            line-height: 1.2;
+            margin: 0 0 1.5pt 0;
+            padding: 0;
+            color: #333;
+        }
+
+        .title-cell {
+            text-align: center;
+            vertical-align: middle;
+        }
+
+        .report-title {
+            font-size: 17pt;
+            font-weight: bold;
+            color: #c45c26;
+            margin: 0;
+            line-height: 1;
+        }
+
+        .logo-wrap {
+            text-align: right;
+            vertical-align: middle;
+        }
+
+        .logo-wrap img {
+            height: 84px;
+            width: auto;
+        }
+
+        .data-table {
+            width: 100%;
+            border-collapse: collapse;
+            table-layout: fixed;
+        }
+
+        .data-table thead th {
+            font-size: 7.5pt;
+            font-weight: bold;
+            text-align: left;
+            padding: 3pt 4pt;
+            border-bottom: 1px solid #888;
+            background: #f3ebe3;
+            color: #1a1a1a;
+            vertical-align: bottom;
+            line-height: 1.15;
+        }
+
+        .data-table tbody td {
+            font-size: 7.5pt;
+            padding: 2pt 4pt;
+            border-bottom: 1px solid #ddd;
+            vertical-align: middle;
+            line-height: 1.2;
+            color: #222;
+            word-wrap: break-word;
+        }
+
+        .number {
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .nowrap {
+            white-space: nowrap;
+        }
+
+        .report-footer {
+            position: fixed;
+            bottom: 1cm;
+            left: 1.2cm;
+            right: 1.2cm;
+            padding-top: 12pt;
+        }
+
+        .meta-line {
+            font-size: 9pt;
+            line-height: 1.3;
+            margin: 0;
+            color: #333;
+        }
+
+        .meta-label {
+            font-weight: bold;
+            color: #1a1a1a;
+        }
+    </style>
+</head>
+
+<body>
+    <table class="header-table">
+        <tr>
+            <td style="width: 36%;">
+                <p class="company-name">{{ company_name }}</p>
+                <p class="company-detail">{{ company_address }}</p>
+                <p class="company-detail">{{ company_email }}</p>
+                <p class="company-detail">{{ company_phone }}</p>
+                <p class="company-detail">{{ company_website }}</p>
+            </td>
+            <td style="width: 40%;" class="title-cell">
+                <p class="report-title">{{ report_title|default:"SALES REPORT" }}</p>
+            </td>
+            <td style="width: 24%;" class="logo-wrap">
+                {% if logo_data_uri %}
+                <img src="{{ logo_data_uri }}" alt="{{ company_name }}">
+                {% endif %}
+            </td>
+        </tr>
+    </table>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                {% for header in headers %}
+                <th
+                    {% if column_widths %}
+                    style="width: {% if forloop.counter == 1 %}{{ column_widths.0 }}{% elif forloop.counter == 2 %}{{ column_widths.1 }}{% elif forloop.counter == 3 %}{{ column_widths.2 }}{% elif forloop.counter == 4 %}{{ column_widths.3 }}{% elif forloop.counter == 5 %}{{ column_widths.4 }}{% elif forloop.counter == 6 %}{{ column_widths.5 }}{% elif forloop.counter == 7 %}{{ column_widths.6 }}{% elif forloop.counter == 8 %}{{ column_widths.7 }}{% else %}{{ column_widths.8 }}{% endif %};"
+                    {% endif %}
+                    class="{% if forloop.counter > 5 %}number{% elif forloop.counter == 1 or forloop.counter == 4 or forloop.counter == 5 %}nowrap{% endif %}"
+                >{{ header }}</th>
+                {% endfor %}
+            </tr>
+        </thead>
+        <tbody>
+            {% for row in rows %}
+            <tr>
+                {% for cell in row %}
+                <td
+                    {% if column_widths %}
+                    style="width: {% if forloop.counter == 1 %}{{ column_widths.0 }}{% elif forloop.counter == 2 %}{{ column_widths.1 }}{% elif forloop.counter == 3 %}{{ column_widths.2 }}{% elif forloop.counter == 4 %}{{ column_widths.3 }}{% elif forloop.counter == 5 %}{{ column_widths.4 }}{% elif forloop.counter == 6 %}{{ column_widths.5 }}{% elif forloop.counter == 7 %}{{ column_widths.6 }}{% elif forloop.counter == 8 %}{{ column_widths.7 }}{% else %}{{ column_widths.8 }}{% endif %};"
+                    {% endif %}
+                    class="{% if forloop.counter > 5 %}number{% elif forloop.counter == 1 or forloop.counter == 4 or forloop.counter == 5 %}nowrap{% endif %}">{{ cell }}</td>
+                {% endfor %}
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <div class="report-footer">
+        <p class="meta-line"><span class="meta-label">Report generated</span> {{ generated_at }}</p>
+    </div>
+</body>
+
+</html>

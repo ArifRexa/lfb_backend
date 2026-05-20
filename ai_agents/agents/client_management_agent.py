@@ -12,6 +12,7 @@ Conforms to the unified agent contract:
 
 import logging
 from datetime import date
+from ai_agents.prompts.badge_resolution import BADGE_RESOLUTION_PROMPT
 from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
 from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.tools.shared_registry import get_shared_tools_for_agent
@@ -198,7 +199,7 @@ fields, ASK the user one clarifying question — do not route.
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
@@ -219,7 +220,7 @@ fields, ASK the user one clarifying question — do not route.
         messages.extend(tool_results)
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)

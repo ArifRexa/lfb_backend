@@ -520,6 +520,31 @@ class GetBadgeOptionsTool(BaseTool):
         meta = get_rule_metadata(badge.rule_key)
         parent = badge.parent_object
         ct = badge.content_type
+
+        recommended_agent = meta["recommended_agent"]
+        remediation_hint = meta["remediation_hint"]
+        delegation_message = (
+            f"Please resolve badge #{badge.id}: {badge.description}. "
+            f"Affected record: {ct.app_label}.{ct.model} #{badge.object_id}"
+            f"{(' (' + str(parent) + ')') if parent else ''}. "
+            f"Rule key: {badge.rule_key}. Use your tools to fix the "
+            f"underlying data — the badge will auto-resolve once the "
+            f"condition clears on save."
+        )
+
+        # Tell the LLM exactly what to do next — no ambiguity.
+        if recommended_agent:
+            bravo_next_step = (
+                f"DELEGATE NOW. Emit this exact line and nothing else:\n"
+                f"[DELEGATE:{recommended_agent}] {delegation_message}\n"
+                f"Do NOT show options to the user. Do NOT write any other text."
+            )
+        else:
+            bravo_next_step = (
+                "No recommended agent. Apply defer_for_review or open_in_editor "
+                "via apply_badge_option, or ask the user what they'd like to do."
+            )
+
         return {
             "success": True,
             "badge_id": badge.id,
@@ -527,6 +552,11 @@ class GetBadgeOptionsTool(BaseTool):
             "description": badge.description,
             "badge_type": badge.badge_type,
             "resolved": False,
+            # ── AGENT INSTRUCTION (read this first) ──────────────────────────
+            # bravo_next_step tells you exactly what to do. The options[] list
+            # below is for the FRONTEND UI only — never recite it to the user.
+            "bravo_next_step": bravo_next_step,
+            # ─────────────────────────────────────────────────────────────────
             "count": len(options),
             "options": [
                 {
@@ -546,16 +576,9 @@ class GetBadgeOptionsTool(BaseTool):
             },
             # Routing hint: the agent registry key the dashboard should
             # delegate to so the right specialist owns the fix end-to-end.
-            "recommended_agent": meta["recommended_agent"],
-            "remediation_hint": meta["remediation_hint"],
-            "delegation_message": (
-                f"Please resolve badge #{badge.id}: {badge.description}. "
-                f"Affected record: {ct.app_label}.{ct.model} #{badge.object_id}"
-                f"{(' (' + str(parent) + ')') if parent else ''}. "
-                f"Rule key: {badge.rule_key}. Use your tools to fix the "
-                f"underlying data — the badge will auto-resolve once the "
-                f"condition clears on save."
-            ),
+            "recommended_agent": recommended_agent,
+            "remediation_hint": remediation_hint,
+            "delegation_message": delegation_message,
         }
 
 

@@ -29,6 +29,8 @@ from django.db.models import (
     Value,
     ExpressionWrapper,
     Sum,
+    Min,
+    Max,
     FloatField,
     OuterRef,
     Subquery,
@@ -39,11 +41,13 @@ from rest_framework import decorators, serializers, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
+from rest_framework.filters import OrderingFilter
 from rest_framework.viewsets import GenericViewSet, ViewSet
 from app.utils.pagination import StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from client.filters import (
     BrandKitFilterSet,
+    ClientProjectTimeTrackingReportFilterSet,
     OrderFilterSet,
     OrderItemFilterSet,
     ShipmentFilterSet,
@@ -65,16 +69,25 @@ from client.integrations.shipstation import (
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from client.serializers import OrderItemSerializer
-from project.constants import TaskStatusChoices
+from project.constants import ProjectStatusChoices, TaskStatusChoices
 from project.models import Task, Project
 from project.models.task import TimeTracker
+from project.pdf_branding import (
+    LFB_COMPANY_ADDRESS,
+    LFB_COMPANY_EMAIL,
+    LFB_COMPANY_NAME,
+    LFB_COMPANY_PHONE,
+    LFB_COMPANY_WEBSITE,
+    format_lfb_date_range,
+    format_lfb_readable_datetime,
+    lfb_logo_data_uri,
+)
 from project.serializers import TaskSerializer
 from user.constants import UserRoleChoices
 from user.models import User
 from user.serializers import UserBasicInfoSerializer
 from project.models.task import TimeTracker
 from django.utils.timezone import now
-
 from client.models import OrderItem as COItem, Order as COrder
 from purchase_order.models import Order as POrder, OrderVendorService as POService
 
@@ -232,9 +245,7 @@ class OrderViewSet(BaseModelViewSet):
                 try:
                     co_id = int(raw_co_id)
                 except (TypeError, ValueError):
-                    raise ValidationError(
-                        f"Invalid customer order id: {raw_co_id}"
-                    )
+                    raise ValidationError(f"Invalid customer order id: {raw_co_id}")
 
                 if not isinstance(raw_po_codes, list) or not raw_po_codes:
                     raise ValidationError(
@@ -270,7 +281,6 @@ class OrderViewSet(BaseModelViewSet):
                 "results": results,
             }
         )
-
 
 
 class OrderItemViewSet(BaseModelViewSet):
@@ -309,66 +319,202 @@ class ActionRequiredTaskViewSet(BaseModelViewSet):
         return self.queryset.filter(client_filter).filter(review_filter)
 
 
+PROJECT_TIME_TRACKING_EXPORT_COLUMNS = [
+    "id",
+    "name",
+    "cumulative_hours",
+    "min_timer_date",
+    "max_timer_date",
+    "created_at",
+    "updated_at",
+    "status",
+    "client_name",
+    "client_id",
+]
+
+PROJECT_TIME_TRACKING_EXPORT_RENAME_COLUMNS = {
+    "id": "Project ID",
+    "name": "Project Name",
+    "cumulative_hours": "Tracked Hours",
+    "min_timer_date": "First Tracked Date",
+    "max_timer_date": "Last Tracked Date",
+    "created_at": "Created At",
+    "updated_at": "Updated At",
+    "status": "Status",
+    "client_name": "Client Name",
+    "client_id": "Client ID",
+}
+
+PROJECT_TIME_TRACKING_PDF_HEADERS = [
+    "Tracking Period",
+    "Project Name",
+    "Client Name",
+    "Status",
+    "Tracked Hours",
+]
+
+PROJECT_TIME_TRACKING_PDF_COLUMN_WIDTHS = ["20%", "30%", "25%", "15%", "10%"]
+
+
 class ClientReportsViewSetMixin(ExportMixin):
     default_report_from_date = date(2026, 3, 1)
+    project_time_tracking_report_ordering = ["-cumulative_hours", "name", "id"]
+    project_time_tracking_report_ordering_fields = PROJECT_TIME_TRACKING_EXPORT_COLUMNS
+
+    def _project_time_tracking_timer_date_bounds(self, request):
+        params = request.query_params
+        after = parse_date(params.get("timer_date_range_after", "")) or parse_date(
+            params.get("from_date", "")
+        )
+        before = parse_date(params.get("timer_date_range_before", "")) or parse_date(
+            params.get("to_date", "")
+        )
+        if after is None and self.default_report_from_date:
+            after = self.default_report_from_date
+        return after, before
+
+    def _project_time_tracking_time_trackers_qs(self, request):
+        after, before = self._project_time_tracking_timer_date_bounds(request)
+        qs = TimeTracker.objects.annotate(
+            effective_project_id=Coalesce(
+                F("task__parent_version__project_id"),
+                F("task__parent__project_id"),
+                F("task__project_id"),
+            ),
+            main_task_billable=Case(
+                When(
+                    task__parent_version__isnull=False,
+                    then=F("task__parent_version__is_timer_billable"),
+                ),
+                When(
+                    task__parent__isnull=False,
+                    then=F("task__parent__is_timer_billable"),
+                ),
+                default=F("task__is_timer_billable"),
+            ),
+        ).filter(
+            effective_project_id=OuterRef("pk"),
+            main_task_billable=True,
+        )
+        if after:
+            qs = qs.filter(date__gte=after)
+        if before:
+            qs = qs.filter(date__lte=before)
+        return qs
+
+    def _order_project_time_tracking_report_queryset(self, request, qs):
+        ordering_view = type(
+            "ProjectTimeTrackingReportOrderingView",
+            (),
+            {
+                "ordering": self.project_time_tracking_report_ordering,
+                "ordering_fields": self.project_time_tracking_report_ordering_fields,
+            },
+        )()
+        return OrderingFilter().filter_queryset(request, qs, ordering_view)
+
+    @staticmethod
+    def _format_project_time_tracking_tracking_period(min_date, max_date):
+        return format_lfb_date_range(min_date, max_date) or "—"
+
+    @classmethod
+    def prepare_project_time_tracking_pdf_rows(cls, queryset):
+        rows = []
+        status_labels = dict(ProjectStatusChoices.choices)
+        for row in queryset.values(
+            "min_timer_date",
+            "max_timer_date",
+            "name",
+            "client_name",
+            "status",
+            "cumulative_hours",
+        ):
+            hours = row["cumulative_hours"]
+            status = row["status"]
+            rows.append(
+                [
+                    cls._format_project_time_tracking_tracking_period(
+                        row["min_timer_date"],
+                        row["max_timer_date"],
+                    ),
+                    row["name"] or "",
+                    row["client_name"] or "",
+                    status_labels.get(status, status or ""),
+                    "" if hours is None else hours,
+                ]
+            )
+        return PROJECT_TIME_TRACKING_PDF_HEADERS, rows
+
+    def _project_time_tracking_export_kwargs(self, request):
+        return {
+            "request": request,
+            "queryset": self.get_project_time_tracking_queryset(request),
+            "columns": PROJECT_TIME_TRACKING_EXPORT_COLUMNS,
+            "rename_columns": PROJECT_TIME_TRACKING_EXPORT_RENAME_COLUMNS,
+            "ordered_column": PROJECT_TIME_TRACKING_EXPORT_COLUMNS,
+            "filename": f"Project Time Tracking Report {timezone.now()}",
+        }
 
     def get_project_time_tracking_queryset(self, request):
-        client_id = request.query_params.get("client")
-        project_id = request.query_params.get("project")
-        from_date = parse_date(request.query_params.get("from_date", ""))
-        to_date = parse_date(request.query_params.get("to_date", ""))
-
-        q = Q()
-        q_timer_date_range = Q()
-
-        if client_id:
-            q = Q(client_id=client_id)
-
-        if project_id:
-            q = Q(id=project_id)
-        if from_date:
-            q_timer_date_range &= Q(tasks__user_time_trackers__date__gte=from_date)
-        if to_date:
-            q_timer_date_range &= Q(tasks__user_time_trackers__date__lte=to_date)
-
-        # tasks_time_tracker = (
-        #     TimeTracker.objects.filter(task__project=OuterRef("id"))
-        #     .values("task__project")
-        #     .annotate()
-        # )
+        time_trackers = self._project_time_tracking_time_trackers_qs(request)
+        tracker_agg = (
+            time_trackers.order_by()
+            .values(_group=Value(1, output_field=IntegerField()))
+            .annotate(
+                total=Sum("total_duration", default=timedelta(0)),
+                min_date=Min("date"),
+                max_date=Max("date"),
+            )
+        )
+        duration_subq = tracker_agg.values("total")[:1]
+        min_date_subq = tracker_agg.values("min_date")[:1]
+        max_date_subq = tracker_agg.values("max_date")[:1]
 
         qs = (
-            Project.objects.filter(q)
-            .alias(
-                tasks_tracked_duration=Sum(
-                    "tasks__user_time_trackers__total_duration",
-                    filter=Q(q_timer_date_range),
-                    default=timedelta(),
-                )
-            )
-            .annotate(
-                tracked_hr=Round(
-                    ExpressionWrapper(
-                        Extract("tasks_tracked_duration", "epoch") / Value(3600.0),
-                        output_field=FloatField(),
+            Project.objects.annotate(
+                cumulative_hours=Round(
+                    Coalesce(
+                        ExpressionWrapper(
+                            Extract(Subquery(duration_subq), "epoch")
+                            / Value(3600.0),
+                            output_field=FloatField(),
+                        ),
+                        0.0,
                     ),
                     2,
                 ),
+                min_timer_date=Subquery(min_date_subq),
+                max_timer_date=Subquery(max_date_subq),
                 client_name=F("client__name"),
             )
-            .values("id", "name", "client_id", "client_name", "tracked_hr")
-        ).order_by(
-            "-tracked_hr",
-            "name",
+            .values(
+                "id",
+                "name",
+                "cumulative_hours",
+                "min_timer_date",
+                "max_timer_date",
+                "created_at",
+                "updated_at",
+                "status",
+                "client_name",
+                "client_id",
+            )
         )
-        return qs
+        qs = ClientProjectTimeTrackingReportFilterSet(
+            request.query_params, queryset=qs
+        ).qs
+        search = request.query_params.get("search", "").strip()
+        if search:
+            qs = qs.filter(Q(name__icontains=search) | Q(id__icontains=search))
+        return self._order_project_time_tracking_report_queryset(request, qs)
 
     @decorators.action(
         methods=["get"], detail=False, url_path="reports/projects-time-tracking"
     )
     def get_project_time_tracking(self, request):
-        # returns total project hour per client
-
+        qs = self.paginate_queryset(self.get_project_time_tracking_queryset(request))
+        if qs is not None:
+            return self.get_paginated_response(qs)
         return Response(self.get_project_time_tracking_queryset(request))
 
     @decorators.action(
@@ -376,22 +522,36 @@ class ClientReportsViewSetMixin(ExportMixin):
         detail=False,
         url_path="reports/projects-time-tracking/export/xlsx",
     )
-    def export_project_time_tracking(self, request):
-        qs = self.get_project_time_tracking_queryset(request)
+    def export_project_time_tracking_xlsx(self, request):
         return ExportMixin.export_xlsx(
-            self,
+            self, **self._project_time_tracking_export_kwargs(request)
+        )
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/projects-time-tracking/export/pdf",
+    )
+    def export_project_time_tracking_pdf(self, request):
+        queryset = self.get_project_time_tracking_queryset(request)
+        headers, rows = self.prepare_project_time_tracking_pdf_rows(queryset)
+        return self.export_pdf(
             request=request,
-            queryset=qs,
-            columns=["id", "client_id", "client_name", "name", "tracked_hr"],
-            rename_columns={
-                "id": "Project ID",
-                "name": "Project Name",
-                "client_id": "Client ID",
-                "client_name": "Client Name",
-                "tracked_hr": "Total Hour",
+            template_name="project/billable_task.html",
+            title="Project Time Tracking Report",
+            filename=f"Project Time Tracking Report {timezone.now()}",
+            prepared_export=(headers, rows),
+            extra_context={
+                "report_title": "PROJECT TIME TRACKING",
+                "column_widths": PROJECT_TIME_TRACKING_PDF_COLUMN_WIDTHS,
+                "generated_at": format_lfb_readable_datetime(),
+                "logo_data_uri": lfb_logo_data_uri(),
+                "company_name": LFB_COMPANY_NAME,
+                "company_address": LFB_COMPANY_ADDRESS,
+                "company_email": LFB_COMPANY_EMAIL,
+                "company_phone": LFB_COMPANY_PHONE,
+                "company_website": LFB_COMPANY_WEBSITE,
             },
-            ordered_column=["id", "name", "client_id", "client_name", "tracked_hr"],
-            filename=f"Project Time Tracking Report {now()}",
         )
 
 
@@ -471,7 +631,11 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
 
         return Response(summary_data)
 
-    @decorators.action(detail=True, methods=["get"], url_path="reports/timer_elapsed_for_project_wise_task")
+    @decorators.action(
+        detail=True,
+        methods=["get"],
+        url_path="reports/timer_elapsed_for_project_wise_task",
+    )
     def timer_elapsed_for_project_wise_task(self, request, pk=None):
         client = self.get_object()
         project_id = request.query_params.get("project")
@@ -485,11 +649,15 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
                 {"project_id": "No project found for the provided client and project."}
             )
 
-        queryset = Task.objects.filter(project=project).values(
-            "id",
-            "name",
-            "timer_elapsed",
-        ).order_by("id")
+        queryset = (
+            Task.objects.filter(project=project)
+            .values(
+                "id",
+                "name",
+                "timer_elapsed",
+            )
+            .order_by("id")
+        )
 
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(
@@ -505,7 +673,7 @@ class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
     def get_shipstation_report_queryset(self, request):
         qs = Shipment.objects.select_related("client", "order").filter(
             # is_shipstation_order=True
-            is_shipstation_order = False
+            is_shipstation_order=False
         )
 
         search = request.query_params.get("search", "").strip()
@@ -702,8 +870,9 @@ class ShipmentViewSet(BaseModelViewSet):
             )
         return Response({"detail": "Webhook processed"})
 
-
-    @decorators.action(detail=True, methods=["post"], url_path="create-shipment-at-shipstation")
+    @decorators.action(
+        detail=True, methods=["post"], url_path="create-shipment-at-shipstation"
+    )
     def create_shipment_at_shipstation(self, request, pk=None):
         shipment = self.get_object()
         store_id = os.getenv("SHIPSTATION_STORE_ID")
@@ -760,6 +929,7 @@ class ShipmentViewSet(BaseModelViewSet):
                 {"detail": "Error creating shipment in ShipStation."},
                 status=500,
             )
+
 
 # Shipment tracking webhook view
 class ShipStationTrackingWebhookView(View):
@@ -847,13 +1017,9 @@ class ShipStationTrackingWebhookView(View):
         # Find our shipment
         shipment = None
         if ss_id:
-            shipment = Shipment.objects.filter(
-                shipstation_shipment_id=ss_id
-            ).first()
+            shipment = Shipment.objects.filter(shipstation_shipment_id=ss_id).first()
         if not shipment and tracking:
-            shipment = Shipment.objects.filter(
-                tracking_number=tracking
-            ).first()
+            shipment = Shipment.objects.filter(tracking_number=tracking).first()
 
         if not shipment:
             logger.warning(

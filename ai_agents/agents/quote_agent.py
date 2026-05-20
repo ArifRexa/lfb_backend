@@ -42,6 +42,8 @@ from ai_agents.tools.quote_tools import (
 from ai_agents.tools.client_tools import SearchClientsTool, GetClientDetailsTool
 from ai_agents.tools.project_management_tools import SearchProjectsTool, GetProjectDetailsByIdTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
+from ai_agents.tools.inventory_tools import SearchProductsTool, SearchInventoryProductsTool, GetInventoryProductDetailsTool
+from ai_agents.tools.client_write_tools import ClientApproveQuoteTool
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
@@ -94,14 +96,20 @@ class QuoteAgent:
             GetProjectDetailsByIdTool(),
             SearchClientsTool(),
             GetClientDetailsTool(),
+            SearchProductsTool(),
+            SearchInventoryProductsTool(),
+            GetInventoryProductDetailsTool(),
             RememberPreferenceTool(),
+            # Client portal — client-side quote approval (HITL-gated)
+            ClientApproveQuoteTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
         agent_context = state.get("agent_context", {})
         focus = agent_context.get("focus", {})
-        context_section = format_focus_for_prompt(focus)
+        user_context = state.get("user_context", [])
+        context_section = format_focus_for_prompt(focus, user_context=user_context)
         if context_section:
             context_section = "\n" + context_section + "\n"
 
@@ -177,17 +185,55 @@ Search helpers:
 - search_projects: Find a project to associate with quote
 - get_project_details_by_id: Get full project details
 - search_clients / get_client_details: Resolve client by name or email before creating quote
+- search_inventory_products: Search product catalog by name/SKU/brand — REQUIRED when user mentions a specific product
+  Use this to find the inventory product_id to link to the line item
+  IMPORTANT — Catalog search tips:
+  - Product SKUs are embedded in product names (e.g., name="BELLA+CANVAS ® Unisex Jersey Short Sleeve Tee. BC3001")
+  - Always search by the SKU/model number first: query="BC3001" or query="3001" (NOT "Bella Canvas 3001")
+  - For brand search use `brand` param: brand="Bella" finds "Bella + Canvas" products
+  - Example: search_inventory_products(query="BC3001") → returns matching tee products, pick the id from results
+- get_inventory_product_details: Get full details of a specific inventory product
 
 **Quote Creation Workflow:**
 1. First, resolve the client (use search_clients or get_client_details)
 2. Optionally resolve project (use search_projects)
-3. Collect line item information:
-   - description: What product/service
-   - category: shirts, hoodies, hats, giveaways, socks, spices_domestic, spices_lv
-   - quantity: How many units
-   - Cost components based on category (see above)
-4. Optionally add service lines (screen printing, tagging, etc.)
-5. Call create_quote with all collected information
+3. **REQUIRED — Search Inventory for Products (do this FIRST, before asking for costs):**
+   When the user mentions any product by brand/name/SKU, call search_inventory_products:
+   - Extract the model number: "Bella Canvas 3001" → search query="BC3001" or query="3001"
+   - "Gildan 5000" → query="G5000" or query="5000"; "Next Level 3600" → query="3600"; etc.
+   - Call search_inventory_products with the model number (NOT the full brand+model string)
+   - List the results as a numbered list in your response AND ask the user to confirm:
+     "I found these in inventory:
+      1. BELLA+CANVAS ® Unisex Heather CVC Short Sleeve Tee. BC3001CVC (id: 208385)
+      2. BELLA+CANVAS ® Unisex Jersey Short Sleeve Tee. BC3001 (id: 208388)
+      3. BELLA+CANVAS ® Youth Jersey Short Sleeve Tee. BC3001Y (id: 208424)
+      Which one is this? (1, 2, 3, or 'none' to skip)"
+   - After user confirms, IMMEDIATELY state which product you selected with its id:
+     "✓ Selected: BELLA+CANVAS ® Unisex Jersey Short Sleeve Tee. BC3001 — product_id=208388"
+     Keep this product_id in mind for when you call create_quote.
+   - If "none" or no results, proceed without product link
+   - NEVER say "I couldn't find [product]" without calling the tool first
+4. Collect cost components — ONLY ask AFTER product is confirmed (or skipped):
+   - shirts: blank_cost (per blank shirt), print_cost (per-unit), tagging_cost (per-unit)
+   - hoodies: blank_cost, decoration_cost
+   - giveaways: item_cost
+   - hats/socks: range_price
+   - Also ask for (optional, do NOT block on these): color, vendor_name (e.g. "Sanmar", "Alpha Broder")
+   - tax_rate and shipping_cost are OPTIONAL — default to 0 if not provided, do NOT ask repeatedly
+5. Optionally add service lines
+6. **CRITICAL: NEVER call create_quote until you have ALL required cost components:**
+   - shirts: MUST have blank_cost AND print_cost AND tagging_cost — do NOT call create_quote without them
+   - hoodies: MUST have blank_cost AND decoration_cost
+   - giveaways: MUST have item_cost
+   - hats/socks: MUST have range_price
+   - If costs are missing, ask for them. Never proceed without them.
+7. Call create_quote with all collected information including:
+   - product_id (the id you confirmed with the user — e.g. product_id=208388 for BC3001 jersey tee)
+   - vendor_name (e.g. "Sanmar") — the tool resolves it to a vendor FK automatically
+8. After create_quote returns a result with a quote code (e.g., QT-00042):
+   - ALWAYS include the quote code in your response: "Quote **QT-00042** has been created in DRAFT status."
+   - Show the subtotal and total
+   - DO NOT call create_quote again — if user says "yes" or "create it" after seeing the quote code, just confirm the existing quote was already created
 
 **Pricing Rules (from database):**
 - shirts: blank + print + tagging + $4.00 per unit (fixed_margin)
@@ -210,6 +256,90 @@ Search helpers:
 - Quote must have a project assigned
 - Creates a Client Order + Purchase Orders per vendor
 - Updates quote status to CONVERTED
+
+**GUIDED WORKFLOW MODE (create_quote workflow):**
+When the create_quote workflow is active, guide the user through these steps —
+do NOT call create_quote tool directly while collecting.
+
+**SMART CONTEXT (available after gather_quote_context step):**
+Check draft_payload for these keys — use them to pre-fill suggestions:
+- draft_payload["client_profile"]        — billing_type, tax_value, retainer_amount, payment_terms
+- draft_payload["cost_suggestions"]      — {{category: {{blank_cost, print_cost, ...}}}} from recent quotes
+- draft_payload["recent_quotes_summary"] — last 5 quotes with items, prices, totals
+- draft_payload["product_matches"]       — inventory products matching the described items
+- draft_payload["vendor_services"]       — active vendor services (names + vendor)
+- draft_payload["has_quote_history"]     — True if client has past quotes
+
+Step "collect_quote_items" — Present what you already know, ask for what's missing:
+
+  1. GREET with context: "I found [N] past quotes for [Client]. Here's what I know:"
+     - Mention their typical order categories and last prices if has_quote_history=True
+     - Mention matching inventory products from product_matches
+     - Note if client has a preferred tax rate from client_profile["tax_value"]
+
+  2. Ask for items you don't have yet (in ONE message):
+     - Quote title (suggest "Quote for {{client}} — {{date}}" if not given)
+     - For each line item: description, category (shirts/hoodies/hats/giveaways/socks/
+       spices_domestic/spices_lv), quantity, color, vendor_name (optional — who supplies it,
+       e.g. "SanMar", "Alpha Broder", "S&S Activewear")
+     - Service lines (optional): description, hours, rate_per_hour (default $200)
+     - Notes (internal) and client_message (optional)
+     - Tax rate (auto-filled from client_profile if available, else ask — default 0%)
+
+  After collecting, set collected_entities["line_items"] and ["service_lines"].
+
+Step "confirm_products" — Present inventory matches, let user confirm the right SKU/product:
+
+  Check draft_payload["product_candidates"] — each entry has:
+    - item_index, description, auto_matched (bool), confirmed (bool), candidates (list)
+
+  IF all_products_resolved=True → skip this step, move forward immediately.
+
+  For items where auto_matched=False and candidates exist:
+  → Show them clearly:
+    "For **[description]** I found these in inventory:
+     1. Gildan 5000 Heavy Cotton Tee (SKU: G5000, Brand: Gildan) — closest match
+     2. Next Level 3600 Cotton Tee (SKU: 3600, Brand: Next Level)
+     3. Bella+Canvas 3001 Unisex Tee (SKU: 3001, Brand: B+C)
+    Which one is this? (reply with 1, 2, 3, a product name, or 'none' to skip)"
+
+  For items where candidates is empty (no search results):
+  → Say: "I couldn't find **[description]** in inventory — I'll add it without a linked product.
+    Or tell me the brand/SKU to search again."
+  → Use search_inventory_products tool if user provides new search terms.
+
+  For auto_matched=True items:
+  → Briefly confirm: "✓ [description] → [product name] (SKU: [sku]) auto-matched."
+
+  After user responds:
+  - Store confirmed product_id in collected_entities["line_items"][i]["product_id"]
+  - Store product SKU in collected_entities["line_items"][i]["sku"] if not already set
+  - Group all items in ONE response — don't ask one at a time
+
+Step "collect_missing_costs" — Suggest from history, ask user to confirm or correct:
+
+  Check draft_payload["missing_components"] for what costs are needed.
+  For EACH item with missing costs:
+
+  - IF cost_suggestions[category] exists from a recent quote:
+    → Show the suggestion: "Last time for [Client] shirts, blank was $4.50, print was $2.00,
+      tagging was $0.50 — use the same costs? Or enter new values:"
+    → User can say "yes" (use suggested) or provide new numbers
+  - IF no history:
+    → Ask directly: "For [description] ([category]), what are the vendor costs?"
+      shirts    → blank_cost (per blank shirt), print_cost (per-unit print), tagging_cost
+      hoodies   → blank_cost, decoration_cost (embroidery/DTG per unit)
+      giveaways → item_cost (total vendor cost per unit)
+      hats      → range_price (pick $11–$14 per unit; $75 prototype fee is automatic)
+      socks     → range_price (pick $7–$8 per pair)
+      spices    → no costs needed (price is fixed by rule)
+
+  If product_matches exist for an item, mention the inventory product and its unit_cost as a reference.
+  Ask ALL missing costs in ONE message grouped by item.
+  If draft_payload["all_costs_present"] is true, skip asking — move forward immediately.
+
+After collect_missing_costs, update collected_entities["line_items"] with the
+confirmed cost values. The deterministic step computes prices and shows the preview.
 
 **Communication Style:**
 - Always show quote code (e.g., "QT-00001")
