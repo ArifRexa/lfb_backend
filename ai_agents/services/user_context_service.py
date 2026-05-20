@@ -127,6 +127,38 @@ class UserContextService:
         result = self.get_value(self.LAST_ACTIVE_KEY, {})
         return result if isinstance(result, dict) else {}
 
+    # Key for recent session summaries (cross-session memory)
+    SESSION_SUMMARIES_KEY = "session_summaries"
+    MAX_SESSION_SUMMARIES = 5
+
+    def save_session_summary(self, summary: str, topics: list[str]) -> None:
+        """
+        Persist a brief summary of what was discussed in a session.
+        Keeps the last MAX_SESSION_SUMMARIES entries, oldest dropped first.
+        """
+        from datetime import datetime, timezone
+
+        obj, _ = UserContext.objects.get_or_create(
+            user_id=self.user_id,
+            defaults={"context_data": {}},
+        )
+        data = dict(obj.context_data or {})
+        summaries = list(data.get(self.SESSION_SUMMARIES_KEY) or [])
+        summaries.append({
+            "summary": summary[:500],
+            "topics": topics[:10],
+            "saved_at": datetime.now(timezone.utc).isoformat(),
+        })
+        # Keep only the most recent N
+        data[self.SESSION_SUMMARIES_KEY] = summaries[-self.MAX_SESSION_SUMMARIES:]
+        obj.context_data = data
+        obj.save(update_fields=["context_data", "updated_at"])
+
+    def get_recent_session_summaries(self) -> list[dict[str, Any]]:
+        """Return recent session summaries for AI context injection."""
+        summaries = self.get_value(self.SESSION_SUMMARIES_KEY, [])
+        return summaries if isinstance(summaries, list) else []
+
     def get_context_for_ai(self) -> list[dict[str, Any]]:
         """Format user context for AI prompt injection. Returns list of {type, data}.
         Excludes last_active (handled separately via seed_focus_from_last_active)."""

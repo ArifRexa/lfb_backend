@@ -5,7 +5,16 @@ from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max
 
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Count, F, IntegerField, OuterRef, Q, Sum, Value
+from django.db.models import (
+    Count,
+    DurationField,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Sum,
+    Value,
+)
 from django.db.models.functions import JSONObject, Extract, Round, Coalesce
 
 from django.utils.dateparse import parse_date, parse_duration
@@ -35,7 +44,7 @@ from project.pdf_branding import (
     LFB_COMPANY_NAME,
     LFB_COMPANY_PHONE,
     LFB_COMPANY_WEBSITE,
-    format_lfb_readable_date,
+    format_lfb_date_range,
     format_lfb_readable_datetime,
     lfb_logo_data_uri,
 )
@@ -187,7 +196,7 @@ BILLABLE_TASK_PDF_HEADERS = [
 ]
 
 
-class TaskReportViewSet(ExportMixin):
+class TaskReportMixin(ExportMixin):
     report_querysets = {"get_billable_tasks": Task.objects.filter(is_billable=True)}
     billable_task_report_ordering = ["-created_at", "id"]
     billable_task_report_ordering_fields = BILLABLE_TASK_EXPORT_COLUMNS
@@ -209,11 +218,45 @@ class TaskReportViewSet(ExportMixin):
         ).values("id")
 
     @staticmethod
+    def _billable_project_tasks_filter():
+        return Task.objects.filter(
+            project_id=OuterRef("pk"),
+            parent__isnull=True,
+            parent_version__isnull=True,
+        )
+
+    @classmethod
+    def _billable_project_min_timer_date_subquery(cls):
+        time_trackers = cls._billable_task_time_tracker_filter("id")
+        return (
+            cls._billable_project_tasks_filter()
+            .annotate(
+                task_min=Subquery(time_trackers.order_by("date").values("date")[:1])
+            )
+            .filter(task_min__isnull=False)
+            .order_by("task_min")
+            .values("task_min")[:1]
+        )
+
+    @classmethod
+    def _billable_project_max_timer_date_subquery(cls):
+        time_trackers = cls._billable_task_time_tracker_filter("id")
+        return (
+            cls._billable_project_tasks_filter()
+            .annotate(
+                task_max=Subquery(time_trackers.order_by("-date").values("date")[:1])
+            )
+            .filter(task_max__isnull=False)
+            .order_by("-task_max")
+            .values("task_max")[:1]
+        )
+
+    @staticmethod
     def _billable_task_cumulative_duration_subquery():
         return (
             TimeTracker.objects.filter(
                 task_id__in=Subquery(
-                    TaskReportViewSet._billable_task_related_task_ids_subquery()
+                    TaskReportMixin._billable_task_related_task_ids_subquery()
                 )
             )
             .order_by()
@@ -223,6 +266,15 @@ class TaskReportViewSet(ExportMixin):
             )
             .values("total")[:1]
         )
+
+    def _apply_billable_task_report_filters(self, request, qs):
+        backend = DjangoFilterBackend()
+        filter_view = type(
+            "BillableTaskReportFilterView",
+            (),
+            {"filterset_class": BillableTaskReportFilterSet},
+        )()
+        return backend.filter_queryset(request, qs, filter_view)
 
     def _order_billable_tasks_report_queryset(self, request, qs):
         ordering_view = type(
@@ -242,16 +294,8 @@ class TaskReportViewSet(ExportMixin):
         return value
 
     @staticmethod
-    def _format_billable_task_pdf_date(value):
-        return format_lfb_readable_date(value)
-
-    @classmethod
-    def _format_billable_task_tracking_period(cls, min_date, max_date):
-        first = cls._format_billable_task_pdf_date(min_date)
-        last = cls._format_billable_task_pdf_date(max_date)
-        if first and last:
-            return first if first == last else f"{first} - {last}"
-        return first or last or "—"
+    def _format_billable_task_tracking_period(min_date, max_date):
+        return format_lfb_date_range(min_date, max_date) or "—"
 
     @classmethod
     def prepare_billable_task_pdf_rows(cls, queryset):
@@ -297,7 +341,6 @@ class TaskReportViewSet(ExportMixin):
             Task.objects.filter(
                 parent__isnull=True,
                 parent_version__isnull=True,
-                is_timer_billable=True,
             )
             .annotate(
                 cumulative_hours=(
@@ -347,7 +390,7 @@ class TaskReportViewSet(ExportMixin):
                 "due_at",
             )
         )
-        qs = BillableTaskReportFilterSet(request.query_params, queryset=qs).qs
+        qs = self._apply_billable_task_report_filters(request, qs)
         search = request.query_params.get("search", "").strip()
 
         if search:
@@ -355,7 +398,12 @@ class TaskReportViewSet(ExportMixin):
 
         return self._order_billable_tasks_report_queryset(request, qs)
 
-    @decorators.action(methods=["get"], detail=False, url_path="reports/billable-tasks")
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/billable-tasks",
+        filterset_class=BillableTaskReportFilterSet,
+    )
     def get_billable_tasks(self, request):
         qs = self.paginate_queryset(self.get_billable_tasks_report_queryset(request))
         return self.get_paginated_response(qs)
@@ -381,10 +429,12 @@ class TaskReportViewSet(ExportMixin):
         return self.export_pdf(
             request=request,
             template_name="project/billable_task.html",
-            title="Billable Tasks Report",
-            filename=f"Billable Tasks Report {timezone.now()}",
+            title="Tasks Report",
+            filename=f"Tasks Report {timezone.now()}",
             prepared_export=(headers, rows),
             extra_context={
+                "report_title": "TASKS REPORT",
+                "column_widths": ["16%", "20%", "18%", "30%", "16%"],
                 "generated_at": format_lfb_readable_datetime(),
                 "logo_data_uri": lfb_logo_data_uri(),
                 "company_name": LFB_COMPANY_NAME,
@@ -396,7 +446,7 @@ class TaskReportViewSet(ExportMixin):
         )
 
 
-class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
+class TaskViewSet(BaseModelViewSet, TaskReportMixin):
     queryset = (
         Task.objects.select_related(
             "parent",
@@ -621,6 +671,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
+        cumulative_duration_subq = self._billable_task_cumulative_duration_subquery()
+
         def format_elapsed_time(col, value):
             if col != "timer_elapsed_total" or value in (None, ""):
                 return value
@@ -628,7 +680,13 @@ class TaskViewSet(BaseModelViewSet, TaskReportViewSet):
 
         return super().export_xlsx(
             request,
-            queryset=self.filter_queryset(self.get_queryset()),
+            queryset=self.filter_queryset(self.get_queryset()).annotate(
+                timer_elapsed_total=Coalesce(
+                    Subquery(cumulative_duration_subq, output_field=DurationField()),
+                    Value(timedelta(0), output_field=DurationField()),
+                    output_field=DurationField(),
+                )
+            ),
             columns=[
                 "id",
                 "name",

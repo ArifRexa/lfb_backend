@@ -594,31 +594,41 @@ def generate_daily_badge_digests(self):
     Delivers via the existing Notification system (real-time WebSocket).
     """
     from django.contrib.auth import get_user_model
+    from django.utils import timezone
     from ai_agents.models import Badge
     from notification.constants import NotificationTypeChoices
     from notification.models import Notification
 
     User = get_user_model()
+    now = timezone.now()
+    snooze_filter = Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
+
+    # Gap 4: include users who are only in routed_to (not the badge owner),
+    # so they also receive the morning digest.
     users_with_badges = User.objects.filter(
-        owned_badges__resolved_at__isnull=True,
+        Q(owned_badges__resolved_at__isnull=True) |
+        Q(routed_badges__resolved_at__isnull=True),
         is_active=True,
     ).distinct()
 
     delivered = 0
     for user in users_with_badges:
+        # Badges this user owns or is routed to (excluding snoozed)
         open_badges = list(Badge.objects.filter(
-            owner=user,
+            Q(owner=user) | Q(routed_to=user),
             resolved_at__isnull=True,
-        ).select_related("content_type").order_by("-badge_type", "-created_at"))
+        ).filter(snooze_filter).distinct().select_related("content_type").order_by(
+            "-badge_type", "-created_at"
+        ))
 
         if not open_badges:
             continue
 
-        # Also include badges escalated TO this user
+        # Also include badges escalated TO this user (snooze filter applies)
         escalated_to_me = list(Badge.objects.filter(
             escalated_to=user,
             resolved_at__isnull=True,
-        ).exclude(owner=user).select_related("content_type"))
+        ).filter(snooze_filter).exclude(owner=user).select_related("content_type"))
 
         needs_attention = [b for b in open_badges if b.badge_type in ("blocking", "warning")]
         needs_attention.extend(escalated_to_me)

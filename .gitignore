@@ -188,7 +188,7 @@ staticfiles/*
 *.db
 uv.lock
 
-*.md
+
 !README.md
 !*/README.md
 *.ipynb
