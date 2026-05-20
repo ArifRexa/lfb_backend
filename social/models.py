@@ -141,14 +141,15 @@ class ConceptBatch(ModelMixin):
 class Shoot(ModelMixin):
     """A scheduled capture session."""
 
-    client = models.ForeignKey("user.ClientUser", on_delete=models.PROTECT)
     date = models.DateField()
     start_time = models.TimeField()
     end_time = models.TimeField()
     location = models.CharField(max_length=200)
     location_address = models.CharField(max_length=400, blank=True)
 
-    concepts = models.ManyToManyField(Concept, related_name="shoots")
+    concepts = models.ManyToManyField(
+        Concept, related_name="shoots", through="ShootConcept"
+    )
     crew = models.ManyToManyField(
         "user.User", through="ShootCrew", related_name="social_shoots"
     )
@@ -169,9 +170,6 @@ class Shoot(ModelMixin):
 
     class Meta:
         ordering = ["-date"]
-
-    def __str__(self):
-        return f"{self.client.name} - {self.date}"
 
     def save(self, *args, **kwargs):
         """On first save, auto-generate the default checklist items."""
@@ -207,6 +205,11 @@ class Shoot(ModelMixin):
                 status="pending",
                 deadline=deadline,
             )
+
+
+class ShootConcept(ModelMixin):
+    concept = models.ForeignKey(Concept, on_delete=models.CASCADE)
+    shoot = models.ForeignKey(Shoot, on_delete=models.CASCADE)
 
 
 class ShootCrew(models.Model):

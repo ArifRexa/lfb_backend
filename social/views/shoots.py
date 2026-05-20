@@ -48,9 +48,7 @@ class ShootChecklistItemViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         shoot_id = self.kwargs.get("shoot_id")
-        return ShootChecklistItem.objects.filter(shoot_id=shoot_id).order_by(
-            "ordering"
-        )
+        return ShootChecklistItem.objects.filter(shoot_id=shoot_id).order_by("ordering")
 
     def perform_update(self, serializer):
         item = serializer.save()
