@@ -18,7 +18,7 @@ def _proposal_password_notice_html(plain_password: str) -> str:
         "margin-bottom: 20px; background-color: #f4f4f5; border: 1px solid #e4e4e7; "
         'border-radius: 6px;">'
         '<p style="margin: 0 0 8px 0;"><strong>Proposal access</strong></p>'
-        '<p style="margin: 0;">Use this password to view your proposal online: '
+        '<p style="margin: 0;">Use this password to view, approve, reject the proposal: '
         f"<strong>{escaped}</strong></p>"
         "</div>"
     )
