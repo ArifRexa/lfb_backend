@@ -805,6 +805,13 @@ class Badge(ModelMixin):
         help_text="Tool Bravo would use to resolve this",
     )
 
+    # Snooze — badge stays open but hidden from queue until this timestamp
+    snoozed_until = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Hide this badge from the active queue until this time",
+    )
+
     class Meta:
         ordering = ["-created_at"]
         indexes = [
@@ -853,6 +860,80 @@ class Badge(ModelMixin):
         self.save(update_fields=[
             "resolved_at", "resolution_method", "resolution_note", "updated_at",
         ])
+        # Gap 1: re-evaluate parent so unverified manual resolves get caught
+        if method == "human":
+            self._schedule_parent_recheck()
+        # Gap 3: update persisted gamification stats for active (non-auto) resolves
+        if method in ("human", "bravo"):
+            self._update_gamification_stats()
+
+    def _schedule_parent_recheck(self):
+        """Queue badge re-evaluation for the parent object after a human resolve.
+
+        If the data gap still exists (user clicked resolved without fixing anything),
+        the engine will recreate the badge once this fires after the transaction commits.
+        """
+        import logging
+        _log = logging.getLogger(__name__)
+        try:
+            app_label = self.content_type.app_label
+            model_name = self.content_type.model
+            object_id = self.object_id
+
+            def _dispatch():
+                try:
+                    from ai_agents.tasks import evaluate_badges_for_object
+                    evaluate_badges_for_object.delay(
+                        app_label, model_name, object_id, timing="real-time",
+                    )
+                except Exception:
+                    _log.exception(
+                        "Failed to schedule parent re-check for badge %s", self.pk
+                    )
+
+            from django.db import transaction as _tx
+            _tx.on_commit(_dispatch)
+        except Exception:
+            pass
+
+    def _update_gamification_stats(self):
+        """Update persisted XP, level, and streak for the badge owner."""
+        import logging
+        from datetime import timedelta as _td
+        _log = logging.getLogger(__name__)
+        try:
+            from django.utils import timezone as _tz
+            xp_weights = {"blocking": 20, "warning": 15, "info": 10, "bravo": 10}
+            xp_gain = xp_weights.get(self.badge_type, 10)
+            today = _tz.localdate()
+
+            stats, _ = UserBadgeStats.objects.get_or_create(user=self.owner)
+            old_level = stats.level
+
+            stats.xp_total += xp_gain
+            stats.total_resolved += 1
+            stats.level = max(1, min(20, (stats.total_resolved // 10) + 1))
+
+            if stats.last_resolved_date == today:
+                pass  # same day, streak unchanged
+            elif stats.last_resolved_date and stats.last_resolved_date == today - _td(days=1):
+                stats.streak_days += 1
+            else:
+                stats.streak_days = 1  # start or reset streak
+            stats.last_resolved_date = today
+
+            stats.save(update_fields=[
+                "xp_total", "total_resolved", "level",
+                "streak_days", "last_resolved_date", "updated_at",
+            ])
+
+            if stats.level > old_level:
+                _fire_level_up_notification(self.owner, old_level, stats.level)
+        except Exception:
+            _log.exception(
+                "Failed to update gamification stats for badge %s owner_id=%s",
+                self.pk, getattr(self, "owner_id", None),
+            )
 
     def escalate(self, escalate_to_user):
         """Escalate to next level up."""
@@ -863,6 +944,77 @@ class Badge(ModelMixin):
         self.save(update_fields=[
             "escalated", "escalated_at", "escalated_to", "updated_at",
         ])
+
+
+# ---------------------------------------------------------------------------
+# User Badge Gamification Stats (Gap 3)
+# ---------------------------------------------------------------------------
+
+
+class UserBadgeStats(models.Model):
+    """
+    Persisted gamification counters per user for the badge system.
+
+    Updated in-transaction whenever a badge is resolved by a human (or Bravo).
+    Auto-resolved badges (method='auto') are excluded so the leaderboard
+    reflects active work, not background system cleanup.
+    """
+
+    user = models.OneToOneField(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="badge_stats",
+    )
+    xp_total = models.PositiveIntegerField(
+        default=0,
+        help_text="Lifetime XP earned from resolving badges",
+    )
+    total_resolved = models.PositiveIntegerField(
+        default=0,
+        help_text="Lifetime count of human/bravo-resolved badges",
+    )
+    level = models.PositiveSmallIntegerField(
+        default=1,
+        help_text="Current level (1-20). Increases every 10 resolved badges.",
+    )
+    streak_days = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Consecutive days the user has resolved at least one badge",
+    )
+    last_resolved_date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Date of the most recent active resolve (used to compute streak)",
+    )
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "User Badge Stats"
+        verbose_name_plural = "User Badge Stats"
+
+    def __str__(self):
+        return f"BadgeStats[user={self.user_id}] level={self.level} xp={self.xp_total}"
+
+
+def _fire_level_up_notification(user, old_level, new_level):
+    """Send a real-time notification when a user reaches a new badge level."""
+    try:
+        from notification.constants import NotificationTypeChoices
+        from notification.models import Notification
+        n = Notification.objects.create(
+            title=f"Level Up! You reached Level {new_level}",
+            message=(
+                f"Congratulations! You leveled up from Level {old_level} to "
+                f"Level {new_level} by resolving badges. Keep up the great work!"
+            ),
+            notification_type=NotificationTypeChoices.BADGE_DIGEST,
+        )
+        n.recipients.add(user)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            "Failed to fire level-up notification for user %s", getattr(user, "pk", None)
+        )
 
 
 # =============================================================================

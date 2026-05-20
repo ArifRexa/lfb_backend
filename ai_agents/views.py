@@ -421,10 +421,27 @@ class BadgeViewSet(BaseModelViewSet):
         "retrieve": BadgeDetailSerializer,
     }
 
-    def get_queryset(self):
+    def _active_badge_qs(self):
+        """Base queryset that excludes currently-snoozed badges.
+
+        Snoozed badges stay OPEN in the DB (so the engine's duplicate-guard
+        works) but are hidden from the user's queue until snoozed_until expires.
+        Pass ``?show_snoozed=1`` to include them (e.g. for admin review).
+        """
+        from django.utils import timezone
+        now = timezone.now()
         qs = Badge.objects.select_related(
             "owner", "content_type", "escalated_to",
         ).prefetch_related("routed_to").order_by("-created_at")
+
+        if not self.request.query_params.get("show_snoozed"):
+            qs = qs.filter(
+                Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
+            )
+        return qs
+
+    def get_queryset(self):
+        qs = self._active_badge_qs()
 
         user = self.request.user
         # Managers see all badges; others see only their own — including any
@@ -448,15 +465,17 @@ class BadgeViewSet(BaseModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="count")
     def count(self, request):
         """Badge count for nav avatar."""
-        from django.db.models import Count, Case, When, IntegerField
+        from django.db.models import Count
+        from django.utils import timezone
 
-        # Include badges routed to this user (M2M) — matches the spec:
-        # "Multiple people can see the same badge."
-        # Use distinct counts so the M2M join doesn't multi-count the same
-        # badge once per row in routed_to.
+        now = timezone.now()
+        # Exclude snoozed badges from the nav count so users aren't
+        # alerted about items they've intentionally postponed.
         user_badges = Badge.objects.filter(
             Q(owner=request.user) | Q(routed_to=request.user),
             resolved_at__isnull=True,
+        ).filter(
+            Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
         )
         counts = user_badges.aggregate(
             blocking=Count("id", filter=Q(badge_type="blocking"), distinct=True),
@@ -551,16 +570,22 @@ class BadgeViewSet(BaseModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="digest")
     def digest(self, request):
         """Current user's badge digest (same format as morning digest)."""
+        from django.utils import timezone
+        now = timezone.now()
+        snooze_filter = Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
+
         open_badges = list(Badge.objects.filter(
             Q(owner=request.user) | Q(routed_to=request.user),
             resolved_at__isnull=True,
-        ).distinct().select_related("content_type").order_by("-badge_type", "-created_at"))
+        ).filter(snooze_filter).distinct().select_related("content_type").order_by(
+            "-badge_type", "-created_at"
+        ))
 
-        # Also include escalated badges from others
+        # Also include escalated badges from others (snooze filter applies here too)
         escalated = list(Badge.objects.filter(
             escalated_to=request.user,
             resolved_at__isnull=True,
-        ).exclude(owner=request.user).select_related("content_type"))
+        ).filter(snooze_filter).exclude(owner=request.user).select_related("content_type"))
 
         needs_attention = [b for b in open_badges if b.badge_type in ("blocking", "warning")]
         needs_attention.extend(escalated)
@@ -628,13 +653,32 @@ class BadgeViewSet(BaseModelViewSet):
     )
     @decorators.action(detail=False, methods=["get"], url_path="gamification")
     def gamification(self, request):
-        """Badge gamification stats for the current user."""
-        import datetime
+        """Badge gamification stats for the current user.
+
+        level, streak_days, and xp_total are served from persisted UserBadgeStats
+        so they survive across requests without expensive full-history queries.
+        resolved_today and open breakdowns are computed fresh.
+        """
         from django.db.models import Count
+        from ai_agents.models import UserBadgeStats
 
         user = request.user
         today = timezone.localdate()
 
+        # --- Persisted stats (cheap) ---
+        try:
+            stats = UserBadgeStats.objects.get(user=user)
+            level = stats.level
+            streak_days = stats.streak_days
+            xp_total = stats.xp_total
+            total_resolved_persisted = stats.total_resolved
+        except UserBadgeStats.DoesNotExist:
+            level = 1
+            streak_days = 0
+            xp_total = 0
+            total_resolved_persisted = 0
+
+        # --- Fresh current-day stats ---
         resolved_today_qs = Badge.objects.filter(
             owner=user,
             resolved_at__date=today,
@@ -644,33 +688,21 @@ class BadgeViewSet(BaseModelViewSet):
         by_method = resolved_today_qs.values("resolution_method").annotate(n=Count("id"))
         method_map = {r["resolution_method"]: r["n"] for r in by_method}
 
+        # Total resolved from DB (includes auto-resolved; for display only)
         total_resolved = Badge.objects.filter(owner=user, resolved_at__isnull=False).count()
 
-        user_open_qs = Badge.objects.filter(
-            owner=user,
-            resolved_at__isnull=True,
-        )
+        user_open_qs = Badge.objects.filter(owner=user, resolved_at__isnull=True)
         open_count = user_open_qs.count()
         flagged_count = user_open_qs.filter(escalated=True).count()
 
         by_type = user_open_qs.values("badge_type").annotate(n=Count("id"))
         type_map = {r["badge_type"]: r["n"] for r in by_type}
 
-        # Streak: consecutive days ending today with >=1 resolution owned by user
-        streak_days = 0
-        check_date = today
-        for _ in range(366):
-            if Badge.objects.filter(owner=user, resolved_at__date=check_date).exists():
-                streak_days += 1
-                check_date -= datetime.timedelta(days=1)
-            else:
-                break
-
-        level = max(1, min(20, (total_resolved // 10) + 1))
         xp_weights = {"blocking": 20, "warning": 15, "info": 10, "bravo": 10}
+        # xp_today counts only active (human) resolves for the day
         xp_today = sum(
             xp_weights.get(b.badge_type, 10)
-            for b in resolved_today_qs.only("badge_type")
+            for b in resolved_today_qs.filter(resolution_method="human").only("badge_type")
         )
 
         return response.Response({
@@ -680,6 +712,7 @@ class BadgeViewSet(BaseModelViewSet):
             "total_resolved_ever": total_resolved,
             "streak_days": streak_days,
             "level": level,
+            "xp_total": xp_total,
             "xp_today": xp_today,
             "open_by_type": {
                 "blocking": type_map.get("blocking", 0),

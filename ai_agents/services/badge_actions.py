@@ -389,12 +389,23 @@ def defer_badge(badge, args):
 
 
 def snooze_badge(badge, args):
-    """Same effect as defer for now — the next post_save / nightly scan
-    will recreate the badge if still applicable. Logged with a date hint
-    so a future snooze-aware engine can honour it."""
+    """Snooze a badge for N days.
+
+    The badge stays OPEN (not resolved) so the engine's duplicate-guard
+    prevents re-creation during the snooze window. It disappears from the
+    active queue until ``snoozed_until`` expires, at which point it becomes
+    visible again without any re-creation needed.
+    """
     days = int(args.get("days", 7))
     until = timezone.now() + timedelta(days=days)
-    return {"action": "snooze_badge", "days": days, "until": until.isoformat()}
+    badge.snoozed_until = until
+    badge.save(update_fields=["snoozed_until", "updated_at"])
+    return {
+        "action": "snooze_badge",
+        "days": days,
+        "until": until.isoformat(),
+        "_keep_badge_open": True,
+    }
 
 
 def request_via_bravo(badge, args):

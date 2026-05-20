@@ -791,6 +791,7 @@ class AgentOrchestrator:
                 "task": ("task_id",),
                 "quote": ("quote_id", "quote_code"),
                 "opportunity": ("opportunity_id",),
+                "badge": ("badge_id",),
             }
             for entity, keys in id_map.items():
                 for key in keys:
@@ -804,6 +805,12 @@ class AgentOrchestrator:
                         focus[entity].setdefault("name", str(val))
                     elif key.endswith("_code"):
                         focus[entity].setdefault("code", str(val))
+
+            # Badge delegations carry a rich badge_context payload so the
+            # domain agent's first message has full context without extra fetches.
+            if data.get("badge_context"):
+                focus["badge_context"] = data["badge_context"]
+
             return focus
 
         # --- Legacy key=value fallback ---
