@@ -1074,6 +1074,22 @@ TOOL_FIELD_SCHEMAS = {
         },
         "read_only": ["shipment_id"],
     },
+    # -- Slack message --
+    "send_slack_message": {
+        "editable": {
+            "message": {
+                "type": "textarea",
+                "required": True,
+                "label": "Message to Send",
+            },
+            "thread_ts": {
+                "type": "text",
+                "required": False,
+                "label": "Reply to Thread (timestamp)",
+            },
+        },
+        "read_only": ["project_id", "channel_id"],
+    },
     # -- Address creation --
     "create_address": {
         "editable": {
