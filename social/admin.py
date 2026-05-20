@@ -20,7 +20,7 @@ class ShootCrewInline(admin.TabularInline):
 class ShootChecklistItemInline(admin.TabularInline):
     model = ShootChecklistItem
     extra = 0
-    fields = ['sort_order', 'item_type', 'title', 'status', 'deadline']
+    fields = ['ordering', 'item_type', 'title', 'status', 'deadline']
 
 
 @admin.register(Concept)
@@ -89,3 +89,4 @@ class ClientFeedAdmin(admin.ModelAdmin):
     list_display = ['client', 'event_type', 'title', 'created_at', 'is_read']
     list_filter = ['event_type', 'is_read', 'client']
     search_fields = ['title', 'body']
+    raw_id_fields = ['client', 'content_type']

@@ -21,60 +21,66 @@ from social.views import (
     shoots,
 )
 
+app_name = "social"
 
 # === Internal URL patterns ===
 
 router = DefaultRouter()
-router.register(r'concepts', concepts.ConceptViewSet, basename='concept')
-router.register(r'batches', concepts.ConceptBatchViewSet, basename='batch')
-router.register(r'shoots', shoots.ShootViewSet, basename='shoot')
-router.register(r'content_items', content.ContentItemViewSet, basename='content-item')
-router.register(r'date_change_requests', content.DateChangeRequestViewSet, basename='dcr')
-router.register(r'design_briefs', design_briefs.StaticDesignBriefViewSet, basename='brief')
+router.register(r"concepts", concepts.ConceptViewSet, basename="concept")
+router.register(r"batches", concepts.ConceptBatchViewSet, basename="batch")
+router.register(r"shoots", shoots.ShootViewSet, basename="shoot")
+router.register(r"content_items", content.ContentItemViewSet, basename="content-item")
+router.register(
+    r"date_change_requests", content.DateChangeRequestViewSet, basename="dcr"
+)
+router.register(
+    r"design_briefs", design_briefs.StaticDesignBriefViewSet, basename="brief"
+)
+
+urlpatterns = router.urls
+
+# urlpatterns_internal = [
+#     path('', include(router.urls)),
+
+#     # Nested shoot checklist
+#     path(
+#         'shoots/<int:shoot_id>/checklist/',
+#         shoots.ShootChecklistItemViewSet.as_view({'get': 'list'}),
+#         name='shoot-checklist',
+#     ),
+#     path(
+#         'shoots/<int:shoot_id>/checklist/<int:pk>/',
+#         shoots.ShootChecklistItemViewSet.as_view({'patch': 'partial_update'}),
+#         name='shoot-checklist-detail',
+#     ),
+
+#     # Performance
+#     path('performance/summary/', performance.client_summary, name='performance-summary'),
+#     path('performance/portfolio/', performance.portfolio_summary, name='performance-portfolio'),
+# ]
 
 
-urlpatterns_internal = [
-    path('', include(router.urls)),
-    
-    # Nested shoot checklist
-    path(
-        'shoots/<int:shoot_id>/checklist/',
-        shoots.ShootChecklistItemViewSet.as_view({'get': 'list'}),
-        name='shoot-checklist',
-    ),
-    path(
-        'shoots/<int:shoot_id>/checklist/<int:pk>/',
-        shoots.ShootChecklistItemViewSet.as_view({'patch': 'partial_update'}),
-        name='shoot-checklist-detail',
-    ),
-    
-    # Performance
-    path('performance/summary/', performance.client_summary, name='performance-summary'),
-    path('performance/portfolio/', performance.portfolio_summary, name='performance-portfolio'),
-]
+# # === Portal (client-facing) URL patterns ===
 
+# urlpatterns_portal = [
+#     # S1
+#     path('concepts/', portal.concepts_pending, name='portal-concepts'),
+#     path('concepts/<int:concept_id>/decide/', portal.concept_decide, name='portal-concept-decide'),
+#     path('concepts/dealers_choice/', portal.concepts_dealers_choice, name='portal-dealers-choice'),
 
-# === Portal (client-facing) URL patterns ===
+#     # S2
+#     path('shoots/upcoming/', portal.shoots_upcoming, name='portal-shoots-upcoming'),
+#     path('shoots/<int:shoot_id>/checklist/<int:item_id>/complete/', portal.shoot_checklist_complete, name='portal-checklist-complete'),
+#     path('shoots/<int:shoot_id>/docusign_callback/', portal.docusign_callback, name='portal-docusign-callback'),
 
-urlpatterns_portal = [
-    # S1
-    path('concepts/', portal.concepts_pending, name='portal-concepts'),
-    path('concepts/<int:concept_id>/decide/', portal.concept_decide, name='portal-concept-decide'),
-    path('concepts/dealers_choice/', portal.concepts_dealers_choice, name='portal-dealers-choice'),
-    
-    # S2
-    path('shoots/upcoming/', portal.shoots_upcoming, name='portal-shoots-upcoming'),
-    path('shoots/<int:shoot_id>/checklist/<int:item_id>/complete/', portal.shoot_checklist_complete, name='portal-checklist-complete'),
-    path('shoots/<int:shoot_id>/docusign_callback/', portal.docusign_callback, name='portal-docusign-callback'),
-    
-    # S3
-    path('content_calendar/', portal.content_calendar, name='portal-calendar'),
-    path('date_change_requests/', portal.date_change_request_create, name='portal-dcr-create'),
-    
-    # S4
-    path('performance/dashboard/', portal.performance_dashboard, name='portal-performance'),
-    
-    # S5
-    path('content_library/', portal.content_library, name='portal-library'),
-    path('content_library/use_idea/', portal.content_library_use_idea, name='portal-library-use'),
-]
+#     # S3
+#     path('content_calendar/', portal.content_calendar, name='portal-calendar'),
+#     path('date_change_requests/', portal.date_change_request_create, name='portal-dcr-create'),
+
+#     # S4
+#     path('performance/dashboard/', portal.performance_dashboard, name='portal-performance'),
+
+#     # S5
+#     path('content_library/', portal.content_library, name='portal-library'),
+#     path('content_library/use_idea/', portal.content_library_use_idea, name='portal-library-use'),
+# ]

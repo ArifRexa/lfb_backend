@@ -9,97 +9,25 @@ Assumptions:
 - 'users' app has Scout's User model
 """
 
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
+from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from app.utils.mixins.models import ModelMixin
 
+from .constants import (
+    BatchStatusChoices,
+    BriefStatusChoices,
+    ChecklistTypeChoices,
+    ConceptStatusChoices,
+    ContentStatusChoices,
+    FormatChoices,
+    ItemStatusChoices,
+    PlatformChoices,
+    RequestStatusChoices,
+    ShootStatusChoices,
+)
 from .mixins import StatusTimestampMixin
-
-# === Choice constants ===
-
-CONCEPT_STATUSES = [
-    ("raw_idea", "Raw idea"),
-    ("scoped", "Scoped"),
-    ("preview_ready", "Preview ready"),
-    ("sent", "Sent to client"),
-    ("selected", "Selected by client"),
-    ("rejected", "Rejected by client"),
-    ("deferred", "Deferred by client"),
-    ("archived", "Archived"),
-    ("captured", "Captured (shot completed)"),
-    ("deployed", "Deployed"),
-]
-
-FORMAT_CHOICES = [
-    ("reel", "Reel"),
-    ("carousel", "Carousel"),
-    ("story", "Story"),
-    ("static_grid", "Static grid post"),
-    ("tiktok", "TikTok video"),
-]
-
-BATCH_STATUSES = [
-    ("drafting", "Drafting"),
-    ("sent", "Sent to client"),
-    ("client_reviewing", "Client reviewing"),
-    ("finalized", "Finalized"),
-    ("revision_requested", "Revision requested (Toyota tier)"),
-]
-
-SHOOT_STATUSES = [
-    ("scheduled", "Scheduled"),
-    ("in_prep", "In prep"),
-    ("ready", "Ready to shoot"),
-    ("captured", "Captured"),
-    ("assets_uploaded", "Assets uploaded"),
-    ("complete", "Complete"),
-    ("cancelled", "Cancelled"),
-]
-
-CHECKLIST_TYPES = [
-    ("system", "System-tracked"),
-    ("client_action", "Client action required"),
-    ("manual", "Manual / optional"),
-]
-
-ITEM_STATUSES = [
-    ("pending", "Pending"),
-    ("completed", "Complete"),
-    ("skipped", "Skipped"),
-]
-
-PLATFORM_CHOICES = [
-    ("ig_reel", "Instagram Reel"),
-    ("ig_carousel", "Instagram Carousel"),
-    ("ig_story", "Instagram Story"),
-    ("ig_grid", "Instagram Grid Post"),
-    ("fb_post", "Facebook Post"),
-    ("fb_story", "Facebook Story"),
-    ("tiktok", "TikTok"),
-    ("yt_short", "YouTube Short"),
-]
-
-CONTENT_STATUSES = [
-    ("draft", "Draft"),
-    ("scheduled", "Scheduled"),
-    ("in_production", "In production"),
-    ("ready_to_deploy", "Ready to deploy"),
-    ("pending_client_review", "Pending client review (Toyota tier)"),
-    ("deployed", "Deployed"),
-]
-
-REQUEST_STATUSES = [
-    ("pending", "Pending"),
-    ("approved", "Approved"),
-    ("declined", "Declined"),
-]
-
-BRIEF_STATUSES = [
-    ("queued", "Queued"),
-    ("in_progress", "In progress"),
-    ("review", "Review"),
-    ("delivered", "Delivered"),
-]
-
 
 # === Core models ===
 
@@ -116,12 +44,18 @@ class Concept(ModelMixin):
     description = models.TextField()
     direction = models.TextField(blank=True)
 
-    format = models.CharField(max_length=24, choices=FORMAT_CHOICES)
-    platforms = models.JSONField(default=list)
+    format = models.CharField(max_length=24, choices=FormatChoices.choices)
+    platforms = ArrayField(
+        models.CharField(max_length=24, choices=PlatformChoices.choices),
+        default=list,
+        blank=True,
+    )
     themes = models.JSONField(default=list)
 
     status = models.CharField(
-        max_length=24, choices=CONCEPT_STATUSES, default="raw_idea"
+        max_length=24,
+        choices=ConceptStatusChoices.choices,
+        default=ConceptStatusChoices.RAW_IDEA,
     )
 
     raw_idea_at = models.DateTimeField(auto_now_add=True, editable=False)
@@ -143,15 +77,27 @@ class Concept(ModelMixin):
         related_name="concepts",
     )
     proposed_by = models.ForeignKey(
-        "users.User",
+        "user.User",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="proposed_concepts",
     )
 
-    preview_asset_url = models.URLField(blank=True)
-    final_asset_url = models.URLField(blank=True)
+    preview_asset = models.ForeignKey(
+        "library.Asset",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="preview_concepts",
+    )
+    final_asset = models.ForeignKey(
+        "library.Asset",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="final_concepts",
+    )
 
     client_comment = models.TextField(blank=True)
 
@@ -169,10 +115,14 @@ class Concept(ModelMixin):
 class ConceptBatch(ModelMixin):
     """A weekly batch of concepts sent to a client for selection."""
 
-    client = models.ForeignKey("client.Client", on_delete=models.PROTECT)
+    client = models.ForeignKey("user.ClientUser", on_delete=models.PROTECT)
     week_of = models.DateField()
     deadline = models.DateTimeField()
-    status = models.CharField(max_length=24, choices=BATCH_STATUSES, default="drafting")
+    status = models.CharField(
+        max_length=24,
+        choices=BatchStatusChoices.choices,
+        default=BatchStatusChoices.DRAFTING,
+    )
 
     drafting_at = models.DateTimeField(auto_now_add=True, editable=False)
     sent_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -191,7 +141,7 @@ class ConceptBatch(ModelMixin):
 class Shoot(ModelMixin):
     """A scheduled capture session."""
 
-    client = models.ForeignKey("client.Client", on_delete=models.PROTECT)
+    client = models.ForeignKey("user.ClientUser", on_delete=models.PROTECT)
     date = models.DateField()
     start_time = models.TimeField()
     end_time = models.TimeField()
@@ -200,11 +150,13 @@ class Shoot(ModelMixin):
 
     concepts = models.ManyToManyField(Concept, related_name="shoots")
     crew = models.ManyToManyField(
-        "users.User", through="ShootCrew", related_name="social_shoots"
+        "user.User", through="ShootCrew", related_name="social_shoots"
     )
 
     status = models.CharField(
-        max_length=24, choices=SHOOT_STATUSES, default="scheduled"
+        max_length=24,
+        choices=ShootStatusChoices.choices,
+        default=ShootStatusChoices.SCHEDULED,
     )
 
     scheduled_at = models.DateTimeField(auto_now_add=True, editable=False)
@@ -249,7 +201,7 @@ class Shoot(ModelMixin):
         for order, item_type, title, deadline in defaults:
             ShootChecklistItem.objects.create(
                 shoot=self,
-                sort_order=order,
+                ordering=order,
                 item_type=item_type,
                 title=title,
                 status="pending",
@@ -261,7 +213,7 @@ class ShootCrew(models.Model):
     """Through-table for Shoot.crew with role label."""
 
     shoot = models.ForeignKey(Shoot, on_delete=models.CASCADE)
-    member = models.ForeignKey("users.User", on_delete=models.CASCADE)
+    member = models.ForeignKey("user.User", on_delete=models.CASCADE)
     role_label = models.CharField(max_length=64)
 
     class Meta:
@@ -274,16 +226,18 @@ class ShootCrew(models.Model):
 class ShootChecklistItem(ModelMixin):
     """Pre-production tasks per shoot."""
 
-    STATUS_TIMESTAMP_FIELD_MAP = {"complete": "completed_at"}
-
     shoot = models.ForeignKey(
         Shoot, on_delete=models.CASCADE, related_name="checklist_items"
     )
-    sort_order = models.IntegerField()
-    item_type = models.CharField(max_length=24, choices=CHECKLIST_TYPES)
+    ordering = models.IntegerField()
+    item_type = models.CharField(max_length=24, choices=ChecklistTypeChoices.choices)
     title = models.CharField(max_length=200)
     description = models.TextField(blank=True)
-    status = models.CharField(max_length=16, choices=ITEM_STATUSES, default="pending")
+    status = models.CharField(
+        max_length=16,
+        choices=ItemStatusChoices.choices,
+        default=ItemStatusChoices.PENDING,
+    )
     deadline = models.DateTimeField(null=True, blank=True)
     docusign_envelope_id = models.CharField(max_length=128, blank=True)
 
@@ -292,34 +246,38 @@ class ShootChecklistItem(ModelMixin):
     skipped_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
-        ordering = ["shoot", "sort_order"]
+        ordering = ["shoot", "ordering"]
 
     def __str__(self):
         return f"{self.title} ({self.status})"
 
 
-class ContentItem(StatusTimestampMixin, models.Model):
+class ContentItem(StatusTimestampMixin, ModelMixin):
     """A specific piece of content scheduled for deployment."""
 
     STATUS_TIMESTAMP_FIELD_MAP = {"scheduled": "scheduled_status_at"}
 
     client = models.ForeignKey(
-        "client.Client", on_delete=models.PROTECT, related_name="content_items"
+        "user.ClientUser", on_delete=models.PROTECT, related_name="content_items"
     )
     concept = models.ForeignKey(
         Concept, on_delete=models.PROTECT, related_name="content_items"
     )
     title = models.CharField(max_length=200)
-    platform = models.CharField(max_length=24, choices=PLATFORM_CHOICES)
+    platform = models.CharField(max_length=24, choices=PlatformChoices.choices)
     scheduled_at = models.DateTimeField()
 
     owner = models.ForeignKey(
-        "users.User",
+        "user.User",
         on_delete=models.PROTECT,
         related_name="owned_content_items",
     )
 
-    status = models.CharField(max_length=24, choices=CONTENT_STATUSES, default="draft")
+    status = models.CharField(
+        max_length=24,
+        choices=ContentStatusChoices.choices,
+        default=ContentStatusChoices.DRAFT,
+    )
 
     draft_at = models.DateTimeField(auto_now_add=True, editable=False)
     scheduled_status_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -335,9 +293,6 @@ class ContentItem(StatusTimestampMixin, models.Model):
         blank=True
     )  # from Mariel's static design briefs
 
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
     class Meta:
         ordering = ["scheduled_at"]
         indexes = [
@@ -349,14 +304,14 @@ class ContentItem(StatusTimestampMixin, models.Model):
         return f"{self.title} ({self.client.name}, {self.platform})"
 
 
-class DateChangeRequest(StatusTimestampMixin, models.Model):
+class DateChangeRequest(StatusTimestampMixin, ModelMixin):
     """A client-initiated request to move a ContentItem's date."""
 
     content_item = models.ForeignKey(
         ContentItem, on_delete=models.CASCADE, related_name="date_change_requests"
     )
     requested_by = models.ForeignKey(
-        "users.User",
+        "user.User",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
@@ -368,15 +323,15 @@ class DateChangeRequest(StatusTimestampMixin, models.Model):
     reason = models.TextField(blank=True)
 
     status = models.CharField(
-        max_length=16, choices=REQUEST_STATUSES, default="pending"
+        max_length=16,
+        choices=RequestStatusChoices.choices,
+        default=RequestStatusChoices.PENDING,
     )
 
     pending_at = models.DateTimeField(auto_now_add=True, editable=False)
     approved_at = models.DateTimeField(null=True, blank=True, editable=False)
     declined_at = models.DateTimeField(null=True, blank=True, editable=False)
     decision_comment = models.TextField(blank=True)
-
-    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created_at"]
@@ -419,7 +374,7 @@ class PerformanceReport(models.Model):
     """Pre-generated narrative report per client per period."""
 
     client = models.ForeignKey(
-        "client.Client", on_delete=models.PROTECT, related_name="performance_reports"
+        "user.ClientUser", on_delete=models.PROTECT, related_name="performance_reports"
     )
     period_start = models.DateField()
     period_end = models.DateField()
@@ -440,7 +395,7 @@ class PerformanceReport(models.Model):
         return f"{self.client.name} {self.period_type} {self.period_start} to {self.period_end}"
 
 
-class StaticDesignBrief(StatusTimestampMixin, models.Model):
+class StaticDesignBrief(StatusTimestampMixin, ModelMixin):
     """Mariel's task surface."""
 
     parent_concept = models.ForeignKey(
@@ -450,7 +405,7 @@ class StaticDesignBrief(StatusTimestampMixin, models.Model):
         null=True,
         blank=True,  # null allowed for manual ad/print briefs
     )
-    client = models.ForeignKey("client.Client", on_delete=models.PROTECT)
+    client = models.ForeignKey("user.ClientUser", on_delete=models.PROTECT)
     title = models.CharField(max_length=200)
     deliverable_spec = models.TextField()
     direction = models.TextField()
@@ -461,19 +416,23 @@ class StaticDesignBrief(StatusTimestampMixin, models.Model):
     )  # tied to ContentItem.scheduled_at
 
     assigned_to = models.ForeignKey(
-        "users.User",
+        "user.User",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,
         related_name="assigned_design_briefs",
     )
     requester = models.ForeignKey(
-        "users.User",
+        "user.User",
         on_delete=models.PROTECT,
         related_name="requested_design_briefs",
     )
 
-    status = models.CharField(max_length=16, choices=BRIEF_STATUSES, default="queued")
+    status = models.CharField(
+        max_length=16,
+        choices=BriefStatusChoices.choices,
+        default=BriefStatusChoices.QUEUED,
+    )
 
     queued_at = models.DateTimeField(auto_now_add=True, editable=False)
     in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -482,9 +441,6 @@ class StaticDesignBrief(StatusTimestampMixin, models.Model):
 
     final_asset_url = models.URLField(blank=True)
     revision_history = models.JSONField(default=list)  # list of {at, by, comment}
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         ordering = ["due_date"]
@@ -496,27 +452,33 @@ class StaticDesignBrief(StatusTimestampMixin, models.Model):
         return f"{self.title} - {self.client.name} ({self.status})"
 
 
-class ClientFeed(models.Model):
+class ClientFeed(ModelMixin):
     """Surface for the portal 'From LFB' stream — captures client-visible events."""
 
     client = models.ForeignKey(
-        "client.Client", on_delete=models.CASCADE, related_name="feed_entries"
+        "user.ClientUser", on_delete=models.CASCADE, related_name="feed_entries"
     )
     event_type = models.CharField(max_length=64)
     title = models.CharField(max_length=200)
     body = models.TextField(blank=True)
 
-    related_object_id = models.IntegerField(null=True, blank=True)
-    related_object_type = models.CharField(max_length=64, blank=True)
+    content_type = models.ForeignKey(
+        ContentType,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    object_id = models.PositiveIntegerField(null=True, blank=True)
+    related_object = GenericForeignKey("content_type", "object_id")
 
     is_read = models.BooleanField(default=False)
-
-    created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["client", "is_read"]),
+            models.Index(fields=["content_type", "object_id"]),
         ]
 
     def __str__(self):

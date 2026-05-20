@@ -6,6 +6,7 @@ Status transition helpers for all S-workstream entities.
 Each transition function validates the move and fires the right side effects
 (Slack pings, downstream object creation, etc.).
 """
+from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 
 from .models import (
@@ -94,8 +95,8 @@ def _fire_concept_side_effects(concept, from_status, to_status, **kwargs):
             event_type='content_deployed',
             title=f"New post: {concept.title}",
             body=f"Live now on {', '.join(concept.platforms)}",
-            related_object_id=concept.pk,
-            related_object_type='concept',
+            content_type=ContentType.objects.get_for_model(Concept),
+            object_id=concept.pk,
         )
 
 
@@ -216,8 +217,8 @@ def _fire_content_item_side_effects(item, from_status, to_status, **kwargs):
             event_type='content_deployed',
             title=f"New content live: {item.title}",
             body=f"Live now on {item.platform}",
-            related_object_id=item.pk,
-            related_object_type='content_item',
+            content_type=ContentType.objects.get_for_model(ContentItem),
+            object_id=item.pk,
         )
         notify_slack_social(
             f":rocket: '{item.title}' deployed to {item.platform} for {item.client.name}."

@@ -3,13 +3,14 @@ apps/social/views_content.py
 
 ContentItem + DateChangeRequest API views (internal/staff).
 """
+from django.contrib.contenttypes.models import ContentType
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from ..models import ContentItem, DateChangeRequest
+from ..models import ClientFeed, ContentItem, DateChangeRequest
 from ..serializers import ContentItemSerializer, DateChangeRequestSerializer
 from ..status_machines import transition_content_item, InvalidTransition
 
@@ -105,14 +106,13 @@ class DateChangeRequestViewSet(viewsets.ReadOnlyModelViewSet):
         dcr.decision_comment = request.data.get('comment', '')
         dcr.save()
 
-        from ..models import ClientFeed
         ClientFeed.objects.create(
             client=item.client,
             event_type='date_change_approved',
             title=f'Date change approved: {item.title}',
             body=f'Moved to {dcr.requested_date}.',
-            related_object_id=item.pk,
-            related_object_type='content_item',
+            content_type=ContentType.objects.get_for_model(ContentItem),
+            object_id=item.pk,
         )
 
         return Response(DateChangeRequestSerializer(dcr).data)
@@ -127,14 +127,13 @@ class DateChangeRequestViewSet(viewsets.ReadOnlyModelViewSet):
         dcr.decision_comment = request.data.get('comment', '')
         dcr.save()
 
-        from ..models import ClientFeed
         ClientFeed.objects.create(
             client=dcr.content_item.client,
             event_type='date_change_declined',
             title=f'Date change declined: {dcr.content_item.title}',
             body=dcr.decision_comment or 'We need to keep the original date for production reasons.',
-            related_object_id=dcr.content_item.pk,
-            related_object_type='content_item',
+            content_type=ContentType.objects.get_for_model(ContentItem),
+            object_id=dcr.content_item.pk,
         )
 
         return Response(DateChangeRequestSerializer(dcr).data)
