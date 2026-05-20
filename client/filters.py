@@ -75,6 +75,7 @@ class ShipmentFilterSet(BaseModelFilterSet):
 class ClientProjectTimeTrackingReportFilterSet(BaseModelFilterSet):
     updated_at = filters.DateFromToRangeFilter()
     cumulative_hours = FloatRangeFilter(field_name="cumulative_hours")
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
 
     class Meta:

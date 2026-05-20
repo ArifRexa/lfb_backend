@@ -5,12 +5,16 @@ from user.models import User, Address
 from project.models import Project
 from inventory.models import Product
 from purchase_order.models import Vendor, VendorService
+from project.models.catalog import MerchItem
 from quoting.models import (
     Quote,
     QuoteLineItem,
     QuoteServiceLine,
     PricingRule,
     ShippingMarkupRule,
+    Proposal,
+    ProposalStatusChoices,
+    ProposalTemplate,
 )
 
 
@@ -212,6 +216,37 @@ class QuoteServiceLineSerializer(serializers.ModelSerializer):
         ]
 
 
+class QuoteNestedProposalSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Proposal
+        fields = [
+            "id",
+            "public_token",
+            "client_email",
+            "status",
+            "revision_comment",
+            "expiry_date",
+            "approved_at",
+            "rejected_at",
+            "sent_at",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "public_token",
+            "client_email",
+            "status",
+            "revision_comment",
+            "expiry_date",
+            "approved_at",
+            "rejected_at",
+            "sent_at",
+            "created_at",
+            "updated_at",
+        ]
+
+
 class QuoteSerializer(serializers.ModelSerializer):
     client = UserMiniSerializer(read_only=True)
     client_id = serializers.PrimaryKeyRelatedField(
@@ -264,6 +299,7 @@ class QuoteSerializer(serializers.ModelSerializer):
         source="prepared_by.name", read_only=True, default=""
     )
     total_margin = serializers.SerializerMethodField()
+    proposal = serializers.SerializerMethodField()
 
     class Meta:
         model = Quote
@@ -304,6 +340,7 @@ class QuoteSerializer(serializers.ModelSerializer):
             "service_lines",
             "service_lines_data",
             "total_margin",
+            "proposal",
             "created_at",
             "updated_at",
         ]
@@ -321,6 +358,14 @@ class QuoteSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def get_proposal(self, obj):
+        try:
+            return QuoteNestedProposalSerializer(
+                obj.proposal, context=self.context
+            ).data
+        except Proposal.DoesNotExist:
+            return None
 
     @transaction.atomic
     def create(self, validated_data):
@@ -399,6 +444,7 @@ class QuoteListSerializer(serializers.ModelSerializer):
     line_items = QuoteLineItemSerializer(many=True, read_only=True)
     service_lines = QuoteServiceLineSerializer(many=True, read_only=True)
     item_count = serializers.SerializerMethodField()
+    proposal = serializers.SerializerMethodField()
 
     class Meta:
         model = Quote
@@ -418,11 +464,20 @@ class QuoteListSerializer(serializers.ModelSerializer):
             "quote_date",
             "expiry_date",
             "item_count",
+            "proposal",
             "created_at",
         ]
 
     def get_item_count(self, obj):
         return obj.line_items.count()
+
+    def get_proposal(self, obj):
+        try:
+            return QuoteNestedProposalSerializer(
+                obj.proposal, context=self.context
+            ).data
+        except Proposal.DoesNotExist:
+            return None
 
 
 # --- Utility serializers for calculate endpoints ---
@@ -453,3 +508,238 @@ class PriceCalcRequestSerializer(serializers.Serializer):
 
 class ShippingCalcRequestSerializer(serializers.Serializer):
     actual_cost = serializers.DecimalField(max_digits=16, decimal_places=2)
+
+
+class MerchItemMiniSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = MerchItem
+        fields = ["id", "name"]
+
+
+class ProposalTemplateSerializer(serializers.ModelSerializer):
+    merch_items = MerchItemMiniSerializer(many=True, read_only=True)
+    merch_item_ids = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=MerchItem.objects.all(),
+        source="merch_items",
+        write_only=True,
+    )
+    created_by = UserMiniSerializer(read_only=True)
+    thumbnail_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProposalTemplate
+        fields = [
+            "id",
+            "name",
+            "description",
+            "merch_items",
+            "merch_item_ids",
+            "thumbnail",
+            "thumbnail_url",
+            "html_design",
+            "json_design",
+            "created_by",
+            "created_at",
+        ]
+        read_only_fields = ["id", "created_by", "created_at"]
+
+    def validate(self, attrs):
+        merch_items = attrs.get("merch_items")
+        if self.instance is None and not merch_items:
+            raise serializers.ValidationError(
+                {"merch_item_ids": "At least one merch item is required."}
+            )
+        if merch_items is not None and not merch_items:
+            raise serializers.ValidationError(
+                {"merch_item_ids": "At least one merch item is required."}
+            )
+        return attrs
+
+    def get_thumbnail_url(self, obj):
+        if not obj.thumbnail:
+            return None
+        request = self.context.get("request")
+        if request:
+            return request.build_absolute_uri(obj.thumbnail.url)
+        return obj.thumbnail.url
+
+
+class ProposalTemplateListSerializer(serializers.ModelSerializer):
+    merch_items = MerchItemMiniSerializer(many=True, read_only=True)
+    created_by_name = serializers.CharField(source="created_by.name", read_only=True)
+    thumbnail_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProposalTemplate
+        fields = [
+            "id",
+            "name",
+            "description",
+            "merch_items",
+            "thumbnail_url",
+            "created_by",
+            "created_by_name",
+            "created_at",
+        ]
+
+    def get_thumbnail_url(self, obj):
+        if not obj.thumbnail:
+            return None
+        request = self.context.get("request")
+        if request:
+            return request.build_absolute_uri(obj.thumbnail.url)
+        return obj.thumbnail.url
+
+
+class ProposalSerializer(serializers.ModelSerializer):
+    quote = serializers.PrimaryKeyRelatedField(queryset=Quote.objects.all())
+    quote_code = serializers.CharField(source="quote.code", read_only=True)
+    password = serializers.CharField(
+        write_only=True,
+        required=False,
+        allow_blank=True,
+        trim_whitespace=False,
+    )
+
+    class Meta:
+        model = Proposal
+        fields = [
+            "id",
+            "public_token",
+            "quote",
+            "quote_code",
+            "client_email",
+            "html_design",
+            "json_design",
+            "status",
+            "revision_comment",
+            "approved_at",
+            "rejected_at",
+            "sent_at",
+            "expiry_date",
+            "is_password_protected",
+            "password",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "public_token",
+            "status",
+            "revision_comment",
+            "approved_at",
+            "rejected_at",
+            "sent_at",
+            "created_at",
+            "updated_at",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance is not None:
+            self.fields["quote"].read_only = True
+
+    def validate(self, attrs):
+        quote = attrs.get("quote") or (self.instance.quote if self.instance else None)
+        if self.instance is None and quote and Proposal.objects.filter(quote=quote).exists():
+            raise serializers.ValidationError(
+                {"quote": "This quote already has a proposal."}
+            )
+        if self.instance and self.instance.status != ProposalStatusChoices.DRAFT:
+            errors = {}
+            if (
+                "html_design" in attrs
+                and attrs["html_design"] != self.instance.html_design
+            ):
+                errors["html_design"] = (
+                    "Proposal HTML cannot be changed after it has been sent."
+                )
+            if (
+                "json_design" in attrs
+                and attrs.get("json_design") != self.instance.json_design
+            ):
+                errors["json_design"] = (
+                    "Proposal design cannot be changed after it has been sent."
+                )
+            if errors:
+                raise serializers.ValidationError(errors)
+        return attrs
+
+    def _configure_password(self, proposal: Proposal, validated_data: dict) -> str | None:
+        password_provided = "password" in validated_data
+        password = validated_data.pop("password", None) if password_provided else None
+        is_protected = validated_data.get(
+            "is_password_protected",
+            proposal.is_password_protected,
+        )
+        proposal.is_password_protected = is_protected
+
+        if not is_protected:
+            proposal.password_encrypted = ""
+            return None
+
+        if password_provided and password:
+            proposal.set_proposal_password(password)
+            return None
+
+        if proposal.password_encrypted:
+            return None
+
+        generated = proposal.generate_password()
+        proposal.set_proposal_password(generated)
+        return generated
+
+    def create(self, validated_data):
+        proposal = Proposal()
+        generated = self._configure_password(proposal, validated_data)
+        for attr, value in validated_data.items():
+            setattr(proposal, attr, value)
+        proposal.save()
+        if generated:
+            proposal._generated_password = generated
+        return proposal
+
+    def update(self, instance, validated_data):
+        generated = self._configure_password(instance, validated_data)
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        if generated:
+            instance._generated_password = generated
+        return instance
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        generated = getattr(instance, "_generated_password", None)
+        if generated:
+            data["password"] = generated
+        return data
+
+
+class ProposalPasswordVerifySerializer(serializers.Serializer):
+    password = serializers.CharField(trim_whitespace=False)
+
+
+class ProposalListSerializer(serializers.ModelSerializer):
+    quote_code = serializers.CharField(source="quote.code", read_only=True)
+
+    class Meta:
+        model = Proposal
+        fields = [
+            "id",
+            "quote",
+            "quote_code",
+            "client_email",
+            "status",
+            "is_password_protected",
+            "sent_at",
+            "approved_at",
+            "rejected_at",
+            "expiry_date",
+            "created_at",
+        ]
+
+
+class ProposalRevisionSerializer(serializers.Serializer):
+    comment = serializers.CharField(allow_blank=False, trim_whitespace=True)

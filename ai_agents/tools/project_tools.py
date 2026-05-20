@@ -55,7 +55,7 @@ class GetActiveProjectsTool(BaseTool):
         self, status_filter: Optional[str] = None, limit: int = 50
     ) -> List[Dict[str, Any]]:
         """Execute the tool."""
-        queryset = Project.objects.all().select_related("client")
+        queryset = Project.objects.all().select_related("client", "work_type")
         queryset = scope_queryset_for_user(queryset, client_path="client")
 
         if status_filter:
@@ -72,6 +72,7 @@ class GetActiveProjectsTool(BaseTool):
                 {
                     "id": project.id,
                     "name": project.name,
+                    "work_type": project.work_type.name if project.work_type else None,
                     "status": project.status,
                     "client_name": project.client.name if project.client else "Unknown",
                     "client_id": project.client.id if project.client else None,
@@ -769,3 +770,52 @@ class CreateProjectTool(BaseTool):
                 "error": str(e),
                 "message": "Failed to create project",
             }
+
+
+class BrowseLFBPortfolioInput(BaseModel):
+    work_type: Optional[str] = Field(
+        default=None,
+        description="Optional filter by work type name (e.g. 'Logo Design', 'Apparel', 'Print Design')",
+    )
+    limit: int = Field(default=20, description="Maximum number of projects to return")
+
+
+class BrowseLFBPortfolioTool(BaseTool):
+    """
+    Returns a shallow public-safe portfolio of LFB projects for client browsing.
+    Exposes only: project name, work type, status, and a brief description excerpt.
+    No client names, financial data, or task details are included.
+    Available to all users including CLIENT role.
+    """
+
+    name: str = "browse_lfb_portfolio"
+    description: str = (
+        "Browse a high-level list of LFB projects to understand the types of work LFB does. "
+        "Returns project name, work type, status, and a short description. "
+        "Use when a client asks 'what kind of work does LFB do?' or wants to see examples "
+        "of other project types. Does NOT show client names or financial details."
+    )
+    args_schema: Type[BaseModel] = BrowseLFBPortfolioInput
+
+    def _run(self, work_type: Optional[str] = None, limit: int = 20):
+        return self._fetch_portfolio(work_type, limit)
+
+    async def _arun(self, work_type: Optional[str] = None, limit: int = 20):
+        return await sync_to_async(self._fetch_portfolio)(work_type, limit)
+
+    def _fetch_portfolio(self, work_type: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
+        qs = Project.objects.select_related("work_type").filter(is_active=True)
+        if work_type:
+            qs = qs.filter(work_type__name__icontains=work_type)
+        projects = []
+        for project in qs.order_by("-created_at")[:limit]:
+            description_clean = clean_html(project.description)
+            projects.append(
+                {
+                    "name": project.name,
+                    "work_type": project.work_type.name if project.work_type else None,
+                    "status": project.status,
+                    "description_preview": description_clean[:150] if description_clean else "",
+                }
+            )
+        return projects

@@ -461,6 +461,7 @@ class BillableTaskReportFilterSet(BaseModelFilterSet):
     created_at = filters.DateFromToRangeFilter()
     updated_at = filters.DateFromToRangeFilter()
     due_at = filters.DateFromToRangeFilter()
+    project = filters.BaseCSVFilter(field_name="project", lookup_expr="in")
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
 
     client = filters.NumberFilter(field_name="project__client")

@@ -5,7 +5,16 @@ from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max
 
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.expressions import ArraySubquery
-from django.db.models import Count, F, IntegerField, OuterRef, Q, Sum, Value
+from django.db.models import (
+    Count,
+    DurationField,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Sum,
+    Value,
+)
 from django.db.models.functions import JSONObject, Extract, Round, Coalesce
 
 from django.utils.dateparse import parse_date, parse_duration
@@ -420,11 +429,11 @@ class TaskReportMixin(ExportMixin):
         return self.export_pdf(
             request=request,
             template_name="project/billable_task.html",
-            title="Billable Tasks Report",
-            filename=f"Billable Tasks Report {timezone.now()}",
+            title="Tasks Report",
+            filename=f"Tasks Report {timezone.now()}",
             prepared_export=(headers, rows),
             extra_context={
-                "report_title": "BILLABLE TASKS",
+                "report_title": "TASKS REPORT",
                 "column_widths": ["16%", "20%", "18%", "30%", "16%"],
                 "generated_at": format_lfb_readable_datetime(),
                 "logo_data_uri": lfb_logo_data_uri(),
@@ -662,6 +671,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
+        cumulative_duration_subq = self._billable_task_cumulative_duration_subquery()
+
         def format_elapsed_time(col, value):
             if col != "timer_elapsed_total" or value in (None, ""):
                 return value
@@ -669,7 +680,13 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
         return super().export_xlsx(
             request,
-            queryset=self.filter_queryset(self.get_queryset()),
+            queryset=self.filter_queryset(self.get_queryset()).annotate(
+                timer_elapsed_total=Coalesce(
+                    Subquery(cumulative_duration_subq, output_field=DurationField()),
+                    Value(timedelta(0), output_field=DurationField()),
+                    output_field=DurationField(),
+                )
+            ),
             columns=[
                 "id",
                 "name",

@@ -190,26 +190,26 @@ def notify_on_task_update(sender, instance: Task, created: bool, **kwargs):
                 ),
             )
         if instance.has_status_changed and not created:
-            if instance.status == TaskStatusChoices.SUBMITTED:
-                # Notify leads when a task is submitted for review
-                assignee_role = instance.assignee.role if instance.assignee else None
-                recipient_q = Q(assigned_by=instance.assigned_by)
-                if reporting_role := UserRoleChoices.get_reporting_role(
-                    role=assignee_role
-                ):
-                    recipient_q |= Q(role=reporting_role)
-                recipients = User.objects.filter(recipient_q).distinct()
-                Notification.add_notification_for_type(
-                    notification_type=NotificationTypeChoices.TASK_STATUS_UPDATED,
-                    content_object=instance,
-                    recipients=recipients,
-                    context=Context(
-                        {
-                            "task_name": instance.name,
-                            "new_status": instance.status,
-                        }
-                    ),
-                )
+            # if instance.status == TaskStatusChoices.SUBMITTED:
+            # Notify leads when a task is submitted for review
+            assignee_role = instance.assignee.role if instance.assignee else None
+            recipient_q = Q(id=instance.assigned_by_id)
+            if reporting_role := UserRoleChoices.get_reporting_role(
+                role=assignee_role
+            ):
+                recipient_q |= Q(role=reporting_role)
+            recipients = User.objects.filter(recipient_q).distinct()
+            Notification.add_notification_for_type(
+                notification_type=NotificationTypeChoices.TASK_STATUS_UPDATED,
+                content_object=instance,
+                recipients=recipients,
+                context=Context(
+                    {
+                        "task_name": instance.name,
+                        "new_status": instance.status,
+                    }
+                ),
+            )
     except Exception as e:
         logging.error(f"Error sending notification for task update: {e}")
 
