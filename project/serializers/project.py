@@ -434,3 +434,8 @@ class ProjectAdditionalFeeSerializer(BaseModelSerializer):
     class Meta:
         model = ProjectAdditionalFee
         fields = "__all__"
+
+
+class ProjectOrderRowSerializer(serializers.Serializer):
+    id = serializers.IntegerField(min_value=1)
+    order = serializers.IntegerField(min_value=0)

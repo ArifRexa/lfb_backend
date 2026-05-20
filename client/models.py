@@ -20,8 +20,6 @@ from client.integrations import shipstation
 from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
-from project.models import Task
-from project.models.task import TaskTaggedObject
 from user.models import Address, User, UserRoleChoices
 
 # Import the ShipStation integration
@@ -533,7 +531,7 @@ class Order(ModelMixin):
     )
 
     tagged_tasks = GenericRelation(
-        TaskTaggedObject,
+        "project.TaskTaggedObject",
         content_type_field="content_type",
         object_id_field="object_id",
     )
@@ -616,6 +614,9 @@ class Order(ModelMixin):
         self.save(update_fields=["status", "confirmed_at"])
 
     def on_set_status_delivered(self):
+        from project.models import Task
+        from project.models.task import TaskTaggedObject
+
         # create accounting task to generate invoice once order is completed
         assign_to_user = User.objects.filter(
             role=UserRoleChoices.PROJECT_MANAGER, is_active=True

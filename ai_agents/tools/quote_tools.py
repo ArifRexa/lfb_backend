@@ -36,7 +36,8 @@ class SearchQuotesInput(BaseModel):
     """Input schema for SearchQuotesTool."""
 
     query: str = Field(
-        description="Search query - can be quote code, title, or client name"
+        default="",
+        description="Search query - quote code, title, or client name. Pass '' to list all."
     )
     status: Optional[str] = Field(
         default=None,
@@ -59,13 +60,13 @@ class SearchQuotesTool(BaseTool):
     """
     args_schema: Type[BaseModel] = SearchQuotesInput
 
-    def _run(self, query: str, status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
+    def _run(self, query: str = "", status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
         return self._search_quotes_sync(query, status, min(limit, 20))
 
-    async def _arun(self, query: str, status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
+    async def _arun(self, query: str = "", status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
         return await sync_to_async(self._search_quotes_sync)(query, status, min(limit, 20))
 
-    def _search_quotes_sync(self, query: str, status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
+    def _search_quotes_sync(self, query: str = "", status: Optional[str] = None, limit: int = 10) -> Dict[str, Any]:
         """Execute quote search."""
         queryset = Quote.objects.select_related('client', 'project', 'prepared_by')
         queryset = scope_queryset_for_user(queryset, client_path="client")
@@ -273,6 +274,17 @@ class GetQuoteDetailsTool(BaseTool):
                 "percent": str(margin_percent.quantize(__import__('decimal').Decimal("0.01"))),
             }
 
+        # Populate session focus so any agent invoked next knows which quote
+        # (and optionally which client/project) is being discussed.
+        ctx_update: Dict[str, Any] = {
+            "quote": {"id": quote.id, "code": quote.code, "status": quote.status},
+        }
+        if quote.client:
+            ctx_update["client"] = {"id": quote.client.id, "name": quote.client.name}
+        if quote.project:
+            ctx_update["project"] = {"id": quote.project.id, "name": quote.project.name}
+        result["_context_update"] = ctx_update
+
         return result
 
 
@@ -295,6 +307,9 @@ class QuoteLineItemInput(BaseModel):
     decoration_cost: Optional[float] = Field(default=None, description="Decoration cost per unit (embroidery, DTG)")
     item_cost: Optional[float] = Field(default=None, description="Total item cost per unit (for giveaways)")
     range_price: Optional[float] = Field(default=None, description="Manual price selection for price_range type")
+    product_id: Optional[int] = Field(default=None, description="Inventory product ID to link (use search_inventory_products to find it)")
+    vendor_id: Optional[int] = Field(default=None, description="Vendor ID supplying this item")
+    vendor_name: Optional[str] = Field(default=None, description="Vendor name (e.g. 'Sanmar', 'Alpha Broder') — used to resolve vendor if vendor_id not known")
 
 
 class QuoteServiceLineInput(BaseModel):
@@ -507,8 +522,8 @@ class CreateQuoteTool(BaseTool):
         # Get acting user
         acting_user = get_acting_user()
 
-        # Calculate shipping with markup
-        shipping_markup = shipping_cost * Decimal("1.15") + Decimal("2.00")
+        # Calculate shipping with markup — quantize to 2dp to pass model validation
+        shipping_markup = (shipping_cost * Decimal("1.15") + Decimal("2.00")).quantize(Decimal("0.01"))
 
         # Create quote
         quote = Quote.objects.create(
@@ -532,6 +547,29 @@ class CreateQuoteTool(BaseTool):
             # Get pricing rule for category
             pricing_rule = PricingRule.objects.filter(category=category, is_active=True).first()
 
+            # Resolve product and vendor FKs if provided
+            linked_product = None
+            if item_data.get("product_id"):
+                try:
+                    from inventory.models import Product as InventoryProduct
+                    linked_product = InventoryProduct.objects.filter(id=item_data["product_id"]).first()
+                except Exception:
+                    pass
+
+            linked_vendor = None
+            if item_data.get("vendor_id"):
+                try:
+                    from purchase_order.models import Vendor
+                    linked_vendor = Vendor.objects.filter(id=item_data["vendor_id"]).first()
+                except Exception:
+                    pass
+            elif item_data.get("vendor_name"):
+                try:
+                    from purchase_order.models import Vendor
+                    linked_vendor = Vendor.objects.filter(name__icontains=item_data["vendor_name"]).first()
+                except Exception:
+                    pass
+
             line_item = QuoteLineItem.objects.create(
                 quote=quote,
                 description=item_data.get("description", ""),
@@ -540,6 +578,8 @@ class CreateQuoteTool(BaseTool):
                 sku=item_data.get("sku", ""),
                 color=item_data.get("color", ""),
                 size=item_data.get("size", ""),
+                product=linked_product,
+                vendor=linked_vendor,
                 blank_cost=Decimal(str(item_data.get("blank_cost") or 0)) if item_data.get("blank_cost") else None,
                 print_cost=Decimal(str(item_data.get("print_cost") or 0)) if item_data.get("print_cost") else None,
                 tagging_cost=Decimal(str(item_data.get("tagging_cost") or 0)) if item_data.get("tagging_cost") else None,

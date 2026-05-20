@@ -213,8 +213,8 @@ class BusinessSessionViewSet(BaseModelViewSet):
     ViewSet for business assistant sessions.
 
     Features:
-    - Users can view/update/delete their own sessions
-    - Managers can view all sessions
+    - Every user (any role) can only view/update/delete their OWN sessions
+    - Chat history is private — role does not grant cross-user visibility
     - Soft delete support (sessions are marked as deleted, not removed)
     - Title update support
 
@@ -245,26 +245,15 @@ class BusinessSessionViewSet(BaseModelViewSet):
 
     def get_queryset(self):
         """
-        Filter sessions based on user role.
-        By default, excludes soft-deleted sessions.
+        Filter sessions to the requesting user's own sessions only.
+        Chat history is private — no role grants visibility into other users' sessions.
         """
         user = self.request.user
         queryset = super().get_queryset()
 
-        # Exclude soft-deleted sessions by default (unless viewing deleted list)
         if self.action != "deleted":
             queryset = queryset.filter(is_deleted=False)
 
-        # Managers can see all sessions
-        if user.role in [
-            UserRoleChoices.SUPER_ADMIN,
-            UserRoleChoices.ADMIN,
-            UserRoleChoices.OWNER,
-            UserRoleChoices.PROJECT_MANAGER,
-        ]:
-            return queryset
-
-        # Regular users can only see their own sessions
         return queryset.filter(user=user)
 
     def perform_update(self, serializer):
@@ -327,19 +316,9 @@ class BusinessSessionViewSet(BaseModelViewSet):
     )
     @decorators.action(detail=False, methods=["get"], url_path="deleted")
     def deleted(self, request):
-        """List all soft-deleted sessions."""
+        """List soft-deleted sessions belonging to the current user."""
         user = request.user
-        queryset = BusinessSession.objects.filter(is_deleted=True)
-
-        # Apply role-based filtering
-        if user.role not in [
-            UserRoleChoices.SUPER_ADMIN,
-            UserRoleChoices.ADMIN,
-            UserRoleChoices.OWNER,
-            UserRoleChoices.PROJECT_MANAGER,
-        ]:
-            queryset = queryset.filter(user=user)
-
+        queryset = BusinessSession.objects.filter(is_deleted=True, user=user)
         queryset = queryset.select_related("user").prefetch_related("messages")
         serializer = BusinessSessionListSerializer(queryset, many=True)
         return response.Response(serializer.data)
@@ -354,23 +333,10 @@ class BusinessSessionViewSet(BaseModelViewSet):
     )
     @decorators.action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
-        """Restore a soft-deleted session."""
+        """Restore a soft-deleted session (owner only)."""
         try:
-            # Get session including deleted ones
-            session = BusinessSession.objects.get(pk=pk)
-
-            # Check permission
             user = request.user
-            if session.user_id != user.id and user.role not in [
-                UserRoleChoices.SUPER_ADMIN,
-                UserRoleChoices.ADMIN,
-                UserRoleChoices.OWNER,
-                UserRoleChoices.PROJECT_MANAGER,
-            ]:
-                return response.Response(
-                    {"error": "Permission denied"},
-                    status=status.HTTP_403_FORBIDDEN
-                )
+            session = BusinessSession.objects.get(pk=pk, user=user)
 
             if not session.is_deleted:
                 return response.Response(
@@ -389,7 +355,7 @@ class BusinessSessionViewSet(BaseModelViewSet):
         except BusinessSession.DoesNotExist:
             return response.Response(
                 {"error": "Session not found"},
-                status=status.HTTP_404_NOT_FOUND
+                status=status.HTTP_404_NOT_FOUND,
             )
 
     @extend_schema(
@@ -417,13 +383,13 @@ class BusinessSessionViewSet(BaseModelViewSet):
             )
 
         try:
-            session = BusinessSession.objects.get(pk=pk)
+            session = BusinessSession.objects.get(pk=pk, user=request.user)
             session.delete()
             return response.Response(status=status.HTTP_204_NO_CONTENT)
         except BusinessSession.DoesNotExist:
             return response.Response(
                 {"error": "Session not found"},
-                status=status.HTTP_404_NOT_FOUND
+                status=status.HTTP_404_NOT_FOUND,
             )
 
 
@@ -455,10 +421,27 @@ class BadgeViewSet(BaseModelViewSet):
         "retrieve": BadgeDetailSerializer,
     }
 
-    def get_queryset(self):
+    def _active_badge_qs(self):
+        """Base queryset that excludes currently-snoozed badges.
+
+        Snoozed badges stay OPEN in the DB (so the engine's duplicate-guard
+        works) but are hidden from the user's queue until snoozed_until expires.
+        Pass ``?show_snoozed=1`` to include them (e.g. for admin review).
+        """
+        from django.utils import timezone
+        now = timezone.now()
         qs = Badge.objects.select_related(
             "owner", "content_type", "escalated_to",
         ).prefetch_related("routed_to").order_by("-created_at")
+
+        if not self.request.query_params.get("show_snoozed"):
+            qs = qs.filter(
+                Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
+            )
+        return qs
+
+    def get_queryset(self):
+        qs = self._active_badge_qs()
 
         user = self.request.user
         # Managers see all badges; others see only their own — including any
@@ -482,15 +465,17 @@ class BadgeViewSet(BaseModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="count")
     def count(self, request):
         """Badge count for nav avatar."""
-        from django.db.models import Count, Case, When, IntegerField
+        from django.db.models import Count
+        from django.utils import timezone
 
-        # Include badges routed to this user (M2M) — matches the spec:
-        # "Multiple people can see the same badge."
-        # Use distinct counts so the M2M join doesn't multi-count the same
-        # badge once per row in routed_to.
+        now = timezone.now()
+        # Exclude snoozed badges from the nav count so users aren't
+        # alerted about items they've intentionally postponed.
         user_badges = Badge.objects.filter(
             Q(owner=request.user) | Q(routed_to=request.user),
             resolved_at__isnull=True,
+        ).filter(
+            Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
         )
         counts = user_badges.aggregate(
             blocking=Count("id", filter=Q(badge_type="blocking"), distinct=True),
@@ -585,16 +570,22 @@ class BadgeViewSet(BaseModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="digest")
     def digest(self, request):
         """Current user's badge digest (same format as morning digest)."""
+        from django.utils import timezone
+        now = timezone.now()
+        snooze_filter = Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
+
         open_badges = list(Badge.objects.filter(
             Q(owner=request.user) | Q(routed_to=request.user),
             resolved_at__isnull=True,
-        ).distinct().select_related("content_type").order_by("-badge_type", "-created_at"))
+        ).filter(snooze_filter).distinct().select_related("content_type").order_by(
+            "-badge_type", "-created_at"
+        ))
 
-        # Also include escalated badges from others
+        # Also include escalated badges from others (snooze filter applies here too)
         escalated = list(Badge.objects.filter(
             escalated_to=request.user,
             resolved_at__isnull=True,
-        ).exclude(owner=request.user).select_related("content_type"))
+        ).filter(snooze_filter).exclude(owner=request.user).select_related("content_type"))
 
         needs_attention = [b for b in open_badges if b.badge_type in ("blocking", "warning")]
         needs_attention.extend(escalated)
@@ -662,13 +653,32 @@ class BadgeViewSet(BaseModelViewSet):
     )
     @decorators.action(detail=False, methods=["get"], url_path="gamification")
     def gamification(self, request):
-        """Badge gamification stats for the current user."""
-        import datetime
+        """Badge gamification stats for the current user.
+
+        level, streak_days, and xp_total are served from persisted UserBadgeStats
+        so they survive across requests without expensive full-history queries.
+        resolved_today and open breakdowns are computed fresh.
+        """
         from django.db.models import Count
+        from ai_agents.models import UserBadgeStats
 
         user = request.user
         today = timezone.localdate()
 
+        # --- Persisted stats (cheap) ---
+        try:
+            stats = UserBadgeStats.objects.get(user=user)
+            level = stats.level
+            streak_days = stats.streak_days
+            xp_total = stats.xp_total
+            total_resolved_persisted = stats.total_resolved
+        except UserBadgeStats.DoesNotExist:
+            level = 1
+            streak_days = 0
+            xp_total = 0
+            total_resolved_persisted = 0
+
+        # --- Fresh current-day stats ---
         resolved_today_qs = Badge.objects.filter(
             owner=user,
             resolved_at__date=today,
@@ -678,33 +688,21 @@ class BadgeViewSet(BaseModelViewSet):
         by_method = resolved_today_qs.values("resolution_method").annotate(n=Count("id"))
         method_map = {r["resolution_method"]: r["n"] for r in by_method}
 
+        # Total resolved from DB (includes auto-resolved; for display only)
         total_resolved = Badge.objects.filter(owner=user, resolved_at__isnull=False).count()
 
-        user_open_qs = Badge.objects.filter(
-            owner=user,
-            resolved_at__isnull=True,
-        )
+        user_open_qs = Badge.objects.filter(owner=user, resolved_at__isnull=True)
         open_count = user_open_qs.count()
         flagged_count = user_open_qs.filter(escalated=True).count()
 
         by_type = user_open_qs.values("badge_type").annotate(n=Count("id"))
         type_map = {r["badge_type"]: r["n"] for r in by_type}
 
-        # Streak: consecutive days ending today with >=1 resolution owned by user
-        streak_days = 0
-        check_date = today
-        for _ in range(366):
-            if Badge.objects.filter(owner=user, resolved_at__date=check_date).exists():
-                streak_days += 1
-                check_date -= datetime.timedelta(days=1)
-            else:
-                break
-
-        level = max(1, min(20, (total_resolved // 10) + 1))
         xp_weights = {"blocking": 20, "warning": 15, "info": 10, "bravo": 10}
+        # xp_today counts only active (human) resolves for the day
         xp_today = sum(
             xp_weights.get(b.badge_type, 10)
-            for b in resolved_today_qs.only("badge_type")
+            for b in resolved_today_qs.filter(resolution_method="human").only("badge_type")
         )
 
         return response.Response({
@@ -714,6 +712,7 @@ class BadgeViewSet(BaseModelViewSet):
             "total_resolved_ever": total_resolved,
             "streak_days": streak_days,
             "level": level,
+            "xp_total": xp_total,
             "xp_today": xp_today,
             "open_by_type": {
                 "blocking": type_map.get("blocking", 0),
@@ -908,20 +907,12 @@ class SessionSystemMessageView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        session = BusinessSession.objects.filter(session_id=session_id).first()
+        session = BusinessSession.objects.filter(session_id=session_id, user=user).first()
         if session is None:
             return response.Response(
                 {"error": "Session not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
-
-        # CLIENT users can only post into their own sessions; staff unconstrained.
-        if getattr(user, "role", None) == UserRoleChoices.CLIENT:
-            if session.user_id != user.id:
-                return response.Response(
-                    {"error": "Not your session."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
 
         from ai_agents.session.business_manager import BusinessSessionManager
 

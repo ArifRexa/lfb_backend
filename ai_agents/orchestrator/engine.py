@@ -74,12 +74,55 @@ PROJECT_CREATION_KEYWORDS = [
     "start a project",
     "start new project",
     "i want to create a project",
+]
+
+# For CLIENT users only: "ordering" means a project/merch request, not a sales order.
+# Staff "create an order" → order_management via shortcuts.
+PROJECT_CREATION_KEYWORDS_CLIENT_ONLY = [
     "i want to order",
     "place an order",
     "start a new order",
     "new order",
     "create an order",
 ]
+
+# Domain-escape signals: if the active agent does NOT own the entity mentioned
+# in the message, bypass the sticky-agent logic and let the LLM router decide.
+# This prevents task/order agents from trying to answer billing/client questions.
+import re as _re
+
+_BILLING_ESCAPE = _re.compile(
+    r"\b(invoice|invoices|billing|bill\b|payment|accounts?\s+receivable|AR\b|outstanding\s+balance|bill\s+to\s+pay|how\s+much\s+(do\s+we|owe|are\s+we\s+owed))\b",
+    _re.I,
+)
+_CLIENT_CONTACT_ESCAPE = _re.compile(
+    r"\b(who\s+do\s+i\s+contact|who\s+should\s+i\s+contact|contact\s+(at|for)\b.*\b(client|customer|acme|company)|get\s+in\s+touch|reach\s+out\s+to)\b",
+    _re.I,
+)
+
+# Agents that own billing — they should NOT escape on billing signals
+_BILLING_OWNERS = {"billing_management"}
+# Agents that own client contact data
+_CLIENT_OWNERS = {"client_management"}
+
+
+def _should_escape_active_agent(message: str, active_agent_name: str) -> bool:
+    """
+    Returns True when the message clearly belongs to a different domain
+    than the currently active agent. Escaping forces the LLM router to
+    pick the correct specialist rather than the sticky agent answering
+    a cross-domain question directly.
+
+    Each signal only escapes when the active agent does NOT already own
+    that domain — so billing_management never escapes for billing signals,
+    but DOES escape for client-contact signals (it doesn't own client data).
+    """
+    if _BILLING_ESCAPE.search(message) and active_agent_name not in _BILLING_OWNERS:
+        return True
+    if _CLIENT_CONTACT_ESCAPE.search(message) and active_agent_name not in _CLIENT_OWNERS:
+        return True
+    return False
+
 
 USER_CONTEXT_TOOLS = {"remember_preference"}
 
@@ -385,39 +428,58 @@ class AgentOrchestrator:
             if self._cancelled:
                 return
 
-            # --- NEW UNIFIED ROUTER PATH ---
-            if getattr(settings, "BRAVO_NEW_ROUTER", False):
-                if await self._route_via_llm_router(user_message, state, current_agent_name):
-                    return
-                # Router declined / fell through → continue to legacy path below
-
-            # If a domain agent is active, delegate directly
+            # If a domain agent is active, delegate directly (all roles).
+            # Exception 1: if the client is in client_portal but expresses a
+            # project creation intent, transfer to project_intake so the guided
+            # wizard starts instead of the portal trying to handle it.
+            # Exception 2: if the message clearly belongs to a DIFFERENT domain
+            # (domain-escape), bypass the sticky agent so the LLM router can
+            # pick the correct specialist instead of the agent answering a
+            # cross-domain question with incomplete tools.
             if (
                 current_agent_name != "supervisor"
                 and current_agent_name in AGENT_REGISTRY
             ):
-                logger.debug("Continuing with active agent: %s", current_agent_name)
-                self.active_agent = await sync_to_async(self.supervisor.get_agent)(
-                    current_agent_name
-                )
-                if self.active_agent:
-                    decision = await sync_to_async(self.active_agent.get_llm_decision)(
-                        user_message, state
+                if (
+                    current_agent_name == "client_portal"
+                    and self._is_project_creation_intent(user_message)
+                ):
+                    logger.debug(
+                        "CLIENT in client_portal expressed project creation intent "
+                        "— transferring to project_intake"
                     )
-                    await self._tool_loop(decision, current_agent_name)
+                    await self._route_to_agent("project_intake", user_message, state)
                     return
-                else:
-                    await sync_to_async(self.session_manager.update_current_agent)(
-                        "supervisor"
+
+                # Domain-escape: skip sticky agent when message is clearly for
+                # a different specialist (e.g. billing while task_mgmt is active)
+                if _should_escape_active_agent(user_message, current_agent_name):
+                    logger.debug(
+                        "Domain escape: bypassing active agent '%s' for cross-domain message",
+                        current_agent_name,
                     )
+                    # Fall through to shortcuts → LLM router below
+                else:
+                    logger.debug("Continuing with active agent: %s", current_agent_name)
+                    self.active_agent = await sync_to_async(self.supervisor.get_agent)(
+                        current_agent_name
+                    )
+                    if self.active_agent:
+                        decision = await sync_to_async(self.active_agent.get_llm_decision)(
+                            user_message, state
+                        )
+                        await self._tool_loop(decision, current_agent_name)
+                        return
+                    else:
+                        await sync_to_async(self.session_manager.update_current_agent)(
+                            "supervisor"
+                        )
 
             # Fast-path: project creation intent. CLIENTs land in the
             # client-scoped intake agent; staff use the internal creation
             # agent. Both wrap the same underlying conversation; the intake
             # variant just locks client_id to the caller.
             if self._is_project_creation_intent(user_message):
-                from user.constants import UserRoleChoices
-
                 is_client_user = (
                     self.user is not None
                     and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
@@ -429,7 +491,19 @@ class AgentOrchestrator:
                 await self._route_to_agent(intake_agent, user_message, state)
                 return
 
-            # Shortcut routing: try regex shortcuts before supervisor
+            # CLIENT fast-path: skip supervisor and all LLM routers entirely.
+            # Must come before BRAVO_NEW_ROUTER so the LLM router never fires
+            # for CLIENT users (it doesn't know about client_portal).
+            if (
+                self.user is not None
+                and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
+            ):
+                logger.debug("CLIENT user fast-path → client_portal")
+                await self._route_to_agent("client_portal", user_message, state)
+                return
+
+            # Shortcut routing: zero-cost regex fast-path — runs BEFORE the LLM
+            # router so common high-confidence intents never pay an LLM call.
             if getattr(settings, "USE_WORKFLOW_ENGINE", False):
                 from ai_agents.orchestrator.shortcuts import match_shortcut
 
@@ -439,6 +513,12 @@ class AgentOrchestrator:
                     logger.debug("Shortcut routing to %s", agent_name)
                     await self._route_to_agent(agent_name, user_message, state)
                     return
+
+            # --- NEW UNIFIED ROUTER PATH (staff only — CLIENT already handled above) ---
+            if getattr(settings, "BRAVO_NEW_ROUTER", False):
+                if await self._route_via_llm_router(user_message, state, current_agent_name):
+                    return
+                # Router declined / fell through → continue to legacy path below
 
             # Planner path: multi-domain queries get a plan + executor
             if getattr(settings, "BRAVO_USE_PLANNER", False):
@@ -657,25 +737,83 @@ class AgentOrchestrator:
     def _is_project_creation_intent(self, message: str) -> bool:
         """Fast-path detection for project creation intent."""
         message_lower = message.lower().strip()
-        return any(keyword in message_lower for keyword in PROJECT_CREATION_KEYWORDS)
+        if any(keyword in message_lower for keyword in PROJECT_CREATION_KEYWORDS):
+            return True
+        # "ordering" = project/merch request for CLIENT users only.
+        # For staff, "create an order" routes to order_management via shortcuts.
+        if (
+            self.user is not None
+            and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
+            and any(keyword in message_lower for keyword in PROJECT_CREATION_KEYWORDS_CLIENT_ONLY)
+        ):
+            return True
+        return False
 
     def _parse_delegation_context(self, context_str: str, focus: dict) -> dict:
         """
-        Parse a delegation context string and update focus with any entity IDs.
+        Parse a delegation context string and update focus with entity data.
 
-        Handles patterns like:
-        - "client_id=123, meeting_id=456, items: [...]"
-        - "project_id=789, client_id=123"
-        - "client_id=5, order_id=10"
+        Accepts two formats:
+        1. JSON  – {"entities": {"project_id": 5, "client_name": "Acme"},
+                    "summary": "...", "from_agent": "order_management"}
+        2. Legacy key=value – "client_id=123, project_id=456"
+
+        JSON is preferred; agents should always pass JSON context for richer
+        handoffs.  Legacy parsing is kept for backwards compatibility.
         """
         if not context_str:
             return focus
 
-        focus = dict(focus)  # Copy to avoid mutating
+        focus = dict(focus)
 
+        import json
         import re
 
-        # Parse key=value pairs from the context string
+        # --- Try JSON first ---
+        raw = context_str.strip()
+        if raw.startswith("{"):
+            try:
+                data = json.loads(raw)
+            except (ValueError, TypeError):
+                data = {}
+
+            entities = data.get("entities") or {}
+            # Store the human-readable summary so receiving agent prompts can use it
+            if data.get("summary"):
+                focus["_handoff_summary"] = data["summary"]
+            if data.get("from_agent"):
+                focus["_handoff_from"] = data["from_agent"]
+
+            id_map = {
+                "client": ("client_id", "client_name"),
+                "project": ("project_id", "project_name", "project_code"),
+                "order": ("order_id", "order_code"),
+                "task": ("task_id",),
+                "quote": ("quote_id", "quote_code"),
+                "opportunity": ("opportunity_id",),
+                "badge": ("badge_id",),
+            }
+            for entity, keys in id_map.items():
+                for key in keys:
+                    val = entities.get(key)
+                    if val is None:
+                        continue
+                    focus.setdefault(entity, {})
+                    if key.endswith("_id") and str(val).isdigit():
+                        focus[entity]["id"] = int(val)
+                    elif key.endswith("_name"):
+                        focus[entity].setdefault("name", str(val))
+                    elif key.endswith("_code"):
+                        focus[entity].setdefault("code", str(val))
+
+            # Badge delegations carry a rich badge_context payload so the
+            # domain agent's first message has full context without extra fetches.
+            if data.get("badge_context"):
+                focus["badge_context"] = data["badge_context"]
+
+            return focus
+
+        # --- Legacy key=value fallback ---
         patterns = {
             "client": (r"client_id=(\d+)", r"client_name=([^,\n]+)", r"client=([^,\n]+)"),
             "project": (r"project_id=(\d+)", r"project_name=([^,\n]+)", r"project=([^,\n]+)"),
@@ -683,21 +821,57 @@ class AgentOrchestrator:
             "task": (r"task_id=(\d+)",),
             "meeting": (r"meeting_id=(\d+)",),
         }
-
         for entity_type, regexes in patterns.items():
             for regex in regexes:
                 match = re.search(regex, context_str, re.IGNORECASE)
                 if match:
                     value = match.group(1).strip()
-                    if entity_type not in focus:
-                        focus[entity_type] = {}
-                    # Use "id" for numeric, "name" for string
-                    key = "id" if value.isdigit() else "name"
-                    if key == "id":
+                    focus.setdefault(entity_type, {})
+                    if value.isdigit():
                         focus[entity_type]["id"] = int(value)
                     else:
                         focus[entity_type]["name"] = value
                     break
+
+        return focus
+
+    def _merge_extracted_into_focus(
+        self, extracted, focus: dict, agent_context: dict
+    ) -> dict:
+        """
+        Merge router-extracted entities into focus without overwriting richer
+        existing data.  Only writes a key if focus doesn't already have an id
+        for that entity, so a known project_id is never replaced by a bare code.
+        Accepts either a Pydantic ExtractedEntities model or a plain dict.
+        """
+        focus = dict(focus)
+
+        # Normalise to dict regardless of whether it's a Pydantic model or dict
+        if hasattr(extracted, "model_dump"):
+            extracted = extracted.model_dump(exclude_none=True)
+        if not isinstance(extracted, dict):
+            return focus
+
+        code_to_entity = {
+            "project_code": "project",
+            "order_code": "order",
+            "task_code": "task",
+            "quote_code": "quote",
+        }
+        name_to_entity = {
+            "client_name": "client",
+            "project_name": "project",
+        }
+
+        for key, entity in code_to_entity.items():
+            value = extracted.get(key)
+            if value and not (focus.get(entity) or {}).get("id"):
+                focus.setdefault(entity, {})["code"] = value
+
+        for key, entity in name_to_entity.items():
+            value = extracted.get(key)
+            if value and not (focus.get(entity) or {}).get("id"):
+                focus.setdefault(entity, {})["name"] = value
 
         return focus
 
@@ -732,6 +906,20 @@ class AgentOrchestrator:
             return
 
         await sync_to_async(self.session_manager.update_current_agent)(agent_name)
+
+        # For project intake/creation, record the message index where the intake
+        # conversation starts. This lets the inner project manager filter out prior
+        # messages from other agents (e.g. client_portal) so the LLM only sees its
+        # own Q&A and cannot mistake an intent message for a project confirmation.
+        if agent_name in ("project_intake", "project_creation"):
+            ctx = dict(state.get("agent_context") or {})
+            if "intake_start_idx" not in ctx:
+                ctx["intake_start_idx"] = len(state.get("messages", []))
+                await sync_to_async(self.session_manager.update_metadata)(
+                    agent_context=ctx
+                )
+                state = dict(state)
+                state["agent_context"] = ctx
 
         decision = await sync_to_async(self.active_agent.get_llm_decision)(
             user_message, state
@@ -1612,6 +1800,7 @@ class AgentOrchestrator:
             )
 
         pending_ids = []
+        approval_payloads = []
 
         for tc in write_calls:
             tool_name = tc["name"]
@@ -1633,7 +1822,7 @@ class AgentOrchestrator:
             )(tool_name, tool_args, session=session, focus=focus)
             summary = self.hitl_manager.generate_summary(tool_name, tool_args)
 
-            await self.callbacks.on_approval_request(
+            approval_payloads.append(
                 {
                     "approval_id": str(operation.id),
                     "tool_name": tool_name,
@@ -1658,6 +1847,9 @@ class AgentOrchestrator:
                     }
                 )
 
+        # Save _pending_context BEFORE firing on_approval_request callbacks so that
+        # any synchronous auto-approval (e.g. in tests) that calls process_approval
+        # immediately finds the correct agent_name and tool context.
         await sync_to_async(self.session_manager.update_metadata)(
             _pending_context={
                 "read_results": serialized_read_results,
@@ -1668,6 +1860,9 @@ class AgentOrchestrator:
                 "ai_content": coerce_to_text(ai_message.content) if ai_message else "",
             }
         )
+
+        for payload in approval_payloads:
+            await self.callbacks.on_approval_request(payload)
 
         await self.callbacks.on_status("awaiting_approval")
 
@@ -1990,8 +2185,10 @@ class AgentOrchestrator:
 
         # Vendor / cost / SKU redaction for CLIENT users (defense in depth,
         # even though every agent prompt says not to mention these). No-op
-        # for non-CLIENT callers.
-        content = redact_for_client(content, self.user)
+        # for non-CLIENT callers. Run via sync_to_async so the internal ORM
+        # vendor lookup doesn't raise SynchronousOnlyOperation from this
+        # async context.
+        content = await sync_to_async(redact_for_client)(content, self.user)
 
         # Parse the BravoReply envelope BEFORE save/emit so the JSON fence
         # is stripped from history and from every downstream interactive
@@ -2102,6 +2299,7 @@ class AgentOrchestrator:
         metadata = await sync_to_async(lambda: self.session_manager.session.metadata)()
         agent_context = (metadata or {}).get("agent_context", {}) if metadata else {}
         focus = agent_context.get("focus", {}) or {}
+        last_agent = agent_context.get("last_agent")
 
         if not getattr(self, "_router", None):
             self._router = LLMRouter()
@@ -2111,8 +2309,23 @@ class AgentOrchestrator:
             agent_registry=get_registry_for_user(self.user),
             focus=focus,
             active_agent=current_agent_name,
+            last_completed_agent=last_agent,
             history=state.get("messages", []),
         )
+
+        # If the router extracted entities (project codes, client names, etc.)
+        # merge them into focus so the domain agent can skip redundant lookups.
+        if decision.action == "route" and decision.extracted:
+            updated_focus = self._merge_extracted_into_focus(
+                decision.extracted, focus, agent_context
+            )
+            if updated_focus != focus:
+                agent_context["focus"] = updated_focus
+                await sync_to_async(self.session_manager.update_metadata)(
+                    agent_context=agent_context
+                )
+                state = dict(state)
+                state["agent_context"] = agent_context
 
         if decision.action == "answer":
             # Guard: if a multi-turn creator workflow is active, the user is

@@ -11,6 +11,7 @@ Unified agent contract:
 
 import logging
 from datetime import date
+from ai_agents.prompts.badge_resolution import BADGE_RESOLUTION_PROMPT
 from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
 from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.tools.shared_registry import get_shared_tools_for_agent
@@ -69,6 +70,7 @@ from ai_agents.tools.proposal_skill_tools import (
 from ai_agents.tools.client_tools import SearchClientsTool, GetClientDetailsTool
 from ai_agents.tools.project_management_tools import SearchProjectsTool, GetProjectDetailsByIdTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
+from ai_agents.tools.client_write_tools import ClientApproveProposalTool
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
@@ -135,13 +137,16 @@ class ProposalAgent:
             SearchClientsTool(),
             GetClientDetailsTool(),
             RememberPreferenceTool(),
+            # Client portal — client-side proposal approval (HITL-gated)
+            ClientApproveProposalTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
         today = date.today().strftime("%B %d, %Y")
         agent_context = state.get("agent_context", {})
         focus = agent_context.get("focus", {})
-        context_section = format_focus_for_prompt(focus)
+        user_context = state.get("user_context", [])
+        context_section = format_focus_for_prompt(focus, user_context=user_context)
         if context_section:
             context_section = "\n" + context_section + "\n"
 
@@ -301,7 +306,7 @@ Always run check_proposal_readiness before approving — verify it passes first.
         messages.append(HumanMessage(content=user_message))
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_DEFAULT)
         messages = sanitize_messages(messages)
@@ -318,7 +323,7 @@ Always run check_proposal_readiness before approving — verify it passes first.
         messages.extend(tool_results)
 
         if not messages or not isinstance(messages[0], SystemMessage):
-            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT))
+            messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))
 
         messages = limit_message_history(messages, max_messages=MAX_HISTORY_WITH_TOOLS)
         messages = sanitize_messages(messages)

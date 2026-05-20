@@ -271,6 +271,132 @@ class BusinessSessionDetailSerializer(BaseModelSerializer):
 
 
 # ---------------------------------------------------------------------------
+# Badge parent-object enrichment
+# ---------------------------------------------------------------------------
+
+def _user_mini(user):
+    if user is None:
+        return None
+    return {"id": user.pk, "name": getattr(user, "name", None), "email": getattr(user, "email", None)}
+
+
+def _enrich_parent_object(app_label: str, model: str, obj) -> dict:
+    """Return a compact, type-specific dict of the most useful fields for
+    the badge parent object. Keeps the API response self-contained so the
+    frontend doesn't need a second fetch just to render the badge card.
+
+    Each entry is best-effort — missing FK/field is caught and skipped so
+    a serialization error in one field never breaks the whole response.
+    """
+    try:
+        if app_label == "project" and model == "project":
+            client = getattr(obj, "client", None)
+            return {
+                "name": obj.name,
+                "code": obj.code,
+                "status": obj.status,
+                "client": _user_mini(client),
+                "start_date": str(obj.start_date) if getattr(obj, "start_date", None) else None,
+                "desired_due_date": str(obj.desired_due_date) if getattr(obj, "desired_due_date", None) else None,
+                "est_end_date": str(obj.est_end_date) if getattr(obj, "est_end_date", None) else None,
+            }
+
+        if app_label == "project" and model == "task":
+            project = getattr(obj, "project", None)
+            assignee = getattr(obj, "assignee", None)
+            return {
+                "name": obj.name,
+                "status": obj.status,
+                "priority": getattr(obj, "priority", None),
+                "due_at": obj.due_at.isoformat() if getattr(obj, "due_at", None) else None,
+                "assignee": _user_mini(assignee),
+                "project": {"id": project.pk, "code": project.code, "name": project.name} if project else None,
+            }
+
+        if app_label == "client" and model == "order":
+            client = getattr(obj, "client", None)
+            project = getattr(obj, "project", None)
+            return {
+                "code": getattr(obj, "code", None),
+                "status": obj.status,
+                "client": _user_mini(client),
+                "project": {"id": project.pk, "code": project.code, "name": project.name} if project else None,
+            }
+
+        if app_label == "purchase_order" and model == "order":
+            vendor = getattr(obj, "vendor", None)
+            return {
+                "status": obj.status,
+                "due_date": str(obj.due_date) if getattr(obj, "due_date", None) else None,
+                "vendor": {"id": vendor.pk, "name": vendor.name} if vendor else None,
+            }
+
+        if app_label == "billing" and model == "bill":
+            client = getattr(obj, "client", None)
+            return {
+                "status": obj.status,
+                "due_date": str(obj.due_date) if getattr(obj, "due_date", None) else None,
+                "total_amount": str(obj.total_amount) if getattr(obj, "total_amount", None) is not None else None,
+                "client": _user_mini(client),
+            }
+
+        if app_label == "quoting" and model == "quote":
+            client = getattr(obj, "client", None)
+            project = getattr(obj, "project", None)
+            return {
+                "code": getattr(obj, "code", None),
+                "status": obj.status,
+                "client": _user_mini(client),
+                "project": {"id": project.pk, "code": project.code, "name": project.name} if project else None,
+            }
+
+        if app_label == "client" and model == "shipment":
+            client = getattr(obj, "client", None)
+            return {
+                "tracking_number": getattr(obj, "tracking_number", None),
+                "status": obj.status,
+                "client": _user_mini(client),
+            }
+
+        if app_label == "inventory" and model == "product":
+            return {
+                "name": obj.name,
+                "sku": getattr(obj, "sku", None),
+                "quantity": getattr(obj, "quantity", None),
+                "alert_on_quantity": getattr(obj, "alert_on_quantity", None),
+            }
+
+        if app_label == "purchase_order" and model == "vendor":
+            return {
+                "name": obj.name,
+                "email": getattr(obj, "email", None),
+            }
+
+        if app_label == "client" and model == "clientprofile":
+            user = getattr(obj, "user", None)
+            return {
+                "company_name": getattr(obj, "company_name", None),
+                "client": _user_mini(user),
+            }
+
+        if app_label == "project" and model == "projectproposal":
+            client = getattr(obj, "client", None)
+            project = getattr(obj, "project", None)
+            return {
+                "title": getattr(obj, "title", None),
+                "status": obj.status,
+                "client": _user_mini(client),
+                "project": {"id": project.pk, "code": project.code, "name": project.name} if project else None,
+                "sent_at": obj.sent_at.isoformat() if getattr(obj, "sent_at", None) else None,
+            }
+
+    except Exception:
+        pass  # never let enrichment errors break badge serialization
+
+    return {}
+
+
+# ---------------------------------------------------------------------------
 # Badge serializers
 # ---------------------------------------------------------------------------
 
@@ -285,6 +411,7 @@ class BadgeListSerializer(BaseModelSerializer):
     recommended_agent = serializers.SerializerMethodField()
     remediation_hint = serializers.SerializerMethodField()
     routed_to = serializers.SerializerMethodField()
+    is_snoozed = serializers.SerializerMethodField()
 
     class Meta:
         model = Badge
@@ -306,9 +433,17 @@ class BadgeListSerializer(BaseModelSerializer):
             "resolution_options",
             "recommended_agent",
             "remediation_hint",
+            "snoozed_until",
+            "is_snoozed",
         ]
         read_only_fields = fields
         ignore_always_exclude_fields = ["created_at"]
+
+    def get_is_snoozed(self, obj) -> bool:
+        if not obj.snoozed_until:
+            return False
+        from django.utils import timezone
+        return obj.snoozed_until > timezone.now()
 
     def get_routed_to(self, obj) -> list:
         """Every user who should see this badge — primary owner first.
@@ -329,12 +464,17 @@ class BadgeListSerializer(BaseModelSerializer):
 
     def get_parent_object_display(self, obj) -> dict:
         ct = obj.content_type
-        return {
+        parent = obj.parent_object
+        base = {
             "type": ct.model,
             "app": ct.app_label,
             "id": obj.object_id,
-            "str": str(obj.parent_object) if obj.parent_object else None,
+            "str": str(parent) if parent else None,
         }
+        if parent is None:
+            return base
+        base["detail"] = _enrich_parent_object(ct.app_label, ct.model, parent)
+        return base
 
     def get_resolution_options(self, obj) -> list:
         """Multiple-choice options the user can pick to close the badge.

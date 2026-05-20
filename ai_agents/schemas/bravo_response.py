@@ -113,9 +113,12 @@ class BravoReply(BaseModel):
     @classmethod
     def _chip_count(cls, v: list[Chip]) -> list[Chip]:
         if len(v) > _CHIP_COUNT_MAX:
-            raise ValueError(
-                f"too many chips: {len(v)} (max {_CHIP_COUNT_MAX}) — spec §1.2"
+            logger.warning(
+                "bravo_reply: too many chips (%d), trimming to %d — spec §1.2",
+                len(v),
+                _CHIP_COUNT_MAX,
             )
+            return v[:_CHIP_COUNT_MAX]
         return v
 
     @model_validator(mode="after")

@@ -19,6 +19,28 @@ from pydantic import BaseModel, Field
 from ai_agents.tools._scope import client_must, get_acting_user, is_client
 
 
+def _enrich_parent_badge(badge) -> dict:
+    """Return enriched parent object dict for a badge — mirrors serializer logic.
+
+    Pulls the type-specific fields from the parent record so the LLM has
+    enough context to understand what's wrong without an extra round-trip.
+    """
+    from ai_agents.serializers import _enrich_parent_object
+
+    ct = badge.content_type
+    parent = badge.parent_object
+    base = {
+        "type": ct.model,
+        "app": ct.app_label,
+        "id": badge.object_id,
+        "str": str(parent) if parent else None,
+    }
+    if parent is None:
+        return base
+    base["detail"] = _enrich_parent_object(ct.app_label, ct.model, parent)
+    return base
+
+
 def _deny_client_badge_access() -> Optional[Dict[str, Any]]:
     """Badges are an internal operations signal, not a client surface.
 
@@ -142,6 +164,15 @@ class GetBadgesTool(BaseTool):
     Read-only. If the bare object_type matches multiple apps (e.g. 'order'
     matches both client.order and purchase_order.order), badges from BOTH
     are returned — disambiguate with 'customer_order' / 'purchase_order'.
+
+    PRESENTATION RULES (always follow):
+      • Show the user: id, badge_type, description, hours_open, and the
+        parent_object details (parent_object.str + parent_object.detail fields
+        like name/status/client/dates). This tells them WHAT is affected and WHY.
+      • DO NOT show the user: recommended_agent, rule_key, suggested_tool,
+        or any internal routing fields. Those are for agent routing only.
+      • If parent_object.detail is present, always include its key fields in
+        your response so the user understands the full context of each badge.
     """
     args_schema: Type[BaseModel] = GetBadgesInput
 
@@ -239,13 +270,16 @@ class GetBadgesTool(BaseTool):
                 "escalated_to_id": b.escalated_to_id,
                 "hours_open": round(b.hours_open, 1),
                 "suggested_action": b.suggested_action or None,
-                "suggested_tool": b.suggested_tool or None,
-                # Rule-driven routing hints — let the LLM know which agent
-                # owns this kind of fix and what to try first before
-                # falling back to apply_badge_option.
-                "recommended_agent": meta["recommended_agent"],
-                "remediation_hint": meta["remediation_hint"],
                 "created_at": str(b.created_at),
+                # Enriched parent: type-specific fields so the LLM understands
+                # what record is affected without an extra fetch.
+                # Always include parent_object.detail in your response to the user.
+                "parent_object": _enrich_parent_badge(b),
+                # INTERNAL ROUTING — do NOT present these to the user.
+                "_routing": {
+                    "recommended_agent": meta["recommended_agent"],
+                    "suggested_tool": b.suggested_tool or None,
+                },
             })
 
         return {"count": qs.count(), "badges": badges}
@@ -477,7 +511,13 @@ class GetBadgeOptionsTool(BaseTool):
         "pre-defined multiple-choice action the user can pick to close the gap "
         "(e.g. 'link_existing_co' with arg 'co_id', or 'defer_for_review'). "
         "Returns option key + human-readable label + args_schema describing the "
-        "inputs each option needs. Read-only. Call this BEFORE apply_badge_option."
+        "inputs each option needs. Read-only. Call this BEFORE apply_badge_option.\n\n"
+        "PRESENTATION RULES: When showing badge details to the user, FIRST present "
+        "the affected record info from parent.detail (name, status, client, dates, "
+        "etc.) so they understand the context. THEN show what the issue is "
+        "(description) and ask what they want to do. "
+        "DO NOT show bravo_next_step, delegation_message, recommended_agent, or "
+        "remediation_hint to the user — those are internal routing fields only."
     )
     args_schema: Type[BaseModel] = GetBadgeOptionsInput
 
@@ -516,10 +556,95 @@ class GetBadgeOptionsTool(BaseTool):
                 "message": "Badge is already resolved — no options available",
             }
 
+        import json as _json
+
         options = get_options_for_rule(badge.rule_key)
         meta = get_rule_metadata(badge.rule_key)
-        parent = badge.parent_object
         ct = badge.content_type
+        parent_enriched = _enrich_parent_badge(badge)
+
+        recommended_agent = meta["recommended_agent"]
+        remediation_hint = meta["remediation_hint"]
+
+        # Aggregate required args from all options so the domain agent knows
+        # what data it needs to collect from the user before calling apply.
+        seen_args: set = set()
+        ask_user_for: list = []
+        for opt in options:
+            for arg in opt.get("args_schema", []):
+                if arg["name"] not in seen_args:
+                    seen_args.add(arg["name"])
+                    ask_user_for.append({
+                        "name": arg["name"],
+                        "label": arg.get("label", arg["name"]),
+                        "required": arg.get("required", True),
+                        "from_option": opt["key"],
+                    })
+
+        # Natural-language conversation starter for the domain agent —
+        # explains what's wrong and what info to collect from the user.
+        parent_str = parent_enriched.get("str") or f"{ct.model} #{badge.object_id}"
+        conversation_prompt = (
+            f"I need your help resolving a badge (alert #{ badge.id }). "
+            f"The issue is: \"{badge.description}\" — affecting {ct.model} "
+            f"'{parent_str}'. "
+            + (f"Suggested fix: {remediation_hint}. " if remediation_hint else "")
+            + (
+                f"Please ask the user for: {', '.join(a['label'] for a in ask_user_for)}. "
+                if ask_user_for else ""
+            )
+            + "Once you have the information, apply the fix using your tools. "
+            "The badge will auto-resolve when the underlying data is corrected. "
+            f"If it doesn't auto-resolve, call resolve_badge with badge_id={badge.id}."
+        )
+
+        # Structured JSON context passed to the domain agent so the engine
+        # can extract entity IDs into focus via _parse_delegation_context and
+        # the domain agent's system prompt can reference the full badge context.
+        badge_context_payload = {
+            "badge_id": badge.id,
+            "rule_key": badge.rule_key,
+            "description": badge.description,
+            "badge_type": badge.badge_type,
+            "remediation_hint": remediation_hint,
+            "parent": parent_enriched,
+            "options": [
+                {"key": o["key"], "label": o["label"], "args_schema": o.get("args_schema", [])}
+                for o in options
+            ],
+        }
+        delegation_context = _json.dumps({
+            "summary": conversation_prompt,
+            "from_agent": "badge_manager",
+            "entities": {
+                "badge_id": badge.id,
+                "object_id": badge.object_id,
+            },
+            "badge_context": badge_context_payload,
+        }, ensure_ascii=False)
+
+        # Tell the LLM exactly what to do next — no ambiguity.
+        if recommended_agent:
+            bravo_next_step = (
+                f"DELEGATE NOW. Emit this exact line and nothing else:\n"
+                f"[DELEGATE:{recommended_agent}] {delegation_context}\n"
+                f"Do NOT show options to the user. Do NOT write any other text."
+            )
+        else:
+            bravo_next_step = (
+                "No recommended agent. Apply defer_for_review or open_in_editor "
+                "via apply_badge_option, or ask the user what they'd like to do."
+            )
+
+        formatted_options = [
+            {
+                "key": opt["key"],
+                "label": opt["label"],
+                "args_schema": opt.get("args_schema", []),
+            }
+            for opt in options
+        ]
+
         return {
             "success": True,
             "badge_id": badge.id,
@@ -527,35 +652,26 @@ class GetBadgeOptionsTool(BaseTool):
             "description": badge.description,
             "badge_type": badge.badge_type,
             "resolved": False,
-            "count": len(options),
-            "options": [
-                {
-                    "key": opt["key"],
-                    "label": opt["label"],
-                    "args_schema": opt.get("args_schema", []),
-                }
-                for opt in options
-            ],
-            # Affected record — the destination agent uses this to decide
-            # which read/write tools to call.
-            "parent": {
-                "app": ct.app_label,
-                "model": ct.model,
-                "id": badge.object_id,
-                "str": str(parent) if parent else None,
+            # ── AGENT INSTRUCTION (read this first) ──────────────────────────
+            # bravo_next_step tells you exactly what to do. The options[] list
+            # below is for the FRONTEND UI only — never recite it to the user.
+            # DO NOT show bravo_next_step, delegation_message, or _routing to user.
+            "bravo_next_step": bravo_next_step,
+            # ─────────────────────────────────────────────────────────────────
+            "count": len(formatted_options),
+            # options is for FRONTEND UI chips — present choices as natural-language
+            # questions, NOT as a raw option list dump.
+            "options": formatted_options,
+            # Fields the domain agent needs to collect from the user.
+            "ask_user_for": ask_user_for,
+            # Affected record — ALWAYS show parent.detail to the user so they
+            # understand what record is affected and what data is missing.
+            "parent": parent_enriched,
+            # INTERNAL ROUTING — do NOT present these to the user.
+            "_routing": {
+                "recommended_agent": recommended_agent,
+                "delegation_message": delegation_context,
             },
-            # Routing hint: the agent registry key the dashboard should
-            # delegate to so the right specialist owns the fix end-to-end.
-            "recommended_agent": meta["recommended_agent"],
-            "remediation_hint": meta["remediation_hint"],
-            "delegation_message": (
-                f"Please resolve badge #{badge.id}: {badge.description}. "
-                f"Affected record: {ct.app_label}.{ct.model} #{badge.object_id}"
-                f"{(' (' + str(parent) + ')') if parent else ''}. "
-                f"Rule key: {badge.rule_key}. Use your tools to fix the "
-                f"underlying data — the badge will auto-resolve once the "
-                f"condition clears on save."
-            ),
         }
 
 
@@ -670,4 +786,5 @@ class ApplyBadgeOptionTool(BaseTool):
             "option_key": option_key,
             "resolved": badge.is_resolved,
             "result": result,
+            "parent_object": _enrich_parent_badge(badge),
         }

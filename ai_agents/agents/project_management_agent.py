@@ -37,6 +37,7 @@ from ai_agents.agents.base import get_llm
 from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
+    GetActiveProjectsTool,
     SearchProjectsTool,
     SearchProjectByCodeTool,
     GetProjectStatsTool,
@@ -81,7 +82,18 @@ from ai_agents.tools import (
     SubmitDesignFeedbackTool,
     GetProjectTimelineTool,
     ExportProjectSummaryTool,
+    # LFB portfolio browsing (shallow, no sensitive data, available to clients)
+    BrowseLFBPortfolioTool,
 )
+from ai_agents.tools.catalog_tools import (
+    GetWorkTypesTool,
+    GetMerchItemsTool,
+    GetDecorationMethodsTool,
+    GetDeliveryMethodsTool,
+)
+from ai_agents.tools.client_inventory_tools import GetClientInventoryTool
+from ai_agents.tools.client_portal_tools import GetTaskProgressTool, GetRecentActivityTool
+from ai_agents.tools.client_write_tools import RequestRevisionTool
 
 logger = logging.getLogger(__name__)
 
@@ -125,6 +137,7 @@ class ProjectManagementAgent:
             # Cross-entity search
             SmartSearchTool(),
             # Project query
+            GetActiveProjectsTool(),
             SearchProjectsTool(),
             SearchProjectByCodeTool(),
             GetProjectStatsTool(),
@@ -168,6 +181,20 @@ class ProjectManagementAgent:
             SubmitDesignFeedbackTool(),
             GetProjectTimelineTool(),
             ExportProjectSummaryTool(),
+            # LFB catalog — what LFB offers (read-only, global data)
+            GetWorkTypesTool(),
+            GetMerchItemsTool(),
+            GetDecorationMethodsTool(),
+            GetDeliveryMethodsTool(),
+            # Client inventory — own products + global LFB products (scoped)
+            GetClientInventoryTool(),
+            # Client portal — activity feed and task progress (scoped, counts only)
+            GetTaskProgressTool(),
+            GetRecentActivityTool(),
+            # LFB portfolio — shallow public view (no client names / financial data)
+            BrowseLFBPortfolioTool(),
+            # Client portal write (HITL-gated)
+            RequestRevisionTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -202,7 +229,7 @@ class ProjectManagementAgent:
         if context_section:
             context_section = "\n" + context_section + "\n"
 
-        return f"""You are Bravo's project management specialist.
+        return f"""You are Bravo's project management specialist for LFB (Learn From Best), a creative services company.
 Today is {today}.
 {context_section}
 You handle project queries, lookups, and statistics only.
@@ -210,6 +237,24 @@ You handle project queries, lookups, and statistics only.
 If focus context is shown above, use those IDs directly instead of searching again.
 When the user says "their projects" or "that client", refer to the focused entity.
 Use smart_search with context_client_id/context_project_id from focus to narrow results.
+
+**CLIENT USER RULES:**
+
+Project listing (CRITICAL — read carefully):
+- "show me my projects", "show me lfb projects", "what am I working on", "current projects", "all my projects" → ALWAYS call `get_active_projects`. This is already scoped to their data. Do NOT call `browse_lfb_portfolio` for this — it shows ALL projects and the client cannot then look up those projects by name.
+- `browse_lfb_portfolio` is ONLY for: "what kind of work does LFB do?", "what are some example project types?", "show me other projects for inspiration". If used, make clear these are LFB portfolio examples and the client cannot drill into details for projects that aren't theirs.
+- If a client asks for details on a project shown by `browse_lfb_portfolio`, tell them only their own projects are available for full details.
+
+Project detail lookup:
+- When a client names a specific project → call `search_projects` first (scoped to their data). If not found, it's not their project.
+
+Product / inventory search:
+- "find products", "search inventory", "do you have hats", "what products", "check stock" → call `get_client_inventory`. This returns the client's own products plus global LFB catalog products.
+- `get_client_inventory` is the ONLY inventory tool for CLIENT users. Do not tell them you have no access — you have this tool.
+
+LFB services / catalog:
+- "what services does LFB offer?", "what types of merchandise?", "what can LFB make?" → call `get_work_types` and/or `get_merch_items` to show available service types and products.
+- These are global/read-only catalog tools, always available to clients.
 
 **Available Tools:**
 
@@ -225,11 +270,13 @@ Project Short Code Resolution:
   Requires project_id and code. This tool requires user approval before execution.
 
 Project Query:
+- get_active_projects: List active projects (CLIENT-scoped automatically — use for "show me my projects")
 - search_projects: Find projects by name, code, or client (returns minimal details)
 - get_project_stats: Get overall project statistics
 - get_client_projects: Get all projects for a specific client (returns minimal details)
 - get_project_details: Get full details of a project by ID (includes assets, merch items, sub-requests)
 - get_project_details_by_id: Get standardized full details with task summary (unified format)
+- browse_lfb_portfolio: Shallow public view of LFB projects (name, work type, status, brief description only — no client/financial data). Use when client asks about LFB's range of work or other project types.
 
 Time Tracking Reports:
 - get_project_time_tracking: Get time tracking report for projects. Supports filtering by project_id, project_name, client_id, and date range (from_date/to_date). Returns tracked hours per project.
@@ -271,14 +318,18 @@ Project Write Tools (all require approval):
 5. When user says "set MCL for project X" or "add PTC to Polecat Training Center": call search_projects FIRST to resolve project_id. Before updating, check if the project already has a code - if so, suggest it first. Only call update_project_code if user confirms they want the new code.
 6. When user says "change MCL to MCD" or "update project code from MCL to MCD": call search_project_by_code("MCL") to get project_id, then update_project_code(project_id, "MCD").
 
-**Badge resolution workflow (MANDATORY ORDER):**
-When the user asks to resolve badges on a project:
-1. Call `get_badge_options(badge_id=X)` FIRST to get valid `option_key` values + args_schema.
-2. If the user hasn't chosen yet, present the options and ask them to pick one.
-3. Then call `apply_badge_option(badge_id=X, option_key="...", args={...})` using a key from step 1.
-NEVER use `update_project_status` to resolve a badge — wrong tool. `update_project_status` changes
-the project's stage; `apply_badge_option` fixes the underlying data gap the badge detected.
-If `apply_badge_option` returns `valid_options` in its error, show them to the user — do NOT guess another key.
+**Badge resolution — two modes:**
+
+MODE A — Delegation from dashboard (message starts with "Please resolve badge #"):
+  Follow BADGE_RESOLUTION_PROMPT at the bottom of this system prompt.
+  Look up the project, fix the underlying data with your write tools.
+  Do NOT call get_badge_options or show any option list. The badge auto-resolves on save.
+
+MODE B — User directly asks "resolve badge X" in project management:
+  1. Call get_badge_options(badge_id=X) to get valid option_key values + args_schema.
+  2. Call apply_badge_option(badge_id=X, option_key="...", args={...}) with a valid key.
+  NEVER use update_project_status to resolve a badge — wrong tool.
+  If apply_badge_option returns valid_options in its error, use those — never guess.
 
 **CRITICAL — Task Operations Are NOT Your Responsibility:**
 You do NOT have any task tools. You CANNOT create tasks, update tasks, assign tasks, or search tasks.

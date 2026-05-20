@@ -21,7 +21,6 @@ from inventory.integration.shopify import (
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
-from project.models import Task
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
 from inventory.constants import MovementTypeChoices, SourceChoices
@@ -198,7 +197,7 @@ class Product(ModelMixin):
         related_name="variants",
         db_index=True,
     )
-    order = models.PositiveSmallIntegerField(
+    order = models.PositiveIntegerField(
         default=0,
         db_index=True,
         help_text="Display order for variants under a parent product.",
@@ -369,6 +368,8 @@ class Product(ModelMixin):
         self.__dict__["quantity"] = self._quantity_cache
 
     def _create_low_stock_task_and_notification(self, managers):
+        from project.models import Task
+
         description = (
             f"Inventory for {self.name} dropped below the alert threshold "
             f"({self.quantity}/{self.alert_on_quantity}). Please investigate and restock."

@@ -122,6 +122,10 @@ TOOLS_REQUIRE_APPROVAL = [
     # Address write operations
     "create_address",
     "update_address",
+    # Client portal write operations
+    "client_approve_quote",
+    "client_approve_proposal",
+    "request_revision",
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -248,6 +252,10 @@ TOOLS_AUTO_APPROVE = [
     "get_bravo_help_badges",
     # Task routing read operations (K5)
     "check_team_availability",
+    # Client portal read operations
+    "get_client_inventory",
+    "get_task_progress",
+    "get_recent_activity",
 ]
 
 
@@ -1124,6 +1132,25 @@ TOOL_FIELD_SCHEMAS = {
             "phone": {"type": "text", "required": False, "label": "Phone"},
         },
         "read_only": ["address_id"],
+    },
+    # -- Client portal write operations --
+    "client_approve_quote": {
+        "editable": {
+            "notes": {"type": "textarea", "required": False, "label": "Approval Notes"},
+        },
+        "read_only": ["quote_id"],
+    },
+    "client_approve_proposal": {
+        "editable": {
+            "notes": {"type": "textarea", "required": False, "label": "Approval Notes"},
+        },
+        "read_only": ["proposal_id"],
+    },
+    "request_revision": {
+        "editable": {
+            "revision_notes": {"type": "textarea", "required": True, "label": "What changes are needed?"},
+        },
+        "read_only": ["project_id"],
     },
 }
 

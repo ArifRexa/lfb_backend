@@ -316,6 +316,7 @@ class Task(ModelMixin, Timer):
     is_billable = models.BooleanField(
         default=False, help_text="if the task is ready for billing."
     )
+    order = models.PositiveIntegerField(default=0, help_text="Order of the task in the list")
 
     # @property
     # def needs_billing(self) -> bool:
