@@ -127,7 +127,10 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         help_text="Company this client belongs to",
         verbose_name="Company",
     )
-
+    has_social_contract = models.BooleanField(
+        default=False,
+        help_text="Whether the client has a social contetnts available for them",
+    )
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username", "name"]

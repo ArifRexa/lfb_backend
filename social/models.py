@@ -50,7 +50,7 @@ class Concept(ModelMixin):
         default=list,
         blank=True,
     )
-    themes = models.JSONField(default=list)
+    themes = models.JSONField(default=list, blank=True, null=True)
 
     status = models.CharField(
         max_length=24,

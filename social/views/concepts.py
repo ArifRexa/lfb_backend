@@ -4,6 +4,8 @@ apps/social/views_concepts.py
 Concept and ConceptBatch API views (internal/staff).
 """
 
+from social.filters import ConceptFilterSet
+
 from app.utils.views import BaseModelViewSet
 
 from rest_framework import status, viewsets
@@ -21,6 +23,7 @@ from ..status_machines import (
 
 
 class ConceptViewSet(BaseModelViewSet):
+    filterset_class = ConceptFilterSet
     serializer_class = ConceptSerializer
 
     queryset = Concept.objects.all().select_related("client", "batch", "proposed_by")
