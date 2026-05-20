@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 def expire_old_quotes():
     """
     Expire quotes past their expiry_date and mirror status on linked proposals.
+    Also expire proposals past Proposal.expiry_date and sync linked quotes.
     Runs daily at midnight via Celery beat.
     """
     from quoting.models import (
@@ -25,7 +26,8 @@ def expire_old_quotes():
         QuoteStatusChoices,
     )
 
-    today = timezone.now().date()
+    now = timezone.now()
+    today = now.date()
     quotes_qs = Quote.objects.filter(
         status__in=[
             QuoteStatusChoices.SENT,
@@ -46,8 +48,35 @@ def expire_old_quotes():
             ],
         ).update(status=ProposalStatusChoices.EXPIRED)
 
+    proposal_qs = Proposal.objects.filter(
+        status__in=[
+            ProposalStatusChoices.SENT,
+            ProposalStatusChoices.REVISION,
+        ],
+        expiry_date__isnull=False,
+        expiry_date__lt=now,
+    )
+    quote_ids_from_proposals = list(
+        proposal_qs.values_list("quote_id", flat=True)
+    )
+    expired_proposal_direct = proposal_qs.update(
+        status=ProposalStatusChoices.EXPIRED
+    )
+    expired_proposal_count += expired_proposal_direct
+
+    extra_quote_expired = 0
+    if quote_ids_from_proposals:
+        extra_quote_expired = Quote.objects.filter(
+            pk__in=quote_ids_from_proposals,
+            status__in=[
+                QuoteStatusChoices.SENT,
+                QuoteStatusChoices.REVISION_REQUESTED,
+            ],
+        ).update(status=QuoteStatusChoices.EXPIRED)
+    expired_quote_count += extra_quote_expired
+
     logger.info(
-        "Expired %s quotes and %s proposals past expiry date",
+        "Expired %s quotes and %s proposals (quote-date + proposal-date paths)",
         expired_quote_count,
         expired_proposal_count,
     )

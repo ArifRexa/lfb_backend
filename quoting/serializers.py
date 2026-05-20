@@ -225,6 +225,7 @@ class QuoteNestedProposalSerializer(serializers.ModelSerializer):
             "client_email",
             "status",
             "revision_comment",
+            "expiry_date",
             "approved_at",
             "rejected_at",
             "sent_at",
@@ -237,6 +238,7 @@ class QuoteNestedProposalSerializer(serializers.ModelSerializer):
             "client_email",
             "status",
             "revision_comment",
+            "expiry_date",
             "approved_at",
             "rejected_at",
             "sent_at",
@@ -615,6 +617,7 @@ class ProposalSerializer(serializers.ModelSerializer):
             "approved_at",
             "rejected_at",
             "sent_at",
+            "expiry_date",
             "is_password_protected",
             "password",
             "created_at",
@@ -733,6 +736,7 @@ class ProposalListSerializer(serializers.ModelSerializer):
             "sent_at",
             "approved_at",
             "rejected_at",
+            "expiry_date",
             "created_at",
         ]
 

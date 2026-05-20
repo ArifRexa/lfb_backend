@@ -18,7 +18,9 @@ from django.db import transaction
 from rest_framework.permissions import AllowAny
 from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
 from rest_framework.views import APIView
+from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from quoting.models import (
     Quote,
@@ -416,11 +418,19 @@ class ProposalViewSet(viewsets.ModelViewSet):
                 {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        now = timezone.now()
+        if proposal.expiry_date and proposal.expiry_date < now:
+            return Response(
+                {"error": "Proposal expiry date is in the past."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         proposal_id = proposal.pk
         try:
             with transaction.atomic():
                 proposal.mark_sent()
-                proposal.save(update_fields=["status", "sent_at", "updated_at"])
+                proposal.save(
+                    update_fields=["status", "sent_at", "expiry_date", "updated_at"]
+                )
                 transaction.on_commit(
                     lambda: send_proposal_email_task.delay(proposal_id)
                 )
@@ -449,6 +459,7 @@ class ProposalViewSet(viewsets.ModelViewSet):
         responses={
             200: ProposalSerializer,
             400: OpenApiResponse(description="Invalid or missing action / proposal status"),
+            404: OpenApiResponse(description="Proposal not found or expired"),
             405: OpenApiResponse(description="Revision must be submitted via POST"),
         },
     ),
@@ -464,6 +475,8 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
 
     def retrieve(self, request, *args, **kwargs):
         proposal = self.get_object()
+        if proposal.is_expired:
+            raise Http404()
         action = request.query_params.get("action")
         serializer = self.get_serializer(proposal)
 
@@ -518,7 +531,7 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
             fields={"valid": serializers.BooleanField()},
         ),
         400: OpenApiResponse(description="Invalid password or proposal not protected"),
-        404: OpenApiResponse(description="Proposal not found"),
+        404: OpenApiResponse(description="Proposal not found or expired"),
     },
 )
 class PublicProposalVerifyPasswordView(APIView):
@@ -527,6 +540,8 @@ class PublicProposalVerifyPasswordView(APIView):
 
     def post(self, request, public_token):
         proposal = get_object_or_404(Proposal, public_token=public_token)
+        if proposal.is_expired:
+            raise Http404()
         if not proposal.is_password_protected:
             return Response({"valid": True})
 

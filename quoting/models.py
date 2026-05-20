@@ -21,6 +21,7 @@ QUOTE LIFECYCLE:
 
 import secrets
 import uuid
+from datetime import datetime, time
 from decimal import Decimal, ROUND_HALF_UP
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
@@ -669,6 +670,10 @@ class Proposal(ModelMixin):
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    expiry_date = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
     is_password_protected = models.BooleanField(default=False)
     password_encrypted = models.CharField(max_length=255, blank=True, default="")
 
@@ -736,6 +741,12 @@ class Proposal(ModelMixin):
             in (QuoteStatusChoices.SENT, QuoteStatusChoices.REVISION_REQUESTED)
         ):
             return True
+        if (
+            self.expiry_date
+            and self.expiry_date < timezone.now()
+            and self.status in (ProposalStatusChoices.SENT, ProposalStatusChoices.REVISION)
+        ):
+            return True
         return False
 
     def can_send(self) -> bool:
@@ -789,6 +800,11 @@ class Proposal(ModelMixin):
             raise ValueError(f"Cannot send proposal in '{self.status}' status.")
         self.status = ProposalStatusChoices.SENT
         self.sent_at = timezone.now()
+        if self.expiry_date is None and self.quote.expiry_date:
+            default_expiry = datetime.combine(self.quote.expiry_date, time.max)
+            self.expiry_date = timezone.make_aware(
+                default_expiry, timezone.get_current_timezone()
+            )
         self.sync_quote_status()
 
     def mark_approved(self):

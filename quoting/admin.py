@@ -69,6 +69,7 @@ class ProposalAdmin(admin.ModelAdmin):
         "quote",
         "client_email",
         "status",
+        "expiry_date",
         "is_password_protected",
         "sent_at",
         "created_at",
