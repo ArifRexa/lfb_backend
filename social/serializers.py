@@ -4,6 +4,8 @@ apps/social/serializers.py
 DRF serializers for all S-workstream entities.
 """
 
+from user.models import User
+
 from app.utils.serializers import BaseModelSerializer
 
 from datetime import timedelta
@@ -23,6 +25,7 @@ from .models import (
     PerformanceReport,
     StaticDesignBrief,
     ClientFeed,
+    ShootCrew,
 )
 
 CONCEPT_STATUS_AT_FIELDS = [
@@ -109,7 +112,7 @@ class ConceptBatchSerializer(serializers.ModelSerializer):
         read_only_fields = [*BATCH_STATUS_AT_FIELDS, "created_at"]
 
 
-class ShootChecklistItemSerializer(serializers.ModelSerializer):
+class ShootChecklistItemSerializer(BaseModelSerializer):
     class Meta:
         model = ShootChecklistItem
         fields = [
@@ -126,19 +129,30 @@ class ShootChecklistItemSerializer(serializers.ModelSerializer):
         read_only_fields = CHECKLIST_STATUS_AT_FIELDS
 
 
+class ShootCrewSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ShootCrew
+        fields = [
+            "id",
+            "role",
+            "user",
+        ]
+
+
 class ShootSerializer(serializers.ModelSerializer):
-    client_name = serializers.CharField(source="client.name", read_only=True)
-    checklist_items = ShootChecklistItemSerializer(many=True, read_only=True)
+    checklist_items = ShootChecklistItemSerializer(many=True)
     concepts_count = serializers.IntegerField(source="concepts.count", read_only=True)
     crew_summary = serializers.SerializerMethodField()
     prep_progress = serializers.SerializerMethodField()
+    crew = ShootCrewSerializer(many=True)
+    concepts = serializers.PrimaryKeyRelatedField(
+        many=True, queryset=Concept.objects.all()
+    )
 
     class Meta:
         model = Shoot
         fields = [
             "id",
-            "client",
-            "client_name",
             "date",
             "start_time",
             "end_time",
@@ -150,8 +164,8 @@ class ShootSerializer(serializers.ModelSerializer):
             "crew_summary",
             "checklist_items",
             "prep_progress",
-            "created_at",
-            "updated_at",
+            "crew",
+            "concepts",
         ]
         read_only_fields = [*SHOOT_STATUS_AT_FIELDS, "created_at", "updated_at"]
 

@@ -18,9 +18,7 @@ from ..status_machines import transition_shoot, InvalidTransition
 class ShootViewSet(BaseModelViewSet):
     serializer_class = ShootSerializer
     action_querysets = {
-        "list": Shoot.objects.all()
-        .select_related("client")
-        .prefetch_related(
+        "list": Shoot.objects.all().prefetch_related(
             "concepts",
             "crew",
             "checklist_items",

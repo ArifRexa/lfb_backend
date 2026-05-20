@@ -171,13 +171,13 @@ class Shoot(ModelMixin):
     class Meta:
         ordering = ["-date"]
 
-    def save(self, *args, **kwargs):
-        """On first save, auto-generate the default checklist items."""
-        is_new = self.pk is None
-        super().save(*args, **kwargs)
+    # def save(self, *args, **kwargs):
+    #     """On first save, auto-generate the default checklist items."""
+    #     is_new = self.pk is None
+    #     super().save(*args, **kwargs)
 
-        if is_new:
-            self._auto_generate_checklist()
+    #    if is_new:
+    #        self._auto_generate_checklist()
 
     def _auto_generate_checklist(self):
         """Populate the default 6 (or 7 for Murphy) checklist items."""
@@ -216,14 +216,14 @@ class ShootCrew(models.Model):
     """Through-table for Shoot.crew with role label."""
 
     shoot = models.ForeignKey(Shoot, on_delete=models.CASCADE)
-    member = models.ForeignKey("user.User", on_delete=models.CASCADE)
-    role_label = models.CharField(max_length=64)
+    user = models.ForeignKey("user.User", on_delete=models.CASCADE)
+    role = models.CharField(max_length=64)
 
     class Meta:
-        unique_together = [("shoot", "member")]
+        unique_together = [("shoot", "user")]
 
     def __str__(self):
-        return f"{self.member} as {self.role_label} on shoot {self.shoot.pk}"
+        return f"{self.member} as {self.role} on shoot {self.shoot.pk}"
 
 
 class ShootChecklistItem(ModelMixin):
@@ -235,7 +235,7 @@ class ShootChecklistItem(ModelMixin):
     ordering = models.IntegerField()
     item_type = models.CharField(max_length=24, choices=ChecklistTypeChoices.choices)
     title = models.CharField(max_length=200)
-    description = models.TextField(blank=True)
+    description = models.TextField(blank=True, default="")
     status = models.CharField(
         max_length=16,
         choices=ItemStatusChoices.choices,
