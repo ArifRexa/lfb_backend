@@ -20,9 +20,8 @@ class ShootViewSet(BaseModelViewSet):
     action_querysets = {
         "list": Shoot.objects.all().prefetch_related(
             "concepts",
-            "crew",
+            "crew__user",
             "checklist_items",
-            "shootcrew_set__member",
         )
     }
 

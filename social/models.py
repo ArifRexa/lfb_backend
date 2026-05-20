@@ -150,10 +150,6 @@ class Shoot(ModelMixin):
     concepts = models.ManyToManyField(
         Concept, related_name="shoots", through="ShootConcept"
     )
-    crew = models.ManyToManyField(
-        "user.User", through="ShootCrew", related_name="social_shoots"
-    )
-
     status = models.CharField(
         max_length=24,
         choices=ShootStatusChoices.choices,
@@ -213,17 +209,19 @@ class ShootConcept(ModelMixin):
 
 
 class ShootCrew(models.Model):
-    """Through-table for Shoot.crew with role label."""
+    """Through-table for Shoot crew assignments (role per user)."""
 
-    shoot = models.ForeignKey(Shoot, on_delete=models.CASCADE)
-    user = models.ForeignKey("user.User", on_delete=models.CASCADE)
+    shoot = models.ForeignKey(Shoot, on_delete=models.CASCADE, related_name="crew")
+    user = models.ForeignKey(
+        "user.User", on_delete=models.CASCADE, related_name="social_shoots"
+    )
     role = models.CharField(max_length=64)
 
     class Meta:
         unique_together = [("shoot", "user")]
 
     def __str__(self):
-        return f"{self.member} as {self.role} on shoot {self.shoot.pk}"
+        return f"{self.user} as {self.role} on shoot {self.shoot.pk}"
 
 
 class ShootChecklistItem(ModelMixin):

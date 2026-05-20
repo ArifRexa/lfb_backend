@@ -10,6 +10,7 @@ from app.utils.serializers import BaseModelSerializer
 
 from datetime import timedelta
 
+from django.db import transaction
 from rest_framework import serializers
 from library.serializers import AssetSerializer
 
@@ -140,13 +141,18 @@ class ShootCrewSerializer(serializers.ModelSerializer):
 
 
 class ShootSerializer(serializers.ModelSerializer):
-    checklist_items = ShootChecklistItemSerializer(many=True)
+    checklist_items = ShootChecklistItemSerializer(
+        many=True, required=False, allow_empty=True
+    )
     concepts_count = serializers.IntegerField(source="concepts.count", read_only=True)
     crew_summary = serializers.SerializerMethodField()
     prep_progress = serializers.SerializerMethodField()
-    crew = ShootCrewSerializer(many=True)
+    crew = ShootCrewSerializer(many=True, required=False, allow_empty=True)
     concepts = serializers.PrimaryKeyRelatedField(
-        many=True, queryset=Concept.objects.all()
+        many=True,
+        queryset=Concept.objects.all(),
+        required=False,
+        allow_empty=True,
     )
 
     class Meta:
@@ -172,17 +178,113 @@ class ShootSerializer(serializers.ModelSerializer):
     def get_crew_summary(self, obj):
         return [
             {
-                "user_id": sc.member.id,
-                "name": sc.member.get_full_name(),
-                "role": sc.role_label,
+                "user_id": sc.user_id,
+                "name": sc.user.name,
+                "role": sc.role,
             }
-            for sc in obj.shootcrew_set.all()
+            for sc in obj.crew.all()
         ]
 
     def get_prep_progress(self, obj):
         total = obj.checklist_items.count()
         complete = obj.checklist_items.filter(status="complete").count()
         return {"complete": complete, "total": total}
+
+    def _upsert_checklist_items(self, instance, items_data: list | None):
+        if items_data is None:
+            return
+        if items_data == []:
+            instance.checklist_items.all().delete()
+            return
+
+        existing_items = instance.checklist_items.in_bulk()
+        to_update = []
+        to_create = []
+
+        for item in items_data:
+            item_id = item.get("id")
+            if existing_item := existing_items.pop(item_id, None):
+                for key, value in item.items():
+                    if key == "id":
+                        continue
+                    setattr(existing_item, key, value)
+                to_update.append(existing_item)
+            else:
+                to_create.append(ShootChecklistItem(**item | {"shoot": instance}))
+
+        ShootChecklistItem.objects.bulk_create(to_create)
+        ShootChecklistItem.objects.bulk_update(
+            to_update,
+            fields=[
+                "ordering",
+                "item_type",
+                "title",
+                "description",
+                "status",
+                "deadline",
+                "docusign_envelope_id",
+            ],
+        )
+        ShootChecklistItem.objects.filter(id__in=existing_items.keys()).delete()
+
+    def _upsert_crew(self, instance, crew_data: list | None):
+        if crew_data is None:
+            return
+        if crew_data == []:
+            instance.crew.all().delete()
+            return
+
+        existing_crew = instance.crew.in_bulk()
+        to_update = []
+        to_create = []
+
+        for entry in crew_data:
+            entry_id = entry.get("id")
+            if existing := existing_crew.pop(entry_id, None):
+                for key, value in entry.items():
+                    if key == "id":
+                        continue
+                    setattr(existing, key, value)
+                to_update.append(existing)
+            else:
+                to_create.append(ShootCrew(**entry | {"shoot": instance}))
+
+        ShootCrew.objects.bulk_create(to_create)
+        ShootCrew.objects.bulk_update(to_update, fields=["user", "role"])
+        instance.crew.filter(id__in=existing_crew.keys()).delete()
+
+    def _upsert_concepts(self, instance, concepts):
+        if concepts is None:
+            return
+        instance.concepts.set(concepts)
+
+    @transaction.atomic
+    def create(self, validated_data):
+        checklist_items = validated_data.pop("checklist_items", None)
+        crew = validated_data.pop("crew", None)
+        concepts = validated_data.pop("concepts", None)
+
+        shoot = Shoot.objects.create(**validated_data)
+
+        self._upsert_checklist_items(shoot, checklist_items)
+        self._upsert_crew(shoot, crew)
+        self._upsert_concepts(shoot, concepts)
+        return shoot
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        checklist_items = validated_data.pop("checklist_items", None)
+        crew = validated_data.pop("crew", None)
+        concepts = validated_data.pop("concepts", None)
+
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+
+        self._upsert_checklist_items(instance, checklist_items)
+        self._upsert_crew(instance, crew)
+        self._upsert_concepts(instance, concepts)
+        return instance
 
     def validate(self, attrs):
         attrs = super().validate(attrs)
