@@ -673,14 +673,14 @@ class ProposalSerializer(serializers.ModelSerializer):
         proposal.is_password_protected = is_protected
 
         if not is_protected:
-            proposal.password_hash = ""
+            proposal.password_encrypted = ""
             return None
 
         if password_provided and password:
             proposal.set_proposal_password(password)
             return None
 
-        if proposal.password_hash:
+        if proposal.password_encrypted:
             return None
 
         generated = proposal.generate_password()

@@ -22,11 +22,11 @@ QUOTE LIFECYCLE:
 import secrets
 import uuid
 from decimal import Decimal, ROUND_HALF_UP
-from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models import F, Sum
 from django.utils import timezone
+from app.utils.crypto import decrypt_text, encrypt_text
 from app.utils.mixins.models import ModelMixin
 from project.models.catalog import MerchItem
 
@@ -670,7 +670,7 @@ class Proposal(ModelMixin):
     rejected_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
     is_password_protected = models.BooleanField(default=False)
-    password_hash = models.CharField(max_length=128, blank=True, default="")
+    password_encrypted = models.CharField(max_length=255, blank=True, default="")
 
     class Meta:
         ordering = ["-created_at"]
@@ -683,21 +683,25 @@ class Proposal(ModelMixin):
         return secrets.token_urlsafe(12)
 
     def set_proposal_password(self, raw_password: str) -> None:
-        self.password_hash = make_password(raw_password)
+        self.password_encrypted = encrypt_text(raw_password).decode()
 
     def check_proposal_password(self, raw_password: str) -> bool:
-        if not self.is_password_protected or not self.password_hash:
+        if not self.is_password_protected or not self.password_encrypted:
             return False
-        return check_password(raw_password, self.password_hash)
+        try:
+            stored = decrypt_text(self.password_encrypted.encode())
+        except Exception:
+            return False
+        return secrets.compare_digest(stored, raw_password)
 
     def ensure_password(self, raw_password: str | None = None) -> str | None:
         if not self.is_password_protected:
-            self.password_hash = ""
+            self.password_encrypted = ""
             return None
         if raw_password:
             self.set_proposal_password(raw_password)
             return None
-        if self.password_hash:
+        if self.password_encrypted:
             return None
         generated = self.generate_password()
         self.set_proposal_password(generated)

@@ -77,7 +77,7 @@ class ProposalAdmin(admin.ModelAdmin):
     search_fields = ["client_email", "quote__code", "public_token"]
     readonly_fields = [
         "public_token",
-        "password_hash",
+        "password_encrypted",
         "html_design",
         "json_design",
         "approved_at",
