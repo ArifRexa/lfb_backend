@@ -236,6 +236,26 @@ SALES_REPORT_PDF_COLUMN_WIDTHS = [
     "12%",
 ]
 
+INVOICE_REPORT_EXPORT_COLUMNS = [
+    "id",
+    "name",
+    "bills_count",
+    "subtotal",
+    "tax_total",
+    "discount_total",
+    "total_amount",
+]
+
+INVOICE_REPORT_EXPORT_RENAME_COLUMNS = {
+    "id": "Client ID",
+    "name": "Client Name",
+    "bills_count": "Bills Count",
+    "subtotal": "Subtotal",
+    "tax_total": "Tax Total",
+    "discount_total": "Discount Total",
+    "total_amount": "Total Amount",
+}
+
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -1826,6 +1846,76 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
             prepared_export=(headers, rows),
             extra_context={
                 "report_title": "SALES REPORT",
+                "column_widths": SALES_REPORT_PDF_COLUMN_WIDTHS,
+                "generated_at": format_lfb_readable_datetime(),
+                "logo_data_uri": lfb_logo_data_uri(),
+                "company_name": LFB_COMPANY_NAME,
+                "company_address": LFB_COMPANY_ADDRESS,
+                "company_email": LFB_COMPANY_EMAIL,
+                "company_phone": LFB_COMPANY_PHONE,
+                "company_website": LFB_COMPANY_WEBSITE,
+            },
+        )
+
+
+class InvoiceReportView(SalesReportView):
+    get_sales_report = None
+    export_sales_report_xlsx = None
+    export_sales_report_pdf = None
+
+    def _invoice_report_export_kwargs(self, request):
+        return {
+            "request": request,
+            "queryset": self.get_invoice_report_queryset(request),
+            "columns": INVOICE_REPORT_EXPORT_COLUMNS,
+            "rename_columns": INVOICE_REPORT_EXPORT_RENAME_COLUMNS,
+            "ordered_column": INVOICE_REPORT_EXPORT_COLUMNS,
+            "filename": f"Invoice Report {timezone.now()}",
+        }
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/invoices",
+    )
+    def get_invoice_report(self, request):
+        qs = self.paginate_queryset(self.get_invoice_report_queryset(request))
+        return self.get_paginated_response(qs)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/invoices/export/xlsx",
+    )
+    def export_invoice_report_xlsx(self, request):
+        return ExportMixin.export_xlsx(
+            self,
+            **self._invoice_report_export_kwargs(request),
+        )
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        return ExportMixin.export_xlsx(
+            self,
+            **self._invoice_report_export_kwargs(request),
+        )
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/invoices/export/pdf",
+    )
+    def export_invoice_report_pdf(self, request):
+        queryset = self.get_sales_report_export_queryset(request)
+        headers, rows = self.prepare_sales_report_pdf_rows(queryset)
+        return self.export_pdf(
+            request=request,
+            template_name="billing/sales_report.html",
+            title="Invoice Report",
+            filename=f"Invoice Report {timezone.now()}",
+            prepared_export=(headers, rows),
+            extra_context={
+                "report_title": "INVOICE REPORT",
                 "column_widths": SALES_REPORT_PDF_COLUMN_WIDTHS,
                 "generated_at": format_lfb_readable_datetime(),
                 "logo_data_uri": lfb_logo_data_uri(),
