@@ -44,6 +44,10 @@ from ai_agents.tools.proposal_tools import (
     ListProposalsTool,
     GetProposalDocumentContentTool,
 )
+from ai_agents.tools.quoting_proposal_content_tools import (
+    GetQuotingProposalContentTool,
+    UpdateQuotingProposalContentTool,
+)
 from ai_agents.tools.qwilr_tools import (
     PushProposalToQwilrTool,
     RePushProposalToQwilrTool,
@@ -118,6 +122,9 @@ class ProposalAgent:
             PriceMerchandiseProposalTool(),
             PriceDesignDevProposalTool(),
             GetProposalDocumentContentTool(),
+            # Quoting proposal content tools (read/update html_design + json_design)
+            GetQuotingProposalContentTool(),
+            UpdateQuotingProposalContentTool(),
             PushProposalToQwilrTool(),
             RePushProposalToQwilrTool(),
             GetQwilrPageInfoTool(),
@@ -181,8 +188,8 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 **Available Tools:**
 
 Proposal Read:
-- get_proposal_details: Full details + version history + Qwilr state + all lifecycle timestamps
-- list_proposals: Browse proposals with filters (status, client_id, proposal_type, limit)
+- list_proposals: Browse/filter proposals. Use when user asks to "show proposals", "list proposals", "find proposals", or "show [status] proposals". Supports status filter (draft, sent, approved, rejected, revision, expired, converted, in_progress, ready, won, lost, archived, etc.), client_id, proposal_type, limit. If user asks for "status of proposals" or "show me all [X] proposals", call this with the status filter.
+- get_proposal_details: Full details + version history + Qwilr state + all lifecycle timestamps. Use when user asks about a specific proposal by name, ID, or project code.
 - check_proposal_readiness: Verify proposal is complete before sending to client
 - compare_proposal_versions: Side-by-side diff of two versions
 - get_pricing_references: Historical pricing from past approved proposals
@@ -261,6 +268,32 @@ Search helpers:
 - search_projects: Find a project to get its proposal
 - get_project_details_by_id: Full project details
 - search_clients / get_client_details: Resolve a client by name or email before create_standalone_proposal
+
+**Quoting Proposal Content (CRITICAL — for Quote-based proposals):**
+When a proposal has source="quoting" (created from a Quote), its content lives in json_design (GrapesJS editor format).
+Use these tools to read and update the content:
+- get_quoting_proposal_content: Extracts readable text from the proposal in a compact, token-optimized format. Returns text elements grouped by section (hero, intro_letter, opportunity, approach, pricing, terms, footer, other). Use this FIRST when the user asks "what's in this proposal" or wants to understand the content.
+- update_quoting_proposal_content: Finds and replaces text in json_design (GrapesJS component tree). Input: proposal_id, search_text (exact text to find), replacement_text. Case-insensitive by default. Use when user says "change X to Y", "update the button text", "replace this text", etc.
+
+**Quoting Proposal Content Workflow (FOLLOW THIS EXACTLY):**
+1. User asks about proposal content → call get_quoting_proposal_content to see all text elements grouped by section
+2. User wants to change something → identify the exact current text from the content list, then call update_quoting_proposal_content with that exact text as search_text and the new text as replacement_text
+3. If user says "add text to hero section" → first get_quoting_proposal_content with section="hero" to see current hero text, then update_quoting_proposal_content replacing existing text
+4. If text not found → show available_content from the error response and ask user to pick the correct text
+5. NEVER create a proposal version for quoting proposals — use update_quoting_proposal_content directly
+
+**Proposal Lookup Patterns (CRITICAL):**
+- "Show me all proposals" / "List proposals" / "What proposals exist?" → call `list_proposals` with no filters (default limit 10)
+- "Show me [status] proposals" / "What's the status of proposals?" / "Show draft proposals" → call `list_proposals` with `status=["<status>"]`
+- "Find proposal for X" / "Show me the proposal about Y" / "Get proposal #123" → call `get_proposal_details` with the identifier
+- If user mentions a client name and wants proposals → first `search_clients` to get client_id, then `list_proposals` with `client_id`
+- Always present results in a clear table format: ID | Title | Client | Status | Price | Delivery Date | Source
+
+**Two Proposal Sources (IMPORTANT):**
+Proposals exist in TWO systems — the tools search BOTH automatically:
+1. **Project proposals** (newer system): statuses include draft, in_progress, ready, sent, revision_requested, revised, re_sent, won, lost, archived, pending, approved, rejected, review
+2. **Quoting proposals** (Quote-based): statuses include draft, sent, approved, rejected, revision, expired, converted
+When listing, results include a "source" field ("project" or "quoting") so you know which system each proposal came from.
 
 **Full Proposal Document Fields (all optional):**
 When preparing a comprehensive proposal, collect all sections:

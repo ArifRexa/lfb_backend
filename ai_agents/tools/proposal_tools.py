@@ -46,12 +46,26 @@ def _proposal_access_denied(proposal) -> Optional[Dict[str, Any]]:
     - `client` (direct FK, falls back to project.client)
     - `project.client` (when proposal is linked to a project)
     We try both.
+
+    For quoting.Proposal, ownership is through quote.client.
     """
     if proposal is None:
         return None
     acting = get_acting_user()
     if not is_client(acting):
         return None
+
+    # Try quoting.Proposal path (has .quote.client)
+    if hasattr(proposal, "quote"):
+        try:
+            owner = getattr(proposal.quote, "client", None)
+            if owner and getattr(owner, "id", None) == getattr(acting, "id", None):
+                return None
+            return {"error": "Proposal not found"}
+        except Exception:
+            pass
+
+    # Try ProjectProposal path
     try:
         owner = getattr(proposal, "client", None) or (
             getattr(proposal, "project", None).client
@@ -112,6 +126,25 @@ class GetProposalDetailsTool(BaseTool):
             if project:
                 proposal = ProjectProposal.objects.filter(project=project).first()
 
+        # --- Fallback: check quoting.Proposal ---
+        if not proposal:
+            from quoting.models import Proposal as QuotingProposal
+            if proposal_identifier.isdigit():
+                qp = QuotingProposal.objects.filter(id=int(proposal_identifier)).first()
+                if qp:
+                    return self._get_quoting_proposal_sync(qp, include_versions)
+            # Try by quote code (e.g. QT-00001)
+            from quoting.models import Quote
+            quote = Quote.objects.filter(
+                Q(code__icontains=proposal_identifier)
+            ).first()
+            if quote:
+                try:
+                    qp = quote.proposal
+                    return self._get_quoting_proposal_sync(qp, include_versions)
+                except QuotingProposal.DoesNotExist:
+                    pass
+
         if not proposal:
             return {"error": f"Proposal not found for identifier: {proposal_identifier}"}
 
@@ -158,6 +191,7 @@ class GetProposalDetailsTool(BaseTool):
                 "rejected_at": str(proposal.rejected_at) if proposal.rejected_at else None,
                 "review_at": str(proposal.review_at) if proposal.review_at else None,
             },
+            "source": "project",
         }
 
         if include_versions:
@@ -182,6 +216,70 @@ class GetProposalDetailsTool(BaseTool):
 
         result["_context_update"] = {
             "proposal": {"id": proposal.id, "project_id": proposal.project_id}
+        }
+        return result
+
+    def _get_quoting_proposal_sync(self, qp, include_versions: bool) -> Dict[str, Any]:
+        """Return details for a quoting.models.Proposal (Quote-based)."""
+        from quoting.models import Quote
+
+        quote = qp.quote
+        client = quote.client
+
+        result = {
+            "id": qp.id,
+            "title": quote.title or f"Proposal {qp.id}",
+            "proposal_type": None,
+            "status": qp.status,
+            "client_id": getattr(client, "id", None),
+            "client_name": getattr(client, "name", "") if client else None,
+            "client_email": qp.client_email,
+            "project_id": quote.project_id if quote.project else None,
+            "project_code": quote.project.code if quote.project else None,
+            "project_name": quote.project.name[:60] if quote.project else None,
+            "est_price": float(quote.total) if quote.total else None,
+            "est_delivery_date": str(quote.expiry_date) if quote.expiry_date else None,
+            "url": "",
+            "num_allowed_task_revisions": None,
+            # Qwilr state (not applicable)
+            "qwilr_page_id": "",
+            "qwilr_published_url": "",
+            "qwilr_template_id": "",
+            "qwilr_version": 0,
+            # Lifecycle timestamps
+            "timestamps": {
+                "sent_at": str(qp.sent_at) if qp.sent_at else None,
+                "approved_at": str(qp.approved_at) if qp.approved_at else None,
+                "rejected_at": str(qp.rejected_at) if qp.rejected_at else None,
+                "draft_at": None,
+                "in_progress_at": None,
+                "ready_at": None,
+                "revision_requested_at": None,
+                "revised_at": None,
+                "re_sent_at": None,
+                "won_at": None,
+                "lost_at": None,
+                "archived_at": None,
+                "pending_at": None,
+                "review_at": None,
+            },
+            "quote_code": quote.code,
+            "quote_status": quote.status,
+            "quote_subtotal": float(quote.subtotal) if quote.subtotal else None,
+            "quote_shipping": float(quote.shipping_estimate) if quote.shipping_estimate else None,
+            "quote_tax": float(quote.tax_amount) if quote.tax_amount else None,
+            "quote_total": float(quote.total) if quote.total else None,
+            "is_password_protected": qp.is_password_protected,
+            "expiry_date": str(qp.expiry_date) if qp.expiry_date else None,
+            "source": "quoting",
+        }
+
+        if include_versions:
+            result["version_count"] = 0
+            result["versions"] = []
+
+        result["_context_update"] = {
+            "proposal": {"id": qp.id, "project_id": quote.project_id if quote.project else None}
         }
         return result
 
@@ -1300,14 +1398,14 @@ class ListProposalsTool(BaseTool):
         limit: int = 10,
     ) -> Dict[str, Any]:
         from project.models import ProjectProposal
+        from quoting.models import Proposal as QuotingProposal
 
         limit = max(1, min(limit or 10, 50))
 
+        # --- ProjectProposal results ---
         qs = ProjectProposal.objects.select_related("project", "client").order_by(
             "-updated_at"
         )
-        # CLIENT users: limit to proposals where they are the client (either
-        # directly on the proposal or through the linked project).
         acting = get_acting_user()
         if is_client(acting):
             qs = qs.filter(Q(client_id=acting.id) | Q(project__client_id=acting.id))
@@ -1341,8 +1439,48 @@ class ListProposalsTool(BaseTool):
                     "updated_at": str(proposal.updated_at.date())
                     if proposal.updated_at
                     else None,
+                    "source": "project",
                 }
             )
+
+        # --- QuotingProposal results (Quote-based proposals) ---
+        if len(items) < limit:
+            remaining = limit - len(items)
+            q_qs = QuotingProposal.objects.select_related("quote", "quote__client", "quote__project").order_by(
+                "-updated_at"
+            )[:remaining * 3]  # fetch extra to account for filtering
+
+            for qp in q_qs:
+                if len(items) >= limit:
+                    break
+                quote = qp.quote
+                client = quote.client
+
+                # Apply filters
+                if status and qp.status not in status:
+                    continue
+                if client_id and client and client.id != client_id:
+                    continue
+
+                items.append(
+                    {
+                        "id": qp.id,
+                        "title": quote.title or f"Proposal {qp.id}",
+                        "proposal_type": None,
+                        "status": qp.status,
+                        "client_id": getattr(client, "id", None),
+                        "client_name": getattr(client, "name", "") if client else None,
+                        "client_email": qp.client_email,
+                        "project_id": quote.project_id if quote.project else None,
+                        "project_code": quote.project.code if quote.project else None,
+                        "est_price": float(quote.total) if quote.total else None,
+                        "est_delivery_date": str(quote.expiry_date) if quote.expiry_date else None,
+                        "latest_version_number": None,
+                        "qwilr_published_url": "",
+                        "updated_at": str(qp.updated_at.date()) if qp.updated_at else None,
+                        "source": "quoting",
+                    }
+                )
 
         return {
             "count": len(items),
