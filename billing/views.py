@@ -1,4 +1,4 @@
-from calendar import month_abbr
+from calendar import month_abbr, month_name
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import re
 from urllib.parse import urljoin
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 
@@ -13,7 +14,7 @@ from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.aggregates import ArrayAgg, JSONBAgg
 from user.constants import UserRoleChoices
-from user.models import User
+from user.models import ClientUser, User
 
 from django.core.cache import cache
 from django.db import transaction
@@ -58,7 +59,9 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
-from openpyxl.styles import Font
+from openpyxl.styles import Alignment, Font
+from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.table import Table, TableStyleInfo
 from styleframe import StyleFrame
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
@@ -236,6 +239,36 @@ INVOICE_REPORT_PDF_COLUMN_WIDTHS = [
     "12%",
     "12%",
 ]
+
+SALES_REPORT_PDF_HEADERS = [
+    "Week",
+    "Month",
+    "Year",
+    "Client Name",
+    "Invoices",
+    "Total",
+    "Items",
+]
+
+SALES_REPORT_PDF_COLUMN_WIDTHS = [
+    "7%",
+    "8%",
+    "8%",
+    "22%",
+    "8%",
+    "12%",
+    "35%",
+]
+
+SALES_REPORT_CURRENCY_FORMAT = "$#,##0.00"
+
+SALES_REPORT_TABLE_STYLE = TableStyleInfo(
+    name="TableStyleMedium2",
+    showFirstColumn=False,
+    showLastColumn=False,
+    showRowStripes=True,
+    showColumnStripes=False,
+)
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -2156,5 +2189,548 @@ class InvoiceReportView(viewsets.GenericViewSet, ExportMixin):
         )
 
 
-class SalesReportView(viewsets.GenericViewSet):
-    pass
+class SalesReportView(viewsets.GenericViewSet, ExportMixin):
+    def _apply_sales_report_filters(self, request, qs):
+        client = request.query_params.get("client")
+        status_param = request.query_params.get("status")
+        bill_date_from = request.query_params.get("bill_date_from")
+        bill_date_to = request.query_params.get("bill_date_to")
+        due_date_from = request.query_params.get("due_date_from")
+        due_date_to = request.query_params.get("due_date_to")
+        search = request.query_params.get("search", "").strip()
+        sales_year = request.query_params.get("sales_year") or request.query_params.get(
+            "year"
+        )
+        sales_month = request.query_params.get(
+            "sales_month"
+        ) or request.query_params.get("month")
+        sales_week = request.query_params.get("sales_week") or request.query_params.get(
+            "week"
+        )
+
+        if client:
+            qs = qs.filter(id=client)
+        if status_param:
+            qs = qs.filter(bills__status=status_param)
+        if bill_date_from:
+            qs = qs.filter(bills__bill_date__gte=bill_date_from)
+        if bill_date_to:
+            qs = qs.filter(bills__bill_date__lte=bill_date_to)
+        if due_date_from:
+            qs = qs.filter(bills__due_date__gte=due_date_from)
+        if due_date_to:
+            qs = qs.filter(bills__due_date__lte=due_date_to)
+        if sales_year:
+            qs = qs.filter(bills__bill_date__year=sales_year)
+        if sales_month:
+            qs = qs.filter(bills__bill_date__month=sales_month)
+        if sales_week:
+            qs = qs.filter(
+                self._sales_report_month_week_filter(
+                    "bills__bill_date",
+                    sales_week,
+                )
+            )
+        if search:
+            qs = qs.filter(
+                Q(name__icontains=search)
+                | Q(bills__name__icontains=search)
+                | Q(bills__id__icontains=search)
+                | Q(bills__project__name__icontains=search)
+                | Q(bills__order__code__icontains=search)
+            )
+        return qs
+
+    def get_sales_report_queryset(self, request):
+        qs = ClientUser.objects.filter(bills__bill_date__isnull=False)
+        qs = self._apply_sales_report_filters(request, qs)
+        return (
+            qs.values("id", "name")
+            .annotate(
+                week=self._sales_report_month_week_case("bills__bill_date"),
+                month=F("bills__bill_date__month"),
+                year=F("bills__bill_date__year"),
+            )
+            .values("id", "name", "week", "month", "year")
+            .annotate(
+                total_invoice_amount=Coalesce(
+                    Sum("bills__total_amount"),
+                    Value(Decimal("0.00")),
+                    output_field=DecimalField(max_digits=18, decimal_places=2),
+                ),
+                invoice_count=Count("bills", distinct=True),
+                bill_ids=ArrayAgg(
+                    "bills__id",
+                    distinct=True,
+                    filter=Q(bills__isnull=False),
+                ),
+            )
+            .filter(total_invoice_amount__gt=0)
+            .order_by("year", "month", "week", "name", "id")
+        )
+
+    @staticmethod
+    def _sales_report_month_week_case(field_name):
+        return Case(
+            When(**{f"{field_name}__day__lte": 7}, then=Value(1)),
+            When(**{f"{field_name}__day__lte": 14}, then=Value(2)),
+            When(**{f"{field_name}__day__lte": 21}, then=Value(3)),
+            default=Value(4),
+            output_field=IntegerField(),
+        )
+
+    @staticmethod
+    def _sales_report_month_week_filter(field_name, week):
+        try:
+            week = int(week)
+        except (TypeError, ValueError):
+            return Q()
+        if week == 1:
+            return Q(**{f"{field_name}__day__lte": 7})
+        if week == 2:
+            return Q(
+                **{
+                    f"{field_name}__day__gte": 8,
+                    f"{field_name}__day__lte": 14,
+                }
+            )
+        if week == 3:
+            return Q(
+                **{
+                    f"{field_name}__day__gte": 15,
+                    f"{field_name}__day__lte": 21,
+                }
+            )
+        if week == 4:
+            return Q(**{f"{field_name}__day__gte": 22})
+        return Q()
+
+    @staticmethod
+    def _sales_report_item_name_expression(
+        parent_name_field,
+        product_name_field,
+    ):
+        parent_prefix = Case(
+            When(
+                **{f"{parent_name_field}__isnull": False},
+                then=Concat(
+                    F(parent_name_field),
+                    Value(" "),
+                    output_field=CharField(),
+                ),
+            ),
+            default=Value(""),
+            output_field=CharField(),
+        )
+        return Concat(
+            parent_prefix,
+            Coalesce(
+                F(product_name_field),
+                Value("Item"),
+                output_field=CharField(),
+            ),
+            output_field=CharField(),
+        )
+
+    def _get_sales_report_items_by_bill(self, bill_ids):
+        if not bill_ids:
+            return {}
+
+        direct_order_items = (
+            Invoice.objects.filter(
+                id__in=bill_ids,
+                order__items__isnull=False,
+            )
+            .annotate(
+                bill_id=F("id"),
+                order_item_id=F("order__items__id"),
+                item_name=self._sales_report_item_name_expression(
+                    "order__items__product__parent__name",
+                    "order__items__product__name",
+                ),
+                item_quantity=F("order__items__quantity"),
+            )
+            .values("bill_id", "order_item_id", "item_name", "item_quantity")
+        )
+        co_line_items = (
+            Invoice.objects.filter(
+                id__in=bill_ids,
+                customer_order_lines__items__isnull=False,
+            )
+            .annotate(
+                bill_id=F("id"),
+                order_item_id=F("customer_order_lines__items__id"),
+                item_name=self._sales_report_item_name_expression(
+                    "customer_order_lines__items__product__parent__name",
+                    "customer_order_lines__items__product__name",
+                ),
+                item_quantity=F("customer_order_lines__items__quantity"),
+            )
+            .values("bill_id", "order_item_id", "item_name", "item_quantity")
+        )
+
+        rows_by_key = {}
+        for row in direct_order_items:
+            item_name = (row.get("item_name") or "").strip()
+            if item_name:
+                key = (
+                    row.get("bill_id"),
+                    row.get("order_item_id"),
+                    item_name,
+                    row.get("item_quantity"),
+                )
+                rows_by_key[key] = {
+                    "item_name": item_name,
+                    "quantity": row.get("item_quantity") or "",
+                }
+
+        for row in co_line_items:
+            item_name = (row.get("item_name") or "").strip()
+            if item_name:
+                key = (
+                    row.get("bill_id"),
+                    row.get("order_item_id"),
+                    item_name,
+                    row.get("item_quantity"),
+                )
+                rows_by_key.setdefault(
+                    key,
+                    {
+                        "item_name": item_name,
+                        "quantity": row.get("item_quantity") or "",
+                    },
+                )
+
+        items_by_bill = defaultdict(list)
+        for bill_id, order_item_id, item_name, quantity in sorted(
+            rows_by_key,
+            key=lambda key: (key[0] or 0, key[1] or 0, key[2], key[3] or 0),
+        ):
+            items_by_bill[bill_id].append(
+                rows_by_key[(bill_id, order_item_id, item_name, quantity)]
+            )
+        return items_by_bill
+
+    def get_sales_report_rows(self, request):
+        rows = list(self.get_sales_report_queryset(request))
+        bill_ids = {
+            bill_id
+            for row in rows
+            for bill_id in (row.get("bill_ids") or [])
+            if bill_id
+        }
+        items_by_bill = self._get_sales_report_items_by_bill(bill_ids)
+
+        for row in rows:
+            row_bill_ids = sorted(
+                bill_id for bill_id in (row.pop("bill_ids") or []) if bill_id
+            )
+            items = []
+            for bill_id in row_bill_ids:
+                items.extend(items_by_bill.get(bill_id, []))
+            row["client_id"] = row.pop("id")
+            row["client_name"] = row.pop("name") or f"Client {row['client_id']}"
+            row["items"] = items
+        return rows
+
+    @staticmethod
+    def _sales_report_decimal(value):
+        if value is None:
+            return Decimal("0.00")
+        if isinstance(value, Decimal):
+            return value
+        return Decimal(str(value))
+
+    @classmethod
+    def _sales_report_usd(cls, value):
+        value = cls._sales_report_decimal(value)
+        if not value:
+            return ""
+        return f"$ {value:,.2f}"
+
+    @classmethod
+    def prepare_sales_report_pdf_rows(cls, rows):
+        pdf_rows = []
+        for row in rows:
+            items = [
+                f"{item.get('item_name')} {item.get('quantity')}".strip()
+                for item in (row.get("items") or [])
+                if item.get("item_name")
+            ]
+            pdf_rows.append(
+                [
+                    row.get("week") or "",
+                    row.get("month") or "",
+                    row.get("year") or "",
+                    row.get("client_name") or "",
+                    row.get("invoice_count") or "",
+                    cls._sales_report_usd(row.get("total_invoice_amount")),
+                    ", ".join(items),
+                ]
+            )
+        return SALES_REPORT_PDF_HEADERS, pdf_rows
+
+    @staticmethod
+    def _safe_sales_report_sheet_name(title):
+        cleaned = "".join("_" if char in "[]:*?/\\" else char for char in title)
+        return (cleaned or "Sheet")[:31]
+
+    @classmethod
+    def _sales_report_sheet_name(cls, key):
+        week, month, year = key
+        try:
+            month_label = month_name[int(month)].lower()
+        except (TypeError, ValueError, IndexError):
+            month_label = str(month or "month").lower()
+        return cls._safe_sales_report_sheet_name(f"w{int(week)}_{month_label}_{year}")
+
+    @staticmethod
+    def _sales_report_table_display_name(sheet, kind, record_id, seq):
+        raw = f"T_{sheet}_{kind}_{record_id}_{seq}"
+        name = re.sub(r"[^A-Za-z0-9_]", "_", raw)
+        if not name or not name[0].isalpha():
+            name = f"T_{name}"
+        return name[:255]
+
+    @staticmethod
+    def _add_sales_report_table(ws, startrow, nrows, ncols, display_name):
+        min_row = startrow + 1
+        max_row = startrow + nrows
+        ref = (
+            f"{get_column_letter(1)}{min_row}:"
+            f"{get_column_letter(ncols)}{max_row}"
+        )
+        table = Table(displayName=display_name, ref=ref)
+        table.tableStyleInfo = SALES_REPORT_TABLE_STYLE
+        ws.add_table(table)
+
+    @staticmethod
+    def _format_sales_report_currency_in_meta(ws, startrow, nrows):
+        for offset in range(2, nrows + 1):
+            row = startrow + offset
+            if ws.cell(row=row, column=1).value == "total_invoice_amount":
+                ws.cell(row=row, column=2).number_format = (
+                    SALES_REPORT_CURRENCY_FORMAT
+                )
+
+    @staticmethod
+    def _autofit_sales_report_columns(ws, max_width=60):
+        for row in ws.iter_rows():
+            for cell in row:
+                cell.alignment = Alignment(vertical="top", wrap_text=True)
+
+        for col_idx in range(1, ws.max_column + 1):
+            letter = get_column_letter(col_idx)
+            max_len = 0
+            for row in range(1, ws.max_row + 1):
+                value = ws.cell(row=row, column=col_idx).value
+                if value is not None:
+                    max_len = max(max_len, len(str(value)))
+            ws.column_dimensions[letter].width = min(
+                max(max_len + 2, 10),
+                max_width,
+            )
+
+    @classmethod
+    def _build_sales_report_xlsx(cls, rows):
+        try:
+            import pandas as pd
+        except ImportError as exc:
+            raise ImportError("Sales report XLSX export requires pandas.") from exc
+
+        df = pd.DataFrame(rows)
+        bytes_io = io.BytesIO()
+        table_seq = 0
+
+        def next_table_name(sheet, kind, record_id):
+            nonlocal table_seq
+            table_seq += 1
+            return cls._sales_report_table_display_name(
+                sheet,
+                kind,
+                record_id,
+                table_seq,
+            )
+
+        with pd.ExcelWriter(bytes_io, engine="openpyxl") as writer:
+            for key, group_df in df.groupby(["week", "month", "year"], sort=True):
+                sheet = cls._sales_report_sheet_name(key)
+                startrow = 0
+
+                pd.DataFrame(
+                    [
+                        {
+                            "Period": (
+                                f"Week {int(key[0])} / "
+                                f"Month {int(key[1])} / Year {int(key[2])}"
+                            )
+                        }
+                    ]
+                ).to_excel(writer, sheet_name=sheet, startrow=startrow, index=False)
+                startrow += 3
+
+                ws = writer.sheets[sheet]
+                period_cell = ws.cell(row=1, column=1)
+                period_cell.font = Font(bold=True, size=12)
+                ws.freeze_panes = "A4"
+
+                sorted_group_df = group_df.sort_values(
+                    ["client_name", "client_id"],
+                    kind="stable",
+                )
+                for record in sorted_group_df.to_dict(orient="records"):
+                    client_name = record.get("client_name") or (
+                        f"Client {record.get('client_id')}"
+                    )
+                    record_id = record.get("client_id")
+
+                    title_cell = ws.cell(row=startrow + 1, column=1)
+                    title_cell.value = f"Client: {client_name}"
+                    title_cell.font = Font(bold=True)
+                    startrow += 1
+
+                    meta = pd.DataFrame(
+                        [
+                            {"Field": "client_name", "Value": client_name},
+                            {"Field": "client_id", "Value": record_id},
+                            {
+                                "Field": "invoice_count",
+                                "Value": int(record.get("invoice_count") or 0),
+                            },
+                            {
+                                "Field": "total_invoice_amount",
+                                "Value": float(
+                                    cls._sales_report_decimal(
+                                        record.get("total_invoice_amount")
+                                    )
+                                ),
+                            },
+                        ]
+                    )
+                    meta_start = startrow
+                    meta.to_excel(
+                        writer,
+                        sheet_name=sheet,
+                        startrow=startrow,
+                        index=False,
+                    )
+                    meta_nrows = len(meta) + 1
+                    cls._add_sales_report_table(
+                        ws,
+                        meta_start,
+                        meta_nrows,
+                        2,
+                        next_table_name(sheet, "meta", record_id),
+                    )
+                    cls._format_sales_report_currency_in_meta(
+                        ws,
+                        meta_start,
+                        meta_nrows,
+                    )
+                    startrow += len(meta) + 2
+
+                    items = [
+                        item
+                        for item in (record.get("items") or [])
+                        if item.get("item_name")
+                    ]
+                    if items:
+                        items_start = startrow
+                        pd.DataFrame(
+                            [
+                                {
+                                    "Item Name": item.get("item_name") or "",
+                                    "Qty": item.get("quantity") or "",
+                                }
+                                for item in items
+                            ]
+                        ).to_excel(
+                            writer,
+                            sheet_name=sheet,
+                            startrow=startrow,
+                            index=False,
+                        )
+                        items_nrows = len(items) + 1
+                        cls._add_sales_report_table(
+                            ws,
+                            items_start,
+                            items_nrows,
+                            2,
+                            next_table_name(sheet, "items", record_id),
+                        )
+                        startrow += len(items) + 2
+                    else:
+                        startrow += 1
+
+                    startrow += 1
+
+                cls._autofit_sales_report_columns(ws)
+
+        return bytes_io.getvalue()
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/sales",
+    )
+    def get_sales_report(self, request):
+        rows = self.get_sales_report_rows(request)
+        page = self.paginate_queryset(rows)
+        if page is not None:
+            return self.get_paginated_response(page)
+        return Response(rows)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/sales/export/xlsx",
+    )
+    def export_sales_report_xlsx(self, request):
+        rows = self.get_sales_report_rows(request)
+        if not rows:
+            return HttpResponse("No data to export", status=204)
+        try:
+            workbook = self._build_sales_report_xlsx(rows)
+        except ImportError:
+            return HttpResponse(
+                "Sales report XLSX export requires pandas. Run: uv sync",
+                status=503,
+            )
+
+        filename = f"Sales Report {timezone.now()}.xlsx"
+        response = HttpResponse(
+            workbook,
+            content_type=(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+            ),
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="reports/sales/export/pdf",
+    )
+    def export_sales_report_pdf(self, request):
+        headers, rows = self.prepare_sales_report_pdf_rows(
+            self.get_sales_report_rows(request)
+        )
+        return self.export_pdf(
+            request=request,
+            template_name="billing/invoice_report.html",
+            title="Sales Report",
+            filename=f"Sales Report {timezone.now()}",
+            prepared_export=(headers, rows),
+            extra_context={
+                "report_title": "SALES REPORT",
+                "column_widths": SALES_REPORT_PDF_COLUMN_WIDTHS,
+                "generated_at": format_lfb_readable_datetime(),
+                "logo_data_uri": lfb_logo_data_uri(),
+                "company_name": LFB_COMPANY_NAME,
+                "company_address": LFB_COMPANY_ADDRESS,
+                "company_email": LFB_COMPANY_EMAIL,
+                "company_phone": LFB_COMPANY_PHONE,
+                "company_website": LFB_COMPANY_WEBSITE,
+            },
+        )
