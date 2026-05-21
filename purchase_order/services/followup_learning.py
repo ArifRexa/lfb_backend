@@ -67,7 +67,7 @@ def generate_adaptive_draft(po) -> Dict[str, str]:
     contact_name = vendor.primary_contact_name or "there"
     base_body = f"""Hi {contact_name},
 
-Following up on {po.po_number} sent {po.sent_at.date()}. We haven't received confirmation yet — could you confirm receipt and provide an estimated ship date?
+Following up on {po.po_number} placed {po.placed_at.date()}. We haven't received confirmation yet — could you confirm receipt and provide an estimated ship date?
 
 Items: {po.line_summary()}
 Total: ${po.total}

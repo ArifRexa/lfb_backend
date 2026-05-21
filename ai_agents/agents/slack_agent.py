@@ -107,7 +107,8 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 **Communication Style:**
 - Format Slack messages clearly with sender, channel, and timestamp
 - When showing conversations, maintain chronological order
-- Highlight project-linked channels"""
+- Highlight project-linked channels
+- Always ask for confirmation before sending any Slack message"""
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
         messages = list(state.get("messages", []))
