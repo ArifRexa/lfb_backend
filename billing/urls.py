@@ -1,5 +1,4 @@
 from rest_framework.routers import DefaultRouter
-from django.urls import path
 from billing.views import (
     BillableProjectViewSet,
     InvoiceReportView,
