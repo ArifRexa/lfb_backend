@@ -610,11 +610,28 @@ class QuoteServiceLine(ModelMixin):
         ordering = ["created_at"]
 
 
+class ProposalTemplateType(models.TextChoices):
+    MERCHANDISE = "merchandise", "Merchandise / Production"
+    SERVICE = "service", "Service / Creative"
+    MIXED = "mixed", "Mixed (Merchandise + Service)"
+
+
 class ProposalTemplate(models.Model):
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
+    template_type = models.CharField(
+        max_length=20,
+        choices=ProposalTemplateType.choices,
+        default=ProposalTemplateType.MERCHANDISE,
+        help_text=(
+            "Determines when this template is auto-selected by Bravo. "
+            "Merchandise: quotes with product line items. "
+            "Service: design/creative/dev quotes (fee range, no product table). "
+            "Mixed: quotes with both products and service hours."
+        ),
+    )
     merch_items = models.ManyToManyField(
-        MerchItem, related_name="proposal_templates", blank=False
+        MerchItem, related_name="proposal_templates", blank=True
     )
     thumbnail = models.ImageField(
         upload_to="quoting/proposal_templates/thumbnails/",
@@ -634,7 +651,7 @@ class ProposalTemplate(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self):
-        return self.name
+        return f"{self.name} ({self.template_type})"
 
 
 class Proposal(ModelMixin):
