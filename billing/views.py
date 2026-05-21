@@ -1493,6 +1493,10 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                 item_quantity=F("customer_order_lines__items__quantity"),
                 unit_price=Case(
                     When(
+                        customer_order_lines__unit_price__gt=0,
+                        then=F("customer_order_lines__unit_price"),
+                    ),
+                    When(
                         customer_order_lines__items__unit_price__gt=0,
                         then=F("customer_order_lines__items__unit_price"),
                     ),
@@ -1510,6 +1514,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                         "customer_order_lines__items__unit_price",
                         "customer_order_lines__items__product__unit_price",
                         "customer_order_lines__items__product__parent__unit_price",
+                        "customer_order_lines__unit_price",
                     ),
                     output_field=DecimalField(max_digits=16, decimal_places=2),
                 ),
