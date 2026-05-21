@@ -206,4 +206,5 @@ graphify-out
 .pycache
 .cursor
 
-C
+#ai_stuff
+memory-bank/
