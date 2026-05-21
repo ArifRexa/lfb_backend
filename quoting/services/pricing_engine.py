@@ -595,6 +595,10 @@ class QuoteConverter:
         quote.converted_at = timezone.now()
         quote.save()
 
+        from quoting.models import Proposal
+        # mark the proposal as converted
+        Proposal.mark_converted_for_quote(quote)
+
         return {
             "quote": quote,
             "client_order": client_order,

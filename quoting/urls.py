@@ -1,3 +1,4 @@
+from django.urls import path
 from rest_framework.routers import DefaultRouter
 from quoting.views import (
     QuoteViewSet,
@@ -5,6 +6,10 @@ from quoting.views import (
     QuoteServiceLineViewSet,
     PricingRuleViewSet,
     ShippingMarkupRuleViewSet,
+    ProposalViewSet,
+    ProposalTemplateViewSet,
+    PublicProposalViewSet,
+    PublicProposalVerifyPasswordView,
 )
 
 app_name = "quoting"
@@ -15,5 +20,19 @@ router.register(r"quote-line-items", QuoteLineItemViewSet, basename="quote_line_
 router.register(r"quote-service-lines", QuoteServiceLineViewSet, basename="quote_service_line")
 router.register(r"pricing-rules", PricingRuleViewSet, basename="pricing_rule")
 router.register(r"shipping-markup-rules", ShippingMarkupRuleViewSet, basename="shipping_markup_rule")
+router.register(r"proposals", ProposalViewSet, basename="proposal")
+router.register(r"proposal-templates", ProposalTemplateViewSet, basename="proposal_template")
 
-urlpatterns = router.urls
+urlpatterns = [
+    *router.urls,
+    path(
+        "public/proposals/<uuid:public_token>/",
+        PublicProposalViewSet.as_view({"get": "retrieve", "post": "retrieve"}),
+        name="public-proposal-detail",
+    ),
+    path(
+        "public/proposals/<uuid:public_token>/verify-password/",
+        PublicProposalVerifyPasswordView.as_view(),
+        name="public-proposal-verify-password",
+    ),
+]

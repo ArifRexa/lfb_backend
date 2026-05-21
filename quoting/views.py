@@ -10,20 +10,47 @@ from drf_spectacular.utils import (
     extend_schema,
     extend_schema_view,
     inline_serializer,
+    OpenApiParameter,
     OpenApiResponse,
 )
 
+from django.db import transaction
+from rest_framework.permissions import AllowAny
+from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
+from rest_framework.views import APIView
+from django.http import Http404
+from django.shortcuts import get_object_or_404
+from django.utils import timezone
+
 from quoting.models import (
-    Quote, QuoteLineItem, QuoteServiceLine,
-    PricingRule, ShippingMarkupRule, QuoteStatusChoices,
+    Quote,
+    QuoteLineItem,
+    QuoteServiceLine,
+    PricingRule,
+    ShippingMarkupRule,
+    QuoteStatusChoices,
+    Proposal,
+    ProposalStatusChoices,
+    ProposalTemplate,
 )
 from quoting.serializers import (
-    QuoteSerializer, QuoteListSerializer,
-    QuoteLineItemSerializer, QuoteServiceLineSerializer,
-    PricingRuleSerializer, ShippingMarkupRuleSerializer,
-    PriceCalcRequestSerializer, ShippingCalcRequestSerializer,
+    QuoteSerializer,
+    QuoteListSerializer,
+    QuoteLineItemSerializer,
+    QuoteServiceLineSerializer,
+    PricingRuleSerializer,
+    ShippingMarkupRuleSerializer,
+    PriceCalcRequestSerializer,
+    ShippingCalcRequestSerializer,
+    ProposalSerializer,
+    ProposalListSerializer,
+    ProposalRevisionSerializer,
+    ProposalPasswordVerifySerializer,
+    ProposalTemplateSerializer,
+    ProposalTemplateListSerializer,
 )
 from quoting.services.pricing_engine import QuoteConverter
+from quoting.tasks import send_proposal_email_task
 
 
 @extend_schema_view(
@@ -71,9 +98,9 @@ from quoting.services.pricing_engine import QuoteConverter
     ),
 )
 class QuoteViewSet(viewsets.ModelViewSet):
-    queryset = Quote.objects.select_related("client", "prepared_by", "project").prefetch_related(
-        "line_items", "line_items__pricing_rule", "service_lines"
-    )
+    queryset = Quote.objects.select_related(
+        "client", "prepared_by", "project", "proposal"
+    ).prefetch_related("line_items", "line_items__pricing_rule", "service_lines")
     serializer_class = QuoteSerializer
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
     filterset_fields = ["status", "client", "project"]
@@ -88,8 +115,14 @@ class QuoteViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"])
     def send_to_client(self, request, pk=None):
         quote = self.get_object()
-        if quote.status not in [QuoteStatusChoices.DRAFT, QuoteStatusChoices.PENDING_REVIEW]:
-            return Response({"error": f"Cannot send quote in '{quote.status}' status"}, status=status.HTTP_400_BAD_REQUEST)
+        if quote.status not in [
+            QuoteStatusChoices.DRAFT,
+            QuoteStatusChoices.PENDING_REVIEW,
+        ]:
+            return Response(
+                {"error": f"Cannot send quote in '{quote.status}' status"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         quote.status = QuoteStatusChoices.SENT
         quote.save()
         return Response(QuoteSerializer(quote).data)
@@ -98,7 +131,10 @@ class QuoteViewSet(viewsets.ModelViewSet):
     def approve(self, request, pk=None):
         quote = self.get_object()
         if quote.status != QuoteStatusChoices.SENT:
-            return Response({"error": f"Cannot approve quote in '{quote.status}' status"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": f"Cannot approve quote in '{quote.status}' status"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         quote.status = QuoteStatusChoices.APPROVED
         quote.save()
         return Response(QuoteSerializer(quote).data)
@@ -122,11 +158,13 @@ class QuoteViewSet(viewsets.ModelViewSet):
         quote = self.get_object()
         try:
             result = QuoteConverter.convert_to_order(quote)
-            return Response({
-                "quote_code": result["quote"].code,
-                "client_order_id": result["client_order"].pk,
-                "purchase_order_ids": [po.pk for po in result["purchase_orders"]],
-            })
+            return Response(
+                {
+                    "quote_code": result["quote"].code,
+                    "client_order_id": result["client_order"].pk,
+                    "purchase_order_ids": [po.pk for po in result["purchase_orders"]],
+                }
+            )
         except (ValueError, ValidationError) as e:
             if isinstance(e, ValidationError):
                 detail = e.message_dict if hasattr(e, "message_dict") else e.messages
@@ -138,14 +176,19 @@ class QuoteViewSet(viewsets.ModelViewSet):
     def create_revision(self, request, pk=None):
         original = self.get_object()
         new_quote = Quote.objects.create(
-            client=original.client, project=original.project,
-            prepared_by=original.prepared_by, title=original.title,
-            notes=original.notes, client_message=original.client_message,
-            tax_rate=original.tax_rate, shipping_cost=original.shipping_cost,
+            client=original.client,
+            project=original.project,
+            prepared_by=original.prepared_by,
+            title=original.title,
+            notes=original.notes,
+            client_message=original.client_message,
+            tax_rate=original.tax_rate,
+            shipping_cost=original.shipping_cost,
             shipping_estimate=original.shipping_estimate,
             ship_to_address=original.ship_to_address,
             status=QuoteStatusChoices.DRAFT,
-            version=original.version + 1, parent_quote=original,
+            version=original.version + 1,
+            parent_quote=original,
         )
         for li in original.line_items.all():
             li.pk = None
@@ -179,7 +222,9 @@ class QuoteViewSet(viewsets.ModelViewSet):
                     "margin_per_unit": serializers.CharField(),
                 },
             ),
-            400: OpenApiResponse(description="No active pricing rule found for category"),
+            400: OpenApiResponse(
+                description="No active pricing rule found for category"
+            ),
         },
     )
     @action(detail=False, methods=["post"])
@@ -188,28 +233,45 @@ class QuoteViewSet(viewsets.ModelViewSet):
         ser = PriceCalcRequestSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
-        rule = PricingRule.objects.filter(category=d["category"], is_active=True).first()
+        rule = PricingRule.objects.filter(
+            category=d["category"], is_active=True
+        ).first()
         if not rule:
-            return Response({"error": f"No pricing rule for category '{d['category']}'"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": f"No pricing rule for category '{d['category']}'"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
-        components = {k: d[k] for k in ["blank_cost", "print_cost", "tagging_cost", "decoration_cost", "item_cost"] if d.get(k)}
+        components = {
+            k: d[k]
+            for k in [
+                "blank_cost",
+                "print_cost",
+                "tagging_cost",
+                "decoration_cost",
+                "item_cost",
+            ]
+            if d.get(k)
+        }
         assembled = sum(components.values())
         unit_price = rule.calculate_unit_price(components, d.get("range_price"))
         qty = d["quantity"]
         fees = rule.calculate_one_time_fees()
 
-        return Response({
-            "category": d["category"],
-            "rule_name": rule.name,
-            "formula": rule.formula_display,
-            "assembled_cost": str(assembled),
-            "client_unit_price": str(unit_price),
-            "quantity": qty,
-            "line_subtotal": str(unit_price * qty),
-            "one_time_fees": str(fees),
-            "line_total": str(unit_price * qty + fees),
-            "margin_per_unit": str(unit_price - assembled),
-        })
+        return Response(
+            {
+                "category": d["category"],
+                "rule_name": rule.name,
+                "formula": rule.formula_display,
+                "assembled_cost": str(assembled),
+                "client_unit_price": str(unit_price),
+                "quantity": qty,
+                "line_subtotal": str(unit_price * qty),
+                "one_time_fees": str(fees),
+                "line_total": str(unit_price * qty + fees),
+                "margin_per_unit": str(unit_price - assembled),
+            }
+        )
 
     @extend_schema(
         operation_id="quote_calculate_shipping",
@@ -236,12 +298,16 @@ class QuoteViewSet(viewsets.ModelViewSet):
         if rule:
             client_cost = rule.calculate(actual)
         else:
-            client_cost = (actual * Decimal("1.15") + Decimal("2.00")).quantize(Decimal("0.01"))
-        return Response({
-            "actual_cost": str(actual),
-            "client_cost": str(client_cost),
-            "markup_amount": str(client_cost - actual),
-        })
+            client_cost = (actual * Decimal("1.15") + Decimal("2.00")).quantize(
+                Decimal("0.01")
+            )
+        return Response(
+            {
+                "actual_cost": str(actual),
+                "client_cost": str(client_cost),
+                "markup_amount": str(client_cost - actual),
+            }
+        )
 
 
 class QuoteLineItemViewSet(viewsets.ModelViewSet):
@@ -296,3 +362,271 @@ class PricingRuleViewSet(viewsets.ModelViewSet):
 class ShippingMarkupRuleViewSet(viewsets.ModelViewSet):
     queryset = ShippingMarkupRule.objects.all()
     serializer_class = ShippingMarkupRuleSerializer
+
+
+class ProposalTemplateViewSet(viewsets.ModelViewSet):
+    queryset = ProposalTemplate.objects.select_related("created_by").prefetch_related(
+        "merch_items"
+    )
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filterset_fields = ["merch_items", "created_by"]
+    search_fields = ["name", "description"]
+    ordering_fields = ["created_at", "name"]
+    ordering = ["-created_at"]
+
+    def get_serializer_class(self):
+        if self.action == "list":
+            return ProposalTemplateListSerializer
+        return ProposalTemplateSerializer
+
+    def perform_create(self, serializer):
+        serializer.save(created_by=self.request.user)
+
+    @action(detail=True, methods=["post"], url_path="save_design")
+    def save_design(self, request, pk=None):
+        """
+        Called by the GrapesJS template builder when Michael saves a template design.
+
+        POST /api/v1/quoting/proposal-templates/{id}/save_design/
+        Body: { "json_design": {...grapesjs state...}, "html_design": "..." }
+
+        Only updates the design fields — does not touch name, merch_items, etc.
+        Returns the full updated template.
+        """
+        template = self.get_object()
+        json_design = request.data.get("json_design")
+        html_design = request.data.get("html_design", "")
+
+        if json_design is None:
+            return Response(
+                {"error": "json_design is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        template.json_design = json_design
+        template.html_design = html_design
+        template.save(update_fields=["json_design", "html_design"])
+
+        return Response(ProposalTemplateSerializer(template, context={"request": request}).data)
+
+
+@extend_schema_view(
+    send=extend_schema(
+        request=None,
+        responses={
+            200: ProposalSerializer,
+            400: OpenApiResponse(description="Cannot send proposal in current status"),
+        },
+    ),
+)
+class ProposalViewSet(viewsets.ModelViewSet):
+    queryset = Proposal.objects.select_related("quote", "quote__client")
+    filter_backends = [DjangoFilterBackend, OrderingFilter]
+    filterset_fields = ["quote", "status"]
+    ordering_fields = ["created_at"]
+    ordering = ["-created_at"]
+    http_method_names = ["get", "post", "patch","head", "options"]
+
+    def get_serializer_class(self):
+        if self.action == "list":
+            return ProposalListSerializer
+        return ProposalSerializer
+
+    @action(detail=True, methods=["post"], url_path="save_design")
+    def save_design(self, request, pk=None):
+        """
+        Called by the GrapesJS proposal editor when staff saves their edits.
+
+        POST /api/v1/quoting/proposals/{id}/save_design/
+        Body: { "json_design": {...grapesjs state...}, "html_design": "..." }
+
+        Only allowed while proposal is in DRAFT status.
+        Returns the updated proposal.
+        """
+        proposal = self.get_object()
+        if proposal.status != ProposalStatusChoices.DRAFT:
+            return Response(
+                {"error": f"Cannot edit proposal design after it has been {proposal.status}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        json_design = request.data.get("json_design")
+        html_design = request.data.get("html_design", "")
+
+        if json_design is None:
+            return Response(
+                {"error": "json_design is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        proposal.json_design = json_design
+        proposal.html_design = html_design
+        proposal.save(update_fields=["json_design", "html_design", "updated_at"])
+
+        return Response(ProposalSerializer(proposal, context={"request": request}).data)
+
+    @action(detail=True, methods=["post"])
+    def send(self, request, pk=None):
+        proposal = self.get_object()
+        if not proposal.can_send():
+            return Response(
+                {"error": f"Cannot send proposal in '{proposal.status}' status."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if not proposal.html_design.strip():
+            return Response(
+                {"error": "Proposal has no HTML design to send."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        now = timezone.now()
+        if proposal.expiry_date and proposal.expiry_date < now:
+            return Response(
+                {"error": "Proposal expiry date is in the past."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        proposal_id = proposal.pk
+        try:
+            with transaction.atomic():
+                proposal.mark_sent()
+                proposal.save(
+                    update_fields=["status", "sent_at", "expiry_date", "updated_at"]
+                )
+                transaction.on_commit(
+                    lambda: send_proposal_email_task.delay(proposal_id)
+                )
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(ProposalSerializer(proposal).data)
+
+
+@extend_schema_view(
+    retrieve=extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="action",
+                type=str,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                enum=["approve", "reject", "revision"],
+                description=(
+                    "Client action. GET to read the proposal. "
+                    "Use approve or reject via GET or POST. "
+                    'Use revision via POST with body {"comment": "..."}.'
+                ),
+            ),
+        ],
+        request=ProposalRevisionSerializer,
+        responses={
+            200: ProposalSerializer,
+            400: OpenApiResponse(description="Invalid or missing action / proposal status"),
+            404: OpenApiResponse(description="Proposal not found or expired"),
+            405: OpenApiResponse(description="Revision must be submitted via POST"),
+        },
+    ),
+)
+class PublicProposalViewSet(viewsets.ModelViewSet):
+    queryset = Proposal.objects.select_related("quote", "quote__client")
+    serializer_class = ProposalSerializer
+    lookup_field = "public_token"
+    lookup_url_kwarg = "public_token"
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    http_method_names = ["get", "post", "head", "options"]
+
+    def retrieve(self, request, *args, **kwargs):
+        proposal = self.get_object()
+        if proposal.is_expired:
+            raise Http404()
+        action = request.query_params.get("action")
+        serializer = self.get_serializer(proposal)
+
+        if request.method == "GET" and not action:
+            return Response(serializer.data)
+
+        if request.method == "POST" and not action:
+            return Response(
+                {"error": "Missing required query parameter: action"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if action == "revision" and request.method != "POST":
+            return Response(
+                {"error": "Revision must be submitted via POST with a comment body."},
+                status=status.HTTP_405_METHOD_NOT_ALLOWED,
+            )
+
+        if action not in ("approve", "reject", "revision"):
+            return Response(
+                {
+                    "error": (
+                        f"Invalid action '{action}'. "
+                        "Must be one of: approve, reject, revision."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            with transaction.atomic():
+                if action == "approve":
+                    proposal.mark_approved()
+                    proposal.save()
+                    # Fan-out: create CO + POs atomically (runs inside this same transaction)
+                    from quoting.services.fanout import ProposalApprovalFanOut
+                    import logging as _logging
+                    fan_result = ProposalApprovalFanOut.execute(proposal)
+                    if not fan_result.get("success"):
+                        _logging.getLogger(__name__).warning(
+                            "Proposal %s approved but fan-out failed: %s",
+                            proposal.pk, fan_result.get("error"),
+                        )
+                    else:
+                        # QuoteConverter set proposal.status=converted on a fresh DB instance;
+                        # refresh so the response reflects the final state.
+                        proposal.refresh_from_db()
+                elif action == "reject":
+                    proposal.mark_rejected()
+                    proposal.save()
+                else:
+                    revision = ProposalRevisionSerializer(data=request.data)
+                    revision.is_valid(raise_exception=True)
+                    proposal.mark_revision_requested(revision.validated_data["comment"])
+                    proposal.save()
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(self.get_serializer(proposal).data)
+
+
+@extend_schema(
+    request=ProposalPasswordVerifySerializer,
+    responses={
+        200: inline_serializer(
+            name="ProposalPasswordVerifyResponse",
+            fields={"valid": serializers.BooleanField()},
+        ),
+        400: OpenApiResponse(description="Invalid password or proposal not protected"),
+        404: OpenApiResponse(description="Proposal not found or expired"),
+    },
+)
+class PublicProposalVerifyPasswordView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def post(self, request, public_token):
+        proposal = get_object_or_404(Proposal, public_token=public_token)
+        if proposal.is_expired:
+            raise Http404()
+        if not proposal.is_password_protected:
+            return Response({"valid": True})
+
+        serializer = ProposalPasswordVerifySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        if proposal.check_proposal_password(serializer.validated_data["password"]):
+            return Response({"valid": True})
+
+        return Response(
+            {"valid": False, "error": "Invalid password."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
