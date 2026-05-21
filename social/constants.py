@@ -25,7 +25,7 @@ class FormatChoices(models.TextChoices):
 
 
 class BatchStatusChoices(models.TextChoices):
-    DRAFTING = "drafting", "Drafting"
+    DRAFT = "draft", "Draft"
     SENT = "sent", "Sent to client"
     CLIENT_REVIEWING = "client_reviewing", "Client reviewing"
     FINALIZED = "finalized", "Finalized"

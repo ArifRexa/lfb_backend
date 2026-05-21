@@ -52,17 +52,25 @@ class ConceptViewSet(BaseModelViewSet):
         return Response(ConceptSerializer(concept).data)
 
 
-class ConceptBatchViewSet(viewsets.ModelViewSet):
+class ConceptBatchViewSet(BaseModelViewSet):
     serializer_class = ConceptBatchSerializer
-    permission_classes = [IsAuthenticated]
-    queryset = ConceptBatch.objects.all().select_related("client")
+
+    queryset = (
+        ConceptBatch.objects.all()
+        .select_related(
+            "client",
+        )
+        .prefetch_related(
+            "concepts",
+        )
+    )
 
     @action(detail=True, methods=["post"])
     def send_to_client(self, request, pk=None):
         """Finalize batch: move all preview_ready concepts to 'sent'."""
         batch = self.get_object()
 
-        if batch.status != "drafting":
+        if batch.status != "draft":
             return Response(
                 {"error": f"Cannot send batch in status {batch.status}"},
                 status=status.HTTP_400_BAD_REQUEST,

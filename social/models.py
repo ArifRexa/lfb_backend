@@ -116,15 +116,21 @@ class ConceptBatch(ModelMixin):
     """A weekly batch of concepts sent to a client for selection."""
 
     client = models.ForeignKey("user.ClientUser", on_delete=models.PROTECT)
-    week_of = models.DateField()
-    deadline = models.DateTimeField()
+    week_of = models.DateField(
+        null=True,
+        blank=True,
+    )
+    deadline = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
     status = models.CharField(
         max_length=24,
         choices=BatchStatusChoices.choices,
-        default=BatchStatusChoices.DRAFTING,
+        default=BatchStatusChoices.DRAFT,
     )
 
-    drafting_at = models.DateTimeField(auto_now_add=True, editable=False)
+    draft_at = models.DateTimeField(auto_now_add=True, editable=False)
     sent_at = models.DateTimeField(null=True, blank=True, editable=False)
     client_reviewing_at = models.DateTimeField(null=True, blank=True, editable=False)
     finalized_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -141,6 +147,9 @@ class ConceptBatch(ModelMixin):
 class Shoot(ModelMixin):
     """A scheduled capture session."""
 
+    client = models.ForeignKey(
+        "user.ClientUser", on_delete=models.PROTECT, related_name="shoots"
+    )
     date = models.DateField()
     start_time = models.TimeField()
     end_time = models.TimeField()

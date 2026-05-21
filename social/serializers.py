@@ -4,9 +4,11 @@ apps/social/serializers.py
 DRF serializers for all S-workstream entities.
 """
 
+from quoting.serializers import UserMiniSerializer
+
 from user.models import User
 
-from app.utils.serializers import BaseModelSerializer
+from app.utils.serializers import BaseModelSerializer, representor
 
 from datetime import timedelta
 
@@ -93,24 +95,34 @@ class ConceptSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
-class ConceptBatchSerializer(serializers.ModelSerializer):
-    client_name = serializers.CharField(source="client.name", read_only=True)
-    concepts = ConceptSerializer(many=True, read_only=True)
+class ConceptBatchSerializer(BaseModelSerializer):
+    concepts = serializers.PrimaryKeyRelatedField(
+        many=True,
+        queryset=Concept.objects.all(),
+    )
+
+    representor_serializers = {
+        "concepts": representor(ConceptSerializer, many=True),
+        "client": representor(UserMiniSerializer),
+    }
 
     class Meta:
         model = ConceptBatch
-        fields = [
-            "id",
-            "client",
-            "client_name",
-            "week_of",
-            "status",
-            "deadline",
-            *BATCH_STATUS_AT_FIELDS,
-            "concepts",
-            "created_at",
-        ]
-        read_only_fields = [*BATCH_STATUS_AT_FIELDS, "created_at"]
+        fields = "__all__"
+        read_only_fields = [*BATCH_STATUS_AT_FIELDS]
+
+    def _upsert_concepts(self, instance, concepts):
+        # concepts are not created or deleted, only batch is updated
+        if concepts is None:
+            return
+        instance.concepts.set(concepts)
+
+    @transaction.atomic
+    def create(self, validated_data):
+        concepts = validated_data.pop("concepts", None)
+        instance = super().create(validated_data)
+        self._upsert_concepts(instance, concepts)
+        return instance
 
 
 class ShootChecklistItemSerializer(BaseModelSerializer):
@@ -172,6 +184,7 @@ class ShootSerializer(serializers.ModelSerializer):
             "prep_progress",
             "crew",
             "concepts",
+            "client",
         ]
         read_only_fields = [*SHOOT_STATUS_AT_FIELDS, "created_at", "updated_at"]
 

@@ -286,7 +286,7 @@ def _fire_brief_side_effects(brief, from_status, to_status, **kwargs):
 # === ConceptBatch transitions ===
 
 BATCH_TRANSITIONS = {
-    'drafting': {'sent'},
+    'draft': {'sent'},
     'sent': {'client_reviewing'},
     'client_reviewing': {'finalized', 'revision_requested'},
     'revision_requested': {'sent'},
