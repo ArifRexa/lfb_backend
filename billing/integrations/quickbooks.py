@@ -53,20 +53,29 @@ from quickbooks.objects.detailline import (
 
 logger = logging.getLogger(__name__)
 
-qbo_auth_client = AuthClient(
-    client_id=os.getenv("QBO_APP_CLIENT_ID", ""),
-    client_secret=os.getenv("QBO_APP_SECRET", ""),
-    environment=os.getenv("QBO_APP_ENVIRONMENT", ""),
-    redirect_uri=os.getenv("QBO_APP_AUTH_REDIRECT_URI", ""),
-)
+qbo_auth_client = None
 QBO_AUTH_CACHE_KEY = "billing:qbo:auth_tokens"
 QBO_AUTH_CACHE_TIMEOUT_SECONDS = 60 * 60 * 24 * 90
 
 
+def get_qbo_auth_client():
+    global qbo_auth_client
+    if qbo_auth_client is None:
+        qbo_auth_client = AuthClient(
+            client_id=os.getenv("QBO_APP_CLIENT_ID", ""),
+            client_secret=os.getenv("QBO_APP_SECRET", ""),
+            environment=os.getenv("QBO_APP_ENVIRONMENT", ""),
+            redirect_uri=os.getenv("QBO_APP_AUTH_REDIRECT_URI", ""),
+        )
+    return qbo_auth_client
+
+
 def _clear_auth_tokens():
     cache.delete(QBO_AUTH_CACHE_KEY)
-    qbo_auth_client.refresh_token = None
-    qbo_auth_client.access_token = None
+    auth_client = qbo_auth_client
+    if auth_client:
+        auth_client.refresh_token = None
+        auth_client.access_token = None
 
 
 def handle_qbo_auth_failure(exc: Exception) -> bool:
@@ -92,7 +101,8 @@ def handle_qbo_auth_failure(exc: Exception) -> bool:
 
 
 def _get_access_token_expiry_ts() -> int | None:
-    expiry = getattr(qbo_auth_client, "access_token_expires_at", None)
+    auth_client = get_qbo_auth_client()
+    expiry = getattr(auth_client, "access_token_expires_at", None)
     if not expiry:
         return None
     if isinstance(expiry, (int, float)):
@@ -103,14 +113,15 @@ def _get_access_token_expiry_ts() -> int | None:
 
 
 def _store_auth_tokens():
+    auth_client = get_qbo_auth_client()
     cache.set(
         QBO_AUTH_CACHE_KEY,
         {
-            "access_token": qbo_auth_client.access_token,
-            "refresh_token": qbo_auth_client.refresh_token,
+            "access_token": auth_client.access_token,
+            "refresh_token": auth_client.refresh_token,
             "access_token_expires_at": _get_access_token_expiry_ts(),
             "x_refresh_token_expires_in": getattr(
-                qbo_auth_client, "x_refresh_token_expires_in", None
+                auth_client, "x_refresh_token_expires_in", None
             ),
         },
         timeout=QBO_AUTH_CACHE_TIMEOUT_SECONDS,
@@ -118,6 +129,7 @@ def _store_auth_tokens():
 
 
 def _load_auth_tokens():
+    auth_client = get_qbo_auth_client()
     cached_tokens = cache.get(QBO_AUTH_CACHE_KEY) or {}
 
     refresh_token = cached_tokens.get("refresh_token") or os.getenv(
@@ -129,13 +141,13 @@ def _load_auth_tokens():
     access_token_expires_at = cached_tokens.get("access_token_expires_at")
 
     if refresh_token:
-        qbo_auth_client.refresh_token = refresh_token
+        auth_client.refresh_token = refresh_token
 
     # Avoid using an already-expired access token from cache.
     if access_token and (
         not access_token_expires_at or int(access_token_expires_at) > int(time.time())
     ):
-        qbo_auth_client.access_token = access_token
+        auth_client.access_token = access_token
 
 
 def get_authorization_url(next_url: str | None = None):
@@ -144,7 +156,7 @@ def get_authorization_url(next_url: str | None = None):
         raise ValidationError("QuickBooks integration is not configured.")
 
     try:
-        return qbo_auth_client.get_authorization_url(
+        return get_qbo_auth_client().get_authorization_url(
             [
                 Scopes.ACCOUNTING,
                 Scopes.OPENID,
@@ -168,7 +180,7 @@ def authorize_user(code):
         raise ValidationError("QuickBooks company is not configured.")
 
     try:
-        qbo_auth_client.get_bearer_token(auth_code=code, realm_id=company_id)
+        get_qbo_auth_client().get_bearer_token(auth_code=code, realm_id=company_id)
         _store_auth_tokens()
     except Exception as exc:
         _clear_auth_tokens()
@@ -184,23 +196,24 @@ def get_qbo_client():
 
     _load_auth_tokens()
 
-    refresh_token = qbo_auth_client.refresh_token
-    access_token = qbo_auth_client.access_token
+    auth_client = get_qbo_auth_client()
+    refresh_token = auth_client.refresh_token
+    access_token = auth_client.access_token
     if not refresh_token and not access_token:
         return None
 
     if refresh_token:
-        qbo_auth_client.refresh_token = refresh_token
+        auth_client.refresh_token = refresh_token
     if access_token:
-        qbo_auth_client.access_token = access_token
+        auth_client.access_token = access_token
 
     # For long-running listeners (e.g., webhooks), always try refresh-token grant first
     # so we keep a fresh access token and persist the latest rotated refresh token.
     if refresh_token:
         try:
-            qbo_auth_client.refresh(refresh_token=refresh_token)
-            refresh_token = qbo_auth_client.refresh_token
-            access_token = qbo_auth_client.access_token
+            auth_client.refresh(refresh_token=refresh_token)
+            refresh_token = auth_client.refresh_token
+            access_token = auth_client.access_token
             _store_auth_tokens()
         except Exception as exc:
             logger.warning("QBO token refresh failed: %s", exc)
@@ -213,7 +226,7 @@ def get_qbo_client():
 
     try:
         return QuickBooks(
-            auth_client=qbo_auth_client,
+            auth_client=auth_client,
             refresh_token=refresh_token,
             company_id=company_id,
             environment=os.getenv("QBO_APP_ENVIRONMENT"),

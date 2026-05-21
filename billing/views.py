@@ -131,7 +131,7 @@ from purchase_order.views.order import OrderVendorServiceSerializer
 from django.contrib.postgres.aggregates import ArrayAgg
 
 
-SALES_REPORT_EXPORT_COLUMNS = [
+INVOICE_REPORT_EXPORT_COLUMNS = [
     "client_id",
     "client_name",
     "bill_id",
@@ -172,7 +172,7 @@ SALES_REPORT_EXPORT_COLUMNS = [
     "notes",
 ]
 
-SALES_REPORT_EXPORT_RENAME_COLUMNS = {
+INVOICE_REPORT_EXPORT_RENAME_COLUMNS = {
     "client_id": "Client ID",
     "client_name": "Client Name",
     "bill_id": "Bill ID",
@@ -213,7 +213,7 @@ SALES_REPORT_EXPORT_RENAME_COLUMNS = {
     "notes": "Notes",
 }
 
-SALES_REPORT_PDF_HEADERS = [
+INVOICE_REPORT_PDF_HEADERS = [
     "Bill Code",
     "Client Name",
     "Status",
@@ -225,7 +225,7 @@ SALES_REPORT_PDF_HEADERS = [
     "Total",
 ]
 
-SALES_REPORT_PDF_COLUMN_WIDTHS = [
+INVOICE_REPORT_PDF_COLUMN_WIDTHS = [
     "10%",
     "18%",
     "8%",
@@ -236,27 +236,6 @@ SALES_REPORT_PDF_COLUMN_WIDTHS = [
     "12%",
     "12%",
 ]
-
-INVOICE_REPORT_EXPORT_COLUMNS = [
-    "id",
-    "name",
-    "bills_count",
-    "subtotal",
-    "tax_total",
-    "discount_total",
-    "total_amount",
-]
-
-INVOICE_REPORT_EXPORT_RENAME_COLUMNS = {
-    "id": "Client ID",
-    "name": "Client Name",
-    "bills_count": "Bills Count",
-    "subtotal": "Subtotal",
-    "tax_total": "Tax Total",
-    "discount_total": "Discount Total",
-    "total_amount": "Total Amount",
-}
-
 
 # Supported file extensions for invoice extraction
 SUPPORTED_INVOICE_EXTENSIONS = {
@@ -1177,7 +1156,7 @@ class QuickBooksIntegrationView(viewsets.GenericViewSet):
         return response.Response()
 
 
-class SalesReportView(viewsets.GenericViewSet, ExportMixin):
+class InvoiceReportView(viewsets.GenericViewSet, ExportMixin):
     @staticmethod
     def _bill_code_expression(field_name="id"):
         return Concat(
@@ -1192,7 +1171,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         )
 
     @staticmethod
-    def _format_sales_report_export_value(col, value):
+    def _format_invoice_report_export_value(col, value):
         if col == "is_mailed" and value is not None:
             return "Yes" if value else "No"
         return value
@@ -1201,7 +1180,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
     def _serialize_bill_data(value):
         return json.dumps(value, default=str)
 
-    def _apply_sales_report_filters(self, request, qs, bill_prefix="bills__"):
+    def _apply_invoice_report_filters(self, request, qs, bill_prefix="bills__"):
         client = request.query_params.get("client")
         status_param = request.query_params.get("status")
         bill_date_from = request.query_params.get("bill_date_from")
@@ -1238,7 +1217,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
             qs = qs.filter(**{f"{created_at_field}__month": invoice_month})
         if invoice_week:
             qs = qs.filter(
-                self._sales_report_month_week_filter(
+                self._invoice_report_month_week_filter(
                     created_at_field,
                     invoice_week,
                 )
@@ -1258,7 +1237,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
 
     def get_invoice_report_queryset(self, request):
         qs = User.objects.filter(role=UserRoleChoices.CLIENT)
-        qs = self._apply_sales_report_filters(request, qs, bill_prefix="bills__")
+        qs = self._apply_invoice_report_filters(request, qs, bill_prefix="bills__")
         qs = qs.filter(bills__isnull=False)
         qs = (
             qs.values("id", "name")
@@ -1306,7 +1285,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                         order_id=F("bills__order_id"),
                         order_code=F("bills__order__code"),
                         invoice_month=F("bills__created_at__month"),
-                        invoice_week=self._sales_report_month_week_case(
+                        invoice_week=self._invoice_report_month_week_case(
                             "bills__created_at"
                         ),
                         invoice_year=F("bills__created_at__year"),
@@ -1320,9 +1299,9 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         )
         return qs
 
-    def get_sales_report_export_queryset(self, request):
+    def get_invoice_report_export_queryset(self, request):
         qs = Invoice.objects.select_related("client", "project", "order").all()
-        qs = self._apply_sales_report_filters(request, qs, bill_prefix="")
+        qs = self._apply_invoice_report_filters(request, qs, bill_prefix="")
         return qs.annotate(
             client_name=F("client__name"),
             bill_id=F("id"),
@@ -1332,11 +1311,11 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
             project_name=F("project__name"),
             order_code=F("order__code"),
             invoice_month=F("created_at__month"),
-            invoice_week=self._sales_report_month_week_case("created_at"),
+            invoice_week=self._invoice_report_month_week_case("created_at"),
             invoice_year=F("created_at__year"),
         ).order_by("client_name", "bill_date", "id")
 
-    def _get_sales_report_xlsx_user_filter_condition(self, request):
+    def _get_invoice_report_xlsx_user_filter_condition(self, request):
         client = request.query_params.get("client")
         status_param = request.query_params.get("status")
         bill_date_from = request.query_params.get("bill_date_from")
@@ -1374,15 +1353,15 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         if invoice_month:
             bill_condition &= Q(bills__created_at__month=invoice_month)
         if invoice_week:
-            bill_condition &= self._sales_report_month_week_filter(
+            bill_condition &= self._invoice_report_month_week_filter(
                 "bills__created_at",
                 invoice_week,
             )
         return user_filters, bill_condition
 
-    def _apply_sales_report_xlsx_user_filters(self, request, qs):
+    def _apply_invoice_report_xlsx_user_filters(self, request, qs):
         user_filters, bill_condition = (
-            self._get_sales_report_xlsx_user_filter_condition(request)
+            self._get_invoice_report_xlsx_user_filter_condition(request)
         )
         qs = qs.filter(user_filters).annotate(
             report_bills=FilteredRelation(
@@ -1401,15 +1380,15 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
             )
         return qs
 
-    def get_sales_report_xlsx_queryset(self, request):
+    def get_invoice_report_xlsx_queryset(self, request):
         qs = User.objects.filter(role=UserRoleChoices.CLIENT)
-        qs = self._apply_sales_report_xlsx_user_filters(request, qs)
+        qs = self._apply_invoice_report_xlsx_user_filters(request, qs)
 
         return (
             qs.annotate(
                 invoice_year=F("report_bills__created_at__year"),
                 invoice_month=F("report_bills__created_at__month"),
-                invoice_week=self._sales_report_month_week_case(
+                invoice_week=self._invoice_report_month_week_case(
                     "report_bills__created_at"
                 ),
             )
@@ -1432,9 +1411,9 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
             .order_by("name", "invoice_year", "invoice_month", "invoice_week")
         )
 
-    def get_sales_report_xlsx_item_queryset(self, request):
+    def get_invoice_report_xlsx_item_queryset(self, request):
         direct_order_items = (
-            self.get_sales_report_export_queryset(request)
+            self.get_invoice_report_export_queryset(request)
             .filter(order__items__isnull=False)
             .annotate(
                 order_item_id=F("order__items__id"),
@@ -1482,7 +1461,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
             .order_by("client_name", "bill_date", "bill_id", "order_item_id")
         )
         co_line_items = (
-            self.get_sales_report_export_queryset(request)
+            self.get_invoice_report_export_queryset(request)
             .filter(customer_order_lines__items__isnull=False)
             .annotate(
                 order_item_id=F("customer_order_lines__items__id"),
@@ -1563,7 +1542,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         )
 
     @staticmethod
-    def _sales_report_decimal(value):
+    def _invoice_report_decimal(value):
         if value is None:
             return Decimal("0.00")
         if isinstance(value, Decimal):
@@ -1571,32 +1550,32 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         return Decimal(str(value))
 
     @classmethod
-    def _sales_report_usd(cls, value):
-        value = cls._sales_report_decimal(value)
+    def _invoice_report_usd(cls, value):
+        value = cls._invoice_report_decimal(value)
         if not value:
             return ""
         return f"$ {value:,.2f}"
 
     @classmethod
-    def _sales_report_unit_price(cls, value):
+    def _invoice_report_unit_price(cls, value):
         if value is None:
             return ""
-        value = cls._sales_report_decimal(value)
+        value = cls._invoice_report_decimal(value)
         return f"$ {value:,.2f}"
 
     @staticmethod
-    def _sales_report_client_id(row):
+    def _invoice_report_client_id(row):
         return (
             row.get("client_id") if row.get("client_id") is not None else row.get("id")
         )
 
     @classmethod
-    def _sales_report_client_name(cls, row):
-        client_id = cls._sales_report_client_id(row)
+    def _invoice_report_client_name(cls, row):
+        client_id = cls._invoice_report_client_id(row)
         return row.get("client_name") or row.get("name") or f"Client {client_id}"
 
     @staticmethod
-    def _sales_report_month_label(year, month):
+    def _invoice_report_month_label(year, month):
         try:
             month_label = month_abbr[int(month)]
         except (TypeError, ValueError, IndexError):
@@ -1604,19 +1583,19 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         return f"{month_label} {year or ''}".strip()
 
     @classmethod
-    def _sales_report_period_label(cls, year, month, week):
-        month_label = cls._sales_report_month_label(year, month)
+    def _invoice_report_period_label(cls, year, month, week):
+        month_label = cls._invoice_report_month_label(year, month)
         week_label = f"Week {week}" if week else "No Week"
         return f"{month_label} {week_label}".strip()
 
     @classmethod
-    def _sales_report_week_sheet_title(cls, year, month, week):
-        month_label = cls._sales_report_month_label(year, month)
+    def _invoice_report_week_sheet_title(cls, year, month, week):
+        month_label = cls._invoice_report_month_label(year, month)
         week_label = f"W{week}" if week else "No Week"
         return f"{month_label} {week_label}".strip()
 
     @staticmethod
-    def _sales_report_month_week_case(field_name):
+    def _invoice_report_month_week_case(field_name):
         return Case(
             When(**{f"{field_name}__day__lte": 7}, then=Value(1)),
             When(**{f"{field_name}__day__lte": 14}, then=Value(2)),
@@ -1626,7 +1605,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         )
 
     @staticmethod
-    def _sales_report_month_week_filter(field_name, week):
+    def _invoice_report_month_week_filter(field_name, week):
         try:
             week = int(week)
         except (TypeError, ValueError):
@@ -1652,21 +1631,23 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         return Q()
 
     @staticmethod
-    def _sales_report_sort_key(value):
+    def _invoice_report_sort_key(value):
         if isinstance(value, tuple):
-            return tuple(SalesReportView._sales_report_sort_key(item) for item in value)
+            return tuple(
+                InvoiceReportView._invoice_report_sort_key(item) for item in value
+            )
         try:
             return int(value or 0)
         except (TypeError, ValueError):
             return 0
 
     @staticmethod
-    def _safe_sales_report_sheet_title(title):
+    def _safe_invoice_report_sheet_title(title):
         cleaned = "".join("_" if char in "[]:*?/\\" else char for char in title)
         return (cleaned or "Sheet")[:31]
 
     @staticmethod
-    def _unique_sales_report_headers(headers):
+    def _unique_invoice_report_headers(headers):
         seen = defaultdict(int)
         used_headers = set()
         unique_headers = []
@@ -1681,7 +1662,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         return unique_headers
 
     @classmethod
-    def _sales_report_amount_row(
+    def _invoice_report_amount_row(
         cls,
         label,
         clients,
@@ -1690,14 +1671,14 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         values = [label]
         row_total = Decimal("0.00")
         for client_id, _client_name in clients:
-            value = cls._sales_report_decimal(values_by_client.get(client_id))
+            value = cls._invoice_report_decimal(values_by_client.get(client_id))
             row_total += value
-            values.append(cls._sales_report_usd(value))
-        values.append(cls._sales_report_usd(row_total))
+            values.append(cls._invoice_report_usd(value))
+        values.append(cls._invoice_report_usd(row_total))
         return values
 
     @classmethod
-    def _get_sales_report_pivot_sheet_data(
+    def _get_invoice_report_pivot_sheet_data(
         cls,
         clients,
         periods,
@@ -1716,9 +1697,9 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         for period in periods:
             periods_by_month[(period[0], period[1])].append(period)
 
-        for month_key in sorted(periods_by_month, key=cls._sales_report_sort_key):
+        for month_key in sorted(periods_by_month, key=cls._invoice_report_sort_key):
             month_periods = sorted(
-                periods_by_month[month_key], key=cls._sales_report_sort_key
+                periods_by_month[month_key], key=cls._invoice_report_sort_key
             )
             for period in month_periods:
                 values_by_client = {
@@ -1726,8 +1707,8 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                     for client_id, _client_name in clients
                 }
                 data_rows.append(
-                    cls._sales_report_amount_row(
-                        cls._sales_report_period_label(*period),
+                    cls._invoice_report_amount_row(
+                        cls._invoice_report_period_label(*period),
                         clients,
                         values_by_client,
                     )
@@ -1745,8 +1726,8 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                     for client_id, _client_name in clients
                 }
                 data_rows.append(
-                    cls._sales_report_amount_row(
-                        f"{cls._sales_report_month_label(*month_key)} Total",
+                    cls._invoice_report_amount_row(
+                        f"{cls._invoice_report_month_label(*month_key)} Total",
                         clients,
                         subtotal_by_client,
                     )
@@ -1764,7 +1745,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                 for client_id, _client_name in clients
             }
             data_rows.append(
-                cls._sales_report_amount_row(
+                cls._invoice_report_amount_row(
                     "Grand Total",
                     clients,
                     grand_by_client,
@@ -1774,7 +1755,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         return headers, data_rows
 
     @classmethod
-    def _get_sales_report_grouped_data_sheet_data(cls, rows):
+    def _get_invoice_report_grouped_data_sheet_data(cls, rows):
         headers = [
             "Client ID",
             "Client Name",
@@ -1788,19 +1769,19 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         for row in rows:
             data_rows.append(
                 [
-                    cls._sales_report_client_id(row),
-                    cls._sales_report_client_name(row),
+                    cls._invoice_report_client_id(row),
+                    cls._invoice_report_client_name(row),
                     row.get("invoice_year"),
                     row.get("invoice_month"),
                     row.get("invoice_week"),
                     row.get("invoice_count"),
-                    cls._sales_report_usd(row.get("invoice_total_bill")),
+                    cls._invoice_report_usd(row.get("invoice_total_bill")),
                 ]
             )
         return headers, data_rows
 
     @classmethod
-    def _sales_report_product_label(cls, row):
+    def _invoice_report_product_label(cls, row):
         product_name = row.get("product_name") or "Item"
         parent_product_name = row.get("parent_product_name")
         if parent_product_name and parent_product_name != product_name:
@@ -1813,7 +1794,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         return product_name
 
     @classmethod
-    def _get_sales_report_item_sheet_data(cls, item_rows):
+    def _get_invoice_report_item_sheet_data(cls, item_rows):
         headers = [
             "Client ID",
             "Client Name",
@@ -1834,8 +1815,8 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         for row in item_rows:
             data_rows.append(
                 [
-                    cls._sales_report_client_id(row),
-                    cls._sales_report_client_name(row),
+                    cls._invoice_report_client_id(row),
+                    cls._invoice_report_client_name(row),
                     row.get("bill_id"),
                     row.get("bill_code"),
                     row.get("bill_name"),
@@ -1845,15 +1826,15 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                     row.get("invoice_month"),
                     row.get("invoice_week"),
                     row.get("order_item_id"),
-                    cls._sales_report_product_label(row),
+                    cls._invoice_report_product_label(row),
                     row.get("item_quantity") or "",
-                    cls._sales_report_unit_price(row.get("unit_price")),
+                    cls._invoice_report_unit_price(row.get("unit_price")),
                 ]
             )
         return headers, data_rows
 
     @classmethod
-    def _append_sales_report_item_blocks(
+    def _append_invoice_report_item_blocks(
         cls,
         rows,
         headers,
@@ -1896,7 +1877,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
             client_item_rows = [
                 row
                 for row in filtered_item_rows
-                if cls._sales_report_client_id(row) == client_id
+                if cls._invoice_report_client_id(row) == client_id
             ]
             if not client_item_rows:
                 continue
@@ -1917,7 +1898,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
 
             for invoice_key in sorted(
                 grouped_invoices,
-                key=lambda key: cls._sales_report_sort_key(key[0]),
+                key=lambda key: cls._invoice_report_sort_key(key[0]),
             ):
                 _bill_id, bill_code, bill_name, order_code = invoice_key
                 invoice_label = bill_code or bill_name or "Invoice"
@@ -1927,17 +1908,17 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                 for item_row in grouped_invoices[invoice_key]:
                     rows.append(
                         table_row(
-                            cls._sales_report_product_label(item_row),
+                            cls._invoice_report_product_label(item_row),
                             item_row.get("item_quantity") or "",
-                            cls._sales_report_unit_price(item_row.get("unit_price")),
+                            cls._invoice_report_unit_price(item_row.get("unit_price")),
                         )
                     )
 
         return rows
 
     @classmethod
-    def _write_sales_report_styleframe_sheet(cls, writer, sheet_name, headers, rows):
-        headers = cls._unique_sales_report_headers(headers)
+    def _write_invoice_report_styleframe_sheet(cls, writer, sheet_name, headers, rows):
+        headers = cls._unique_invoice_report_headers(headers)
         records = [
             {header: value for header, value in zip(headers, row)} for row in rows
         ] or [dict.fromkeys(headers, "")]
@@ -1955,11 +1936,14 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                     cell.font = Font(bold=True)
 
     @classmethod
-    def _build_sales_report_xlsx(cls, rows, item_rows=None):
+    def _build_invoice_report_xlsx(cls, rows, item_rows=None):
         item_rows = item_rows or []
         clients = sorted(
             {
-                (cls._sales_report_client_id(row), cls._sales_report_client_name(row))
+                (
+                    cls._invoice_report_client_id(row),
+                    cls._invoice_report_client_name(row),
+                )
                 for row in rows
             },
             key=lambda item: (item[1].lower(), item[0]),
@@ -1973,7 +1957,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                 )
                 for row in rows
             },
-            key=cls._sales_report_sort_key,
+            key=cls._invoice_report_sort_key,
         )
 
         amount_map = defaultdict(Decimal)
@@ -1983,30 +1967,30 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                 row.get("invoice_month"),
                 row.get("invoice_week"),
             )
-            amount_map[(period, cls._sales_report_client_id(row))] += (
-                cls._sales_report_decimal(row.get("invoice_total_bill"))
+            amount_map[(period, cls._invoice_report_client_id(row))] += (
+                cls._invoice_report_decimal(row.get("invoice_total_bill"))
             )
 
         bytes_io = io.BytesIO()
         with StyleFrame.ExcelWriter(bytes_io) as writer:
-            headers, data_rows = cls._get_sales_report_pivot_sheet_data(
+            headers, data_rows = cls._get_invoice_report_pivot_sheet_data(
                 clients,
                 periods,
                 amount_map,
             )
-            cls._write_sales_report_styleframe_sheet(
+            cls._write_invoice_report_styleframe_sheet(
                 writer,
                 "SUMMARY",
                 headers,
                 data_rows,
             )
 
-            headers, data_rows = cls._get_sales_report_grouped_data_sheet_data(rows)
-            cls._write_sales_report_styleframe_sheet(
+            headers, data_rows = cls._get_invoice_report_grouped_data_sheet_data(rows)
+            cls._write_invoice_report_styleframe_sheet(
                 writer,
                 "Grouped Data",
                 headers,
-                cls._append_sales_report_item_blocks(
+                cls._append_invoice_report_item_blocks(
                     data_rows,
                     headers,
                     clients,
@@ -2015,8 +1999,8 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
             )
 
             if item_rows:
-                headers, data_rows = cls._get_sales_report_item_sheet_data(item_rows)
-                cls._write_sales_report_styleframe_sheet(
+                headers, data_rows = cls._get_invoice_report_item_sheet_data(item_rows)
+                cls._write_invoice_report_styleframe_sheet(
                     writer,
                     "Order Items",
                     headers,
@@ -2025,7 +2009,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
 
             months = sorted(
                 {(period[0], period[1]) for period in periods},
-                key=cls._sales_report_sort_key,
+                key=cls._invoice_report_sort_key,
             )
             for month_key in months:
                 month_periods = [
@@ -2033,19 +2017,19 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                     for period in periods
                     if (period[0], period[1]) == month_key
                 ]
-                headers, data_rows = cls._get_sales_report_pivot_sheet_data(
+                headers, data_rows = cls._get_invoice_report_pivot_sheet_data(
                     clients,
                     month_periods,
                     amount_map,
                     include_grand_total=False,
                 )
-                cls._write_sales_report_styleframe_sheet(
+                cls._write_invoice_report_styleframe_sheet(
                     writer,
-                    cls._safe_sales_report_sheet_title(
-                        cls._sales_report_month_label(*month_key)
+                    cls._safe_invoice_report_sheet_title(
+                        cls._invoice_report_month_label(*month_key)
                     ),
                     headers,
-                    cls._append_sales_report_item_blocks(
+                    cls._append_invoice_report_item_blocks(
                         data_rows,
                         headers,
                         clients,
@@ -2059,24 +2043,24 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                     ]
                     if not week_periods:
                         continue
-                    headers, data_rows = cls._get_sales_report_pivot_sheet_data(
+                    headers, data_rows = cls._get_invoice_report_pivot_sheet_data(
                         clients,
                         week_periods,
                         amount_map,
                         include_grand_total=False,
                         include_month_totals=False,
                     )
-                    cls._write_sales_report_styleframe_sheet(
+                    cls._write_invoice_report_styleframe_sheet(
                         writer,
-                        cls._safe_sales_report_sheet_title(
-                            cls._sales_report_week_sheet_title(
+                        cls._safe_invoice_report_sheet_title(
+                            cls._invoice_report_week_sheet_title(
                                 month_key[0],
                                 month_key[1],
                                 week,
                             )
                         ),
                         headers,
-                        cls._append_sales_report_item_blocks(
+                        cls._append_invoice_report_item_blocks(
                             data_rows,
                             headers,
                             clients,
@@ -2086,21 +2070,21 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                     )
         return bytes_io.getvalue()
 
-    def _sales_report_export_kwargs(self, request):
+    def _invoice_report_export_kwargs(self, request):
         return {
             "request": request,
-            "queryset": self.get_sales_report_export_queryset(request),
-            "columns": SALES_REPORT_EXPORT_COLUMNS,
-            "rename_columns": SALES_REPORT_EXPORT_RENAME_COLUMNS,
-            "ordered_column": SALES_REPORT_EXPORT_COLUMNS,
-            "format_types": [self._format_sales_report_export_value],
-            "filename": f"Sales Report {timezone.now()}",
+            "queryset": self.get_invoice_report_export_queryset(request),
+            "columns": INVOICE_REPORT_EXPORT_COLUMNS,
+            "rename_columns": INVOICE_REPORT_EXPORT_RENAME_COLUMNS,
+            "ordered_column": INVOICE_REPORT_EXPORT_COLUMNS,
+            "format_types": [self._format_invoice_report_export_value],
+            "filename": f"Invoice Report {timezone.now()}",
         }
 
     @classmethod
-    def prepare_sales_report_pdf_rows(cls, queryset):
+    def prepare_invoice_report_pdf_rows(cls, queryset):
         rows = []
-        for row in queryset.values(*SALES_REPORT_EXPORT_COLUMNS):
+        for row in queryset.values(*INVOICE_REPORT_EXPORT_COLUMNS):
             rows.append(
                 [
                     row["bill_code"] or "",
@@ -2114,78 +2098,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                     row["total_amount"] or "",
                 ]
             )
-        return SALES_REPORT_PDF_HEADERS, rows
-
-    @decorators.action(
-        methods=["get"],
-        detail=False,
-        url_path="reports/sales",
-    )
-    def get_sales_report(self, request):
-        qs = self.paginate_queryset(self.get_invoice_report_queryset(request))
-        return self.get_paginated_response(qs)
-
-    @decorators.action(
-        methods=["get"],
-        detail=False,
-        url_path="reports/sales/export/xlsx",
-    )
-    def export_sales_report_xlsx(self, request):
-        rows = list(self.get_sales_report_xlsx_queryset(request))
-        if not rows:
-            return HttpResponse("No data to export", status=204)
-        item_rows = list(self.get_sales_report_xlsx_item_queryset(request))
-
-        filename = f"Sales Report Summary {timezone.now()}.xlsx"
-        response = HttpResponse(
-            self._build_sales_report_xlsx(rows, item_rows=item_rows),
-            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
-        response["Content-Disposition"] = f'attachment; filename="{filename}"'
-        return response
-
-    @decorators.action(
-        methods=["get"],
-        detail=False,
-        url_path="reports/sales/export/pdf",
-    )
-    def export_sales_report_pdf(self, request):
-        queryset = self.get_sales_report_export_queryset(request)
-        headers, rows = self.prepare_sales_report_pdf_rows(queryset)
-        return self.export_pdf(
-            request=request,
-            template_name="billing/sales_report.html",
-            title="Sales Report",
-            filename=f"Sales Report {timezone.now()}",
-            prepared_export=(headers, rows),
-            extra_context={
-                "report_title": "SALES REPORT",
-                "column_widths": SALES_REPORT_PDF_COLUMN_WIDTHS,
-                "generated_at": format_lfb_readable_datetime(),
-                "logo_data_uri": lfb_logo_data_uri(),
-                "company_name": LFB_COMPANY_NAME,
-                "company_address": LFB_COMPANY_ADDRESS,
-                "company_email": LFB_COMPANY_EMAIL,
-                "company_phone": LFB_COMPANY_PHONE,
-                "company_website": LFB_COMPANY_WEBSITE,
-            },
-        )
-
-
-class InvoiceReportView(SalesReportView):
-    get_sales_report = None
-    export_sales_report_xlsx = None
-    export_sales_report_pdf = None
-
-    def _invoice_report_export_kwargs(self, request):
-        return {
-            "request": request,
-            "queryset": self.get_invoice_report_queryset(request),
-            "columns": INVOICE_REPORT_EXPORT_COLUMNS,
-            "rename_columns": INVOICE_REPORT_EXPORT_RENAME_COLUMNS,
-            "ordered_column": INVOICE_REPORT_EXPORT_COLUMNS,
-            "filename": f"Invoice Report {timezone.now()}",
-        }
+        return INVOICE_REPORT_PDF_HEADERS, rows
 
     @decorators.action(
         methods=["get"],
@@ -2202,17 +2115,18 @@ class InvoiceReportView(SalesReportView):
         url_path="reports/invoices/export/xlsx",
     )
     def export_invoice_report_xlsx(self, request):
-        return ExportMixin.export_xlsx(
-            self,
-            **self._invoice_report_export_kwargs(request),
-        )
+        rows = list(self.get_invoice_report_xlsx_queryset(request))
+        if not rows:
+            return HttpResponse("No data to export", status=204)
+        item_rows = list(self.get_invoice_report_xlsx_item_queryset(request))
 
-    # @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
-    # def export_xlsx(self, request):
-    #     return ExportMixin.export_xlsx(
-    #         self,
-    #         **self._invoice_report_export_kwargs(request),
-    #     )
+        filename = f"Invoice Report Summary {timezone.now()}.xlsx"
+        response = HttpResponse(
+            self._build_invoice_report_xlsx(rows, item_rows=item_rows),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return response
 
     @decorators.action(
         methods=["get"],
@@ -2220,17 +2134,17 @@ class InvoiceReportView(SalesReportView):
         url_path="reports/invoices/export/pdf",
     )
     def export_invoice_report_pdf(self, request):
-        queryset = self.get_sales_report_export_queryset(request)
-        headers, rows = self.prepare_sales_report_pdf_rows(queryset)
+        queryset = self.get_invoice_report_export_queryset(request)
+        headers, rows = self.prepare_invoice_report_pdf_rows(queryset)
         return self.export_pdf(
             request=request,
-            template_name="billing/sales_report.html",
+            template_name="billing/invoice_report.html",
             title="Invoice Report",
             filename=f"Invoice Report {timezone.now()}",
             prepared_export=(headers, rows),
             extra_context={
                 "report_title": "INVOICE REPORT",
-                "column_widths": SALES_REPORT_PDF_COLUMN_WIDTHS,
+                "column_widths": INVOICE_REPORT_PDF_COLUMN_WIDTHS,
                 "generated_at": format_lfb_readable_datetime(),
                 "logo_data_uri": lfb_logo_data_uri(),
                 "company_name": LFB_COMPANY_NAME,
@@ -2240,3 +2154,7 @@ class InvoiceReportView(SalesReportView):
                 "company_website": LFB_COMPANY_WEBSITE,
             },
         )
+
+
+class SalesReportView(viewsets.GenericViewSet):
+    pass

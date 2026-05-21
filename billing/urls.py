@@ -7,7 +7,6 @@ from billing.views import (
     InvoiceViewSet,
     PayableBillViewSet,
     QuickBooksIntegrationView,
-    SalesReportView,
 )
 
 app_name = "billing"
@@ -25,7 +24,6 @@ router.register(
     basename="quickbooks-integration",
 )
 
-router.register("sales-reports", SalesReportView, basename="sales-report")
 router.register("invoice-reports", InvoiceReportView, basename="invoice-report")
 
 urlpatterns = router.urls
