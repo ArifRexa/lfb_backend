@@ -1433,7 +1433,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         )
 
     def get_sales_report_xlsx_item_queryset(self, request):
-        return (
+        direct_order_items = (
             self.get_sales_report_export_queryset(request)
             .filter(order__items__isnull=False)
             .annotate(
@@ -1480,6 +1480,81 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                 "unit_price",
             )
             .order_by("client_name", "bill_date", "bill_id", "order_item_id")
+        )
+        co_line_items = (
+            self.get_sales_report_export_queryset(request)
+            .filter(customer_order_lines__items__isnull=False)
+            .annotate(
+                order_item_id=F("customer_order_lines__items__id"),
+                parent_product_name=F(
+                    "customer_order_lines__items__product__parent__name"
+                ),
+                product_name=F("customer_order_lines__items__product__name"),
+                item_quantity=F("customer_order_lines__items__quantity"),
+                unit_price=Case(
+                    When(
+                        customer_order_lines__items__unit_price__gt=0,
+                        then=F("customer_order_lines__items__unit_price"),
+                    ),
+                    When(
+                        customer_order_lines__items__product__unit_price__gt=0,
+                        then=F("customer_order_lines__items__product__unit_price"),
+                    ),
+                    When(
+                        customer_order_lines__items__product__parent__unit_price__gt=0,
+                        then=F(
+                            "customer_order_lines__items__product__parent__unit_price"
+                        ),
+                    ),
+                    default=Coalesce(
+                        "customer_order_lines__items__unit_price",
+                        "customer_order_lines__items__product__unit_price",
+                        "customer_order_lines__items__product__parent__unit_price",
+                    ),
+                    output_field=DecimalField(max_digits=16, decimal_places=2),
+                ),
+                co_order_id=F("customer_order_lines__customer_order_id"),
+                co_order_code=F("customer_order_lines__customer_order__code"),
+            )
+            .values(
+                "client_id",
+                "client_name",
+                "bill_id",
+                "bill_code",
+                "bill_name",
+                "co_order_id",
+                "co_order_code",
+                "invoice_year",
+                "invoice_month",
+                "invoice_week",
+                "order_item_id",
+                "parent_product_name",
+                "product_name",
+                "item_quantity",
+                "unit_price",
+            )
+            .order_by("client_name", "bill_date", "bill_id", "order_item_id")
+        )
+
+        rows_by_key = {}
+        for row in direct_order_items:
+            rows_by_key[(row.get("bill_id"), row.get("order_item_id"))] = row
+
+        for row in co_line_items:
+            row["order_id"] = row.pop("co_order_id")
+            row["order_code"] = row.pop("co_order_code")
+            rows_by_key.setdefault(
+                (row.get("bill_id"), row.get("order_item_id")),
+                row,
+            )
+
+        return sorted(
+            rows_by_key.values(),
+            key=lambda row: (
+                (row.get("client_name") or "").lower(),
+                row.get("bill_id") or 0,
+                row.get("order_item_id") or 0,
+            ),
         )
 
     @staticmethod
