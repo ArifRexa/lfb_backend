@@ -2127,12 +2127,12 @@ class InvoiceReportView(SalesReportView):
             **self._invoice_report_export_kwargs(request),
         )
 
-    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
-    def export_xlsx(self, request):
-        return ExportMixin.export_xlsx(
-            self,
-            **self._invoice_report_export_kwargs(request),
-        )
+    # @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    # def export_xlsx(self, request):
+    #     return ExportMixin.export_xlsx(
+    #         self,
+    #         **self._invoice_report_export_kwargs(request),
+    #     )
 
     @decorators.action(
         methods=["get"],
