@@ -13,7 +13,7 @@ from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
-from app.utils.mixins.models import ModelMixin
+from app.utils.mixins.models import ModelMixin, StatusTimestampMixin
 
 from .constants import (
     BatchStatusChoices,
@@ -27,12 +27,10 @@ from .constants import (
     RequestStatusChoices,
     ShootStatusChoices,
 )
-from .mixins import StatusTimestampMixin
-
 # === Core models ===
 
 
-class Concept(ModelMixin):
+class Concept(StatusTimestampMixin, ModelMixin):
     """An idea for content. Lives across multiple statuses from raw idea to deployed."""
 
     client = models.ForeignKey(
@@ -112,7 +110,7 @@ class Concept(ModelMixin):
         return f"{self.title} ({self.client.name})"
 
 
-class ConceptBatch(ModelMixin):
+class ConceptBatch(StatusTimestampMixin, ModelMixin):
     """A weekly batch of concepts sent to a client for selection."""
 
     client = models.ForeignKey("user.ClientUser", on_delete=models.PROTECT)
@@ -144,7 +142,7 @@ class ConceptBatch(ModelMixin):
         return f"{self.client.name} batch for week of {self.week_of}"
 
 
-class Shoot(ModelMixin):
+class Shoot(StatusTimestampMixin, ModelMixin):
     """A scheduled capture session."""
 
     client = models.ForeignKey(
@@ -170,7 +168,7 @@ class Shoot(ModelMixin):
     ready_at = models.DateTimeField(null=True, blank=True, editable=False)
     captured_at = models.DateTimeField(null=True, blank=True, editable=False)
     assets_uploaded_at = models.DateTimeField(null=True, blank=True, editable=False)
-    complete_at = models.DateTimeField(null=True, blank=True, editable=False)
+    completed_at = models.DateTimeField(null=True, blank=True, editable=False)
     cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
@@ -233,7 +231,7 @@ class ShootCrew(models.Model):
         return f"{self.user} as {self.role} on shoot {self.shoot.pk}"
 
 
-class ShootChecklistItem(ModelMixin):
+class ShootChecklistItem(StatusTimestampMixin, ModelMixin):
     """Pre-production tasks per shoot."""
 
     shoot = models.ForeignKey(

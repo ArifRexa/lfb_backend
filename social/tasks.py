@@ -178,7 +178,7 @@ def monitor_shoot_prep():
         if shoot_dt > cutoff:
             continue  # not in alert window yet
         
-        incomplete = shoot.checklist_items.exclude(status='complete').exclude(item_type='manual').count()
+        incomplete = shoot.checklist_items.exclude(status='completed').exclude(item_type='manual').count()
         if incomplete > 0:
             notify_slack_social(
                 f":warning: Shoot in <48h for {shoot.client.name} ({shoot.date}). "

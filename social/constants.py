@@ -38,7 +38,7 @@ class ShootStatusChoices(models.TextChoices):
     READY = "ready", "Ready to shoot"
     CAPTURED = "captured", "Captured"
     ASSETS_UPLOADED = "assets_uploaded", "Assets uploaded"
-    COMPLETE = "complete", "Complete"
+    COMPLETED = "completed", "Completed"
     CANCELLED = "cancelled", "Cancelled"
 
 

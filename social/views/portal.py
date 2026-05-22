@@ -132,7 +132,7 @@ def shoots_upcoming(request):
         client_id=client_id,
         date__gte=timezone.now().date(),
         date__lte=cutoff,
-    ).exclude(status__in=['complete', 'cancelled'])
+    ).exclude(status__in=['completed', 'cancelled'])
     
     return Response(ShootSerializer(shoots, many=True).data)
 
@@ -150,7 +150,7 @@ def shoot_checklist_complete(request, shoot_id, item_id):
     if item.item_type == 'system':
         return Response({'error': 'system items auto-complete'}, status=400)
     
-    item.status = 'complete'
+    item.status = 'completed'
     item.save()
     
     return Response(ShootChecklistItemSerializer(item).data)
@@ -174,7 +174,7 @@ def docusign_callback(request, shoot_id):
     if not item:
         return Response({'error': 'envelope not found'}, status=404)
     
-    item.status = 'complete'
+    item.status = 'completed'
     item.save()
     
     return Response({'ok': True})

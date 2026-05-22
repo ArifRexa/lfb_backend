@@ -42,7 +42,7 @@ CONCEPT_STATUS_AT_FIELDS = [
     "deployed_at",
 ]
 BATCH_STATUS_AT_FIELDS = [
-    "drafting_at",
+    "draft_at",
     "sent_at",
     "client_reviewing_at",
     "finalized_at",
@@ -54,7 +54,7 @@ SHOOT_STATUS_AT_FIELDS = [
     "ready_at",
     "captured_at",
     "assets_uploaded_at",
-    "complete_at",
+    "completed_at",
     "cancelled_at",
 ]
 CHECKLIST_STATUS_AT_FIELDS = ["pending_at", "completed_at", "skipped_at"]
@@ -176,24 +176,8 @@ class ShootSerializer(BaseModelSerializer):
 
     class Meta:
         model = Shoot
-        fields = [
-            "id",
-            "date",
-            "start_time",
-            "end_time",
-            "location",
-            "location_address",
-            "status",
-            *SHOOT_STATUS_AT_FIELDS,
-            "concepts_count",
-            "crew_summary",
-            "checklist_items",
-            "prep_progress",
-            "crew",
-            "concepts",
-            "client",
-        ]
-        read_only_fields = [*SHOOT_STATUS_AT_FIELDS, "created_at", "updated_at"]
+        fields = "__all__"
+        read_only_fields = SHOOT_STATUS_AT_FIELDS
 
     def get_crew_summary(self, obj):
         return [
@@ -207,7 +191,7 @@ class ShootSerializer(BaseModelSerializer):
 
     def get_prep_progress(self, obj):
         total = obj.checklist_items.count()
-        complete = obj.checklist_items.filter(status="complete").count()
+        complete = obj.checklist_items.filter(status="completed").count()
         return {"complete": complete, "total": total}
 
     def _upsert_checklist_items(self, instance, items_data: list | None):

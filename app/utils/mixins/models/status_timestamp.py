@@ -30,6 +30,6 @@ class StatusTimestampMixin(models.Model):
         return value
 
     def save(self, *args, **kwargs):
-        self.full_clean()
-        super().save(*args, **kwargs)
+        result = super().save(*args, **kwargs)
         self._old_status = self.status
+        return result
