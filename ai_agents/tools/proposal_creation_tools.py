@@ -380,6 +380,7 @@ class CreateProposalFromQuoteTool(BaseTool):
             "client_email": client_email,
             "status": proposal.status,
             "public_token": str(proposal.public_token),
+            "edit_url": f"/quotes/{quote.id}/proposal/{proposal.id}",
             "template_used": tmpl.name,
             "investment_section_type": investment_type,
             "tokens_injected": list(tokens.keys()),
