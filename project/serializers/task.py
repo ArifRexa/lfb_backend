@@ -299,7 +299,11 @@ class TaskSerializer(BaseModelSerializer):
 
     def update(self, instance, validated_data: dict):
         tagged_objects = validated_data.pop("tagged_objects", None)
-        instance = super().update(instance, validated_data)
+
+        if validated_data:
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            instance.save(update_fields=list(validated_data.keys()))
 
         if tagged_objects is None:
             return instance
