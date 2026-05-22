@@ -98,9 +98,10 @@ class Concept(StatusTimestampMixin, ModelMixin):
     )
 
     client_comment = models.TextField(blank=True)
+    ordering = models.IntegerField(default=0)
 
     class Meta:
-        ordering = ["-updated_at"]
+        ordering = ["batch", "ordering", "-updated_at"]
         indexes = [
             models.Index(fields=["status", "client"]),
             models.Index(fields=["batch"]),
