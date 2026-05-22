@@ -29,12 +29,18 @@ router = DefaultRouter()
 router.register(r"concepts", concepts.ConceptViewSet, basename="concept")
 router.register(r"batches", concepts.ConceptBatchViewSet, basename="batch")
 router.register(r"shoots", shoots.ShootViewSet, basename="shoot")
-router.register(r"content_items", content.ContentItemViewSet, basename="content-item")
+router.register(r"content-items", content.ContentItemViewSet, basename="content-item")
 router.register(
     r"date_change_requests", content.DateChangeRequestViewSet, basename="dcr"
 )
 router.register(
     r"design_briefs", design_briefs.StaticDesignBriefViewSet, basename="brief"
+)
+
+router.register(
+    r"shoot-checklist-items",
+    shoots.ShootChecklistItemViewSet,
+    basename="shoot-checklist-item",
 )
 
 urlpatterns = router.urls

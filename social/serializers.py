@@ -6,8 +6,6 @@ DRF serializers for all S-workstream entities.
 
 from quoting.serializers import UserMiniSerializer
 
-from user.models import User
-
 from app.utils.serializers import BaseModelSerializer, representor
 
 from datetime import timedelta
@@ -142,7 +140,11 @@ class ShootChecklistItemSerializer(BaseModelSerializer):
         read_only_fields = CHECKLIST_STATUS_AT_FIELDS
 
 
-class ShootCrewSerializer(serializers.ModelSerializer):
+class ShootCrewSerializer(BaseModelSerializer):
+    representor_serializers = {
+        "user": UserMiniSerializer,
+    }
+
     class Meta:
         model = ShootCrew
         fields = [
@@ -152,7 +154,7 @@ class ShootCrewSerializer(serializers.ModelSerializer):
         ]
 
 
-class ShootSerializer(serializers.ModelSerializer):
+class ShootSerializer(BaseModelSerializer):
     checklist_items = ShootChecklistItemSerializer(
         many=True, required=False, allow_empty=True
     )
@@ -166,6 +168,11 @@ class ShootSerializer(serializers.ModelSerializer):
         required=False,
         allow_empty=True,
     )
+
+    representor_serializers = {
+        "concepts": representor(ConceptSerializer, many=True),
+        "client": representor(UserMiniSerializer),
+    }
 
     class Meta:
         model = Shoot

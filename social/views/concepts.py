@@ -8,11 +8,10 @@ from social.filters import ConceptFilterSet
 
 from app.utils.views import BaseModelViewSet
 
-from rest_framework import status, viewsets
+from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
 
+from rest_framework.response import Response
 from ..models import Concept, ConceptBatch
 from ..serializers import ConceptSerializer, ConceptBatchSerializer
 from ..status_machines import (
@@ -92,3 +91,5 @@ class ConceptBatchViewSet(BaseModelViewSet):
         transition_batch(batch, "sent")
 
         return Response(ConceptBatchSerializer(batch).data)
+
+

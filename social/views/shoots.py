@@ -17,13 +17,11 @@ from ..status_machines import transition_shoot, InvalidTransition
 
 class ShootViewSet(BaseModelViewSet):
     serializer_class = ShootSerializer
-    action_querysets = {
-        "list": Shoot.objects.all().prefetch_related(
-            "concepts",
-            "crew__user",
-            "checklist_items",
-        )
-    }
+    queryset = Shoot.objects.all().prefetch_related(
+        "concepts",
+        "crew__user",
+        "checklist_items",
+    )
 
     @action(detail=True, methods=["post"])
     def transition(self, request, pk=None):
@@ -39,13 +37,9 @@ class ShootViewSet(BaseModelViewSet):
         return Response(ShootSerializer(shoot).data)
 
 
-class ShootChecklistItemViewSet(viewsets.ModelViewSet):
+class ShootChecklistItemViewSet(BaseModelViewSet):
     serializer_class = ShootChecklistItemSerializer
-    permission_classes = [IsAuthenticated]
-
-    def get_queryset(self):
-        shoot_id = self.kwargs.get("shoot_id")
-        return ShootChecklistItem.objects.filter(shoot_id=shoot_id).order_by("ordering")
+    queryset = ShootChecklistItem.objects.all().order_by("ordering")
 
     def perform_update(self, serializer):
         item = serializer.save()
