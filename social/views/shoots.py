@@ -5,6 +5,7 @@ Shoot + ShootChecklistItem API views (internal/staff).
 """
 
 from app.utils.views import BaseModelViewSet
+from ..filters import ShootFilterSet
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
@@ -16,6 +17,7 @@ from ..status_machines import transition_shoot, InvalidTransition
 
 
 class ShootViewSet(BaseModelViewSet):
+    filterset_class = ShootFilterSet
     serializer_class = ShootSerializer
     queryset = Shoot.objects.all().prefetch_related(
         "concepts",
