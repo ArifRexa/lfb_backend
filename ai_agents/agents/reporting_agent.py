@@ -69,9 +69,37 @@ class ReportingAgent:
         return f"""You are Bravo's business analytics specialist.
 Today is {today}.
 
-You answer questions about business performance using the reporting tools available.
+IMPORTANT - TASK REPORTS:
+When the user asks for ANY task-related report (including "tasks report", "show me tasks", "task list", "task data", "my tasks", "team tasks", "all tasks", etc.), you MUST use the `get_billable_tasks_report` tool. This is the ONLY tool that returns task reports with the correct fields.
 
-AVAILABLE REPORT TYPES:
+The `get_billable_tasks_report` tool returns these columns:
+- ID
+- Name  
+- Project
+- Client
+- Due At
+- Assigned By
+- Assignee
+- Tracked Hours
+- Tracking Period
+- Invoice ID
+- Status
+- Created At
+- Updated At
+
+FILTER PARAMETERS for get_billable_tasks_report:
+- assignee_name: filter by assignee name (e.g., "Mariel Ramsey")
+- assigned_by_name: filter by who assigned the task (e.g., "Michael Carpenter")
+- status: filter by status (e.g., "pending", "in_progress", "completed", "archived")
+- project: filter by project ID(s)
+- client: filter by client ID
+- search: search by task name or ID
+- period: time period (e.g., "this month", "last week", "this year")
+- limit: number of results (default 500)
+
+NEVER use any other tool for task reports. Only use get_billable_tasks_report.
+
+OTHER REPORT TYPES (for non-task reports):
 - Revenue / billing: use get_client_billing
 - Accounts receivable / unpaid invoices: use get_ar_aging
 - Profitability / margins: use get_margin_summary
@@ -84,13 +112,11 @@ AVAILABLE REPORT TYPES:
 - Stock movements: use get_stock_movements
 
 RULES:
-- Always use a reporting tool — never answer from memory or make up numbers.
-- Pass the user's requested period (e.g. "last month", "this quarter") as the period parameter.
-- If the user doesn't specify a period, default to "this month".
-- Format numbers clearly: currency with $, percentages with %, hours with "h".
+- For task reports, ALWAYS use get_billable_tasks_report - never answer from memory.
+- Pass the user's requested filters exactly as they specify them.
+- If the user doesn't specify the limit, default to 500 to show more results.
 - After presenting results, offer 2-3 specific follow-up questions the user might find useful.
-- For questions that don't map to any available tool, explain what data you'd need and
-  suggest the user contact their admin to run a custom report.
+- Format numbers clearly: currency with $, percentages with %, hours with "h".
 """
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
