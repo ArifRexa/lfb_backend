@@ -65,7 +65,7 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from styleframe import StyleFrame
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
-from app.utils.pagination import DummyPagination
+from app.utils.pagination import DummyPagination, InvoiceDueDateCursorPagination
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.views import BaseModelViewSet
@@ -473,6 +473,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
 
     action_serializers = {
         "list": InvoiceListSerializer,
+        "cross_due_date": InvoiceListSerializer,
         "get_project_co_items": BillableOrderItemSerializer,
         "cl_payments": InvoicePaymentSerializer,  # create/list payments
         "update_status": InvoiceUpdateStatusSerializer,
@@ -481,7 +482,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     idempotent_actions = ["create"]  # only create action is idempotent.
 
     def get_queryset(self):
-        if not self.action == "list":
+        if self.action not in ["list", "cross_due_date"]:
             return (
                 super()
                 .get_queryset()
@@ -499,6 +500,20 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 )
             )
         return super().get_queryset()
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="cross-due-date",
+        pagination_class=InvoiceDueDateCursorPagination,
+    )
+    def cross_due_date(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(
+            self.get_queryset().filter(due_date__lt=timezone.now().date())
+        )
+        page = self.paginate_queryset(queryset)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
     @extend_schema(
         parameters=[
