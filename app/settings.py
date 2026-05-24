@@ -507,6 +507,61 @@ SLACK_REDIRECT_URI = env.str(
 SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
 
 # ========================================
+# Social — Meta (Facebook + Instagram) OAuth
+# ========================================
+# Register a Meta app at https://developers.facebook.com/apps
+# and configure Facebook Login + Instagram Graph API products.
+META_APP_ID = env.str("META_APP_ID", "")
+META_APP_SECRET = env.str("META_APP_SECRET", "")
+META_REDIRECT_URI = env.str(
+    "META_REDIRECT_URI", "http://localhost:8000/api/social/social_accounts/meta/callback/"
+)
+META_GRAPH_API_VERSION = env.str("META_GRAPH_API_VERSION", "v21.0")
+# Defaults cover read + publish + insights for FB Pages and IG Business.
+META_OAUTH_SCOPES = env.list(
+    "META_OAUTH_SCOPES",
+    default=[
+        "pages_show_list",
+        "pages_read_engagement",
+        "pages_manage_posts",
+        "pages_manage_metadata",
+        "read_insights",
+        "instagram_basic",
+        "instagram_content_publish",
+        "instagram_manage_insights",
+        "business_management",
+    ],
+)
+
+# ========================================
+# Social — TikTok OAuth (TikTok for Business / Login Kit)
+# ========================================
+# Register an app at https://developers.tiktok.com/
+TIKTOK_CLIENT_KEY = env.str("TIKTOK_CLIENT_KEY", "")
+TIKTOK_CLIENT_SECRET = env.str("TIKTOK_CLIENT_SECRET", "")
+TIKTOK_REDIRECT_URI = env.str(
+    "TIKTOK_REDIRECT_URI",
+    "http://localhost:8000/api/social/social_accounts/tiktok/callback/",
+)
+TIKTOK_OAUTH_SCOPES = env.list(
+    "TIKTOK_OAUTH_SCOPES",
+    default=[
+        "user.info.basic",
+        "user.info.profile",
+        "user.info.stats",
+        "video.list",
+        "video.upload",
+        "video.publish",
+    ],
+)
+
+# Where to redirect the browser after an OAuth roundtrip completes.
+SOCIAL_OAUTH_FRONTEND_REDIRECT = env.str(
+    "SOCIAL_OAUTH_FRONTEND_REDIRECT",
+    env.str("FRONTEND_URL", "http://localhost:5173") + "/social/settings",
+)
+
+# ========================================
 # Fireflies.ai Integration Configuration
 # ========================================
 FIREFLIES_API_KEY = env.str("FIREFLIES_API_KEY", "")

@@ -19,6 +19,7 @@ from social.views import (
     performance,
     portal,
     shoots,
+    social_accounts,
 )
 
 app_name = "social"
@@ -43,7 +44,44 @@ router.register(
     basename="shoot-checklist-item",
 )
 
+router.register(
+    r"social_accounts",
+    social_accounts.SocialAccountsViewSet,
+    basename="social-accounts",
+)
+
 urlpatterns = router.urls
+
+
+# === Portal (client-facing) URL patterns ===
+#
+# Mount these wherever the F-workstream portal routes live, for example:
+#     path("api/portal/", include(("social.urls", "social_portal"), namespace="social_portal")),
+# and then use `urlpatterns_portal` as the include source if separation is
+# desired. For now they share the same module; the prefix lives at mount time.
+
+urlpatterns_portal = [
+    path(
+        "social_accounts/",
+        portal.portal_social_accounts_list,
+        name="portal-social-accounts-list",
+    ),
+    path(
+        "social_accounts/connect/",
+        portal.portal_social_accounts_connect,
+        name="portal-social-accounts-connect",
+    ),
+    path(
+        "social_accounts/select/",
+        portal.portal_social_accounts_select,
+        name="portal-social-accounts-select",
+    ),
+    path(
+        "social_accounts/<str:provider>/<int:account_id>/",
+        portal.portal_social_accounts_disconnect,
+        name="portal-social-accounts-disconnect",
+    ),
+]
 
 # urlpatterns_internal = [
 #     path('', include(router.urls)),

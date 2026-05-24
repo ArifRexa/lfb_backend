@@ -88,3 +88,26 @@ class BriefStatusChoices(models.TextChoices):
     IN_PROGRESS = "in_progress", "In progress"
     REVIEW = "review", "Review"
     DELIVERED = "delivered", "Delivered"
+
+
+class SocialProviderChoices(models.TextChoices):
+    """Provider/network identity for connected accounts.
+
+    Distinct from `PlatformChoices`, which enumerates post formats
+    (e.g. ig_reel, ig_carousel). One provider can publish many post formats.
+    """
+
+    INSTAGRAM = "instagram", "Instagram"
+    FACEBOOK = "facebook", "Facebook"
+    TIKTOK = "tiktok", "TikTok"
+
+
+PLATFORM_TO_PROVIDER = {
+    PlatformChoices.IG_REEL: SocialProviderChoices.INSTAGRAM,
+    PlatformChoices.IG_CAROUSEL: SocialProviderChoices.INSTAGRAM,
+    PlatformChoices.IG_STORY: SocialProviderChoices.INSTAGRAM,
+    PlatformChoices.IG_GRID: SocialProviderChoices.INSTAGRAM,
+    PlatformChoices.FB_POST: SocialProviderChoices.FACEBOOK,
+    PlatformChoices.FB_STORY: SocialProviderChoices.FACEBOOK,
+    PlatformChoices.TIKTOK: SocialProviderChoices.TIKTOK,
+}

@@ -1,4 +1,12 @@
-from social.views import concepts, content, design_briefs, performance, portal, shoots
+from social.views import (
+    concepts,
+    content,
+    design_briefs,
+    performance,
+    portal,
+    shoots,
+    social_accounts,
+)
 
 __all__ = [
     "concepts",
@@ -7,4 +15,5 @@ __all__ = [
     "performance",
     "portal",
     "shoots",
+    "social_accounts",
 ]

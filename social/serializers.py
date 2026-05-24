@@ -14,19 +14,23 @@ from django.db import transaction
 from rest_framework import serializers
 from library.serializers import AssetSerializer
 
-from .constants import MAX_SHOOTS_PER_WEEK, PlatformChoices
+from .constants import MAX_SHOOTS_PER_WEEK, PlatformChoices, SocialProviderChoices
 from .models import (
+    ClientFeed,
+    ClientSocialAccount,
     Concept,
     ConceptBatch,
-    Shoot,
-    ShootChecklistItem,
     ContentItem,
     DateChangeRequest,
+    MetaAccount,
+    MetaPage,
     PerformanceMetric,
     PerformanceReport,
-    StaticDesignBrief,
-    ClientFeed,
+    Shoot,
+    ShootChecklistItem,
     ShootCrew,
+    StaticDesignBrief,
+    TikTokAccount,
 )
 
 CONCEPT_STATUS_AT_FIELDS = [
@@ -546,3 +550,147 @@ class DateChangeRequestCreateSerializer(serializers.Serializer):
     requested_date = serializers.DateField()
     reason = serializers.CharField(required=False, allow_blank=True, max_length=2000)
     requested_by_name = serializers.CharField(max_length=200)
+
+
+# === Connected social accounts (Meta + TikTok) ===
+#
+# These serializers are write-safe: token fields are intentionally
+# excluded. Use them as the public face of the connect/list endpoints.
+
+
+class MetaPageSerializer(serializers.ModelSerializer):
+    has_instagram = serializers.BooleanField(read_only=True)
+
+    class Meta:
+        model = MetaPage
+        fields = [
+            "id",
+            "page_id",
+            "page_name",
+            "category",
+            "instagram_business_account_id",
+            "instagram_username",
+            "has_instagram",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class MetaAccountSerializer(serializers.ModelSerializer):
+    pages = MetaPageSerializer(many=True, read_only=True)
+    client_name = serializers.CharField(source="client.name", read_only=True)
+    connected_by_name = serializers.CharField(
+        source="connected_by.name", read_only=True, default=""
+    )
+
+    class Meta:
+        model = MetaAccount
+        fields = [
+            "id",
+            "client",
+            "client_name",
+            "connected_by",
+            "connected_by_name",
+            "meta_user_id",
+            "meta_user_name",
+            "token_expires_at",
+            "scopes",
+            "last_synced_at",
+            "is_active",
+            "pages",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class TikTokAccountSerializer(serializers.ModelSerializer):
+    client_name = serializers.CharField(source="client.name", read_only=True)
+    connected_by_name = serializers.CharField(
+        source="connected_by.name", read_only=True, default=""
+    )
+
+    class Meta:
+        model = TikTokAccount
+        fields = [
+            "id",
+            "client",
+            "client_name",
+            "connected_by",
+            "connected_by_name",
+            "open_id",
+            "union_id",
+            "display_name",
+            "username",
+            "avatar_url",
+            "access_token_expires_at",
+            "refresh_token_expires_at",
+            "scopes",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class ClientSocialAccountSerializer(serializers.ModelSerializer):
+    """Read view of a client→(provider account) link."""
+
+    meta_page = MetaPageSerializer(read_only=True)
+    tiktok_account = TikTokAccountSerializer(read_only=True)
+
+    class Meta:
+        model = ClientSocialAccount
+        fields = [
+            "id",
+            "client",
+            "provider",
+            "meta_page",
+            "tiktok_account",
+            "is_default",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+
+class ClientSocialAccountSelectSerializer(serializers.Serializer):
+    """Body for the `select_page` / `select_tiktok` actions.
+
+    Pick which authorized page/account should be the default link for
+    publishing under (client, provider).
+    """
+
+    client_id = serializers.IntegerField()
+    provider = serializers.ChoiceField(choices=SocialProviderChoices.choices)
+    meta_page_id = serializers.IntegerField(required=False)
+    tiktok_account_id = serializers.IntegerField(required=False)
+
+    def validate(self, attrs):
+        provider = attrs["provider"]
+        if provider in (
+            SocialProviderChoices.FACEBOOK,
+            SocialProviderChoices.INSTAGRAM,
+        ):
+            if not attrs.get("meta_page_id"):
+                raise serializers.ValidationError(
+                    "meta_page_id is required for facebook/instagram."
+                )
+        elif provider == SocialProviderChoices.TIKTOK:
+            if not attrs.get("tiktok_account_id"):
+                raise serializers.ValidationError(
+                    "tiktok_account_id is required for tiktok."
+                )
+        return attrs
+
+
+class ConnectUrlResponseSerializer(serializers.Serializer):
+    """Response shape for the connect endpoint."""
+
+    authorization_url = serializers.URLField()
+    provider = serializers.CharField()
+    client_id = serializers.IntegerField()
+    expires_in = serializers.IntegerField(help_text="State token lifetime in seconds.")
