@@ -621,6 +621,7 @@ class ProposalSerializer(serializers.ModelSerializer):
             "approved_at",
             "rejected_at",
             "sent_at",
+            "send_error",
             "expiry_date",
             "is_password_protected",
             "password",
@@ -635,6 +636,7 @@ class ProposalSerializer(serializers.ModelSerializer):
             "approved_at",
             "rejected_at",
             "sent_at",
+            "send_error",
             "created_at",
             "updated_at",
         ]
@@ -650,7 +652,11 @@ class ProposalSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"quote": "This quote already has a proposal."}
             )
-        if self.instance and self.instance.status != ProposalStatusChoices.DRAFT:
+        editable_statuses = (
+            ProposalStatusChoices.DRAFT,
+            ProposalStatusChoices.FAILED,
+        )
+        if self.instance and self.instance.status not in editable_statuses:
             errors = {}
             if (
                 "html_design" in attrs
@@ -738,6 +744,7 @@ class ProposalListSerializer(serializers.ModelSerializer):
             "status",
             "is_password_protected",
             "sent_at",
+            "send_error",
             "approved_at",
             "rejected_at",
             "expiry_date",

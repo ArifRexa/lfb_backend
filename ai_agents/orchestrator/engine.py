@@ -942,6 +942,12 @@ class AgentOrchestrator:
                 return
 
             response_type = decision["response_type"]
+            _tc = decision.get("tool_calls", [])
+            logger.debug(
+                "[_tool_loop] iter=%d agent=%s type=%s tool_calls=%s",
+                iteration, agent_name, response_type,
+                [tc.get("name") for tc in _tc],
+            )
 
             # --- Agent done: return to supervisor ---
             if response_type == "done" or decision.get("done"):
