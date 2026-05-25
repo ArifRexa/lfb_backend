@@ -519,28 +519,22 @@ META_REDIRECT_URI = env.str(
 )
 META_GRAPH_API_VERSION = env.str("META_GRAPH_API_VERSION", "v21.0")
 # Defaults cover read + publish + insights for FB Pages and IG Business.
+# pages_manage_posts / instagram_content_publish require App Review (or app-role
+# test users in Development mode). Re-connect Meta after changing scopes.
 META_OAUTH_SCOPES = env.list(
     "META_OAUTH_SCOPES",
     default=[
-        "ads_management",
-        "ads_read",
-        "business_management",
-        "pages_manage_ads",
-        "pages_manage_metadata",
-        "pages_read_engagement",
         "pages_show_list",
+        "pages_read_engagement",
+        "pages_manage_posts",
+        "pages_manage_metadata",
+        "read_insights",
+        "instagram_basic",
+        "instagram_content_publish",
+        "instagram_manage_insights",
+        "business_management",
+        "publish_video",
     ],
-    # default=[
-    #     "pages_show_list",
-    #     "pages_read_engagement",
-    #     "pages_manage_posts",
-    #     "pages_manage_metadata",
-    #     "read_insights",
-    #     "instagram_basic",
-    #     "instagram_content_publish",
-    #     "instagram_manage_insights",
-    #     "business_management",
-    # ],
 )
 
 # ========================================

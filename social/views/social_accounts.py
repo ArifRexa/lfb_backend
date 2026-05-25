@@ -45,6 +45,7 @@ from rest_framework.decorators import action
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
+from app.utils.views import BaseModelViewSet
 from social.constants import SocialProviderChoices
 from social.models import (
     ClientSocialAccount,
@@ -84,9 +85,10 @@ def _frontend_redirect(**params) -> "redirect":
     return redirect(f"{base}{sep}{urlencode(clean)}")
 
 
-class SocialAccountsViewSet(viewsets.GenericViewSet):
+class SocialAccountsViewSet(BaseModelViewSet):
     """Connect / list / disconnect FB, Instagram, and TikTok for a client."""
 
+    queryset = ClientSocialAccount.objects.all()
     permission_classes = [IsAuthenticated]
     serializer_class = drf_serializers.Serializer  # default; per-action override below
 
@@ -104,7 +106,7 @@ class SocialAccountsViewSet(viewsets.GenericViewSet):
                 description="Which network the client is connecting.",
             ),
             OpenApiParameter(
-                name="client_id",
+                name="client",
                 required=True,
                 type=OpenApiTypes.INT,
                 description="ClientUser id the connection will belong to.",
@@ -116,7 +118,7 @@ class SocialAccountsViewSet(viewsets.GenericViewSet):
                 "properties": {
                     "authorization_url": {"type": "string"},
                     "provider": {"type": "string"},
-                    "client_id": {"type": "integer"},
+                    "client": {"type": "integer"},
                     "expires_in": {"type": "integer"},
                 },
             }
@@ -126,7 +128,7 @@ class SocialAccountsViewSet(viewsets.GenericViewSet):
     def connect(self, request):
         """Return an OAuth authorization URL for the given provider + client."""
         provider = (request.query_params.get("provider") or "").lower()
-        client_id = request.query_params.get("client_id")
+        client_id = request.query_params.get("client")
 
         if provider not in ("meta", "tiktok"):
             return Response(
@@ -135,7 +137,7 @@ class SocialAccountsViewSet(viewsets.GenericViewSet):
             )
         if not client_id:
             return Response(
-                {"error": "client_id is required."},
+                {"error": "client is required."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -143,7 +145,7 @@ class SocialAccountsViewSet(viewsets.GenericViewSet):
             client = ClientUser.objects.get(pk=int(client_id))
         except (ClientUser.DoesNotExist, ValueError, TypeError):
             return Response(
-                {"error": "client_id not found."},
+                {"error": "client not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
 
@@ -175,7 +177,7 @@ class SocialAccountsViewSet(viewsets.GenericViewSet):
     @extend_schema(
         parameters=[
             OpenApiParameter(
-                name="client_id",
+                name="client",
                 required=False,
                 type=OpenApiTypes.INT,
                 description="Filter to a single client.",
@@ -194,7 +196,7 @@ class SocialAccountsViewSet(viewsets.GenericViewSet):
     )
     def list(self, request):
         """List connected installations + active publishing links for a client."""
-        client_id = request.query_params.get("client_id")
+        client_id = request.query_params.get("client")
         meta_qs = MetaAccount.objects.filter(is_active=True)
         tiktok_qs = TikTokAccount.objects.filter(is_active=True)
         link_qs = ClientSocialAccount.objects.filter(is_active=True)
@@ -325,7 +327,8 @@ class SocialAccountsViewSet(viewsets.GenericViewSet):
                 return Response({"error": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
 
         pages = account.pages.filter(is_active=True)
-        return Response(MetaPageSerializer(pages, many=True).data)
+        page = self.paginate_queryset(pages)
+        return self.get_paginated_response(MetaPageSerializer(page, many=True).data)
 
     @action(
         detail=False,

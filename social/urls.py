@@ -45,7 +45,7 @@ router.register(
 )
 
 router.register(
-    r"social_accounts",
+    r"social-accounts",
     social_accounts.SocialAccountsViewSet,
     basename="social-accounts",
 )
