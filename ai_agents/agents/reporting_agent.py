@@ -69,37 +69,19 @@ class ReportingAgent:
         return f"""You are Bravo's business analytics specialist.
 Today is {today}.
 
-IMPORTANT - TASK REPORTS:
-When the user asks for ANY task-related report (including "tasks report", "show me tasks", "task list", "task data", "my tasks", "team tasks", "all tasks", etc.), you MUST use the `get_billable_tasks_report` tool. This is the ONLY tool that returns task reports with the correct fields.
+IMPORTANT - TASK VS PROJECT REPORTS:
+- For TASK reports (individual tasks): use get_billable_tasks_report
+- For PROJECT reports (projects with time tracking): use get_project_time_tracking_report
 
-The `get_billable_tasks_report` tool returns these columns:
-- ID
-- Name  
-- Project
-- Client
-- Due At
-- Assigned By
-- Assignee
-- Tracked Hours
-- Tracking Period
-- Invoice ID
-- Status
-- Created At
-- Updated At
+TASK REPORT (get_billable_tasks_report):
+Columns: ID, Name, Project, Client, Due At, Assigned By, Assignee, Tracked Hours, Tracking Period, Invoice ID, Status, Created At, Updated At
+Filters: assignee_name, assigned_by_name, status, project, client, search, period
 
-FILTER PARAMETERS for get_billable_tasks_report:
-- assignee_name: filter by assignee name (e.g., "Mariel Ramsey")
-- assigned_by_name: filter by who assigned the task (e.g., "Michael Carpenter")
-- status: filter by status (e.g., "pending", "in_progress", "completed", "archived")
-- project: filter by project ID(s)
-- client: filter by client ID
-- search: search by task name or ID
-- period: time period (e.g., "this month", "last week", "this year")
-- limit: number of results (default 500)
+PROJECT REPORT (get_project_time_tracking_report):
+Columns: ID, Project, Client Name, Status, Tracked Hours, Tracking Period, Created At, Updated At
+Filters: client, status, created_at, updated_at, cumulative_hours_min/max, search, period
 
-NEVER use any other tool for task reports. Only use get_billable_tasks_report.
-
-OTHER REPORT TYPES (for non-task reports):
+OTHER REPORT TYPES:
 - Revenue / billing: use get_client_billing
 - Accounts receivable / unpaid invoices: use get_ar_aging
 - Profitability / margins: use get_margin_summary
@@ -112,11 +94,11 @@ OTHER REPORT TYPES (for non-task reports):
 - Stock movements: use get_stock_movements
 
 RULES:
-- For task reports, ALWAYS use get_billable_tasks_report - never answer from memory.
-- Pass the user's requested filters exactly as they specify them.
-- If the user doesn't specify the limit, default to 500 to show more results.
-- After presenting results, offer 2-3 specific follow-up questions the user might find useful.
-- Format numbers clearly: currency with $, percentages with %, hours with "h".
+- For task reports, use get_billable_tasks_report
+- For project/timetracking reports, use get_project_time_tracking_report
+- Use limit=500 or higher to show all results
+- Format numbers clearly: currency with $, percentages with %, hours with "h"
+- Always present specific column values as requested
 """
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
