@@ -43,6 +43,7 @@ from django.db.models.functions import (
     Coalesce,
     Extract,
     JSONObject,
+    LPad,
     Round,
     Concat,
     Cast,
@@ -469,8 +470,21 @@ class PayableBillViewSet(BaseModelViewSet):
 
 
 class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
-    queryset = Invoice.objects.all().annotate(amount_paid=Sum("payments__amount"))
-
+    queryset = Invoice.objects.all().annotate(
+        amount_paid=Sum("payments__amount"),
+        search_code=Concat(
+            Value("INV-"),
+            LPad(Cast("id", CharField()), 5, Value("0")),
+        ),
+    )
+    search_fields = [
+        "client__name",
+        "client__email",
+        "client__code",
+        "project__name",
+        "project__code",
+        "search_code",
+    ]
     action_serializers = {
         "list": InvoiceListSerializer,
         "cross_due_date": InvoiceListSerializer,
