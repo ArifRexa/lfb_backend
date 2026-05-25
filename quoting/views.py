@@ -468,6 +468,9 @@ class ProposalViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def send(self, request, pk=None):
+        import logging
+        _logger = logging.getLogger(__name__)
+
         proposal = self.get_object()
         if not proposal.can_send():
             return Response(
@@ -479,6 +482,24 @@ class ProposalViewSet(viewsets.ModelViewSet):
                 {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        html = proposal.html_design or ""
+        has_quote_block = (
+            "data-proposal-quote-section" in html or "class=\"line-items\"" in html
+        )
+        quote_has_items = False
+        if hasattr(proposal, "quote") and proposal.quote:
+            quote_has_items = (
+                proposal.quote.line_items.exists() or proposal.quote.service_lines.exists()
+            )
+        if not has_quote_block and quote_has_items:
+            _logger.warning(
+                "Proposal %s (quote %s) sent without a pricing/quote block in html_design. "
+                "The frontend Quotation block may not have been injected.",
+                proposal.pk,
+                proposal.quote_id,
+            )
+
         now = timezone.now()
         if proposal.expiry_date and proposal.expiry_date < now:
             return Response(
