@@ -387,7 +387,7 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
     send=extend_schema(
         request=None,
         responses={
-            200: ProposalSerializer,
+            202: ProposalSerializer,
             400: OpenApiResponse(description="Cannot send proposal in current status"),
         },
     ),
@@ -427,16 +427,24 @@ class ProposalViewSet(viewsets.ModelViewSet):
         proposal_id = proposal.pk
         try:
             with transaction.atomic():
-                proposal.mark_sent()
+                proposal.mark_sending()
                 proposal.save(
-                    update_fields=["status", "sent_at", "expiry_date", "updated_at"]
+                    update_fields=[
+                        "status",
+                        "send_error",
+                        "expiry_date",
+                        "updated_at",
+                    ]
                 )
                 transaction.on_commit(
                     lambda: send_proposal_email_task.delay(proposal_id)
                 )
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(ProposalSerializer(proposal).data)
+        return Response(
+            ProposalSerializer(proposal).data,
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 @extend_schema_view(
