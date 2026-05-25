@@ -5,6 +5,8 @@ from .operations_tools import (
     GetVendorLeadTimesTool,
     GetVendorSpendTool,
     GetClientCOHistoryTool,
+    GetBillableTasksReportTool,
+    GetProjectTimeTrackingReportTool,
 )
 from .inventory_tools import GetInventoryStatusTool, GetStockMovementsTool
 
@@ -17,6 +19,8 @@ ORM_REPORTING_TOOLS = [
     GetVendorLeadTimesTool(),
     GetVendorSpendTool(),
     GetClientCOHistoryTool(),
+    GetBillableTasksReportTool(),
+    GetProjectTimeTrackingReportTool(),
     GetInventoryStatusTool(),
     GetStockMovementsTool(),
 ]
@@ -31,6 +35,8 @@ __all__ = [
     "GetVendorLeadTimesTool",
     "GetVendorSpendTool",
     "GetClientCOHistoryTool",
+    "GetBillableTasksReportTool",
+    "GetProjectTimeTrackingReportTool",
     "GetInventoryStatusTool",
     "GetStockMovementsTool",
 ]
