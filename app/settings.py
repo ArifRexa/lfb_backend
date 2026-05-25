@@ -524,16 +524,13 @@ META_GRAPH_API_VERSION = env.str("META_GRAPH_API_VERSION", "v21.0")
 META_OAUTH_SCOPES = env.list(
     "META_OAUTH_SCOPES",
     default=[
-        "pages_show_list",
-        "pages_read_engagement",
-        "pages_manage_posts",
-        "pages_manage_metadata",
-        "read_insights",
-        "instagram_basic",
-        "instagram_content_publish",
-        "instagram_manage_insights",
+        "ads_management",
+        "ads_read",
         "business_management",
-        "publish_video",
+        "pages_manage_ads",
+        "pages_manage_metadata",
+        "pages_read_engagement",
+        "pages_show_list",
     ],
 )
 
