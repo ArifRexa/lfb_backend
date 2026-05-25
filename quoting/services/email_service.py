@@ -4,6 +4,7 @@ import logging
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 
+from app.tasks import send_gmail_emails
 from app.utils.crypto import decrypt_text
 from quoting.models import Proposal
 
@@ -54,4 +55,6 @@ def send_proposal_email(proposal: Proposal) -> None:
         to=[proposal.client_email],
     )
     email.attach_alternative(html_body, "text/html")
-    email.send(fail_silently=False)
+    # Bypass GmailBackend.send_messages() async queue. send in-process so the 
+    # proposal task only complete after the Gmail API run and we can log any exceptions.
+    send_gmail_emails([email])

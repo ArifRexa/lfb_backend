@@ -11,6 +11,9 @@ from quoting.services.email_service import send_proposal_email
 
 logger = logging.getLogger(__name__)
 
+PROPOSAL_EMAIL_MAX_RETRIES = 3
+PROPOSAL_EMAIL_RETRY_DELAY_SECONDS = 30
+
 
 @shared_task(name="quoting.tasks.expire_old_quotes")
 def expire_old_quotes():
@@ -85,9 +88,57 @@ def expire_old_quotes():
         "expired_proposal_count": expired_proposal_count,
     }
 
-@shared_task(name="quoting.tasks.send_proposal_email")
-def send_proposal_email_task(proposal_id: int):
-    from quoting.models import Proposal
 
-    proposal = Proposal.objects.select_related("quote").get(pk=proposal_id)
-    send_proposal_email(proposal)
+@shared_task(
+    name="quoting.tasks.send_proposal_email",
+    bind=True,
+    max_retries=PROPOSAL_EMAIL_MAX_RETRIES,
+    default_retry_delay=PROPOSAL_EMAIL_RETRY_DELAY_SECONDS,
+)
+def send_proposal_email_task(self, proposal_id: int):
+    from quoting.models import Proposal, ProposalStatusChoices
+
+    try:
+        proposal = Proposal.objects.select_related("quote").get(pk=proposal_id)
+    except Proposal.DoesNotExist:
+        logger.error("Proposal %s not found for email task", proposal_id)
+        return {"success": False, "error": "proposal_not_found"}
+
+    if proposal.status != ProposalStatusChoices.SENDING:
+        logger.warning(
+            "Skipping proposal email for %s: status is '%s', expected 'sending'",
+            proposal_id,
+            proposal.status,
+        )
+        return {"success": False, "error": "invalid_status", "status": proposal.status}
+
+    try:
+        send_proposal_email(proposal)
+    except Exception as exc:
+        attempt = self.request.retries + 1
+        max_attempts = self.max_retries + 1
+        logger.warning(
+            "Proposal email failed (proposal_id=%s, attempt=%s/%s): %s",
+            proposal_id,
+            attempt,
+            max_attempts,
+            exc,
+        )
+        if self.request.retries >= self.max_retries:
+            proposal.mark_failed(str(exc))
+            proposal.save(update_fields=["status", "send_error", "updated_at"])
+            logger.error(
+                "Proposal %s marked failed after %s email attempts: %s",
+                proposal_id,
+                max_attempts,
+                exc,
+            )
+            return {"success": False, "error": str(exc)}
+        raise self.retry(exc=exc)
+
+    proposal.mark_sent()
+    proposal.save(
+        update_fields=["status", "sent_at", "send_error", "expiry_date", "updated_at"]
+    )
+    logger.info("Proposal %s email sent successfully", proposal_id)
+    return {"success": True, "proposal_id": proposal_id}
