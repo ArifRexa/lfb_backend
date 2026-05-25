@@ -28,12 +28,21 @@ class SlackOAuthService:
 
     # Required OAuth scopes (Bot Token Scopes)
     SCOPES = [
-        "channels:read",        # Read public channel info
-        "channels:history",     # Read messages from public channels
-        "channels:join",        # Allows bot to join public channels automatically
-        "groups:read",          # Read private channel info
-        "groups:history",       # Read messages from private channels
-        "users:read",           # Read user profile info
+        "channels:history",     # View messages in public channels
+        "channels:join",        # Join public channels
+        "channels:read",        # View basic info about public channels
+        "chat:write",          # Send messages as @Super
+        "chat:write.public",   # Send messages to channels @Super isn't a member of
+        "groups:history",      # View messages in private channels
+        "groups:read",         # View basic info about private channels
+        "im:history",          # View messages in direct messages
+        "im:read",             # View basic info about direct messages
+        "im:write",            # Start direct messages with people
+        "mpim:history",        # View messages in group direct messages
+        "mpim:read",           # View basic info about group direct messages
+        "team:read",           # View workspace name, email domain, and icon
+        "users:read",          # View people in workspace
+        "users:write",         # Set presence for @Super
     ]
 
     @staticmethod

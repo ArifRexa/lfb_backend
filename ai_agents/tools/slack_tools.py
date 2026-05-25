@@ -134,6 +134,7 @@ class SendSlackMessageTool(BaseTool):
     """
     Tool to send a message to a Slack channel.
     Use this to notify stakeholders or respond to conversations.
+    Messages are saved to the SlackMessage model for tracking.
     """
     name: str = "send_slack_message"
     description: str = """
@@ -185,9 +186,32 @@ class SendSlackMessageTool(BaseTool):
             )
 
             if response.get('ok'):
+                message_ts = response.get('ts')
+
+                # Determine workspace from account
+                workspace_name = slack_channel.account.workspace_name.lower() if slack_channel.account.workspace_name else 'lfb'
+                workspace = 'lfb' if 'lfb' in workspace_name else 'hb'
+
+                # Determine user info - use bot user ID for outbound messages
+                bot_user_id = slack_channel.account.bot_user_id
+                bot_user_name = slack_channel.account.bot_user_id or 'bravo'
+
+                # Save message to SlackMessage model (outbound=True)
+                SlackMessage.objects.create(
+                    channel=slack_channel,
+                    workspace=workspace,
+                    slack_user_id=bot_user_id,
+                    slack_user_name=bot_user_name,
+                    message_text=message,
+                    message_ts=message_ts,
+                    thread_ts=thread_ts,
+                    raw_json=response,
+                    is_outbound=True,
+                )
+
                 return {
                     'success': True,
-                    'message_ts': response.get('ts'),
+                    'message_ts': message_ts,
                     'channel': slack_channel.channel_name,
                     'message': 'Message sent successfully'
                 }

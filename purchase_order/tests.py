@@ -93,12 +93,12 @@ class OrderFollowUpFieldTests(TestCase):
         """Test 'sent' status exists in OrderStatusChoices."""
         self.assertIn("sent", OrderStatusChoices.values)
 
-    def test_order_sent_at_field(self):
-        """Test order has sent_at field."""
-        self.order.status = OrderStatusChoices.SENT
-        self.order.sent_at = timezone.now()
+    def test_order_placed_at_field(self):
+        """Test order has placed_at field."""
+        self.order.status = OrderStatusChoices.PLACED
+        self.order.placed_at = timezone.now()
         self.order.save()
-        self.assertIsNotNone(self.order.sent_at)
+        self.assertIsNotNone(self.order.placed_at)
 
     def test_order_original_send_message_id(self):
         """Test order can store original_send_message_id."""
@@ -125,16 +125,16 @@ class OrderFollowUpFieldTests(TestCase):
         summary = self.order.line_summary()
         self.assertEqual(summary, "No items")
 
-    def test_order_days_since_sent_not_sent(self):
-        """Test days_since_sent returns 0 when not sent."""
-        self.assertEqual(self.order.days_since_sent, 0)
+    def test_order_days_since_placed_not_placed(self):
+        """Test days_since_placed returns 0 when not placed."""
+        self.assertEqual(self.order.days_since_placed, 0)
 
-    def test_order_days_since_sent_sent(self):
-        """Test days_since_sent calculates correctly."""
-        self.order.status = OrderStatusChoices.SENT
-        self.order.sent_at = timezone.now() - timedelta(days=3)
+    def test_order_days_since_placed_placed(self):
+        """Test days_since_placed calculates correctly."""
+        self.order.status = OrderStatusChoices.PLACED
+        self.order.placed_at = timezone.now() - timedelta(days=3)
         self.order.save()
-        self.assertGreaterEqual(self.order.days_since_sent, 3)
+        self.assertGreaterEqual(self.order.days_since_placed, 3)
 
     def test_order_total_returns_zero_when_no_items(self):
         """Test total returns 0 when no items."""
