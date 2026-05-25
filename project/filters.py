@@ -131,6 +131,8 @@ class TaskFilterSet(BaseModelFilterSet):
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
     client = filters.NumberFilter(field_name="project__client")
     due_at = filters.DateFilter(field_name="due_at", lookup_expr="date")
+    due_at_after = filters.DateFilter(field_name="due_at", lookup_expr="date__gte")
+    due_at_before = filters.DateFilter(field_name="due_at", lookup_expr="date__lte")
     due_at_week = filters.NumberFilter(field_name="due_at", lookup_expr="week")
     due_at_month = filters.NumberFilter(field_name="due_at", lookup_expr="month")
     due_at_year = filters.NumberFilter(field_name="due_at", lookup_expr="year")
@@ -342,6 +344,8 @@ class TaskFilterSet(BaseModelFilterSet):
             "section",
             "is_billable",
             "due_period",
+            "due_at_after",
+            "due_at_before",
         ]
 
 
