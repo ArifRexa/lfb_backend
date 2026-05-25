@@ -25,11 +25,20 @@ from ai_agents.tools._scope import client_must
 
 logger = logging.getLogger(__name__)
 
-# In-memory cache for generated proposal sections.
-# Key: quote_id (int) → value: full sections dict.
-# Populated by GenerateProposalSectionsTool, consumed by CreateProposalFromQuoteTool.
-# Avoids forcing the agent LLM to relay 14K+ of text through its context window.
-_sections_cache: Dict[int, Dict[str, str]] = {}
+def _cache_sections(quote_id: int, sections: Dict[str, str]) -> None:
+    """Store generated sections in Django cache (survives HITL approval wait)."""
+    from django.core.cache import cache
+    cache.set(f"proposal_sections:{quote_id}", sections, timeout=3600)
+
+
+def _pop_cached_sections(quote_id: int) -> Optional[Dict[str, str]]:
+    """Retrieve and remove cached sections for a quote."""
+    from django.core.cache import cache
+    key = f"proposal_sections:{quote_id}"
+    sections = cache.get(key)
+    if sections:
+        cache.delete(key)
+    return sections
 
 
 # ---------------------------------------------------------------------------
@@ -334,7 +343,7 @@ class GenerateProposalSectionsTool(BaseTool):
 
         # Cache full sections so create_proposal_from_quote can retrieve them
         # without the agent LLM having to relay 14K+ of text.
-        _sections_cache[quote_id] = sections
+        _cache_sections(quote_id, sections)
 
         # Return a compact summary to the agent LLM (not the full 14K).
         section_previews = {
@@ -365,14 +374,6 @@ class GenerateProposalSectionsTool(BaseTool):
 class CreateProposalFromQuoteInput(BaseModel):
     quote_id: int = Field(description="ID of the Quote to build the proposal from")
     client_email: str = Field(description="Email address to send the proposal to")
-    generated_sections: Optional[Dict[str, str]] = Field(
-        default=None,
-        description=(
-            "Pre-generated section text from generate_proposal_sections. "
-            "Keys: intro_letter, opportunity_summary, approach, terms. "
-            "If omitted, generic placeholder text is used."
-        ),
-    )
     template_id: Optional[int] = Field(
         default=None,
         description="ProposalTemplate ID to use. If omitted, auto-selected based on quote type.",
@@ -409,7 +410,6 @@ class CreateProposalFromQuoteTool(BaseTool):
         self,
         quote_id: int,
         client_email: str,
-        generated_sections: Optional[Dict[str, str]] = None,
         template_id: Optional[int] = None,
         valid_days: int = 30,
     ) -> Dict[str, Any]:
@@ -428,9 +428,9 @@ class CreateProposalFromQuoteTool(BaseTool):
         if (denied := client_must()):
             return {"success": False, "error": denied}
 
-        # Pull from cache if agent didn't pass sections explicitly
-        if not generated_sections and quote_id in _sections_cache:
-            generated_sections = _sections_cache.pop(quote_id)
+        # Pull generated sections from cache (populated by generate_proposal_sections)
+        generated_sections = _pop_cached_sections(quote_id)
+        if generated_sections:
             logger.info("Loaded cached sections for quote %d (%d chars)",
                         quote_id, sum(len(v) for v in generated_sections.values()))
 
