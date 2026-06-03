@@ -61,11 +61,12 @@ class MetaOAuthService:
 
     @classmethod
     def get_authorization_url(cls, state: str) -> str:
-        """Build the Facebook OAuth dialog URL."""
+        """Build the Facebook OAuth dialog URL.
+        Args:
+            state: A signed JWT carrying client_id + initiating user id.
+        """
         if not settings.META_APP_ID or not settings.META_REDIRECT_URI:
-            raise MetaOAuthError(
-                "META_APP_ID / META_REDIRECT_URI not configured."
-            )
+            raise MetaOAuthError("META_APP_ID / META_REDIRECT_URI not configured.")
 
         params = {
             "client_id": settings.META_APP_ID,
@@ -95,9 +96,7 @@ class MetaOAuthService:
         return cls._raise_or_json(resp, "exchange_code_for_token")
 
     @classmethod
-    def exchange_for_long_lived_token(
-        cls, short_lived_token: str
-    ) -> dict[str, Any]:
+    def exchange_for_long_lived_token(cls, short_lived_token: str) -> dict[str, Any]:
         """Swap a short-lived user token for a ~60 day long-lived token."""
         params = {
             "grant_type": "fb_exchange_token",
@@ -131,8 +130,7 @@ class MetaOAuthService:
         url = cls._graph_url("me/accounts")
         params = {
             "fields": (
-                "id,name,category,access_token,"
-                "instagram_business_account{id,username}"
+                "id,name,category,access_token,instagram_business_account{id,username}"
             ),
             "access_token": user_access_token,
             "limit": 100,
@@ -171,9 +169,7 @@ class MetaOAuthService:
 
         expires_in = long_lived_token_data.get("expires_in")
         token_expires_at = (
-            timezone.now() + timedelta(seconds=int(expires_in))
-            if expires_in
-            else None
+            timezone.now() + timedelta(seconds=int(expires_in)) if expires_in else None
         )
 
         account, created = MetaAccount.objects.update_or_create(

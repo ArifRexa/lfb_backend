@@ -35,7 +35,7 @@ router.register(
     r"date_change_requests", content.DateChangeRequestViewSet, basename="dcr"
 )
 router.register(
-    r"design_briefs", design_briefs.StaticDesignBriefViewSet, basename="brief"
+    r"design-briefs", design_briefs.StaticDesignBriefViewSet, basename="brief"
 )
 
 router.register(
@@ -45,7 +45,7 @@ router.register(
 )
 
 router.register(
-    r"social_accounts",
+    r"social-accounts",
     social_accounts.SocialAccountsViewSet,
     basename="social-accounts",
 )

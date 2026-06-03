@@ -767,12 +767,8 @@ class ClientSocialAccount(ModelMixin):
             models.CheckConstraint(
                 name="exactly_one_provider_fk",
                 condition=(
-                    models.Q(
-                        meta_page__isnull=False, tiktok_account__isnull=True
-                    )
-                    | models.Q(
-                        meta_page__isnull=True, tiktok_account__isnull=False
-                    )
+                    models.Q(meta_page__isnull=False, tiktok_account__isnull=True)
+                    | models.Q(meta_page__isnull=True, tiktok_account__isnull=False)
                 ),
             ),
             # The populated FK must match the provider string.
@@ -808,18 +804,14 @@ class ClientSocialAccount(ModelMixin):
         tiktok_set = self.tiktok_account_id is not None
 
         if meta_set == tiktok_set:
-            raise ValidationError(
-                "Set exactly one of meta_page or tiktok_account."
-            )
+            raise ValidationError("Set exactly one of meta_page or tiktok_account.")
 
         if self.provider in (
             SocialProviderChoices.FACEBOOK,
             SocialProviderChoices.INSTAGRAM,
         ):
             if not meta_set:
-                raise ValidationError(
-                    f"provider={self.provider} requires meta_page."
-                )
+                raise ValidationError(f"provider={self.provider} requires meta_page.")
             if (
                 self.provider == SocialProviderChoices.INSTAGRAM
                 and self.meta_page
@@ -830,6 +822,4 @@ class ClientSocialAccount(ModelMixin):
                 )
         elif self.provider == SocialProviderChoices.TIKTOK:
             if not tiktok_set:
-                raise ValidationError(
-                    "provider=tiktok requires tiktok_account."
-                )
+                raise ValidationError("provider=tiktok requires tiktok_account.")

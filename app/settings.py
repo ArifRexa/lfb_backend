@@ -514,22 +514,23 @@ SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
 META_APP_ID = env.str("META_APP_ID", "")
 META_APP_SECRET = env.str("META_APP_SECRET", "")
 META_REDIRECT_URI = env.str(
-    "META_REDIRECT_URI", "http://localhost:8000/api/social/social_accounts/meta/callback/"
+    "META_REDIRECT_URI",
+    "http://localhost:8000/api/v1/social/social-accounts/meta/callback/",
 )
 META_GRAPH_API_VERSION = env.str("META_GRAPH_API_VERSION", "v21.0")
 # Defaults cover read + publish + insights for FB Pages and IG Business.
+# pages_manage_posts / instagram_content_publish require App Review (or app-role
+# test users in Development mode). Re-connect Meta after changing scopes.
 META_OAUTH_SCOPES = env.list(
     "META_OAUTH_SCOPES",
     default=[
-        "pages_show_list",
-        "pages_read_engagement",
-        "pages_manage_posts",
-        "pages_manage_metadata",
-        "read_insights",
-        "instagram_basic",
-        "instagram_content_publish",
-        "instagram_manage_insights",
+        "ads_management",
+        "ads_read",
         "business_management",
+        "pages_manage_ads",
+        "pages_manage_metadata",
+        "pages_read_engagement",
+        "pages_show_list",
     ],
 )
 
@@ -541,7 +542,7 @@ TIKTOK_CLIENT_KEY = env.str("TIKTOK_CLIENT_KEY", "")
 TIKTOK_CLIENT_SECRET = env.str("TIKTOK_CLIENT_SECRET", "")
 TIKTOK_REDIRECT_URI = env.str(
     "TIKTOK_REDIRECT_URI",
-    "http://localhost:8000/api/social/social_accounts/tiktok/callback/",
+    "http://localhost:8000/api/v1/social/social-accounts/tiktok/callback/",
 )
 TIKTOK_OAUTH_SCOPES = env.list(
     "TIKTOK_OAUTH_SCOPES",
