@@ -35,6 +35,29 @@ class UserRoleChoices(TextChoices):
         return reporting_map.get(role, None)
 
 
+class DashboardRoleChoices(TextChoices):
+    MICHAEL_CEO = "michael_ceo", "Michael CEO"
+    JACQUELINE_CARPENTER_BUSINESS = (
+        "jacqueline_carpenter_business",
+        "Jacqueline Carpenter Business",
+    )
+    MARIEL_RAMSEY_LEAD_DESIGNER = (
+        "mariel_ramsey_lead_designer",
+        "Mariel Ramsey Lead Designer",
+    )
+    SOPHIA_PROJECT_MANAGER = "sophia_project_manager", "Sophia Project Manager"
+    WILLIAM_WARHOUSE = "william_warhouse", "William Warehouse"
+    JANA_MISENER_PRODUCTION_LEAD = (
+        "jana_misener_production_lead",
+        "Jana Misener Production Lead",
+    )
+    CARTER_LANE_SR_PHOTOGRAPHER = (
+        "carter_lane_sr_photographer",
+        "Carter Lane Sr. Photographer",
+    )
+    ANDY_STRATEGY_LEAD = "andy_strategy_lead", "Andy Strategy Lead"
+
+
 class AccessHaltReasonChoices(TextChoices):
     APPLICATION_PENDING = "application_pending", "Application Pending"
     SUBSCRIPTION_EXPIRED = "subscription_expired", "Subscription Expired"

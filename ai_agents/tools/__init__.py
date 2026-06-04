@@ -259,6 +259,12 @@ from .quote_tools import (
     DeleteQuoteTool,
 )
 
+# Quoting proposal content tools (read/update html_design + json_design)
+from .quoting_proposal_content_tools import (
+    GetQuotingProposalContentTool,
+    UpdateQuotingProposalContentTool,
+)
+
 
 __all__ = [
     # Project tools
@@ -451,4 +457,7 @@ __all__ = [
     "RequestQuoteRevisionTool",
     "ConvertQuoteToOrderTool",
     "DeleteQuoteTool",
+    # Quoting proposal content tools
+    "GetQuotingProposalContentTool",
+    "UpdateQuotingProposalContentTool",
 ]

@@ -60,12 +60,6 @@ class Order(ModelMixin):
         null=True,
         blank=True,
     )
-    sent_at = models.DateTimeField(
-        null=True,
-        blank=True,
-        editable=False,
-        help_text="When the PO was sent to the vendor",
-    )
     placed_at = models.DateTimeField(
         null=True,
         blank=True,
@@ -166,10 +160,10 @@ class Order(ModelMixin):
         return ", ".join(summary_parts)
 
     @property
-    def days_since_sent(self) -> int:
-        if not self.sent_at:
+    def days_since_placed(self) -> int:
+        if not self.placed_at:
             return 0
-        return (timezone.now() - self.sent_at).days
+        return (timezone.now() - self.placed_at).days
 
     @property
     def total(self) -> Decimal:

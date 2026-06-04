@@ -129,7 +129,16 @@ class SlackMessage(ModelMixin):
         SlackChannel,
         on_delete=models.CASCADE,
         related_name='messages',
-        help_text="Channel this message belongs to"
+        help_text="Channel this message belongs to (for received messages)",
+        null=True,
+        blank=True,
+    )
+    workspace = models.CharField(
+        max_length=8,
+        choices=[('lfb', 'LFB'), ('hb', 'HB')],
+        help_text="Which Slack workspace this message is for",
+        null=True,
+        blank=True,
     )
     slack_user_id = models.CharField(
         max_length=255,
@@ -164,6 +173,10 @@ class SlackMessage(ModelMixin):
         blank=True,
         null=True,
         help_text="Full Slack message payload for reference"
+    )
+    is_outbound = models.BooleanField(
+        default=False,
+        help_text="True if this message was sent by Bravo (outbound), False if received (inbound)"
     )
 
     class Meta:

@@ -23,6 +23,7 @@ Frontmatter convention::
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Iterable
 
 from ai_agents.vault.loader import VaultLoader, VaultNote
@@ -30,6 +31,8 @@ from ai_agents.vault.loader import VaultLoader, VaultNote
 
 SKILL_TAG = "skill"
 SKILLS_DIR_PREFIX = "skills/"
+RULES_CATEGORY = "rules"
+DEFAULT_RULES_DIR = Path(__file__).resolve().parent.parent / "vault" / "default_rules"
 
 
 @dataclass
@@ -133,3 +136,84 @@ def compose_skills_prompt(skills: Iterable[Skill]) -> str:
             f"[Skill: {skill.title} ({skill.path})]\n{skill.body}".strip()
         )
     return "\n\n---\n\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Proposal rules (vault-based, with bundled fallback)
+# ---------------------------------------------------------------------------
+
+def _load_default_rules() -> list[Skill]:
+    """Load bundled default rules from ai_agents/vault/default_rules/."""
+    import frontmatter as _fm
+
+    skills: list[Skill] = []
+    if not DEFAULT_RULES_DIR.is_dir():
+        return skills
+    for md in sorted(DEFAULT_RULES_DIR.glob("*.md")):
+        try:
+            post = _fm.load(str(md))
+        except Exception:
+            continue
+        fm = dict(post.metadata) if post.metadata else {}
+        skill_name = str(fm.get("skill_name") or md.stem)
+        applies = fm.get("applies_to") or []
+        if isinstance(applies, str):
+            applies = [s.strip() for s in applies.replace(",", " ").split() if s.strip()]
+        skills.append(Skill(
+            name=skill_name,
+            title=fm.get("title", md.stem),
+            category=str(fm.get("category") or "rules"),
+            applies_to=[str(a) for a in applies],
+            path=f"default_rules/{md.name}",
+            body=(post.content or "").strip(),
+        ))
+    return skills
+
+
+def list_rules(project_type: str | None = None) -> list[Skill]:
+    """Load all rules skills. Bundled defaults as base, vault overrides on top.
+
+    Merge strategy: start with bundled defaults, then overlay any vault rules
+    by skill_name. Vault note with same skill_name replaces the bundled one.
+    """
+    defaults = _load_default_rules()
+    vault_rules = list_skills(category=RULES_CATEGORY)
+
+    merged: dict[str, Skill] = {}
+    for s in defaults:
+        merged[s.name] = s
+    for s in vault_rules:
+        merged[s.name] = s
+
+    result = list(merged.values())
+
+    if project_type:
+        result = [
+            s for s in result
+            if not s.applies_to or project_type in s.applies_to
+        ]
+
+    result.sort(key=lambda s: s.name)
+    return result
+
+
+def get_rules_for_project_type(project_type: str) -> list[Skill]:
+    """Load universal rules + project-type-specific rules."""
+    return list_rules(project_type=project_type)
+
+
+def compose_rules_prompt(project_type: str | None = None) -> str:
+    """Build a single LLM system prompt fragment from all applicable rules."""
+    rules = list_rules(project_type=project_type)
+    if not rules:
+        return ""
+    parts: list[str] = []
+    for rule in rules:
+        if not rule.body:
+            continue
+        parts.append(f"## {rule.title}\n\n{rule.body}")
+    return (
+        "# LFB Proposal Rules & Guidelines\n\n"
+        "Follow these rules exactly when generating proposal content.\n\n"
+        + "\n\n---\n\n".join(parts)
+    )

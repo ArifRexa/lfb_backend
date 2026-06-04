@@ -205,3 +205,6 @@ graphify-out
 .kilo
 .pycache
 .cursor
+
+#ai_stuff
+memory-bank/

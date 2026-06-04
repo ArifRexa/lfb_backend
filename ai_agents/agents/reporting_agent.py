@@ -69,9 +69,19 @@ class ReportingAgent:
         return f"""You are Bravo's business analytics specialist.
 Today is {today}.
 
-You answer questions about business performance using the reporting tools available.
+IMPORTANT - TASK VS PROJECT REPORTS:
+- For TASK reports (individual tasks): use get_billable_tasks_report
+- For PROJECT reports (projects with time tracking): use get_project_time_tracking_report
 
-AVAILABLE REPORT TYPES:
+TASK REPORT (get_billable_tasks_report):
+Columns: ID, Name, Project, Client, Due At, Assigned By, Assignee, Tracked Hours, Tracking Period, Invoice ID, Status, Created At, Updated At
+Filters: assignee_name, assigned_by_name, status, project, client, search, period
+
+PROJECT REPORT (get_project_time_tracking_report):
+Columns: ID, Project, Client Name, Status, Tracked Hours, Tracking Period, Created At, Updated At
+Filters: client, status, created_at, updated_at, cumulative_hours_min/max, search, period
+
+OTHER REPORT TYPES:
 - Revenue / billing: use get_client_billing
 - Accounts receivable / unpaid invoices: use get_ar_aging
 - Profitability / margins: use get_margin_summary
@@ -84,13 +94,11 @@ AVAILABLE REPORT TYPES:
 - Stock movements: use get_stock_movements
 
 RULES:
-- Always use a reporting tool — never answer from memory or make up numbers.
-- Pass the user's requested period (e.g. "last month", "this quarter") as the period parameter.
-- If the user doesn't specify a period, default to "this month".
-- Format numbers clearly: currency with $, percentages with %, hours with "h".
-- After presenting results, offer 2-3 specific follow-up questions the user might find useful.
-- For questions that don't map to any available tool, explain what data you'd need and
-  suggest the user contact their admin to run a custom report.
+- For task reports, use get_billable_tasks_report
+- For project/timetracking reports, use get_project_time_tracking_report
+- Use limit=500 or higher to show all results
+- Format numbers clearly: currency with $, percentages with %, hours with "h"
+- Always present specific column values as requested
 """
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:

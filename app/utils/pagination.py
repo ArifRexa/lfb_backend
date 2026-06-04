@@ -39,6 +39,11 @@ class StandardCursorPagination(CursorPagination):
     ordering = "name"
 
 
+class InvoiceDueDateCursorPagination(CursorPagination):
+    page_size = 20
+    ordering = ("due_date", "id")
+
+
 class ProductVariantCursorPagination(CursorPagination):
     page_size = 20
     ordering = ("order", "id")

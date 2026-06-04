@@ -30,6 +30,7 @@ from quoting.models import (
     ShippingMarkupRule,
     QuoteStatusChoices,
     Proposal,
+    ProposalStatusChoices,
     ProposalTemplate,
 )
 from quoting.serializers import (
@@ -382,12 +383,39 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         serializer.save(created_by=self.request.user)
 
+    @action(detail=True, methods=["post"], url_path="save_design")
+    def save_design(self, request, pk=None):
+        """
+        Called by the GrapesJS template builder when Michael saves a template design.
+
+        POST /api/v1/quoting/proposal-templates/{id}/save_design/
+        Body: { "json_design": {...grapesjs state...}, "html_design": "..." }
+
+        Only updates the design fields — does not touch name, merch_items, etc.
+        Returns the full updated template.
+        """
+        template = self.get_object()
+        json_design = request.data.get("json_design")
+        html_design = request.data.get("html_design", "")
+
+        if json_design is None:
+            return Response(
+                {"error": "json_design is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        template.json_design = json_design
+        template.html_design = html_design
+        template.save(update_fields=["json_design", "html_design"])
+
+        return Response(ProposalTemplateSerializer(template, context={"request": request}).data)
+
 
 @extend_schema_view(
     send=extend_schema(
         request=None,
         responses={
-            200: ProposalSerializer,
+            202: ProposalSerializer,
             400: OpenApiResponse(description="Cannot send proposal in current status"),
         },
     ),
@@ -405,8 +433,44 @@ class ProposalViewSet(viewsets.ModelViewSet):
             return ProposalListSerializer
         return ProposalSerializer
 
+    @action(detail=True, methods=["post"], url_path="save_design")
+    def save_design(self, request, pk=None):
+        """
+        Called by the GrapesJS proposal editor when staff saves their edits.
+
+        POST /api/v1/quoting/proposals/{id}/save_design/
+        Body: { "json_design": {...grapesjs state...}, "html_design": "..." }
+
+        Only allowed while proposal is in DRAFT status.
+        Returns the updated proposal.
+        """
+        proposal = self.get_object()
+        if proposal.status != ProposalStatusChoices.DRAFT:
+            return Response(
+                {"error": f"Cannot edit proposal design after it has been {proposal.status}."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        json_design = request.data.get("json_design")
+        html_design = request.data.get("html_design", "")
+
+        if json_design is None:
+            return Response(
+                {"error": "json_design is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        proposal.json_design = json_design
+        proposal.html_design = html_design
+        proposal.save(update_fields=["json_design", "html_design", "updated_at"])
+
+        return Response(ProposalSerializer(proposal, context={"request": request}).data)
+
     @action(detail=True, methods=["post"])
     def send(self, request, pk=None):
+        import logging
+        _logger = logging.getLogger(__name__)
+
         proposal = self.get_object()
         if not proposal.can_send():
             return Response(
@@ -418,6 +482,24 @@ class ProposalViewSet(viewsets.ModelViewSet):
                 {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        html = proposal.html_design or ""
+        has_quote_block = (
+            "data-proposal-quote-section" in html or "class=\"line-items\"" in html
+        )
+        quote_has_items = False
+        if hasattr(proposal, "quote") and proposal.quote:
+            quote_has_items = (
+                proposal.quote.line_items.exists() or proposal.quote.service_lines.exists()
+            )
+        if not has_quote_block and quote_has_items:
+            _logger.warning(
+                "Proposal %s (quote %s) sent without a pricing/quote block in html_design. "
+                "The frontend Quotation block may not have been injected.",
+                proposal.pk,
+                proposal.quote_id,
+            )
+
         now = timezone.now()
         if proposal.expiry_date and proposal.expiry_date < now:
             return Response(
@@ -427,16 +509,24 @@ class ProposalViewSet(viewsets.ModelViewSet):
         proposal_id = proposal.pk
         try:
             with transaction.atomic():
-                proposal.mark_sent()
+                proposal.mark_sending()
                 proposal.save(
-                    update_fields=["status", "sent_at", "expiry_date", "updated_at"]
+                    update_fields=[
+                        "status",
+                        "send_error",
+                        "expiry_date",
+                        "updated_at",
+                    ]
                 )
                 transaction.on_commit(
                     lambda: send_proposal_email_task.delay(proposal_id)
                 )
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
-        return Response(ProposalSerializer(proposal).data)
+        return Response(
+            ProposalSerializer(proposal).data,
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 @extend_schema_view(
@@ -510,13 +600,28 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
             with transaction.atomic():
                 if action == "approve":
                     proposal.mark_approved()
+                    proposal.save()
+                    # Fan-out: create CO + POs atomically (runs inside this same transaction)
+                    from quoting.services.fanout import ProposalApprovalFanOut
+                    import logging as _logging
+                    fan_result = ProposalApprovalFanOut.execute(proposal)
+                    if not fan_result.get("success"):
+                        _logging.getLogger(__name__).warning(
+                            "Proposal %s approved but fan-out failed: %s",
+                            proposal.pk, fan_result.get("error"),
+                        )
+                    else:
+                        # QuoteConverter set proposal.status=converted on a fresh DB instance;
+                        # refresh so the response reflects the final state.
+                        proposal.refresh_from_db()
                 elif action == "reject":
                     proposal.mark_rejected()
+                    proposal.save()
                 else:
                     revision = ProposalRevisionSerializer(data=request.data)
                     revision.is_valid(raise_exception=True)
                     proposal.mark_revision_requested(revision.validated_data["comment"])
-                proposal.save()
+                    proposal.save()
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 

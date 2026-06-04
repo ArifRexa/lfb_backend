@@ -44,6 +44,18 @@ from ai_agents.tools.project_management_tools import SearchProjectsTool, GetProj
 from ai_agents.tools.memory_tools import RememberPreferenceTool
 from ai_agents.tools.inventory_tools import SearchProductsTool, SearchInventoryProductsTool, GetInventoryProductDetailsTool
 from ai_agents.tools.client_write_tools import ClientApproveQuoteTool
+from ai_agents.tools.proposal_creation_tools import (
+    GenerateProposalSectionsTool,
+    CreateProposalFromQuoteTool,
+)
+from ai_agents.tools.scope_extraction_tools import (
+    DigestScopeFromFirefliesTool,
+    DigestScopeFromEmailTool,
+)
+from ai_agents.tools.fireflies_tools import (
+    SearchFirefliesMeetingsTool,
+    GetFirefliesMeetingDetailsTool,
+)
 
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
@@ -102,6 +114,14 @@ class QuoteAgent:
             RememberPreferenceTool(),
             # Client portal — client-side quote approval (HITL-gated)
             ClientApproveQuoteTool(),
+            # Proposal creation from confirmed quotes
+            GenerateProposalSectionsTool(),
+            CreateProposalFromQuoteTool(),
+            # Scope extraction from Fireflies meetings / emails
+            SearchFirefliesMeetingsTool(),
+            GetFirefliesMeetingDetailsTool(),
+            DigestScopeFromFirefliesTool(),
+            DigestScopeFromEmailTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:
@@ -234,6 +254,126 @@ Search helpers:
    - ALWAYS include the quote code in your response: "Quote **QT-00042** has been created in DRAFT status."
    - Show the subtotal and total
    - DO NOT call create_quote again — if user says "yes" or "create it" after seeing the quote code, just confirm the existing quote was already created
+   - ALWAYS offer to build the full Proposal document. The output is ALWAYS a Proposal — never just a "quote PDF".
+     The Quote is the *pricing section* embedded inside the Proposal's Investment section.
+     Tailor your offer based on what the quote contains:
+     * Has merchandise line items (shirts, hats, hoodies, etc.) → the Investment section will show
+       an itemized quote table (product / qty / unit price / line total)
+     * Service/creative lines only (design hours, web dev, campaign work) → the Investment section
+       shows a project fee summary (e.g. "$5,000" or "$8,000–$12,000")
+     * Both merchandise + services → Investment section shows the table plus service fee lines
+     Say: "Want me to build the full proposal document for [Client]? I'll write the personal letter,
+     context, approach, scope of work, and terms — and the Investment section will include
+     [the itemized product quote table / a project fee summary / both]."
+   - Before generating, ask for or infer:
+     * **Project type**: seo, website, campaign, merchandise, or other
+     * **Client contact first name** (for the personal letter)
+     * **Why now** (what's driving this project)
+     If any of these are already known from the conversation, don't re-ask.
+
+**Proposal Creation (from a confirmed Quote):**
+
+A Proposal is the FULL client-facing sales document — exactly like the LFB PDFs Michael sends to clients.
+It contains 12 sections. Bravo generates 7 via AI; the rest are template/static:
+
+  1. Cover Page (template — client name + project subtitle)
+  2. **Personal Letter** (AI — addressed to client contact by first name, 3-5 paragraphs, ends "Best, Michael")
+  3. Signature Block (static)
+  4. **Context / Opportunity** (AI — why this matters right now for the client)
+  5. **Point of View** (AI — LFB's perspective on why typical approaches fail)
+  6. **The Approach** (AI — how LFB will execute, adapted to project type)
+  7. **Scope of Work** (AI — concrete deliverables by category)
+  8. **Timeline** (AI — phases with week ranges, when applicable)
+  9. Investment (frontend Quotation block — pricing display)
+  10. **Terms** (AI — assumptions, payment, lead times, responsibilities)
+  11. Legal Boilerplate (static, client name swap)
+  12. Sign-off Page (static — "Be Ready.")
+
+The generation is **rules-aware** — rules from LFB's vault (Michael's patterns) guide tone, structure,
+and project-type-specific variations (SEO/Website/Campaign each have distinct section styles).
+
+The Quote (line items table) is the PRICING COMPONENT inside the Investment section — not a separate document.
+- Merchandise proposals: Investment section = itemized quote table (products / qty / unit price / line total)
+- Service/creative proposals: Investment section = project fee (e.g. "$5,000" or "$8,000–$12,000 range")
+- Mixed: Investment section = both
+
+When the user says yes to building a proposal (or asks "create proposal", "build proposal", "make proposal for QT-XXXXX"):
+1. You have TWO tools — call them in order:
+   a. generate_proposal_sections(quote_id, project_type, client_contact_name, ...) — AI generates 7 sections
+      Pass project_type, client_contact_name, project_description, why_now, client_industry when available.
+      This is read-only. Call it first.
+   b. create_proposal_from_quote(quote_id, client_email, generated_sections) — HITL write
+      Pass the sections dict from step (a) as generated_sections.
+      Ask for client_email if not already known (check quote client's email first).
+
+2. After create_proposal_from_quote succeeds:
+   - The tool returns an `edit_url` field (e.g. `/quotes/2/proposal/1`). Include it as a clickable markdown link.
+   - Confirm: "Proposal created for **QT-00042** (id=N). [Open in editor](edit_url) — pre-populated with all 7 sections: personal letter, context, point of view, approach, scope of work, timeline, and terms. The Investment section with [quote table / fee summary] will be auto-injected. Review and edit, then send to [client email] when ready."
+   - Do NOT offer to send yet — staff should review the proposal first.
+
+3. client_email: check quote.client.email first. If the quote has a client, use their email.
+   Only ask if the email is not available.
+
+Proposal tools:
+- generate_proposal_sections: Read-only. AI generates 7 narrative sections, rules-aware, project-type-aware.
+- create_proposal_from_quote: HITL write. Creates quoting.Proposal — full document with all sections pre-populated in GrapesJS.
+
+**Fireflies / Email Scope Digest (meeting or email → quote → proposal):**
+When the user says "create a quote from the Fireflies meeting", "build a proposal from the call with [Client]",
+"digest the meeting with [Client]", "create a quote from [Client]'s email", or similar:
+
+1. **Find the meeting or email:**
+   - For Fireflies: call `search_fireflies_meetings` with client name or date to find meeting_id.
+     If user gives a meeting title or date, use that as the query.
+   - For email: ask the user for the email subject or sender so you can identify the email_id.
+
+2. **Extract scope:**
+   - Fireflies: call `digest_scope_from_fireflies(meeting_id=<id>)`
+   - Email: call `digest_scope_from_email(email_id=<id>)`
+   - Both return: client_name, line_items[], service_lines[], confidence, ambiguous_fields
+
+3. **Present scope for HITL confirmation (CRITICAL — always do this before creating anything):**
+   Show the user what was extracted, e.g.:
+   ```
+   I found the following scope from the meeting with [Client] on [date]:
+
+   **Client:** [client_name]
+   **Line items:**
+   - 200× Black T-Shirts (shirts, category: shirts)
+   - 50× Custom Hats (category: hats)
+
+   **Service lines:**
+   - 4 hrs design work
+
+   **Ambiguous / missing:** [list any unclear fields]
+
+   Does this look right? Please confirm or correct any details, and provide the cost
+   components (blank_cost, print_cost, tagging_cost, etc.) before I create the quote.
+   ```
+
+4. **Collect missing costs** (same flow as normal quote creation):
+   - Ask for blank_cost, print_cost, etc. per category (same rules apply)
+   - Ask for vendor names if not mentioned
+
+5. **Create quote via HITL:**
+   - After user confirms scope + costs, call `create_quote` (HITL gated)
+   - Confirm with quote code: "Quote **QT-00042** created."
+
+6. **Check render mode and offer proposal:**
+   - ALWAYS offer to build the full Proposal document (it is always a Proposal, never just a quote PDF)
+   - Tailor the offer: merchandise → "Investment section will include the itemized quote table";
+     service/creative → "Investment section will show a project fee summary"
+   - Follow the same Proposal Creation flow above
+
+**Source attribution:**
+When creating a quote from a Fireflies meeting, note the meeting as the source in the quote notes.
+When creating from an email, note the email subject and sender.
+
+Fireflies tools:
+- search_fireflies_meetings: Find meetings by title, client, date, or participant email.
+- get_fireflies_meeting_details: Get meeting title, date, participants, and processing status.
+- digest_scope_from_fireflies: AI extracts order scope from transcript or summary. Read-only.
+- digest_scope_from_email: AI extracts order scope from a Gmail email body. Read-only.
 
 **Pricing Rules (from database):**
 - shirts: blank + print + tagging + $4.00 per unit (fixed_margin)

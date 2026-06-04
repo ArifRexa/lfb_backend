@@ -628,8 +628,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
-    @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
-    def running_task_list(self, request, pk=None):
+    @decorators.action(methods=["get"], detail=False, url_path="running-task-list")
+    def running_task_list(self, request):
         qs = Task.objects.filter(
             is_timer_running=True,
             user_time_trackers__user=request.user,

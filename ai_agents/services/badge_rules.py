@@ -986,6 +986,35 @@ BADGE_RULES = {
             ],
         },
         {
+            "rule_key": "task_no_co",
+            "spec_id": "TSK-012",
+            "badge_type": "warning",
+            "description": "Production task has no client order linked",
+            "check": lambda obj: (
+                obj.customer_order_id is None
+                and obj.status not in ("completed", "cancelled", "archived")
+                and bool(obj.is_billable)
+            ),
+            "owner_role": "production_manager",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "link_existing_co",
+                    "label": "Link to an existing client order",
+                    "handler": "link_existing_co",
+                    "args_schema": [
+                        {"name": "co_id", "type": "integer", "required": True, "label": "Client Order ID"},
+                    ],
+                },
+                {
+                    "key": "defer_for_review",
+                    "label": "Defer — review later",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+            ],
+        },
+        {
             "rule_key": "tsk_001",
             "spec_id": "TSK-001",
             "badge_type": "warning",
@@ -1328,7 +1357,7 @@ BADGE_RULES = {
             "rule_key": "co_006",
             "spec_id": "CO-006",
             "badge_type": "warning",
-            "description": "Order stale — confirmed days ago, no fulfillment",
+            "description": "No activity has been made on this CO",
             "check": _co_confirmed_no_fulfillment,
             "owner_role": "production_manager",
             "timing": "periodic",
@@ -2121,6 +2150,14 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
         "task_management",
         "Attach the design/proof files Jacqueline needs for the audit trail before billing.",
     ),
+    "task_no_co": (
+        "purchase_order_management",
+        "Link this billable task to the client order it belongs to so billing and reporting are accurate.",
+    ),
+    "task_no_po": (
+        "purchase_order_management",
+        "Create or link the vendor PO so production can be tracked against this task.",
+    ),
     "xobj_001": (
         "project_management",
         "Billable hours but no client — set the project's client, or untick is_billable on the task.",
@@ -2198,6 +2235,10 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
     "xobj_004": (
         "purchase_order_management",
         "Quote-converted CO has no PO after 3 days — kick off the vendor PO or assign a buyer.",
+    ),
+    "vendor_unreachable": (
+        "purchase_order_management",
+        "Vendor has not responded after 2+ follow-ups — escalate via phone or source an alternate vendor.",
     ),
 
     # ---- Bill / Invoice (8) ----

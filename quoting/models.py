@@ -65,7 +65,9 @@ class CostComponentChoices(models.TextChoices):
 
 class ProposalStatusChoices(models.TextChoices):
     DRAFT = "draft", "Draft"
+    SENDING = "sending", "Sending"
     SENT = "sent", "Sent"
+    FAILED = "failed", "Send Failed"
     APPROVED = "approved", "Approved"
     REJECTED = "rejected", "Rejected"
     REVISION = "revision", "Revision Requested"
@@ -610,11 +612,28 @@ class QuoteServiceLine(ModelMixin):
         ordering = ["created_at"]
 
 
+class ProposalTemplateType(models.TextChoices):
+    MERCHANDISE = "merchandise", "Merchandise / Production"
+    SERVICE = "service", "Service / Creative"
+    MIXED = "mixed", "Mixed (Merchandise + Service)"
+
+
 class ProposalTemplate(models.Model):
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, default="")
+    template_type = models.CharField(
+        max_length=20,
+        choices=ProposalTemplateType.choices,
+        default=ProposalTemplateType.MERCHANDISE,
+        help_text=(
+            "Determines when this template is auto-selected by Bravo. "
+            "Merchandise: quotes with product line items. "
+            "Service: design/creative/dev quotes (fee range, no product table). "
+            "Mixed: quotes with both products and service hours."
+        ),
+    )
     merch_items = models.ManyToManyField(
-        MerchItem, related_name="proposal_templates", blank=False
+        MerchItem, related_name="proposal_templates", blank=True
     )
     thumbnail = models.ImageField(
         upload_to="quoting/proposal_templates/thumbnails/",
@@ -634,7 +653,7 @@ class ProposalTemplate(models.Model):
         ordering = ["-created_at"]
 
     def __str__(self):
-        return self.name
+        return f"{self.name} ({self.template_type})"
 
 
 class Proposal(ModelMixin):
@@ -670,6 +689,7 @@ class Proposal(ModelMixin):
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    send_error = models.TextField(blank=True, default="")
     expiry_date = models.DateTimeField(
         null=True,
         blank=True,
@@ -750,9 +770,10 @@ class Proposal(ModelMixin):
         return False
 
     def can_send(self) -> bool:
-        return self.status == ProposalStatusChoices.DRAFT and not (
-            self.is_expired or self.is_converted
-        )
+        return self.status in (
+            ProposalStatusChoices.DRAFT,
+            ProposalStatusChoices.FAILED,
+        ) and not (self.is_expired or self.is_converted)
 
     def can_approve(self) -> bool:
         if self.is_expired or self.is_converted:
@@ -795,17 +816,36 @@ class Proposal(ModelMixin):
         quote.status = quote_status
         quote.save()
 
-    def mark_sent(self):
-        if not self.can_send():
-            raise ValueError(f"Cannot send proposal in '{self.status}' status.")
-        self.status = ProposalStatusChoices.SENT
-        self.sent_at = timezone.now()
+    def _ensure_expiry_date(self):
         if self.expiry_date is None and self.quote.expiry_date:
             default_expiry = datetime.combine(self.quote.expiry_date, time.max)
             self.expiry_date = timezone.make_aware(
                 default_expiry, timezone.get_current_timezone()
             )
+
+    def mark_sending(self):
+        if not self.can_send():
+            raise ValueError(f"Cannot send proposal in '{self.status}' status.")
+        self.status = ProposalStatusChoices.SENDING
+        self.send_error = ""
+        self._ensure_expiry_date()
+
+    def mark_sent(self):
+        if self.status != ProposalStatusChoices.SENDING:
+            raise ValueError(
+                f"Cannot mark proposal as sent from '{self.status}' status."
+            )
+        self.status = ProposalStatusChoices.SENT
+        self.sent_at = timezone.now()
+        self.send_error = ""
+        self._ensure_expiry_date()
         self.sync_quote_status()
+
+    def mark_failed(self, error_message: str):
+        if self.status != ProposalStatusChoices.SENDING:
+            return
+        self.status = ProposalStatusChoices.FAILED
+        self.send_error = (error_message or "Unknown error")[:4000]
 
     def mark_approved(self):
         if not self.can_approve():
@@ -855,6 +895,10 @@ class Proposal(ModelMixin):
             return "Proposal is already approved."
         if self.status == ProposalStatusChoices.REJECTED:
             return "Proposal is already rejected."
-        if self.status == ProposalStatusChoices.DRAFT:
+        if self.status in (
+            ProposalStatusChoices.DRAFT,
+            ProposalStatusChoices.SENDING,
+            ProposalStatusChoices.FAILED,
+        ):
             return f"Cannot {action} a proposal that has not been sent."
         return f"Cannot {action} proposal in '{self.status}' status."

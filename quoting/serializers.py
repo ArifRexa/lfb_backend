@@ -523,6 +523,7 @@ class ProposalTemplateSerializer(serializers.ModelSerializer):
         queryset=MerchItem.objects.all(),
         source="merch_items",
         write_only=True,
+        required=False,
     )
     created_by = UserMiniSerializer(read_only=True)
     thumbnail_url = serializers.SerializerMethodField()
@@ -533,6 +534,7 @@ class ProposalTemplateSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "template_type",
             "merch_items",
             "merch_item_ids",
             "thumbnail",
@@ -545,14 +547,15 @@ class ProposalTemplateSerializer(serializers.ModelSerializer):
         read_only_fields = ["id", "created_by", "created_at"]
 
     def validate(self, attrs):
+        # merch_items only required for merchandise/mixed templates
+        template_type = attrs.get(
+            "template_type",
+            self.instance.template_type if self.instance else "merchandise",
+        )
         merch_items = attrs.get("merch_items")
-        if self.instance is None and not merch_items:
+        if template_type in ("merchandise", "mixed") and merch_items is not None and not merch_items:
             raise serializers.ValidationError(
-                {"merch_item_ids": "At least one merch item is required."}
-            )
-        if merch_items is not None and not merch_items:
-            raise serializers.ValidationError(
-                {"merch_item_ids": "At least one merch item is required."}
+                {"merch_item_ids": "Merchandise templates require at least one merch item."}
             )
         return attrs
 
@@ -576,6 +579,7 @@ class ProposalTemplateListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "template_type",
             "merch_items",
             "thumbnail_url",
             "created_by",
@@ -617,6 +621,7 @@ class ProposalSerializer(serializers.ModelSerializer):
             "approved_at",
             "rejected_at",
             "sent_at",
+            "send_error",
             "expiry_date",
             "is_password_protected",
             "password",
@@ -631,6 +636,7 @@ class ProposalSerializer(serializers.ModelSerializer):
             "approved_at",
             "rejected_at",
             "sent_at",
+            "send_error",
             "created_at",
             "updated_at",
         ]
@@ -646,7 +652,11 @@ class ProposalSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 {"quote": "This quote already has a proposal."}
             )
-        if self.instance and self.instance.status != ProposalStatusChoices.DRAFT:
+        editable_statuses = (
+            ProposalStatusChoices.DRAFT,
+            ProposalStatusChoices.FAILED,
+        )
+        if self.instance and self.instance.status not in editable_statuses:
             errors = {}
             if (
                 "html_design" in attrs
@@ -734,6 +744,7 @@ class ProposalListSerializer(serializers.ModelSerializer):
             "status",
             "is_password_protected",
             "sent_at",
+            "send_error",
             "approved_at",
             "rejected_at",
             "expiry_date",
