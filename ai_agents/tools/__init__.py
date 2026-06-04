@@ -52,6 +52,13 @@ from .catalog_tools import (
     GetDecorationMethodsTool,
     GetDeliveryMethodsTool,
 )
+from .client_inventory_tools import GetClientInventoryTool
+from .client_portal_tools import GetTaskProgressTool, GetRecentActivityTool
+from .client_write_tools import (
+    ClientApproveQuoteTool,
+    ClientApproveProposalTool,
+    RequestRevisionTool,
+)
 from .fireflies_tools import (
     SearchFirefliesMeetingsTool,
     GetFirefliesMeetingDetailsTool,
@@ -192,6 +199,7 @@ from .reorder_tools import ReorderPastOrderTool
 from .design_feedback_tools import SubmitDesignFeedbackTool
 from .timeline_tools import GetProjectTimelineTool
 from .export_tools import ExportProjectSummaryTool
+from .project_tools import BrowseLFBPortfolioTool
 # Conversational task planner tools
 from .task_planner_tools import (
     PrepareTaskPlanTool,

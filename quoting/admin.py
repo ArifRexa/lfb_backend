@@ -5,6 +5,8 @@ from quoting.models import (
     QuoteServiceLine,
     PricingRule,
     ShippingMarkupRule,
+    Proposal,
+    ProposalTemplate,
 )
 
 
@@ -42,3 +44,48 @@ class PricingRuleAdmin(admin.ModelAdmin):
 @admin.register(ShippingMarkupRule)
 class ShippingMarkupRuleAdmin(admin.ModelAdmin):
     list_display = ["name", "percentage_markup", "flat_fee", "is_active"]
+
+
+@admin.register(ProposalTemplate)
+class ProposalTemplateAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "name",
+        "created_by",
+        "created_at",
+    ]
+    list_filter = ["merch_items", "created_at"]
+    search_fields = ["name", "description", "merch_items__name"]
+    readonly_fields = ["created_at"]
+    raw_id_fields = ["created_by"]
+    filter_horizontal = ["merch_items"]
+    list_select_related = ["created_by"]
+
+
+@admin.register(Proposal)
+class ProposalAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "quote",
+        "client_email",
+        "status",
+        "expiry_date",
+        "is_password_protected",
+        "sent_at",
+        "created_at",
+    ]
+    list_filter = ["status"]
+    search_fields = ["client_email", "quote__code", "public_token"]
+    readonly_fields = [
+        "public_token",
+        "password_encrypted",
+        "html_design",
+        "json_design",
+        "approved_at",
+        "rejected_at",
+        "sent_at",
+        "created_at",
+        "updated_at",
+    ]
+    raw_id_fields = ["quote"]
+    list_select_related = ["quote"]

@@ -59,15 +59,23 @@ class ProjectCreationAgent:
         - response_type "text" for ongoing conversation
         - tool_calls if the inner agent called route_to_agent (delegation)
         """
+        agent_context = state.get("agent_context") or {}
+
+        # Only pass messages from the intake conversation itself. Prior messages
+        # from other agents (e.g. client_portal intro) would confuse the project
+        # manager LLM into thinking a project has already been confirmed.
+        intake_start_idx = agent_context.get("intake_start_idx", 0)
+        intake_messages = list(state.get("messages", []))[intake_start_idx:]
+
         # Build state for inner agent
         agent_state = {
-            "messages": list(state.get("messages", [])),
+            "messages": intake_messages,
             "user_id": state.get("user_id"),
             "user_name": state.get("user_name"),
-            "conversation_complete": state.get("agent_context", {}).get("conversation_complete", False),
-            "project_created": state.get("agent_context", {}).get("project_created", False),
-            "project_id": state.get("agent_context", {}).get("project_id"),
-            "project_code": state.get("agent_context", {}).get("project_code"),
+            "conversation_complete": agent_context.get("conversation_complete", False),
+            "project_created": agent_context.get("project_created", False),
+            "project_id": agent_context.get("project_id"),
+            "project_code": agent_context.get("project_code"),
         }
 
         result = self._inner.process_message(user_message, agent_state)

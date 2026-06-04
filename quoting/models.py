@@ -19,17 +19,23 @@ QUOTE LIFECYCLE:
                                 → expired (auto via celery)
 """
 
+import secrets
+import uuid
+from datetime import datetime, time
 from decimal import Decimal, ROUND_HALF_UP
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models import F, Sum
 from django.utils import timezone
+from app.utils.crypto import decrypt_text, encrypt_text
 from app.utils.mixins.models import ModelMixin
+from project.models.catalog import MerchItem
 
 
 # ============================================================
 # Choices
 # ============================================================
+
 
 class QuoteStatusChoices(models.TextChoices):
     DRAFT = "draft", "Draft"
@@ -57,9 +63,20 @@ class CostComponentChoices(models.TextChoices):
     ITEM_COST = "item_cost", "Total Item Cost (Giveaways, Misc)"
 
 
+class ProposalStatusChoices(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    SENT = "sent", "Sent"
+    APPROVED = "approved", "Approved"
+    REJECTED = "rejected", "Rejected"
+    REVISION = "revision", "Revision Requested"
+    EXPIRED = "expired", "Expired"
+    CONVERTED = "converted", "Converted to Order"
+
+
 # ============================================================
 # PricingRule — Configurable composite pricing formula
 # ============================================================
+
 
 class PricingRule(ModelMixin):
     """
@@ -77,33 +94,46 @@ class PricingRule(ModelMixin):
 
     name = models.CharField(max_length=128)
     category = models.CharField(
-        max_length=64, unique=True, db_index=True,
+        max_length=64,
+        unique=True,
+        db_index=True,
         help_text="Must match Product.category values. e.g. 'shirts', 'hoodies', 'hats'",
     )
     description = models.TextField(default="", blank=True)
     formula_display = models.CharField(
-        max_length=255, default="", blank=True,
+        max_length=255,
+        default="",
+        blank=True,
         help_text="Human-readable formula for UI, e.g. 'blank + print + tagging + $4.00'",
     )
 
     # Components that feed into the formula
     cost_components = ArrayField(
-        base_field=models.CharField(max_length=32, choices=CostComponentChoices.choices),
-        default=list, blank=True,
+        base_field=models.CharField(
+            max_length=32, choices=CostComponentChoices.choices
+        ),
+        default=list,
+        blank=True,
         help_text="Which cost fields are used. Empty for fixed_price/price_range.",
     )
 
     # Margin
     margin_type = models.CharField(max_length=32, choices=MarginTypeChoices.choices)
     margin_value = models.DecimalField(
-        max_digits=16, decimal_places=4, default=Decimal("0.00"),
+        max_digits=16,
+        decimal_places=4,
+        default=Decimal("0.00"),
         help_text="fixed_margin: flat $ (e.g. 4.00). percent_margin: decimal (e.g. 0.40). "
         "fixed_price: the price. price_range: ignored.",
     )
 
     # Price range bounds (price_range type only)
-    price_min = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
-    price_max = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
+    price_min = models.DecimalField(
+        max_digits=16, decimal_places=2, null=True, blank=True
+    )
+    price_max = models.DecimalField(
+        max_digits=16, decimal_places=2, null=True, blank=True
+    )
 
     # Cost basis
     use_baseline_cost = models.BooleanField(
@@ -131,17 +161,30 @@ class PricingRule(ModelMixin):
             return self.margin_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
         if self.margin_type == MarginTypeChoices.PRICE_RANGE:
-            price = range_price if range_price is not None else (self.price_min or Decimal("0"))
-            clamped = max(self.price_min or Decimal("0"), min(self.price_max or Decimal("9999"), price))
+            price = (
+                range_price
+                if range_price is not None
+                else (self.price_min or Decimal("0"))
+            )
+            clamped = max(
+                self.price_min or Decimal("0"),
+                min(self.price_max or Decimal("9999"), price),
+            )
             return clamped.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-        assembled = sum(component_costs.get(c, Decimal("0")) for c in self.cost_components)
+        assembled = sum(
+            component_costs.get(c, Decimal("0")) for c in self.cost_components
+        )
 
         if self.margin_type == MarginTypeChoices.FIXED_MARGIN:
-            return (assembled + self.margin_value).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            return (assembled + self.margin_value).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
 
         if self.margin_type == MarginTypeChoices.PERCENT_MARGIN:
-            return (assembled * (1 + self.margin_value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            return (assembled * (1 + self.margin_value)).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
 
         return assembled.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -157,8 +200,12 @@ class ShippingMarkupRule(ModelMixin):
     """Shipping: actual_cost × (1 + percentage) + flat_fee. Default: 15% + $2."""
 
     name = models.CharField(max_length=128, default="Default Shipping Markup")
-    percentage_markup = models.DecimalField(max_digits=5, decimal_places=4, default=Decimal("0.1500"))
-    flat_fee = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("2.00"))
+    percentage_markup = models.DecimalField(
+        max_digits=5, decimal_places=4, default=Decimal("0.1500")
+    )
+    flat_fee = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("2.00")
+    )
     is_active = models.BooleanField(default=True)
 
     def calculate(self, actual_cost: Decimal) -> Decimal:
@@ -174,6 +221,7 @@ class ShippingMarkupRule(ModelMixin):
 # Quote
 # ============================================================
 
+
 class Quote(ModelMixin):
     _old_status = ""
 
@@ -183,33 +231,65 @@ class Quote(ModelMixin):
             self._old_status = self.status
 
     client = models.ForeignKey(
-        "user.User", on_delete=models.CASCADE,
-        limit_choices_to={"role": "client"}, related_name="quotes",
+        "user.User",
+        on_delete=models.CASCADE,
+        limit_choices_to={"role": "client"},
+        related_name="quotes",
     )
     project = models.ForeignKey(
-        "project.Project", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="quotes",
+        "project.Project",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="quotes",
     )
     prepared_by = models.ForeignKey(
-        "user.User", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="prepared_quotes",
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="prepared_quotes",
     )
 
     code = models.CharField(max_length=32, unique=True, blank=True)
     title = models.CharField(max_length=512, default="", blank=True)
     notes = models.TextField(default="", blank=True, help_text="Internal notes")
-    client_message = models.TextField(default="", blank=True, help_text="Shown to client")
+    client_message = models.TextField(
+        default="", blank=True, help_text="Shown to client"
+    )
 
     # Financials
-    subtotal = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    shipping_estimate = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="Client-facing shipping (with markup)")
-    shipping_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="Actual carrier cost")
-    tax_rate = models.DecimalField(max_digits=5, decimal_places=4, default=Decimal("0.0000"))
-    tax_amount = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    total = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
+    subtotal = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    shipping_estimate = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Client-facing shipping (with markup)",
+    )
+    shipping_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Actual carrier cost",
+    )
+    tax_rate = models.DecimalField(
+        max_digits=5, decimal_places=4, default=Decimal("0.0000")
+    )
+    tax_amount = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    total = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
 
     # Status
-    status = models.CharField(max_length=32, choices=QuoteStatusChoices.choices, default=QuoteStatusChoices.DRAFT)
+    status = models.CharField(
+        max_length=32,
+        choices=QuoteStatusChoices.choices,
+        default=QuoteStatusChoices.DRAFT,
+    )
     quote_date = models.DateField(default=timezone.now)
     expiry_date = models.DateField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
@@ -219,21 +299,30 @@ class Quote(ModelMixin):
 
     # Conversion
     converted_order = models.ForeignKey(
-        "client.Order", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="source_quote",
+        "client.Order",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="source_quote",
     )
 
     # Versioning
     version = models.PositiveIntegerField(default=1)
     parent_quote = models.ForeignKey(
-        "self", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="revisions",
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="revisions",
     )
 
     # Ship-to for shipping estimation
     ship_to_address = models.ForeignKey(
-        "user.Address", on_delete=models.SET_NULL,
-        null=True, blank=True, related_name="+",
+        "user.Address",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
     )
 
     class Meta:
@@ -251,7 +340,9 @@ class Quote(ModelMixin):
         if not self.code:
             self.code = self.generate_code()
         if not self.expiry_date:
-            self.expiry_date = (self.quote_date or timezone.now().date()) + timezone.timedelta(days=30)
+            self.expiry_date = (
+                self.quote_date or timezone.now().date()
+            ) + timezone.timedelta(days=30)
         if self.pk and self.status != self._old_status:
             ts = f"{self.status}_at"
             if hasattr(self, ts) and not getattr(self, ts):
@@ -269,7 +360,9 @@ class Quote(ModelMixin):
         for sl in self.service_lines.all():
             svc_total += sl.line_total
         self.subtotal = item_total + svc_total
-        self.tax_amount = (self.subtotal * self.tax_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        self.tax_amount = (self.subtotal * self.tax_rate).quantize(
+            Decimal("0.01"), rounding=ROUND_HALF_UP
+        )
         self.total = self.subtotal + self.shipping_estimate + self.tax_amount
         self.save(update_fields=["subtotal", "tax_amount", "total", "updated_at"])
 
@@ -278,11 +371,33 @@ class Quote(ModelMixin):
 # QuoteLineItem — stores component costs + calculated price
 # ============================================================
 
+
 class QuoteLineItem(ModelMixin):
-    quote = models.ForeignKey(Quote, on_delete=models.CASCADE, related_name="line_items")
-    product = models.ForeignKey("inventory.Product", on_delete=models.SET_NULL, null=True, blank=True, related_name="quote_line_items")
-    vendor = models.ForeignKey("purchase_order.Vendor", on_delete=models.SET_NULL, null=True, blank=True, related_name="quote_line_items")
-    pricing_rule = models.ForeignKey(PricingRule, on_delete=models.SET_NULL, null=True, blank=True, related_name="+", help_text="Rule used at quote time (audit trail)")
+    quote = models.ForeignKey(
+        Quote, on_delete=models.CASCADE, related_name="line_items"
+    )
+    product = models.ForeignKey(
+        "inventory.Product",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="quote_line_items",
+    )
+    vendor = models.ForeignKey(
+        "purchase_order.Vendor",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="quote_line_items",
+    )
+    pricing_rule = models.ForeignKey(
+        PricingRule,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+        help_text="Rule used at quote time (audit trail)",
+    )
 
     # Description
     description = models.CharField(max_length=512)
@@ -295,25 +410,80 @@ class QuoteLineItem(ModelMixin):
     quantity = models.PositiveIntegerField(default=1)
 
     # Cost components (all nullable — only relevant ones populated per rule)
-    blank_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Blank garment cost/unit")
-    print_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Print/screen cost/unit")
-    tagging_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Tagging cost/unit")
-    decoration_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Embroidery/DTG cost/unit")
-    item_cost = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Total item cost (giveaways)")
+    blank_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Blank garment cost/unit",
+    )
+    print_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Print/screen cost/unit",
+    )
+    tagging_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Tagging cost/unit",
+    )
+    decoration_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Embroidery/DTG cost/unit",
+    )
+    item_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Total item cost (giveaways)",
+    )
 
     # Price range selection
-    range_price = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True, help_text="Jana's selected price within range")
+    range_price = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Jana's selected price within range",
+    )
 
     # One-time fee overrides: {"Prototype Fee": 100.00}
     fee_overrides = models.JSONField(default=dict, blank=True)
 
     # Calculated fields
-    assembled_cost = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="Sum of components before margin")
-    client_unit_price = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="Final per-unit price client sees")
+    assembled_cost = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Sum of components before margin",
+    )
+    client_unit_price = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="Final per-unit price client sees",
+    )
     is_price_override = models.BooleanField(default=False)
-    override_price = models.DecimalField(max_digits=16, decimal_places=2, null=True, blank=True)
-    one_time_fee_total = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    line_total = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"), help_text="(unit_price × qty) + one_time_fees")
+    override_price = models.DecimalField(
+        max_digits=16, decimal_places=2, null=True, blank=True
+    )
+    one_time_fee_total = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    line_total = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal("0.00"),
+        help_text="(unit_price × qty) + one_time_fees",
+    )
 
     class Meta:
         ordering = ["created_at"]
@@ -323,7 +493,13 @@ class QuoteLineItem(ModelMixin):
 
     def get_component_costs(self) -> dict:
         costs = {}
-        for field in ["blank_cost", "print_cost", "tagging_cost", "decoration_cost", "item_cost"]:
+        for field in [
+            "blank_cost",
+            "print_cost",
+            "tagging_cost",
+            "decoration_cost",
+            "item_cost",
+        ]:
             val = getattr(self, field)
             if val is not None:
                 costs[field] = val
@@ -331,41 +507,49 @@ class QuoteLineItem(ModelMixin):
 
     def calculate_price(self):
         components = self.get_component_costs()
-        
+
         # Ensure pricing rule is set
         if not self.pricing_rule:
-            rule = PricingRule.objects.filter(category=self.category, is_active=True).first()
+            rule = PricingRule.objects.filter(
+                category=self.category, is_active=True
+            ).first()
             if rule:
                 self.pricing_rule = rule
-        
+
         # Calculate assembled_cost using only components specified in the pricing rule
         if self.pricing_rule and self.pricing_rule.cost_components:
             self.assembled_cost = sum(
-                components.get(c, Decimal("0")) 
+                components.get(c, Decimal("0"))
                 for c in self.pricing_rule.cost_components
             )
         else:
             # Fallback: sum all available components (for fixed_price or price_range rules with no components)
-            self.assembled_cost = sum(components.values()) if components else Decimal("0.00")
-        
+            self.assembled_cost = (
+                sum(components.values()) if components else Decimal("0.00")
+            )
+
         # Calculate client unit price
         if self.is_price_override and self.override_price is not None:
             self.client_unit_price = self.override_price
         elif self.pricing_rule:
-            self.client_unit_price = self.pricing_rule.calculate_unit_price(components, self.range_price)
+            self.client_unit_price = self.pricing_rule.calculate_unit_price(
+                components, self.range_price
+            )
         else:
             self.client_unit_price = Decimal("0.00")
-        
+
         # Calculate one-time fees
         if self.pricing_rule:
-            self.one_time_fee_total = self.pricing_rule.calculate_one_time_fees(self.fee_overrides or {})
+            self.one_time_fee_total = self.pricing_rule.calculate_one_time_fees(
+                self.fee_overrides or {}
+            )
         else:
             self.one_time_fee_total = Decimal("0.00")
-        
+
         # Calculate line total
-        self.line_total = (self.client_unit_price * self.quantity + self.one_time_fee_total).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
-        )
+        self.line_total = (
+            self.client_unit_price * self.quantity + self.one_time_fee_total
+        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     def save(self, *args, **kwargs):
         self.calculate_price()
@@ -376,16 +560,33 @@ class QuoteLineItem(ModelMixin):
 # QuoteServiceLine — vendor services (screen printing, etc.)
 # ============================================================
 
+
 class QuoteServiceLine(ModelMixin):
-    quote = models.ForeignKey(Quote, on_delete=models.CASCADE, related_name="service_lines")
-    vendor_service = models.ForeignKey("purchase_order.VendorService", on_delete=models.SET_NULL, null=True, blank=True)
+    quote = models.ForeignKey(
+        Quote, on_delete=models.CASCADE, related_name="service_lines"
+    )
+    vendor_service = models.ForeignKey(
+        "purchase_order.VendorService", on_delete=models.SET_NULL, null=True, blank=True
+    )
     description = models.CharField(max_length=512)
     quantity = models.PositiveIntegerField(default=1)
-    vendor_rate = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    client_rate = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
-    markup_method = models.CharField(max_length=32, choices=MarginTypeChoices.choices, default=MarginTypeChoices.PERCENT_MARGIN)
-    markup_value = models.DecimalField(max_digits=16, decimal_places=4, default=Decimal("0.00"))
-    line_total = models.DecimalField(max_digits=16, decimal_places=2, default=Decimal("0.00"))
+    vendor_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    client_rate = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
+    markup_method = models.CharField(
+        max_length=32,
+        choices=MarginTypeChoices.choices,
+        default=MarginTypeChoices.PERCENT_MARGIN,
+    )
+    markup_value = models.DecimalField(
+        max_digits=16, decimal_places=4, default=Decimal("0.00")
+    )
+    line_total = models.DecimalField(
+        max_digits=16, decimal_places=2, default=Decimal("0.00")
+    )
 
     def save(self, *args, **kwargs):
         if self.markup_method == MarginTypeChoices.FIXED_MARGIN:
@@ -407,3 +608,253 @@ class QuoteServiceLine(ModelMixin):
 
     class Meta:
         ordering = ["created_at"]
+
+
+class ProposalTemplate(models.Model):
+    name = models.CharField(max_length=255)
+    description = models.TextField(blank=True, default="")
+    merch_items = models.ManyToManyField(
+        MerchItem, related_name="proposal_templates", blank=False
+    )
+    thumbnail = models.ImageField(
+        upload_to="quoting/proposal_templates/thumbnails/",
+        null=True,
+        blank=True,
+    )
+    html_design = models.TextField(blank=True, default="")
+    json_design = models.JSONField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="proposal_templates",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return self.name
+
+
+class Proposal(ModelMixin):
+    PROPOSAL_TO_QUOTE_STATUS = {
+        ProposalStatusChoices.DRAFT: QuoteStatusChoices.DRAFT,
+        ProposalStatusChoices.SENT: QuoteStatusChoices.SENT,
+        ProposalStatusChoices.APPROVED: QuoteStatusChoices.APPROVED,
+        ProposalStatusChoices.REJECTED: QuoteStatusChoices.REJECTED,
+        ProposalStatusChoices.REVISION: QuoteStatusChoices.REVISION_REQUESTED,
+        ProposalStatusChoices.EXPIRED: QuoteStatusChoices.EXPIRED,
+        ProposalStatusChoices.CONVERTED: QuoteStatusChoices.CONVERTED,
+    }
+
+    quote = models.OneToOneField(
+        Quote,
+        on_delete=models.CASCADE,
+        related_name="proposal",
+    )
+    client_email = models.EmailField()
+    html_design = models.TextField(blank=True, default="")
+    json_design = models.JSONField(null=True, blank=True)
+    public_token = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=ProposalStatusChoices.choices,
+        default=ProposalStatusChoices.DRAFT,
+    )
+    revision_comment = models.TextField(blank=True, null=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    expiry_date = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+    is_password_protected = models.BooleanField(default=False)
+    password_encrypted = models.CharField(max_length=255, blank=True, default="")
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Proposal {self.pk} ({self.status}) — {self.client_email}"
+
+    @staticmethod
+    def generate_password() -> str:
+        return secrets.token_urlsafe(12)
+
+    def set_proposal_password(self, raw_password: str) -> None:
+        self.password_encrypted = encrypt_text(raw_password).decode()
+
+    def check_proposal_password(self, raw_password: str) -> bool:
+        if not self.is_password_protected or not self.password_encrypted:
+            return False
+        try:
+            stored = decrypt_text(self.password_encrypted.encode())
+        except Exception:
+            return False
+        return secrets.compare_digest(stored, raw_password)
+
+    def ensure_password(self, raw_password: str | None = None) -> str | None:
+        if not self.is_password_protected:
+            self.password_encrypted = ""
+            return None
+        if raw_password:
+            self.set_proposal_password(raw_password)
+            return None
+        if self.password_encrypted:
+            return None
+        generated = self.generate_password()
+        self.set_proposal_password(generated)
+        return generated
+
+    @property
+    def is_terminal(self) -> bool:
+        return self.status in {
+            ProposalStatusChoices.APPROVED,
+            ProposalStatusChoices.REJECTED,
+            ProposalStatusChoices.EXPIRED,
+            ProposalStatusChoices.CONVERTED,
+        }
+
+    @property
+    def is_converted(self) -> bool:
+        if self.status == ProposalStatusChoices.CONVERTED:
+            return True
+        return self.quote.status == QuoteStatusChoices.CONVERTED
+
+    @property
+    def is_expired(self) -> bool:
+        if self.status == ProposalStatusChoices.EXPIRED:
+            return True
+        quote = self.quote
+        if quote.status == QuoteStatusChoices.EXPIRED:
+            return True
+        if (
+            quote.expiry_date
+            and quote.expiry_date < timezone.now().date()
+            and quote.status
+            in (QuoteStatusChoices.SENT, QuoteStatusChoices.REVISION_REQUESTED)
+        ):
+            return True
+        if (
+            self.expiry_date
+            and self.expiry_date < timezone.now()
+            and self.status in (ProposalStatusChoices.SENT, ProposalStatusChoices.REVISION)
+        ):
+            return True
+        return False
+
+    def can_send(self) -> bool:
+        return self.status == ProposalStatusChoices.DRAFT and not (
+            self.is_expired or self.is_converted
+        )
+
+    def can_approve(self) -> bool:
+        if self.is_expired or self.is_converted:
+            return False
+        if self.status == ProposalStatusChoices.APPROVED:
+            return False
+        if self.status == ProposalStatusChoices.REJECTED:
+            return False
+        return self.status in {
+            ProposalStatusChoices.SENT,
+            ProposalStatusChoices.REVISION,
+        }
+
+    def can_reject(self) -> bool:
+        if self.is_expired or self.is_converted:
+            return False
+        if self.status == ProposalStatusChoices.REJECTED:
+            return False
+        if self.status == ProposalStatusChoices.APPROVED:
+            return False
+        return self.status in {
+            ProposalStatusChoices.SENT,
+            ProposalStatusChoices.REVISION,
+        }
+
+    def can_request_revision(self) -> bool:
+        if self.is_expired or self.is_converted:
+            return False
+        return self.status == ProposalStatusChoices.SENT
+
+    def sync_quote_status(self):
+        quote_status = self.PROPOSAL_TO_QUOTE_STATUS.get(self.status)
+        if quote_status is None:
+            return
+        quote = self.quote
+        if quote.status in (QuoteStatusChoices.CONVERTED, QuoteStatusChoices.EXPIRED):
+            return
+        if quote.status == quote_status:
+            return
+        quote.status = quote_status
+        quote.save()
+
+    def mark_sent(self):
+        if not self.can_send():
+            raise ValueError(f"Cannot send proposal in '{self.status}' status.")
+        self.status = ProposalStatusChoices.SENT
+        self.sent_at = timezone.now()
+        if self.expiry_date is None and self.quote.expiry_date:
+            default_expiry = datetime.combine(self.quote.expiry_date, time.max)
+            self.expiry_date = timezone.make_aware(
+                default_expiry, timezone.get_current_timezone()
+            )
+        self.sync_quote_status()
+
+    def mark_approved(self):
+        if not self.can_approve():
+            raise ValueError(self._action_error("approve"))
+        self.status = ProposalStatusChoices.APPROVED
+        self.approved_at = timezone.now()
+        self.sync_quote_status()
+
+    def mark_rejected(self):
+        if not self.can_reject():
+            raise ValueError(self._action_error("reject"))
+        self.status = ProposalStatusChoices.REJECTED
+        self.rejected_at = timezone.now()
+        self.sync_quote_status()
+
+    def mark_revision_requested(self, comment: str):
+        if not self.can_request_revision():
+            if self.is_converted:
+                raise ValueError("This proposal has been converted to an order.")
+            if self.is_expired:
+                raise ValueError("This proposal has expired.")
+            raise ValueError(
+                "Revision can only be requested after the proposal has been sent."
+            )
+        self.status = ProposalStatusChoices.REVISION
+        self.revision_comment = comment
+        self.sync_quote_status()
+
+    @classmethod
+    def mark_converted_for_quote(cls, quote):
+        try:
+            proposal = quote.proposal
+        except cls.DoesNotExist:
+            return None
+        if proposal.status == ProposalStatusChoices.CONVERTED:
+            return proposal
+        proposal.status = ProposalStatusChoices.CONVERTED
+        proposal.save(update_fields=["status", "updated_at"])
+        return proposal
+
+    def _action_error(self, action: str) -> str:
+        if self.is_converted:
+            return "This proposal has been converted to an order."
+        if self.is_expired:
+            return "This proposal has expired."
+        if self.status == ProposalStatusChoices.APPROVED:
+            return "Proposal is already approved."
+        if self.status == ProposalStatusChoices.REJECTED:
+            return "Proposal is already rejected."
+        if self.status == ProposalStatusChoices.DRAFT:
+            return f"Cannot {action} a proposal that has not been sent."
+        return f"Cannot {action} proposal in '{self.status}' status."

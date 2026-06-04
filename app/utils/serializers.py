@@ -1,5 +1,5 @@
 import logging
-from typing import Type
+from typing import Any, Type, Union
 from django.contrib.contenttypes.models import ContentType
 from django.db import ProgrammingError
 from django.db import models
@@ -8,6 +8,19 @@ from rest_framework.serializers import ModelSerializer, Field, Serializer
 from rest_framework.fields import empty
 
 from app.utils.mixins.models import CodeModelMixin, ModelMixin
+
+RepresentorSerializerEntry = Union[
+    Type[Serializer],
+    tuple[Type[Serializer], dict[str, Any]],
+    Serializer,
+]
+
+
+def representor(serializer_cls: Type[Serializer], **kwargs: Any) -> RepresentorSerializerEntry:
+    """Declare a nested representor serializer with optional constructor kwargs."""
+    if not kwargs:
+        return serializer_cls
+    return (serializer_cls, kwargs)
 
 
 class BaseModelSerializer(ModelSerializer):
@@ -20,9 +33,9 @@ class BaseModelSerializer(ModelSerializer):
         "is_active",
     )  # fields that should always be excluded
 
-    representor_serializers: dict[
-        str, Type[Serializer]
-    ] = {}  # if provided, these serializers will be used to represent the related objects. i.e. if a field is a foreign key, it will be represented by the serializer provided in this dictionary.
+    representor_serializers: dict[str, RepresentorSerializerEntry] = (
+        {}
+    )  # Serializer class, (class, kwargs), pre-built instance, or representor() helper.
 
     class Meta:
         ignore_always_exclude_fields = []  # fields that should not be always excluded
@@ -63,7 +76,7 @@ class BaseModelSerializer(ModelSerializer):
                 if field_name in serializer_fields:
                     getter = getattr(instance, f"get_{field_name}_display")
                     data[f"{field_name}_display"] = getter()
-        for field_name, serializer_cls in self.representor_serializers.items():
+        for field_name, entry in self.representor_serializers.items():
             if field_name not in self.fields:
                 continue
 
@@ -71,17 +84,48 @@ class BaseModelSerializer(ModelSerializer):
             if value is None:
                 continue
 
-            serializer_kwargs = {}
             field = self.fields[field_name]
-            if getattr(field, "many", False):
-                serializer_kwargs["many"] = True
-                # When the value is a RelatedManager we need the queryset behind it.
-                if hasattr(value, "all"):
-                    value = value.all()
-
+            serializer_cls, serializer_kwargs, value = self._resolve_representor_entry(
+                entry, field, value
+            )
             data[field_name] = serializer_cls(value, **serializer_kwargs).data
 
         return data
+
+    def _resolve_representor_entry(self, entry, field, value):
+        serializer_kwargs: dict[str, Any] = {"context": self.context}
+
+        if getattr(field, "many", False):
+            serializer_kwargs["many"] = True
+            if hasattr(value, "all"):
+                value = value.all()
+
+        if isinstance(entry, tuple) and len(entry) == 2:
+            serializer_cls, extra_kwargs = entry
+            if not isinstance(extra_kwargs, dict):
+                raise TypeError(
+                    "representor_serializers tuple values must be (Serializer, dict)."
+                )
+            serializer_kwargs.update(extra_kwargs)
+            if serializer_kwargs.get("many") and hasattr(value, "all"):
+                value = value.all()
+            return serializer_cls, serializer_kwargs, value
+
+        if isinstance(entry, type) and issubclass(entry, Serializer):
+            return entry, serializer_kwargs, value
+
+        if isinstance(entry, Serializer):
+            serializer_cls = entry.__class__
+            if entry.many:
+                serializer_kwargs["many"] = True
+                if hasattr(value, "all"):
+                    value = value.all()
+            return serializer_cls, serializer_kwargs, value
+
+        raise TypeError(
+            "representor_serializers values must be a Serializer class, "
+            "(Serializer, kwargs) tuple, or Serializer instance."
+        )
 
 
 class ExtendableModelSerializer(BaseModelSerializer):

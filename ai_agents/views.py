@@ -213,8 +213,8 @@ class BusinessSessionViewSet(BaseModelViewSet):
     ViewSet for business assistant sessions.
 
     Features:
-    - Users can view/update/delete their own sessions
-    - Managers can view all sessions
+    - Every user (any role) can only view/update/delete their OWN sessions
+    - Chat history is private — role does not grant cross-user visibility
     - Soft delete support (sessions are marked as deleted, not removed)
     - Title update support
 
@@ -245,26 +245,15 @@ class BusinessSessionViewSet(BaseModelViewSet):
 
     def get_queryset(self):
         """
-        Filter sessions based on user role.
-        By default, excludes soft-deleted sessions.
+        Filter sessions to the requesting user's own sessions only.
+        Chat history is private — no role grants visibility into other users' sessions.
         """
         user = self.request.user
         queryset = super().get_queryset()
 
-        # Exclude soft-deleted sessions by default (unless viewing deleted list)
         if self.action != "deleted":
             queryset = queryset.filter(is_deleted=False)
 
-        # Managers can see all sessions
-        if user.role in [
-            UserRoleChoices.SUPER_ADMIN,
-            UserRoleChoices.ADMIN,
-            UserRoleChoices.OWNER,
-            UserRoleChoices.PROJECT_MANAGER,
-        ]:
-            return queryset
-
-        # Regular users can only see their own sessions
         return queryset.filter(user=user)
 
     def perform_update(self, serializer):
@@ -327,19 +316,9 @@ class BusinessSessionViewSet(BaseModelViewSet):
     )
     @decorators.action(detail=False, methods=["get"], url_path="deleted")
     def deleted(self, request):
-        """List all soft-deleted sessions."""
+        """List soft-deleted sessions belonging to the current user."""
         user = request.user
-        queryset = BusinessSession.objects.filter(is_deleted=True)
-
-        # Apply role-based filtering
-        if user.role not in [
-            UserRoleChoices.SUPER_ADMIN,
-            UserRoleChoices.ADMIN,
-            UserRoleChoices.OWNER,
-            UserRoleChoices.PROJECT_MANAGER,
-        ]:
-            queryset = queryset.filter(user=user)
-
+        queryset = BusinessSession.objects.filter(is_deleted=True, user=user)
         queryset = queryset.select_related("user").prefetch_related("messages")
         serializer = BusinessSessionListSerializer(queryset, many=True)
         return response.Response(serializer.data)
@@ -354,23 +333,10 @@ class BusinessSessionViewSet(BaseModelViewSet):
     )
     @decorators.action(detail=True, methods=["post"], url_path="restore")
     def restore(self, request, pk=None):
-        """Restore a soft-deleted session."""
+        """Restore a soft-deleted session (owner only)."""
         try:
-            # Get session including deleted ones
-            session = BusinessSession.objects.get(pk=pk)
-
-            # Check permission
             user = request.user
-            if session.user_id != user.id and user.role not in [
-                UserRoleChoices.SUPER_ADMIN,
-                UserRoleChoices.ADMIN,
-                UserRoleChoices.OWNER,
-                UserRoleChoices.PROJECT_MANAGER,
-            ]:
-                return response.Response(
-                    {"error": "Permission denied"},
-                    status=status.HTTP_403_FORBIDDEN
-                )
+            session = BusinessSession.objects.get(pk=pk, user=user)
 
             if not session.is_deleted:
                 return response.Response(
@@ -389,7 +355,7 @@ class BusinessSessionViewSet(BaseModelViewSet):
         except BusinessSession.DoesNotExist:
             return response.Response(
                 {"error": "Session not found"},
-                status=status.HTTP_404_NOT_FOUND
+                status=status.HTTP_404_NOT_FOUND,
             )
 
     @extend_schema(
@@ -417,13 +383,13 @@ class BusinessSessionViewSet(BaseModelViewSet):
             )
 
         try:
-            session = BusinessSession.objects.get(pk=pk)
+            session = BusinessSession.objects.get(pk=pk, user=request.user)
             session.delete()
             return response.Response(status=status.HTTP_204_NO_CONTENT)
         except BusinessSession.DoesNotExist:
             return response.Response(
                 {"error": "Session not found"},
-                status=status.HTTP_404_NOT_FOUND
+                status=status.HTTP_404_NOT_FOUND,
             )
 
 
@@ -908,20 +874,12 @@ class SessionSystemMessageView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        session = BusinessSession.objects.filter(session_id=session_id).first()
+        session = BusinessSession.objects.filter(session_id=session_id, user=user).first()
         if session is None:
             return response.Response(
                 {"error": "Session not found."},
                 status=status.HTTP_404_NOT_FOUND,
             )
-
-        # CLIENT users can only post into their own sessions; staff unconstrained.
-        if getattr(user, "role", None) == UserRoleChoices.CLIENT:
-            if session.user_id != user.id:
-                return response.Response(
-                    {"error": "Not your session."},
-                    status=status.HTTP_403_FORBIDDEN,
-                )
 
         from ai_agents.session.business_manager import BusinessSessionManager
 

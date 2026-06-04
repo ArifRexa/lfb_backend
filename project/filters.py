@@ -1,5 +1,7 @@
+from datetime import timedelta
+
 from django.db.models import Count, F, Q, TextField, Value
-from django.utils.timezone import now
+from django.utils.timezone import localdate, now
 from django_filters import filters
 from rest_framework.filters import BaseFilterBackend
 from django.db.models.functions import Cast, Coalesce, Greatest
@@ -129,9 +131,18 @@ class TaskFilterSet(BaseModelFilterSet):
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
     client = filters.NumberFilter(field_name="project__client")
     due_at = filters.DateFilter(field_name="due_at", lookup_expr="date")
+    due_at_after = filters.DateFilter(field_name="due_at", lookup_expr="date__gte")
+    due_at_before = filters.DateFilter(field_name="due_at", lookup_expr="date__lte")
     due_at_week = filters.NumberFilter(field_name="due_at", lookup_expr="week")
     due_at_month = filters.NumberFilter(field_name="due_at", lookup_expr="month")
     due_at_year = filters.NumberFilter(field_name="due_at", lookup_expr="year")
+    due_period = filters.ChoiceFilter(
+        choices=(
+            ("this_week", "This week"),
+            ("upcoming", "Upcoming"),
+        ),
+        method="filter_due_period",
+    )
 
     has_parent = filters.BooleanFilter(
         method="filter_has_parent",
@@ -203,6 +214,20 @@ class TaskFilterSet(BaseModelFilterSet):
         if value:
             today = now().date()
             return queryset.exclude(due_at__date__lt=today)
+        return queryset
+
+    def filter_due_period(self, queryset, name, value):
+        today = localdate()
+        week_start = today - timedelta(days=today.weekday())
+        week_end = week_start + timedelta(days=6)
+
+        if value == "this_week":
+            return queryset.filter(
+                due_at__date__gte=week_start,
+                due_at__date__lte=week_end,
+            )
+        if value == "upcoming":
+            return queryset.filter(due_at__date__gt=week_end)
         return queryset
 
     def filter_by_vertical(self, queryset, name, value):
@@ -318,6 +343,9 @@ class TaskFilterSet(BaseModelFilterSet):
             "assigned_by",
             "section",
             "is_billable",
+            "due_period",
+            "due_at_after",
+            "due_at_before",
         ]
 
 

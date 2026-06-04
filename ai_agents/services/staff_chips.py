@@ -3,17 +3,30 @@ Staff portal chip generator.
 
 Mirror of `client_chips.py` but for internal users (Owner, PM, Design Lead,
 Production, Warehouse, Photographer, etc.). Produces 3-4 pre-loaded
-suggestion chips based on the caller's role plus a small set of live-signal
-chips driven by what's actually on their plate (open badges, overdue tasks,
-work due today).
+suggestion chips based on the caller's role plus a live-signal layer driven
+by what is actually on their plate right now:
 
-Same chip shape and merge/dedupe/sort/trim semantics as `client_chips.py`
-so the frontend can render both with a single component.
+  Dynamic signals (highest priority, user-specific):
+    - Blocking/warning badges they own or are routed to
+    - Tasks they need to rework (REVISIONS_REQUIRED)
+    - Tasks they assigned that need their approval (AWAITING_APPROVAL)
+    - Overdue tasks assigned to them
+    - Tasks due today assigned to them
+    - Stale in-progress tasks (>3 days without an update)
+    - Tasks they submitted that are waiting for feedback (REVIEW/SUBMITTED)
+
+  Static defaults (role-group fallback, shown when dynamic signals are empty):
+    Role groups: leadership, project_manager, design, production, warehouse,
+    photography, other.
+
+Same chip shape and merge/dedupe/sort/trim semantics as client_chips.py so
+the frontend renders both with a single component.
 """
 
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any, Dict, List
 
 from django.utils import timezone
@@ -24,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
-# Role groups — collapse the 12 staff roles into a handful of chip personas
+# Role groups
 # ---------------------------------------------------------------------------
 
 ROLE_GROUP_LEADERSHIP = "leadership"
@@ -34,7 +47,6 @@ ROLE_GROUP_PRODUCTION = "production"
 ROLE_GROUP_WAREHOUSE = "warehouse"
 ROLE_GROUP_PHOTOGRAPHY = "photography"
 ROLE_GROUP_OTHER = "other"
-
 
 _ROLE_TO_GROUP: Dict[str, str] = {
     UserRoleChoices.SUPER_ADMIN: ROLE_GROUP_LEADERSHIP,
@@ -53,27 +65,20 @@ _ROLE_TO_GROUP: Dict[str, str] = {
 
 
 def _role_group(user) -> str:
-    role = getattr(user, "role", None)
-    return _ROLE_TO_GROUP.get(role, ROLE_GROUP_OTHER)
+    return _ROLE_TO_GROUP.get(getattr(user, "role", None), ROLE_GROUP_OTHER)
 
 
 # ---------------------------------------------------------------------------
-# Chip shape (same as client_chips)
+# Chip shape
 # ---------------------------------------------------------------------------
 
 
 def _chip(id: str, label: str, prompt: str, *, icon: str = "", priority: int = 5) -> Dict[str, Any]:
-    return {
-        "id": id,
-        "label": label,
-        "prompt": prompt,
-        "icon": icon,
-        "priority": priority,
-    }
+    return {"id": id, "label": label, "prompt": prompt, "icon": icon, "priority": priority}
 
 
 # ---------------------------------------------------------------------------
-# Per-role-group default chip sets
+# Per-role-group default chip sets (static fallback)
 # ---------------------------------------------------------------------------
 
 _GROUP_DEFAULT_CHIPS: Dict[str, List[Dict[str, Any]]] = {
@@ -122,22 +127,34 @@ _GROUP_DEFAULT_CHIPS: Dict[str, List[Dict[str, Any]]] = {
 
 
 # ---------------------------------------------------------------------------
-# Live-signal overrides — driven by real data on this user's plate
+# Live-signal overrides — truly user-specific, driven by real data
 # ---------------------------------------------------------------------------
 
 
 def _dynamic_chips_for(user) -> List[Dict[str, Any]]:
-    """Return high-value chips driven by what this staff user actually has open."""
-    chips: List[Dict[str, Any]] = []
+    """
+    Return high-priority chips driven by what this specific user actually has
+    open right now. Every chip here is uniquely theirs — based on their own
+    tasks, badges, and assignments — not their role group.
 
-    # --- Open badges I own --------------------------------------------------
+    Priority ladder (lower = more urgent):
+      0 — revisions needed, badges, awaiting their approval
+      1 — overdue tasks, stale work
+      2 — due today, submitted tasks waiting feedback
+    """
+    chips: List[Dict[str, Any]] = []
+    now = timezone.now()
+
+    # --- 1. Open badges owned by or routed to this user ---------------------
     try:
+        from django.db.models import Q
         from ai_agents.models import Badge, BadgeType
 
-        open_badges = (
-            Badge.objects.filter(owner=user, resolved_at__isnull=True)
-            .exclude(badge_type=BadgeType.INFO)
-        )
+        open_badges = Badge.objects.filter(
+            Q(owner=user) | Q(routed_to=user),
+            resolved_at__isnull=True,
+        ).exclude(badge_type=BadgeType.INFO).distinct()
+
         open_count = open_badges.count()
         if open_count:
             blocking_count = open_badges.filter(badge_type=BadgeType.BLOCKING).count()
@@ -150,7 +167,7 @@ def _dynamic_chips_for(user) -> List[Dict[str, Any]]:
                 _chip(
                     "open-badges",
                     label,
-                    "Show me my open badges and what each one needs.",
+                    "Show me my open badges and what each one needs from me.",
                     icon="alert-circle",
                     priority=0,
                 )
@@ -158,7 +175,7 @@ def _dynamic_chips_for(user) -> List[Dict[str, Any]]:
     except Exception as exc:
         logger.debug("staff chips: badge check failed for %s: %s", getattr(user, "id", "?"), exc)
 
-    # --- Overdue / due-today tasks -----------------------------------------
+    # --- 2. Task-based signals (single queryset, reused for all checks) -----
     try:
         from project.constants import TaskStatusChoices
         from project.models.task import Task
@@ -168,12 +185,26 @@ def _dynamic_chips_for(user) -> List[Dict[str, Any]]:
             TaskStatusChoices.CANCELLED,
             TaskStatusChoices.ARCHIVED,
         ]
-        now = timezone.now()
         end_of_today = now.replace(hour=23, minute=59, second=59, microsecond=0)
 
-        my_open_tasks = Task.objects.filter(assignee=user).exclude(status__in=terminal)
+        my_open = Task.objects.filter(assignee=user).exclude(status__in=terminal)
 
-        overdue_count = my_open_tasks.filter(due_at__lt=now).count()
+        # Revisions required — highest urgency for the assignee
+        revisions = my_open.filter(status=TaskStatusChoices.REVISIONS_REQUIRED)
+        rev_count = revisions.count()
+        if rev_count:
+            first_rev = revisions.select_related("project").first()
+            pname = first_rev.project.name if first_rev and first_rev.project else None
+            if rev_count == 1 and pname:
+                label = f"Rework needed: {pname[:30]}"
+                prompt = f"What do I need to fix on the revision task for {pname}?"
+            else:
+                label = f"{rev_count} tasks need rework"
+                prompt = "Show me all my tasks that came back for revisions — what needs to change on each?"
+            chips.append(_chip("revisions-required", label, prompt, icon="rotate-ccw", priority=0))
+
+        # Overdue tasks
+        overdue_count = my_open.filter(due_at__lt=now).count()
         if overdue_count:
             chips.append(
                 _chip(
@@ -185,9 +216,25 @@ def _dynamic_chips_for(user) -> List[Dict[str, Any]]:
                 )
             )
 
-        due_today_count = my_open_tasks.filter(
-            due_at__gte=now, due_at__lte=end_of_today
+        # Stale in-progress (started but no update in >3 days)
+        stale_cutoff = now - timedelta(days=3)
+        stale_count = my_open.filter(
+            status=TaskStatusChoices.IN_PROGRESS,
+            updated_at__lt=stale_cutoff,
         ).count()
+        if stale_count:
+            chips.append(
+                _chip(
+                    "stale-tasks",
+                    f"{stale_count} stalled task{'s' if stale_count != 1 else ''}",
+                    "Show me the tasks I've been working on for a while without an update.",
+                    icon="pause-circle",
+                    priority=1,
+                )
+            )
+
+        # Due today
+        due_today_count = my_open.filter(due_at__gte=now, due_at__lte=end_of_today).count()
         if due_today_count:
             chips.append(
                 _chip(
@@ -198,8 +245,48 @@ def _dynamic_chips_for(user) -> List[Dict[str, Any]]:
                     priority=1,
                 )
             )
+
+        # Submitted / waiting for feedback — reassures the user what's in review
+        waiting_review = my_open.filter(
+            status__in=[TaskStatusChoices.REVIEW, TaskStatusChoices.SUBMITTED]
+        )
+        waiting_count = waiting_review.count()
+        if waiting_count:
+            first_waiting = waiting_review.select_related("project").first()
+            pname = first_waiting.project.name if first_waiting and first_waiting.project else None
+            if waiting_count == 1 and pname:
+                label = f"Awaiting review: {pname[:28]}"
+                prompt = f"What's the status of my submitted task on {pname}? Has it been reviewed?"
+            else:
+                label = f"{waiting_count} tasks in review"
+                prompt = "Which of my submitted tasks are still waiting for feedback?"
+            chips.append(_chip("waiting-review", label, prompt, icon="eye", priority=2))
+
     except Exception as exc:
         logger.debug("staff chips: task check failed for %s: %s", getattr(user, "id", "?"), exc)
+
+    # --- 3. Tasks I assigned that need my sign-off --------------------------
+    try:
+        from project.constants import TaskStatusChoices
+        from project.models.task import Task
+
+        awaiting_my_approval = Task.objects.filter(
+            assigned_by=user,
+            status=TaskStatusChoices.AWAITING_APPROVAL,
+        ).select_related("project")
+        approval_count = awaiting_my_approval.count()
+        if approval_count:
+            first = awaiting_my_approval.first()
+            pname = first.project.name if first and first.project else None
+            if approval_count == 1 and pname:
+                label = f"Approve task: {pname[:30]}"
+                prompt = f"There's a task on {pname} waiting for my approval. Show me what it needs."
+            else:
+                label = f"{approval_count} task{'s' if approval_count != 1 else ''} need your approval"
+                prompt = "Show me the tasks waiting for my approval."
+            chips.append(_chip("approve-tasks", label, prompt, icon="check-square", priority=0))
+    except Exception as exc:
+        logger.debug("staff chips: approval check failed for %s: %s", getattr(user, "id", "?"), exc)
 
     return chips
 
@@ -212,17 +299,14 @@ def _dynamic_chips_for(user) -> List[Dict[str, Any]]:
 def get_chips(user, *, limit: int = 4) -> Dict[str, Any]:
     """Return chip payload for a non-CLIENT staff user.
 
-    Output shape mirrors `client_chips.get_chips()` so the frontend can render
-    either with the same component:
+    Output shape mirrors client_chips.get_chips():
 
         {
-          "persona": null,                   # personas are CLIENT-only
+          "persona": null,
           "persona_reason": "",
-          "role_group": "design",            # which staff group drove the defaults
+          "role_group": "design",
           "chips": [ ... ],
         }
-
-    CLIENT users get an empty list — they should hit the client chips path.
     """
     if user is None or not getattr(user, "is_authenticated", False):
         return {"persona": None, "persona_reason": "", "role_group": None, "chips": []}

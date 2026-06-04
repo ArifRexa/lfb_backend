@@ -17,4 +17,5 @@ class AssetTypeChoices(TextChoices):
     PURCHASE_ORDER_INVOICE = "purchase_order_invoice", "Purchase Order Invoice"
     BILL_INVOICE = "bill_invoice", "Bill/Invoice"
     EMAIL_ATTACHMENT = "email_attachment", "Email Attachment"
+    SOCIAL_CONCEPT = "social_concept", "Social Concept"
     OTHER = "other", "Other"

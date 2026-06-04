@@ -27,6 +27,7 @@ class AdminUserChangeForm(UserChangeForm):
             "dob",
             "phone",
             "role",
+            "dashboard_role",
             "superior",
             "is_active",
             "groups",
@@ -60,6 +61,7 @@ class UserAdmin(_UserAdmin):
                 "fields": (
                     "is_active",
                     "role",
+                    "dashboard_role",
                     "superior",
                     "groups",
                     "user_permissions",

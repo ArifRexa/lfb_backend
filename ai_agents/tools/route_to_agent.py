@@ -239,7 +239,23 @@ HOW TO CALL
 ================================================================
 target:  one of the agent names above (required)
 reason:  the user's full request in your own words (required)
-context: entity IDs, names, relevant details from the conversation (optional but helpful)
+context: ALWAYS pass a JSON string with everything the receiving agent needs so it
+         doesn't have to re-derive what you already know.  Format:
+         {
+           "from_agent": "<your agent name>",
+           "summary": "<1-2 sentence summary of what you found / what's happening>",
+           "entities": {
+             "client_id": 12,        ← include the DB id if you have it
+             "client_name": "Acme",
+             "project_id": 45,
+             "project_code": "C001",
+             "order_id": 89,
+             "order_code": "SO-089"
+             ...only include keys you actually know
+           }
+         }
+         The receiving agent reads this BEFORE calling any tools, which saves
+         1-2 redundant lookup calls and makes handoffs much faster.
 """
 
 
@@ -261,8 +277,11 @@ class RouteToAgentInput(BaseModel):
     context: str = Field(
         default="",
         description=(
-            "Key context to pass: entity IDs, names, relevant details from "
-            "the conversation. Optional but helpful."
+            "JSON string with context for the receiving agent. Include: "
+            "from_agent (your name), summary (what you found), entities "
+            "(dict of known IDs/codes: client_id, project_id, order_id, etc.). "
+            "The receiving agent reads this before calling tools — provide it "
+            "so it can skip redundant lookups. Use '{}' if nothing useful to pass."
         ),
     )
 

@@ -104,6 +104,26 @@ Routing rules (apply in order):
      "tell me about the pricing rule" → route to client_management
      "what is the markup on blanks" → route to client_management
 
+11. LAST COMPLETED AGENT continuity — if `last_completed_agent` is set and
+   the new message is a natural follow-up ("now do X", "also update Y",
+   "and change the deadline", "what about the billing", "next create a task
+   for it"), route back to `last_completed_agent` unless the topic clearly
+   belongs to a different domain. This covers the common pattern where the
+   user fires a quick follow-up after seeing an agent's result.
+
+12. ENTITY EXTRACTION — always populate the `extracted` field with any named
+   entities you can identify in the message without guessing:
+   - project_code (e.g. "C001", "P-042")
+   - project_name (free-text project name if mentioned)
+   - client_name (company or person name)
+   - order_code (e.g. "SO-089")
+   - task_code (e.g. "T-12")
+   - quote_code (e.g. "QT-07")
+   - filter (e.g. "overdue", "pending", "approved", "this week")
+   - action_type ("list", "create", "update", "delete", "show", "summarise")
+   Only include keys you are confident about. Omit `extracted` entirely if
+   nothing clear is present. Never fabricate codes or names.
+
 Never emit an agent name not in the registry. Never output `target` for
 action=answer or action=plan. Reasoning must be one sentence."""
 
@@ -181,14 +201,18 @@ class LLMRouter:
         agent_registry: dict,
         focus: Optional[dict] = None,
         active_agent: Optional[str] = None,
+        last_completed_agent: Optional[str] = None,
         history: Optional[list] = None,
     ) -> RouterDecision:
         focus = focus or {}
         agent_names = sorted(agent_registry.keys())
 
         # --- Cache lookup ---
+        # Include last_completed_agent in the cache key so follow-up messages
+        # that look identical but come after different agents route correctly.
         use_cache = getattr(settings, "LLM_ENABLE_CACHE", True)
-        key = _cache_key(message, focus, active_agent) if use_cache else None
+        cache_agent_ctx = f"{active_agent or 'sup'}:{last_completed_agent or '-'}"
+        key = _cache_key(message, focus, cache_agent_ctx) if use_cache else None
         if key:
             cached = cache.get(key)
             if cached:
@@ -203,10 +227,16 @@ class LLMRouter:
             f"- {name}: {meta.get('description','')}"
             for name, meta in sorted(agent_registry.items())
         )
+        last_agent_line = (
+            f"=== Last completed agent ===\n{last_completed_agent}\n\n"
+            if last_completed_agent
+            else ""
+        )
         prompt = (
             f"{ROUTER_PROMPT}\n\n"
             f"=== Agent registry ===\n{agents_block}\n\n"
             f"=== Active agent ===\n{active_agent or 'supervisor'}\n\n"
+            f"{last_agent_line}"
             f"=== Focus context ===\n{_format_focus(focus)}\n\n"
             f"=== Recent conversation ===\n{_format_history(history or [])}\n\n"
             f"=== Current user message ===\n{message}\n\n"

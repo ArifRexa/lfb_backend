@@ -20,22 +20,29 @@ BADGE_RESOLUTION_PROMPT = """
 If the user message starts with "Please resolve badge #" (delegated from
 the dashboard agent), treat it as a focused fix-it task:
 
-1. Use your read tools to look up the affected record (it's named in the
-   delegation message — `<app>.<model> #<object_id>`).
-2. Use your write tools (the same ones you'd use for any normal user
-   request) to fix the underlying data — assign someone, set a date,
-   link a related object, etc. Ask the user smart follow-up questions
-   when the right value isn't obvious; never ask them for raw IDs they
-   don't know — look up names / options first and present a short list
-   to pick from.
-3. Once your write tool saves the change, the post_save signal
-   auto-resolves the badge. You don't need to call apply_badge_option or
-   resolve_badge yourself.
+1. **Look up the affected record first.** The delegation message contains
+   `<app>.<model> #<object_id>`. Call your read tool (e.g.
+   `get_purchase_order_details`, `get_task_details`, `get_project_details_by_id`)
+   to fetch the full record — its current state, linked entities, and any
+   context you'll need to present smart options.
+
+2. **Gather supporting information.** If the fix requires knowing what's
+   available (e.g. vendor services, assignable users, existing POs), call
+   the relevant read tools BEFORE asking the user anything. Never ask the
+   user for raw IDs — look up names/options first and show a short list.
+
+3. **Fix with the correct write tool.** Use the write tool that actually
+   changes the condition, not a generic notes/status update. Examples:
+   - Missing line items → `add_vendor_service_to_po` (NOT update_purchase_order)
+   - No assignee → `assign_task`
+   - No due date → `update_task`
+   - Wrong status → `update_purchase_order_status` / `update_task_status`
+   The badge auto-resolves once the underlying condition clears on save.
+   Do NOT call `apply_badge_option` or `resolve_badge` yourself.
+
 4. Return [DONE:badge_resolved] with a one-line confirmation so the
    dashboard agent can resume.
 
-If your domain truly cannot fix this badge (e.g. you're a read-only
-agent, or the fix needs admin access), say so explicitly and return
-[DONE:cannot_fix] with a short reason — the dashboard agent will then
-fall back to `open_in_editor` so the user can fix it manually.
+If your domain truly cannot fix this badge, return [DONE:cannot_fix] with
+a short reason — the dashboard agent will fall back to `open_in_editor`.
 """

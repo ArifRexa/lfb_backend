@@ -33,6 +33,38 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "task_management",
         None,
     ),
+    # Quote management — must come before order management so "create a quote"
+    # doesn't fall through to the generic order shortcut.
+    (
+        re.compile(r"\b(create|build|make|draft|new)\b.+\bquote\b", re.I),
+        "quote_management",
+        "create_quote",
+    ),
+    (
+        re.compile(r"\bquote\s+for\b", re.I),
+        "quote_management",
+        "create_quote",
+    ),
+    (
+        re.compile(r"\bprice\s+(up\s+)?(an?\s+)?order\s+for\b", re.I),
+        "quote_management",
+        "create_quote",
+    ),
+    (
+        re.compile(r"\b(search|find|show|list|get)\b.+\bquotes?\b", re.I),
+        "quote_management",
+        None,
+    ),
+    (
+        re.compile(r"\bQT-\d+\b", re.I),
+        "quote_management",
+        None,
+    ),
+    (
+        re.compile(r"\b(send|approve|reject|convert)\b.+\bquote\b", re.I),
+        "quote_management",
+        None,
+    ),
     # Client management
     (
         re.compile(r"\b(create|add|new)\b.+\bclient\b", re.I),
@@ -104,6 +136,20 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
     (
         re.compile(r"\btrack.*shipment\b", re.I),
         "shipment_management",
+        None,
+    ),
+    # Invoice creation — must come BEFORE order shortcut so "create the invoice
+    # for that order" routes to billing, not order_management.
+    (
+        re.compile(r"\b(create|send|generate|make|draft)\b.+\binvoice\b", re.I),
+        "billing_management",
+        None,
+    ),
+    # Billing status — explicitly route to billing so "billing status for X"
+    # doesn't fall through to project_management.
+    (
+        re.compile(r"\bbilling\s+status\b", re.I),
+        "billing_management",
         None,
     ),
     # Order management
@@ -195,6 +241,9 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         None,
     ),
     # Inventory management
+    # Note: CLIENT users never reach shortcuts (they fast-path to client_portal),
+    # so no client_portal entry is needed here — it was dead code for clients
+    # and routed staff to the wrong agent.
     (
         re.compile(r"\b(check|show|get)\b.+\b(stock|inventory)\b", re.I),
         "inventory_management",
@@ -697,6 +746,68 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
     (
         re.compile(r"\bslack\s+(for|linked\s+to)\b.+\bproject\b", re.I),
         "slack_management",
+        None,
+    ),
+    # Client portal — revision requests
+    (
+        re.compile(r"\b(request|need|want|asking\s+for)\b.+\brevision\b", re.I),
+        "client_portal",
+        "request_revision",
+    ),
+    (
+        re.compile(r"\b(revise|i\s+have\s+feedback)\b.+\bproject\b", re.I),
+        "client_portal",
+        "request_revision",
+    ),
+    (
+        re.compile(r"\bi\s+need\s+(some\s+)?changes\b", re.I),
+        "client_portal",
+        "request_revision",
+    ),
+    (
+        re.compile(r"\bplease\s+make\s+(some\s+)?changes\b", re.I),
+        "client_portal",
+        "request_revision",
+    ),
+    # Client portal — approve_deliverable workflow (ambiguous/polite phrases)
+    # Direct phrases ("approve the quote", "I approve the proposal") go
+    # through the client_portal agent which has ClientApproveQuoteTool /
+    # ClientApproveProposalTool. Ambiguous phrases use the guided workflow.
+    (
+        re.compile(r"\baccept\s+the\s+(quote|proposal)\b", re.I),
+        "client_portal",
+        "approve_deliverable",
+    ),
+    (
+        re.compile(r"\blooks\s+good[,.]?\s*(proceed|go\s+ahead|move\s+forward)?\b", re.I),
+        "client_portal",
+        "approve_deliverable",
+    ),
+    (
+        re.compile(r"\blet.s\s+(proceed|move\s+forward|go\s+ahead)\b", re.I),
+        "client_portal",
+        "approve_deliverable",
+    ),
+    # Client portal — LFB catalog reads
+    (
+        re.compile(r"\bwhat\s+(types?|kind)?\s*(of\s+)?(projects?|work|services?)\b.+(lfb|you|bravo)\b", re.I),
+        "client_portal",
+        None,
+    ),
+    (
+        re.compile(r"\bwhat\s+(do\s+you|can\s+you|does\s+lfb)\b.*(offer|make|design|handle|build)\b", re.I),
+        "client_portal",
+        None,
+    ),
+    # Client portal — activity and progress
+    (
+        re.compile(r"\b(what.s\s+happening|any\s+updates?|recent\s+activity)\b", re.I),
+        "client_portal",
+        None,
+    ),
+    (
+        re.compile(r"\b(how\s+is|what.s\s+the\s+(progress|status))\b.+\bproject\b", re.I),
+        "client_portal",
         None,
     ),
 ]
