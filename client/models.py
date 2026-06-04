@@ -548,6 +548,8 @@ class Order(ModelMixin):
         default=OrderStatusChoices.PENDING,
     )
 
+    desired_delivery_date = models.DateField(null=True, blank=True)
+
     pending_at = models.DateTimeField(auto_now_add=True, editable=False)
     confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
     in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -615,6 +617,7 @@ class Order(ModelMixin):
         on_delete=models.SET_NULL,
         related_name="+",
     )
+    order_date = models.DateField(null=True, blank=True)
 
     # def generate_code(self) -> int:
     #     latest_code = (

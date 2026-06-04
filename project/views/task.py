@@ -503,6 +503,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 + F("total_subtask_elapsed_time")
                 + F("total_revision_elapsed_time")
             ),
+            customer_order_date=F("customer_order__order_date"),
+            desired_delivery_date=F("customer_order__desired_delivery_date"),
+            in_hands_date=F("customer_order__delivered_at"),
         )
     )
     serializer_class = TaskSerializer
