@@ -1368,8 +1368,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             ),
         ]
     )
-    @decorators.action(methods=["get"], detail=False, url_path="production-pipeline")
-    def production_pipeline(self, request, *args, **kwargs):
+    @decorators.action(methods=["get"], detail=False, url_path="production-timeline")
+    def production_timeline(self, request, *args, **kwargs):
         """Tasks whose customer order date, desired delivery date or in-hands
         (delivered) date intersects the requested date range.
 
