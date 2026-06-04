@@ -1,3 +1,4 @@
+import calendar
 import datetime
 from datetime import timedelta
 
@@ -23,6 +24,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, request, response, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db import IntegrityError
@@ -1347,6 +1349,94 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="start_date",
+                type=OpenApiTypes.DATE,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Start of the date range (inclusive).",
+            ),
+            OpenApiParameter(
+                name="end_date",
+                type=OpenApiTypes.DATE,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="End of the date range (inclusive).",
+            ),
+        ]
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="production-pipeline")
+    def production_pipeline(self, request, *args, **kwargs):
+        """Tasks whose customer order date, desired delivery date or in-hands
+        (delivered) date intersects the requested date range.
+
+        When pagination is disabled (``?paginate=false``) the date range is
+        required and may span at most one month, to bound the response size.
+        """
+        start_date = parse_date(request.query_params.get("start_date") or "")
+        end_date = parse_date(request.query_params.get("end_date") or "")
+
+        if start_date and end_date and end_date < start_date:
+            raise ValidationError(
+                {"end_date": "end_date must be on or after start_date."}
+            )
+
+        pagination_disabled = request.query_params.get("paginate", "").lower() in (
+            "false",
+            "0",
+            "no",
+        )
+        if pagination_disabled:
+            if not (start_date and end_date):
+                raise ValidationError(
+                    "start_date and end_date are required when pagination is disabled."
+                )
+            # one calendar month after start_date, clamping the day to the
+            # last valid day of the target month (e.g. Jan 31 -> Feb 28/29)
+            month = start_date.month % 12 + 1
+            year = start_date.year + (1 if start_date.month == 12 else 0)
+            max_end_date = datetime.date(
+                year, month, min(start_date.day, calendar.monthrange(year, month)[1])
+            )
+            if end_date > max_end_date:
+                raise ValidationError(
+                    "The date range may span at most one month when pagination "
+                    "is disabled."
+                )
+
+        qs = self.filter_queryset(Task.objects.filter(customer_order__isnull=False))
+
+        if start_date and end_date:
+            qs = qs.filter(
+                Q(customer_order__order_date__range=(start_date, end_date))
+                | Q(
+                    customer_order__desired_delivery_date__range=(
+                        start_date,
+                        end_date,
+                    )
+                )
+                | Q(customer_order__delivered_at__date__range=(start_date, end_date))
+            )
+
+        qs = qs.values(
+            "id",
+            "name",
+            "status",
+            "priority",
+            "project_id",
+            project_name=F("project__name"),
+            assignee_name=F("assignee__name"),
+            order_id=F("customer_order_id"),
+            customer_order_date=F("customer_order__order_date"),
+            desired_delivery_date=F("customer_order__desired_delivery_date"),
+            in_hands_date=F("customer_order__delivered_at"),
+        )
+
+        page = self.paginate_queryset(qs)
+        return self.get_paginated_response(page)
 
 
 class ArchivedTaskViewSet(TaskViewSet):
