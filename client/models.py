@@ -498,14 +498,15 @@ class Order(ModelMixin):
         on_delete=models.CASCADE,
         related_name="customer_orders",
         null=True,
+        blank=True,
         help_text="if order has project, `client` is taken from project",
     )
     project = models.ForeignKey(
         "project.Project",
         on_delete=models.CASCADE,
         related_name="customer_orders",
-        # null=True,
-        # blank=True,
+        null=True,
+        blank=True,
         help_text="Project this order is associated with",
     )
 
@@ -895,6 +896,11 @@ class Shipment(ModelMixin):
         expression=F("subtotal") + F("tax_amount"),
         output_field=models.DecimalField(max_digits=16, decimal_places=2),
         db_persist=True,
+    )
+    shipping_amount = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal(0),
     )
 
     def clean_client(self, value):
