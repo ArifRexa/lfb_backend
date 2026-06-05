@@ -737,6 +737,7 @@ class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
                 "placed_at",
                 "delivered_at",
                 "created_at",
+                "shipping_amount",
             )
         )
         return Response(qs)
