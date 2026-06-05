@@ -2,6 +2,7 @@ import calendar
 import datetime
 from datetime import timedelta
 
+from django.http import StreamingHttpResponse
 from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max
 
 from django.contrib.postgres.aggregates import ArrayAgg
@@ -57,6 +58,7 @@ from project.filters import (
     TaskSearchFilter,
     TimeTrackerFilterSet,
 )
+from library.utils import safe_filename, stream_files_as_zip
 from project.models import (
     Project,
     SubTask,
@@ -822,6 +824,46 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "entry_type",
+                description="Type of entry to filter by",
+                required=False,
+                enum=TaskAssetEntryTypeChoices,
+            )
+        ],
+        responses={(200, "application/zip"): OpenApiTypes.BINARY},
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=True,
+        url_path="files/download",
+    )
+    def download_files(self, request, pk=None, *args, **kwargs):
+        task = self.get_object()
+        filterset = TaskAssetFilterSet(
+            data=request.query_params,
+            queryset=TaskAsset.objects.filter(task=pk).select_related("asset"),
+            request=request,
+        )
+        assets = [ta.asset for ta in filterset.qs if ta.asset and ta.asset.file]
+        if not assets:
+            return response.Response(
+                {"detail": "No files found for this task."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        zip_name = safe_filename(f"task-{task.id}-{task.name or 'files'}.zip")
+        streaming_response = StreamingHttpResponse(
+            stream_files_as_zip(asset.file for asset in assets),
+            content_type="application/zip",
+        )
+        streaming_response["Content-Disposition"] = (
+            f'attachment; filename="{zip_name}"'
+        )
+        return streaming_response
 
     @decorators.action(
         methods=["delete"],
