@@ -1410,6 +1410,20 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 required=False,
                 description="End of the date range (inclusive).",
             ),
+            OpenApiParameter(
+                name="client",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by client user ID.",
+            ),
+            OpenApiParameter(
+                name="company",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by company ID (via the client's company).",
+            ),
         ]
     )
     @decorators.action(methods=["get"], detail=False, url_path="production-timeline")
@@ -1428,59 +1442,21 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 {"end_date": "end_date must be on or after start_date."}
             )
 
-        # pagination_disabled = request.query_params.get("paginate", "").lower() in (
-        #     "false",
-        #     "0",
-        #     "no",
-        # )
-        # if pagination_disabled:
-        #     if not (start_date and end_date):
-        #         raise ValidationError(
-        #             "start_date and end_date are required when pagination is disabled."
-        #         )
-        #     # one calendar month after start_date, clamping the day to the
-        #     # last valid day of the target month (e.g. Jan 31 -> Feb 28/29)
-        #     month = start_date.month % 12 + 1
-        #     year = start_date.year + (1 if start_date.month == 12 else 0)
-        #     max_end_date = datetime.date(
-        #         year, month, min(start_date.day, calendar.monthrange(year, month)[1])
-        #     )
-        #     if end_date > max_end_date:
-        #         raise ValidationError(
-        #             "The date range may span at most one month when pagination "
-        #             "is disabled."
-        #         )
+        client_id = request.query_params.get("client")
+        company_id = request.query_params.get("company")
 
-        # qs = self.filter_queryset(Task.objects.filter(customer_order__isnull=False))
-
-        # if start_date and end_date:
-        #     qs = qs.filter(
-        #         Q(customer_order__order_date__range=(start_date, end_date))
-        #         | Q(
-        #             customer_order__desired_delivery_date__range=(
-        #                 start_date,
-        #                 end_date,
-        #             )
-        #         )
-        #         | Q(customer_order__delivered_at__date__range=(start_date, end_date))
-        #     )
-
-        # qs = qs.values(
-        #     "id",
-        #     "name",
-        #     "status",
-        #     "priority",
-        #     "project_id",
-        #     project_name=F("project__name"),
-        #     assignee_name=F("assignee__name"),
-        #     order_id=F("customer_order_id"),
-        #     customer_order_date=F("customer_order__order_date"),
-        #     desired_delivery_date=F("customer_order__desired_delivery_date"),
-        #     in_hands_date=F("customer_order__delivered_at"),
-        # )
-
-        # page = self.paginate_queryset(qs)
-        # return self.get_paginated_response(page)
+        def scope_queryset(qs, *, client_lookups, company_lookups):
+            if client_id is not None:
+                q = Q()
+                for lookup in client_lookups:
+                    q |= Q(**{lookup: client_id})
+                qs = qs.filter(q)
+            if company_id is not None:
+                q = Q()
+                for lookup in company_lookups:
+                    q |= Q(**{lookup: company_id})
+                qs = qs.filter(q)
+            return qs
 
         class PGArrayJSON(Func):
             template = "ARRAY[%(expressions)s]"
@@ -1523,18 +1499,46 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         )
 
         co = annotate_dates(
-            any_date_in_range(COrder.objects.all(), CO_DATES, start_date, end_date),
+            any_date_in_range(
+                scope_queryset(
+                    COrder.objects.all(),
+                    client_lookups=["client_id", "tasks__project__client_id"],
+                    company_lookups=[
+                        "client__company_id",
+                        "tasks__project__client__company_id",
+                    ],
+                ),
+                CO_DATES,
+                start_date,
+                end_date,
+            ),
             "client.order",
             CO_DATES,
         )
         po = annotate_dates(
-            any_date_in_range(POrder.objects.all(), PO_DATES, start_date, end_date),
+            any_date_in_range(
+                scope_queryset(
+                    POrder.objects.all(),
+                    client_lookups=["tasks__project__client_id"],
+                    company_lookups=["tasks__project__client__company_id"],
+                ),
+                PO_DATES,
+                start_date,
+                end_date,
+            ),
             "purchase_order.order",
             PO_DATES,
         )
         shipment = annotate_dates(
             any_date_in_range(
-                Shipment.objects.all(), SHIPMENT_DATES, start_date, end_date
+                scope_queryset(
+                    Shipment.objects.all(),
+                    client_lookups=["client_id"],
+                    company_lookups=["client__company_id"],
+                ),
+                SHIPMENT_DATES,
+                start_date,
+                end_date,
             ),
             "client.shipment",
             SHIPMENT_DATES,
