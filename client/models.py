@@ -903,6 +903,18 @@ class Shipment(ModelMixin):
         default=Decimal(0),
     )
 
+    code = models.GeneratedField(
+        expression=models.Func(
+            Cast(F("id"), output_field=models.CharField()),
+            models.Value(3),
+            models.Value("0"),
+            function="LPAD",
+            output_field=models.CharField(),
+        ),
+        output_field=models.CharField(max_length=24),
+        db_persist=True,
+    )
+
     def clean_client(self, value):
         if self.order:
             return self.order.client

@@ -3,7 +3,7 @@ import datetime
 from datetime import timedelta
 
 from django.http import StreamingHttpResponse
-from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max
+from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max, CharField
 
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.expressions import ArraySubquery
@@ -17,7 +17,7 @@ from django.db.models import (
     Sum,
     Value,
 )
-from django.db.models.functions import JSONObject, Extract, Round, Coalesce
+from django.db.models.functions import JSONObject, Extract, Round, Coalesce, Cast
 
 from django.utils.dateparse import parse_date, parse_duration
 from django.utils import timezone
@@ -1502,7 +1502,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                         for name, expr in date_specs
                     )
                 ),
-            ).values("id", "content_type", "dates", "status")
+                code_text=Cast("code", CharField(max_length=64)),
+            ).values("id", "content_type", "dates", "status", "code_text")
 
         CO_DATES = (
             ("order_date", F("order_date")),
