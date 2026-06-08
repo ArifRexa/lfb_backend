@@ -66,7 +66,10 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from styleframe import StyleFrame
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
-from app.utils.pagination import DummyPagination, InvoiceDueDateCursorPagination
+from app.utils.pagination import (
+    DummyPagination,
+    StandardPagination,
+)
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.views import BaseModelViewSet
@@ -519,15 +522,53 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         methods=["get"],
         detail=False,
         url_path="cross-due-date",
-        pagination_class=InvoiceDueDateCursorPagination,
+        pagination_class=StandardPagination,
     )
     def cross_due_date(self, request, *args, **kwargs):
-        queryset = self.filter_queryset(
-            self.get_queryset().filter(due_date__lt=timezone.now().date())
+        fields = [
+            "id",
+            "record_type",
+            "name",
+            "code",
+            "status",
+            "total_amount",
+            "amount_paid",
+            "due_date",
+            "bill_date",
+            "created_at",
+            "updated_at",
+        ]
+        due_date = timezone.now().date()
+        queryset = (
+            self.get_queryset()
+            .filter(due_date__lt=due_date)
+            .annotate(
+                record_type=Value("invoice", output_field=CharField()),
+                code=Concat(
+                    Value("INV-"),
+                    LPad(Cast("id", CharField()), 5, Value("0")),
+                    output_field=CharField(),
+                ),
+            )
+            .order_by()
+            .values(*fields)
+            .union(
+                PayableBill.objects.filter(due_date__lt=due_date)
+                .annotate(
+                    record_type=Value("payable_bill", output_field=CharField()),
+                    amount_paid=Value(
+                        None,
+                        output_field=DecimalField(max_digits=16, decimal_places=2),
+                    ),
+                )
+                .order_by()
+                .values(*fields),
+                all=True,
+            )
+            .order_by("due_date", "id")
         )
         page = self.paginate_queryset(queryset)
-        serializer = self.get_serializer(page, many=True)
-        return self.get_paginated_response(serializer.data)
+        return self.get_paginated_response(page)
 
     @extend_schema(
         parameters=[
