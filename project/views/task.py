@@ -40,6 +40,8 @@ from app.utils.filters import (
 from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils import format_duration_hhmmday, format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
+from client.models import Order as COrder, Shipment
+from purchase_order.models import Order as POrder
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.pdf_branding import (
     LFB_COMPANY_ADDRESS,
@@ -118,6 +120,8 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
+from django.contrib.postgres.fields import ArrayField
+from django.db.models import JSONField, Func, Q
 
 
 def filter_leads_task(user):
@@ -860,9 +864,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             stream_files_as_zip(asset.file for asset in assets),
             content_type="application/zip",
         )
-        streaming_response["Content-Disposition"] = (
-            f'attachment; filename="{zip_name}"'
-        )
+        streaming_response["Content-Disposition"] = f'attachment; filename="{zip_name}"'
         return streaming_response
 
     @decorators.action(
@@ -1426,57 +1428,118 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 {"end_date": "end_date must be on or after start_date."}
             )
 
-        pagination_disabled = request.query_params.get("paginate", "").lower() in (
-            "false",
-            "0",
-            "no",
-        )
-        if pagination_disabled:
-            if not (start_date and end_date):
-                raise ValidationError(
-                    "start_date and end_date are required when pagination is disabled."
-                )
-            # one calendar month after start_date, clamping the day to the
-            # last valid day of the target month (e.g. Jan 31 -> Feb 28/29)
-            month = start_date.month % 12 + 1
-            year = start_date.year + (1 if start_date.month == 12 else 0)
-            max_end_date = datetime.date(
-                year, month, min(start_date.day, calendar.monthrange(year, month)[1])
-            )
-            if end_date > max_end_date:
-                raise ValidationError(
-                    "The date range may span at most one month when pagination "
-                    "is disabled."
-                )
+        # pagination_disabled = request.query_params.get("paginate", "").lower() in (
+        #     "false",
+        #     "0",
+        #     "no",
+        # )
+        # if pagination_disabled:
+        #     if not (start_date and end_date):
+        #         raise ValidationError(
+        #             "start_date and end_date are required when pagination is disabled."
+        #         )
+        #     # one calendar month after start_date, clamping the day to the
+        #     # last valid day of the target month (e.g. Jan 31 -> Feb 28/29)
+        #     month = start_date.month % 12 + 1
+        #     year = start_date.year + (1 if start_date.month == 12 else 0)
+        #     max_end_date = datetime.date(
+        #         year, month, min(start_date.day, calendar.monthrange(year, month)[1])
+        #     )
+        #     if end_date > max_end_date:
+        #         raise ValidationError(
+        #             "The date range may span at most one month when pagination "
+        #             "is disabled."
+        #         )
 
-        qs = self.filter_queryset(Task.objects.filter(customer_order__isnull=False))
+        # qs = self.filter_queryset(Task.objects.filter(customer_order__isnull=False))
 
-        if start_date and end_date:
-            qs = qs.filter(
-                Q(customer_order__order_date__range=(start_date, end_date))
-                | Q(
-                    customer_order__desired_delivery_date__range=(
-                        start_date,
-                        end_date,
+        # if start_date and end_date:
+        #     qs = qs.filter(
+        #         Q(customer_order__order_date__range=(start_date, end_date))
+        #         | Q(
+        #             customer_order__desired_delivery_date__range=(
+        #                 start_date,
+        #                 end_date,
+        #             )
+        #         )
+        #         | Q(customer_order__delivered_at__date__range=(start_date, end_date))
+        #     )
+
+        # qs = qs.values(
+        #     "id",
+        #     "name",
+        #     "status",
+        #     "priority",
+        #     "project_id",
+        #     project_name=F("project__name"),
+        #     assignee_name=F("assignee__name"),
+        #     order_id=F("customer_order_id"),
+        #     customer_order_date=F("customer_order__order_date"),
+        #     desired_delivery_date=F("customer_order__desired_delivery_date"),
+        #     in_hands_date=F("customer_order__delivered_at"),
+        # )
+
+        # page = self.paginate_queryset(qs)
+        # return self.get_paginated_response(page)
+
+        class PGArrayJSON(Func):
+            template = "ARRAY[%(expressions)s]"
+            output_field = ArrayField(JSONField())
+
+        def any_date_in_range(qs, date_specs, start, end):
+            """Keep rows where at least one listed date falls within [start, end]."""
+            q = Q()
+            for field_name, _ in date_specs:
+                q |= Q(**{f"{field_name}__range": (start, end)})
+            return qs.filter(q)
+
+        def annotate_dates(qs, content_type, date_specs):
+            return qs.annotate(
+                content_type=Value(content_type),
+                dates=PGArrayJSON(
+                    *(
+                        JSONObject(field=Value(name), value=expr)
+                        for name, expr in date_specs
                     )
-                )
-                | Q(customer_order__delivered_at__date__range=(start_date, end_date))
-            )
+                ),
+            ).values("id", "content_type", "dates", "status")
 
-        qs = qs.values(
-            "id",
-            "name",
-            "status",
-            "priority",
-            "project_id",
-            project_name=F("project__name"),
-            assignee_name=F("assignee__name"),
-            order_id=F("customer_order_id"),
-            customer_order_date=F("customer_order__order_date"),
-            desired_delivery_date=F("customer_order__desired_delivery_date"),
-            in_hands_date=F("customer_order__delivered_at"),
+        CO_DATES = (
+            ("order_date", F("order_date")),
+            ("desired_delivery_date", F("desired_delivery_date")),
+            ("delivered_at", F("delivered_at")),
         )
 
+        PO_DATES = (
+            ("order_date", F("order_date")),
+            ("due_date", F("due_date")),
+            ("delivered_at", F("delivered_at")),
+        )
+
+        SHIPMENT_DATES = (
+            ("in_transit_at", F("in_transit_at")),
+            ("delivered_at", F("delivered_at")),
+        )
+
+        co = annotate_dates(
+            any_date_in_range(COrder.objects.all(), CO_DATES, start_date, end_date),
+            "client.order",
+            CO_DATES,
+        )
+        po = annotate_dates(
+            any_date_in_range(POrder.objects.all(), PO_DATES, start_date, end_date),
+            "purchase_order.order",
+            PO_DATES,
+        )
+        shipment = annotate_dates(
+            any_date_in_range(
+                Shipment.objects.all(), SHIPMENT_DATES, start_date, end_date
+            ),
+            "client.shipment",
+            SHIPMENT_DATES,
+        )
+
+        qs = co.union(po).union(shipment)
         page = self.paginate_queryset(qs)
         return self.get_paginated_response(page)
 
