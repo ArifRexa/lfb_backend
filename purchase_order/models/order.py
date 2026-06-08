@@ -33,7 +33,7 @@ class Order(ModelMixin):
         null=True,
         blank=True,
         related_name="purchase_orders",
-    )
+    )  # DEPRECATED: use sale_order instead
     order_date = models.DateField()
     due_date = models.DateField(
         null=True,
