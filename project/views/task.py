@@ -1412,10 +1412,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             ),
             OpenApiParameter(
                 name="client",
-                type=OpenApiTypes.INT,
+                type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
                 required=False,
-                description="Filter by client user ID.",
+                description="Filter by one or more client user IDs. Use CSV for multiple values, e.g. 1,2,3.",
             ),
             OpenApiParameter(
                 name="company",
@@ -1426,10 +1426,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             ),
             OpenApiParameter(
                 name="project",
-                type=OpenApiTypes.INT,
+                type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
                 required=False,
-                description="Filter by project ID.",
+                description="Filter by one or more project IDs. Use CSV for multiple values, e.g. 1,2,3.",
             ),
         ]
     )
@@ -1449,25 +1449,44 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 {"end_date": "end_date must be on or after start_date."}
             )
 
-        client_id = request.query_params.get("client")
+        def parse_csv_ids(param_name):
+            ids = []
+            invalid_values = []
+            for value in request.query_params.getlist(param_name):
+                for raw_value in value.split(","):
+                    raw_value = raw_value.strip()
+                    if not raw_value:
+                        continue
+                    try:
+                        ids.append(int(raw_value))
+                    except ValueError:
+                        invalid_values.append(raw_value)
+
+            if invalid_values:
+                raise ValidationError(
+                    {param_name: "Expected comma-separated integer IDs."}
+                )
+            return list(dict.fromkeys(ids))
+
+        client_ids = parse_csv_ids("client")
         company_id = request.query_params.get("company")
-        project_id = request.query_params.get("project")
+        project_ids = parse_csv_ids("project")
 
         def scope_queryset(qs, *, client_lookups, company_lookups, project_lookups):
-            if client_id is not None:
+            if client_ids:
                 q = Q()
                 for lookup in client_lookups:
-                    q |= Q(**{lookup: client_id})
+                    q |= Q(**{f"{lookup}__in": client_ids})
                 qs = qs.filter(q)
             if company_id is not None:
                 q = Q()
                 for lookup in company_lookups:
                     q |= Q(**{lookup: company_id})
                 qs = qs.filter(q)
-            if project_id is not None:
+            if project_ids:
                 q = Q()
                 for lookup in project_lookups:
-                    q |= Q(**{lookup: project_id})
+                    q |= Q(**{f"{lookup}__in": project_ids})
                 qs = qs.filter(q)
             return qs
 
