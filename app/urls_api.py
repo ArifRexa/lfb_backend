@@ -40,4 +40,8 @@ urlpatterns = [
         r"v1/social/",
         include("social.urls", namespace="v1:social"),
     ),
+    re_path(
+        r"v1/activity-log/",
+        include("activity_log.urls", namespace="v1:activity_log"),
+    ),
 ]
