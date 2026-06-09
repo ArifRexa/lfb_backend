@@ -176,11 +176,18 @@ class Order(ModelMixin):
 
     @property
     def total(self) -> Decimal:
+        annotated_total = getattr(self, "_annotated_total", None)
+        if annotated_total is not None:
+            return annotated_total
         total = Decimal("0")
         for item in self.items.all():
             if item.amount:
                 total += item.amount
         return total
+
+    @total.setter
+    def total(self, value: Decimal) -> None:
+        self._annotated_total = value
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):

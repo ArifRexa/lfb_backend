@@ -11,6 +11,8 @@ Run:
 
 from decimal import Decimal
 from unittest.mock import patch, MagicMock
+from django.db.models import DecimalField, F, Sum, Value
+from django.db.models.functions import Coalesce
 from django.test import TestCase
 from django.utils import timezone
 from datetime import timedelta
@@ -139,6 +141,18 @@ class OrderFollowUpFieldTests(TestCase):
     def test_order_total_returns_zero_when_no_items(self):
         """Test total returns 0 when no items."""
         self.assertEqual(self.order.total, Decimal("0"))
+
+    def test_annotated_total_queryset_can_be_evaluated(self):
+        """Annotated `total` must not break queryset iteration (list/export)."""
+        qs = Order.objects.annotate(
+            total=Coalesce(
+                Sum("items__amount"),
+                Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
+            )
+        )
+        orders = list(qs.filter(id=self.order.id))
+        self.assertEqual(len(orders), 1)
+        self.assertEqual(orders[0].total, Decimal("0"))
 
 
 class VendorFollowupModelTests(TestCase):
