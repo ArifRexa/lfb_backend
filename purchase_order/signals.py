@@ -16,11 +16,18 @@ def _get_user_to_process_po_delivery() -> User | None:
 
 @receiver(post_save, sender="purchase_order.Order")
 def create_task_to_process_po(sender, instance: Order, **kwargs):
-    if instance.status == OrderStatusChoices.DELIVERED:
+    """
+    Create a task to process the delivery of the PO.
+    The task will be assigned to the user who has the permission to process the PO delivery.
+    The task will be created when the PO status is changed to DELIVERED.
+    The task will be created with the status "PENDING".
+    """
+    if instance.status == OrderStatusChoices.PROCESSED:
         Task.objects.create(
             project=instance.task.project,
             title="Process Delivery for PO {instance.code}",
             description="The delivery of the PO {instance.code} has been received. Please process the delivery.",
             status=TaskStatusChoices.PENDING,
             assignee=_get_user_to_process_po_delivery(),
+            purchase_order=instance,
         )
