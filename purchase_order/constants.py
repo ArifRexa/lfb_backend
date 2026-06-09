@@ -14,5 +14,9 @@ class OrderStatusChoices(TextChoices):
     ACCEPTED = "accepted", "Accepted"
     IN_TRANSIT = "in_transit", "In Transit"
     OUT_FOR_DELIVERY = "out_for_delivery", "Out for Delivery"
-    DELIVERED = "delivered", "Delivered"
+    DELIVERED = (
+        "delivered",
+        "Delivered",
+    )  # PO received at warehouse. Create task to process the PO.
+    PROCESSED = "processed", "Processed"  # PO processed at warehouse.
     RETURNED = "returned", "Returned"

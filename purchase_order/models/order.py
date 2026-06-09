@@ -22,6 +22,15 @@ class Order(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
+    task = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="purchase_orders",
+        help_text="Task to control the PO. i.e. update the status of the PO, create tasks for the PO, etc.",
+    )
+
     vendor = models.ForeignKey(
         "Vendor",
         on_delete=models.CASCADE,
