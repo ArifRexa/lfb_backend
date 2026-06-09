@@ -21,6 +21,8 @@ from django.db import transaction
 from django.http import HttpResponse
 from django.db.models import (
     Case,
+    DateField,
+    DateTimeField,
     DecimalField,
     ExpressionWrapper,
     F,
@@ -522,15 +524,22 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         methods=["get"],
         detail=False,
         url_path="cross-due-date",
-        pagination_class=StandardPagination,
+        pagination_class=DummyPagination,
     )
     def cross_due_date(self, request, *args, **kwargs):
+        today = timezone.localdate()
+        recent_paid_invoice_ids = (
+            self.get_queryset()
+            .filter(paid_at__isnull=False)
+            .order_by("-paid_at", "-id")
+            .values("id")[:4]
+        )
         fields = [
             "id",
             "record_type",
             "name",
             "code",
-            "status",
+            "portal_status",
             "total_amount",
             "amount_paid",
             "due_date",
@@ -538,10 +547,11 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             "created_at",
             "updated_at",
         ]
-        due_date = timezone.now().date()
         queryset = (
             self.get_queryset()
-            .filter(due_date__lt=due_date)
+            .filter(
+                Q(paid_at__isnull=True) | Q(id__in=Subquery(recent_paid_invoice_ids))
+            )
             .annotate(
                 record_type=Value("invoice", output_field=CharField()),
                 code=Concat(
@@ -549,25 +559,41 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     LPad(Cast("id", CharField()), 5, Value("0")),
                     output_field=CharField(),
                 ),
+                portal_status=Case(
+                    When(paid_at__isnull=False, then=Value("paid")),
+                    When(due_date__lt=today, then=Value("overdue")),
+                    default=Value("due"),
+                    output_field=CharField(),
+                ),
+                status_priority=Case(
+                    When(paid_at__isnull=False, then=Value(3)),
+                    When(due_date__lt=today, then=Value(1)),
+                    default=Value(2),
+                    output_field=IntegerField(),
+                ),
+                sort_due_date=Case(
+                    When(paid_at__isnull=True, then=F("due_date")),
+                    default=Value(None),
+                    output_field=DateField(),
+                ),
+                sort_paid_at=Case(
+                    When(paid_at__isnull=False, then=F("paid_at")),
+                    default=Value(None),
+                    output_field=DateTimeField(),
+                ),
             )
             .order_by()
-            .values(*fields)
-            .union(
-                PayableBill.objects.filter(due_date__lt=due_date)
-                .annotate(
-                    record_type=Value("payable_bill", output_field=CharField()),
-                    amount_paid=Value(
-                        None,
-                        output_field=DecimalField(max_digits=16, decimal_places=2),
-                    ),
-                )
-                .order_by()
-                .values(*fields),
-                all=True,
+            .order_by(
+                "status_priority",
+                F("sort_due_date").asc(nulls_last=True),
+                F("sort_paid_at").desc(nulls_last=True),
+                "id",
             )
-            .order_by("due_date", "id")
+            .values(*fields)
         )
-        page = self.paginate_queryset(queryset)
+        page = list(self.paginate_queryset(queryset))
+        for item in page:
+            item["status"] = item.pop("portal_status")
         return self.get_paginated_response(page)
 
     @extend_schema(
