@@ -1,1 +1,8 @@
-from activity_log.signals import invoice, proposal, project, quote, task  # noqa: F401
+from activity_log.signals import (  # noqa: F401
+    invoice,
+    order,
+    proposal,
+    project,
+    quote,
+    task,
+)

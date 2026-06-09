@@ -5,7 +5,11 @@ class ActivityType(TextChoices):
     QUOTE_APPROVED = "quote_approved", "Quote Approved"
 
     INVOICE_CREATED = "invoice_created", "Invoice Created"
+    INVOICE_GENERATED = "invoice_generated", "Invoice Generated"
     INVOICE_PAID = "invoice_paid", "Invoice Paid"
+
+    ORDER_PLACED = "order_placed", "Order Placed"
+    ORDER_UPDATED = "order_updated", "Order Updated"
 
     PROPOSAL_SENT = "proposal_sent", "Proposal Sent"
     PROPOSAL_REJECTED = "proposal_rejected", "Proposal Rejected"

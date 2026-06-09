@@ -25,8 +25,9 @@ def invoice_post_save(sender, instance, created, **kwargs):
     if created:
         ActivityService.create(
             target=instance,
-            activity_type=ActivityType.INVOICE_CREATED,
-            message=f"Invoice {instance.code} created",
+            activity_type=ActivityType.INVOICE_GENERATED,
+            message=f"Invoice {instance.code} generated",
+            metadata={"project_id": instance.project_id},
         )
         return
 

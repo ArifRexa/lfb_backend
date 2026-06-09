@@ -29,13 +29,14 @@ class ActivityLogFilterSet(BaseModelFilterSet):
             return queryset
 
         from billing.models import Invoice
+        from client.models import Order
         from project.models import Project, Task
         from quoting.models import Quote
 
         project_content_type = ContentType.objects.get_for_model(Project)
         related_filters = Q(content_type=project_content_type, object_id=value)
 
-        for model in (Task, Quote, Invoice):
+        for model in (Task, Quote, Invoice, Order):
             content_type = ContentType.objects.get_for_model(model)
             related_ids = model.objects.filter(project_id=value).values_list("pk", flat=True)
             if related_ids:
