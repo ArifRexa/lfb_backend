@@ -1424,6 +1424,13 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 required=False,
                 description="Filter by company ID (via the client's company).",
             ),
+            OpenApiParameter(
+                name="project",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by project ID.",
+            ),
         ]
     )
     @decorators.action(methods=["get"], detail=False, url_path="production-timeline")
@@ -1444,8 +1451,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
         client_id = request.query_params.get("client")
         company_id = request.query_params.get("company")
+        project_id = request.query_params.get("project")
 
-        def scope_queryset(qs, *, client_lookups, company_lookups):
+        def scope_queryset(qs, *, client_lookups, company_lookups, project_lookups):
             if client_id is not None:
                 q = Q()
                 for lookup in client_lookups:
@@ -1455,6 +1463,11 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 q = Q()
                 for lookup in company_lookups:
                     q |= Q(**{lookup: company_id})
+                qs = qs.filter(q)
+            if project_id is not None:
+                q = Q()
+                for lookup in project_lookups:
+                    q |= Q(**{lookup: project_id})
                 qs = qs.filter(q)
             return qs
 
@@ -1507,6 +1520,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                         "client__company_id",
                         "tasks__project__client__company_id",
                     ],
+                    project_lookups=["project_id", "tasks__project_id"],
                 ),
                 CO_DATES,
                 start_date,
@@ -1521,6 +1535,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                     POrder.objects.all(),
                     client_lookups=["tasks__project__client_id"],
                     company_lookups=["tasks__project__client__company_id"],
+                    project_lookups=["tasks__project_id", "sale_order__project_id"],
                 ),
                 PO_DATES,
                 start_date,
@@ -1535,6 +1550,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                     Shipment.objects.all(),
                     client_lookups=["client_id"],
                     company_lookups=["client__company_id"],
+                    project_lookups=["order__project_id", "tasks__project_id"],
                 ),
                 SHIPMENT_DATES,
                 start_date,
