@@ -132,7 +132,7 @@ def shoots_upcoming(request):
         client_id=client_id,
         date__gte=timezone.now().date(),
         date__lte=cutoff,
-    ).exclude(status__in=['complete', 'cancelled'])
+    ).exclude(status__in=['completed', 'cancelled'])
     
     return Response(ShootSerializer(shoots, many=True).data)
 
@@ -150,7 +150,7 @@ def shoot_checklist_complete(request, shoot_id, item_id):
     if item.item_type == 'system':
         return Response({'error': 'system items auto-complete'}, status=400)
     
-    item.status = 'complete'
+    item.status = 'completed'
     item.save()
     
     return Response(ShootChecklistItemSerializer(item).data)
@@ -174,7 +174,7 @@ def docusign_callback(request, shoot_id):
     if not item:
         return Response({'error': 'envelope not found'}, status=404)
     
-    item.status = 'complete'
+    item.status = 'completed'
     item.save()
     
     return Response({'ok': True})
@@ -319,3 +319,231 @@ def content_library_use_idea(request):
     )
     
     return Response({'new_concept_id': new_concept.id})
+
+
+# === S-Social Accounts: client-facing connect/list/disconnect ===
+#
+# Thin portal wrappers around the internal SocialAccountsViewSet logic.
+# The difference: client_id is pulled from the portal session, not the
+# request body / query string, so a client can never operate on someone
+# else's accounts.
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def portal_social_accounts_list(request):
+    """GET /api/portal/social_accounts/ — connected accounts + links for me."""
+    from ..models import ClientSocialAccount, MetaAccount, TikTokAccount
+    from ..serializers import (
+        ClientSocialAccountSerializer,
+        MetaAccountSerializer,
+        TikTokAccountSerializer,
+    )
+
+    client_id = _get_portal_client_id(request)
+    if not client_id:
+        return Response({'error': 'no client context'}, status=400)
+
+    meta_qs = MetaAccount.objects.filter(
+        client_id=client_id, is_active=True
+    ).prefetch_related('pages')
+    tiktok_qs = TikTokAccount.objects.filter(
+        client_id=client_id, is_active=True
+    )
+    link_qs = ClientSocialAccount.objects.filter(
+        client_id=client_id, is_active=True
+    ).select_related('meta_page', 'tiktok_account')
+
+    return Response({
+        'meta': MetaAccountSerializer(meta_qs, many=True).data,
+        'tiktok': TikTokAccountSerializer(tiktok_qs, many=True).data,
+        'links': ClientSocialAccountSerializer(link_qs, many=True).data,
+    })
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def portal_social_accounts_connect(request):
+    """GET /api/portal/social_accounts/connect/?provider=meta|tiktok
+    Returns the OAuth authorization URL for the current portal client.
+    """
+    import time
+    import jwt
+    from django.conf import settings as dj_settings
+
+    from ..services.meta_oauth import MetaOAuthError, MetaOAuthService
+    from ..services.tiktok_oauth import TikTokOAuthError, TikTokOAuthService
+
+    client_id = _get_portal_client_id(request)
+    if not client_id:
+        return Response({'error': 'no client context'}, status=400)
+
+    provider = (request.query_params.get('provider') or '').lower()
+    if provider not in ('meta', 'tiktok'):
+        return Response(
+            {'error': "provider must be 'meta' or 'tiktok'."},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    state = jwt.encode(
+        {
+            'client_id': int(client_id),
+            'user_id': request.user.pk,
+            'provider': provider,
+            'exp': int(time.time()) + 30 * 60,
+        },
+        dj_settings.SECRET_KEY,
+        algorithm='HS256',
+    )
+
+    try:
+        if provider == 'meta':
+            url = MetaOAuthService.get_authorization_url(state)
+        else:
+            url = TikTokOAuthService.get_authorization_url(state)
+    except (MetaOAuthError, TikTokOAuthError) as exc:
+        return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response({
+        'authorization_url': url,
+        'provider': provider,
+        'client_id': int(client_id),
+        'expires_in': 30 * 60,
+    })
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def portal_social_accounts_select(request):
+    """POST /api/portal/social_accounts/select/ — pick the default page/account.
+
+    Body: { provider, meta_page_id? , tiktok_account_id? }
+    """
+    from django.db import transaction
+    from ..constants import SocialProviderChoices
+    from ..models import ClientSocialAccount, MetaPage, TikTokAccount
+    from ..serializers import (
+        ClientSocialAccountSerializer,
+        ClientSocialAccountSelectSerializer,
+    )
+
+    client_id = _get_portal_client_id(request)
+    if not client_id:
+        return Response({'error': 'no client context'}, status=400)
+
+    payload = {**request.data, 'client_id': int(client_id)}
+    serializer = ClientSocialAccountSelectSerializer(data=payload)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+
+    provider = data['provider']
+    meta_page = None
+    tiktok_account = None
+
+    if provider in (
+        SocialProviderChoices.FACEBOOK,
+        SocialProviderChoices.INSTAGRAM,
+    ):
+        try:
+            meta_page = MetaPage.objects.select_related('account').get(
+                pk=data['meta_page_id'],
+                is_active=True,
+                account__client_id=int(client_id),
+                account__is_active=True,
+            )
+        except MetaPage.DoesNotExist:
+            return Response(
+                {'error': 'meta_page_id not found for this client.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if (
+            provider == SocialProviderChoices.INSTAGRAM
+            and not meta_page.has_instagram
+        ):
+            return Response(
+                {'error': 'Selected page has no linked Instagram business account.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+    else:
+        try:
+            tiktok_account = TikTokAccount.objects.get(
+                pk=data['tiktok_account_id'],
+                client_id=int(client_id),
+                is_active=True,
+            )
+        except TikTokAccount.DoesNotExist:
+            return Response(
+                {'error': 'tiktok_account_id not found for this client.'},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+    with transaction.atomic():
+        ClientSocialAccount.objects.filter(
+            client_id=int(client_id),
+            provider=provider,
+            is_default=True,
+            is_active=True,
+        ).update(is_default=False)
+
+        link, _ = ClientSocialAccount.objects.update_or_create(
+            client_id=int(client_id),
+            provider=provider,
+            meta_page=meta_page,
+            tiktok_account=tiktok_account,
+            defaults={'is_default': True, 'is_active': True},
+        )
+
+    return Response(ClientSocialAccountSerializer(link).data)
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated])
+def portal_social_accounts_disconnect(request, provider, account_id):
+    """DELETE /api/portal/social_accounts/{provider}/{account_id}/
+    provider: 'meta' or 'tiktok'.
+    """
+    from django.db import transaction
+    from ..models import ClientSocialAccount, MetaAccount, TikTokAccount
+
+    client_id = _get_portal_client_id(request)
+    if not client_id:
+        return Response({'error': 'no client context'}, status=400)
+
+    if provider == 'meta':
+        try:
+            account = MetaAccount.objects.get(
+                pk=account_id, client_id=int(client_id)
+            )
+        except MetaAccount.DoesNotExist:
+            return Response({'error': 'not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            account.is_active = False
+            account.save(update_fields=['is_active', 'updated_at'])
+            page_ids = list(account.pages.values_list('pk', flat=True))
+            account.pages.update(is_active=False)
+            ClientSocialAccount.objects.filter(
+                meta_page_id__in=page_ids
+            ).update(is_active=False)
+        return Response({'message': 'Meta account disconnected.'})
+
+    if provider == 'tiktok':
+        try:
+            account = TikTokAccount.objects.get(
+                pk=account_id, client_id=int(client_id)
+            )
+        except TikTokAccount.DoesNotExist:
+            return Response({'error': 'not found'}, status=status.HTTP_404_NOT_FOUND)
+
+        with transaction.atomic():
+            account.is_active = False
+            account.save(update_fields=['is_active', 'updated_at'])
+            ClientSocialAccount.objects.filter(tiktok_account=account).update(
+                is_active=False
+            )
+        return Response({'message': 'TikTok account disconnected.'})
+
+    return Response(
+        {'error': "provider must be 'meta' or 'tiktok'."},
+        status=status.HTTP_400_BAD_REQUEST,
+    )

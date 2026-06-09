@@ -31,9 +31,12 @@ from purchase_order.serializers.order import (
 )
 from purchase_order.services.invoice_matching import InvoiceMatchingService
 
+
 class OrderViewSet(BaseModelViewSet):
     queryset = (
-        Order.objects.select_related("vendor",)
+        Order.objects.select_related(
+            "vendor",
+        )
         .prefetch_related(
             Prefetch(
                 "items",
@@ -92,7 +95,9 @@ class OrderViewSet(BaseModelViewSet):
             .annotate(
                 t=Coalesce(
                     Sum("amount"),
-                    Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
+                    Value(
+                        0, output_field=DecimalField(max_digits=20, decimal_places=2)
+                    ),
                 )
             )
             .values("t")[:1]
@@ -103,40 +108,53 @@ class OrderViewSet(BaseModelViewSet):
             .annotate(
                 t=Coalesce(
                     Sum("amount"),
-                    Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
+                    Value(
+                        0, output_field=DecimalField(max_digits=20, decimal_places=2)
+                    ),
                 )
             )
             .values("t")[:1]
         )
-        queryset = self.filter_queryset(self.get_queryset()).annotate(
-            items_count=Coalesce(Subquery(items_count_sq), Value(0)),
-            raw_items_total=Coalesce(
-                Subquery(items_total_sq),
-                Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
-            ),
-            vendor_services_total=Coalesce(
-                Subquery(vendor_services_total_sq),
-                Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
-            ),
-        ).annotate(
-            items_total=Case(
-                When(
-                    vendor__vendor_type="service",
-                    then=Value(
+        queryset = (
+            self.filter_queryset(self.get_queryset())
+            .annotate(
+                items_count=Coalesce(Subquery(items_count_sq), Value(0)),
+                raw_items_total=Coalesce(
+                    Subquery(items_total_sq),
+                    Value(
                         0, output_field=DecimalField(max_digits=20, decimal_places=2)
                     ),
                 ),
-                default=F("raw_items_total"),
-                output_field=DecimalField(max_digits=20, decimal_places=2),
-            ),
-        ).annotate(
-            total=F("items_total") + F("vendor_services_total"),
-        ).annotate(
-            name=Concat(
-                Cast(F("vendor__code"), output_field=CharField()),
-                Value(".USR-", output_field=CharField()),
-                Cast(F("sale_order__client__id"), output_field=CharField()),
-                output_field=CharField(),
+                vendor_services_total=Coalesce(
+                    Subquery(vendor_services_total_sq),
+                    Value(
+                        0, output_field=DecimalField(max_digits=20, decimal_places=2)
+                    ),
+                ),
+            )
+            .annotate(
+                items_total=Case(
+                    When(
+                        vendor__vendor_type="service",
+                        then=Value(
+                            0,
+                            output_field=DecimalField(max_digits=20, decimal_places=2),
+                        ),
+                    ),
+                    default=F("raw_items_total"),
+                    output_field=DecimalField(max_digits=20, decimal_places=2),
+                ),
+            )
+            .annotate(
+                total=F("items_total") + F("vendor_services_total"),
+            )
+            .annotate(
+                name=Concat(
+                    Cast(F("vendor__code"), output_field=CharField()),
+                    Value(".USR-", output_field=CharField()),
+                    Cast(F("sale_order__client__id"), output_field=CharField()),
+                    output_field=CharField(),
+                )
             )
         )
 
@@ -191,7 +209,9 @@ class OrderViewSet(BaseModelViewSet):
             "vendor lead time (in_hands_date - lead_time_days - 2 buffer days)."
         ),
         parameters=[
-            OpenApiParameter("task_id", OpenApiTypes.INT, OpenApiParameter.QUERY, required=True),
+            OpenApiParameter(
+                "task_id", OpenApiTypes.INT, OpenApiParameter.QUERY, required=True
+            ),
         ],
         responses={
             200: {

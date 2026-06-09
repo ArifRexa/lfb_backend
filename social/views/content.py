@@ -59,22 +59,74 @@ class ContentItemViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def deploy(self, request, pk=None):
-        """Manual deploy action. Transitions to 'deployed' status."""
+        """Deploy a ContentItem.
+
+        Behavior:
+          - If `deployed_asset_url` is in the request body, treat as a manual
+            (operator pastes the URL) deploy and transition immediately. This
+            preserves the original behavior for legacy/manual workflows.
+          - Otherwise, enqueue `social.tasks.publish_content_item` which
+            calls the platform API and fills in the URLs itself.
+
+        Async dispatch returns 202 with `{ task_dispatched: true, content_item_id }`.
+        """
+        from ..constants import PLATFORM_TO_PROVIDER
+        from ..models import ClientSocialAccount
+        from ..tasks import publish_content_item
+
         item = self.get_object()
 
         deployed_asset_url = request.data.get('deployed_asset_url')
         deployed_platform_id = request.data.get('deployed_platform_id')
 
-        try:
-            transition_content_item(
-                item, 'deployed',
-                deployed_asset_url=deployed_asset_url,
-                deployed_platform_id=deployed_platform_id,
-            )
-        except InvalidTransition as exc:
-            return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        # ---- Manual deploy path (caller already has the URL) ----
+        if deployed_asset_url:
+            try:
+                transition_content_item(
+                    item, 'deployed',
+                    deployed_asset_url=deployed_asset_url,
+                    deployed_platform_id=deployed_platform_id,
+                )
+            except InvalidTransition as exc:
+                return Response({'error': str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(ContentItemSerializer(item).data)
 
-        return Response(ContentItemSerializer(item).data)
+        # ---- Async API publish path ----
+        provider = PLATFORM_TO_PROVIDER.get(item.platform)
+        if not provider:
+            return Response(
+                {'error': f'Platform {item.platform!r} has no provider mapping.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        has_link = ClientSocialAccount.objects.filter(
+            client=item.client,
+            provider=provider,
+            is_default=True,
+            is_active=True,
+        ).exists()
+        if not has_link:
+            return Response(
+                {
+                    'error': (
+                        f"No connected {provider} account for this client. "
+                        "Connect one from the social panel first, or pass "
+                        "`deployed_asset_url` to deploy manually."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        publish_content_item.delay(item.pk)
+        return Response(
+            {
+                'task_dispatched': True,
+                'content_item_id': item.pk,
+                'status': item.status,
+                'message': 'Publish queued. Status will update to "deployed" when complete.',
+            },
+            status=status.HTTP_202_ACCEPTED,
+        )
 
 
 class DateChangeRequestViewSet(viewsets.ReadOnlyModelViewSet):

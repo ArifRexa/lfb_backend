@@ -498,14 +498,15 @@ class Order(ModelMixin):
         on_delete=models.CASCADE,
         related_name="customer_orders",
         null=True,
+        blank=True,
         help_text="if order has project, `client` is taken from project",
     )
     project = models.ForeignKey(
         "project.Project",
         on_delete=models.CASCADE,
         related_name="customer_orders",
-        # null=True,
-        # blank=True,
+        null=True,
+        blank=True,
         help_text="Project this order is associated with",
     )
 
@@ -547,6 +548,8 @@ class Order(ModelMixin):
         choices=OrderStatusChoices.choices,
         default=OrderStatusChoices.PENDING,
     )
+
+    desired_delivery_date = models.DateField(null=True, blank=True)
 
     pending_at = models.DateTimeField(auto_now_add=True, editable=False)
     confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -615,6 +618,7 @@ class Order(ModelMixin):
         on_delete=models.SET_NULL,
         related_name="+",
     )
+    order_date = models.DateField(null=True, blank=True)
 
     # def generate_code(self) -> int:
     #     latest_code = (
@@ -891,6 +895,23 @@ class Shipment(ModelMixin):
     amount = models.GeneratedField(
         expression=F("subtotal") + F("tax_amount"),
         output_field=models.DecimalField(max_digits=16, decimal_places=2),
+        db_persist=True,
+    )
+    shipping_amount = models.DecimalField(
+        max_digits=16,
+        decimal_places=2,
+        default=Decimal(0),
+    )
+
+    code = models.GeneratedField(
+        expression=models.Func(
+            Cast(F("id"), output_field=models.CharField()),
+            models.Value(3),
+            models.Value("0"),
+            function="LPAD",
+            output_field=models.CharField(),
+        ),
+        output_field=models.CharField(max_length=24),
         db_persist=True,
     )
 

@@ -10,8 +10,10 @@ class ConceptFilterSet(BaseModelFilterSet):
 
 
 class ShootFilterSet(BaseModelFilterSet):
+    # Shoot day on the calendar (Shoot.date); exposed as scheduled_at_* query params.
+    scheduled_at = filters.DateFromToRangeFilter()
     date = filters.DateFromToRangeFilter()
 
     class Meta:
         model = Shoot
-        fields = ["client", "date", "status"]
+        fields = ["client", "status"]

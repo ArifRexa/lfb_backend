@@ -9,4 +9,4 @@ class CompanyViewSet(BaseModelViewSet):
     serializer_class = CompanySerializer
     filterset_class = CompanyFilterSet
     ordering = ["name"]
-    search_fields = ["name", "email", "address", "website"]
+    search_fields = ["id", "name", "email", "address", "website"]

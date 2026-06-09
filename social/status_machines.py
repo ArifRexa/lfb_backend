@@ -143,8 +143,8 @@ SHOOT_TRANSITIONS = {
     'in_prep': {'ready', 'cancelled'},
     'ready': {'captured', 'cancelled'},
     'captured': {'assets_uploaded'},
-    'assets_uploaded': {'complete'},
-    'complete': set(),
+    'assets_uploaded': {'completed'},
+    'completed': set(),
     'cancelled': set(),
 }
 

@@ -1,7 +1,9 @@
+import calendar
 import datetime
 from datetime import timedelta
 
-from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max
+from django.http import StreamingHttpResponse
+from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max, CharField
 
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.expressions import ArraySubquery
@@ -15,7 +17,7 @@ from django.db.models import (
     Sum,
     Value,
 )
-from django.db.models.functions import JSONObject, Extract, Round, Coalesce
+from django.db.models.functions import JSONObject, Extract, Round, Coalesce, Cast
 
 from django.utils.dateparse import parse_date, parse_duration
 from django.utils import timezone
@@ -23,6 +25,7 @@ from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, request, response, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db import IntegrityError
@@ -37,6 +40,8 @@ from app.utils.filters import (
 from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils import format_duration_hhmmday, format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
+from client.models import Order as COrder, Shipment
+from purchase_order.models import Order as POrder
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
 from project.pdf_branding import (
     LFB_COMPANY_ADDRESS,
@@ -55,6 +60,7 @@ from project.filters import (
     TaskSearchFilter,
     TimeTrackerFilterSet,
 )
+from library.utils import safe_filename, stream_files_as_zip
 from project.models import (
     Project,
     SubTask,
@@ -114,6 +120,8 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
+from django.contrib.postgres.fields import ArrayField
+from django.db.models import JSONField, Func, Q
 
 
 def filter_leads_task(user):
@@ -503,6 +511,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 + F("total_subtask_elapsed_time")
                 + F("total_revision_elapsed_time")
             ),
+            customer_order_date=F("customer_order__order_date"),
+            desired_delivery_date=F("customer_order__desired_delivery_date"),
+            in_hands_date=F("customer_order__delivered_at"),
         )
     )
     serializer_class = TaskSerializer
@@ -625,8 +636,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
-    @decorators.action(methods=["get"], detail=True, url_path="running-task-list")
-    def running_task_list(self, request, pk=None):
+    @decorators.action(methods=["get"], detail=False, url_path="running-task-list")
+    def running_task_list(self, request):
         qs = Task.objects.filter(
             is_timer_running=True,
             user_time_trackers__user=request.user,
@@ -817,6 +828,44 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                "entry_type",
+                description="Type of entry to filter by",
+                required=False,
+                enum=TaskAssetEntryTypeChoices,
+            )
+        ],
+        responses={(200, "application/zip"): OpenApiTypes.BINARY},
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=True,
+        url_path="files/download",
+    )
+    def download_files(self, request, pk=None, *args, **kwargs):
+        task = self.get_object()
+        filterset = TaskAssetFilterSet(
+            data=request.query_params,
+            queryset=TaskAsset.objects.filter(task=pk).select_related("asset"),
+            request=request,
+        )
+        assets = [ta.asset for ta in filterset.qs if ta.asset and ta.asset.file]
+        if not assets:
+            return response.Response(
+                {"detail": "No files found for this task."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        zip_name = safe_filename(f"task-{task.id}-{task.name or 'files'}.zip")
+        streaming_response = StreamingHttpResponse(
+            stream_files_as_zip(asset.file for asset in assets),
+            content_type="application/zip",
+        )
+        streaming_response["Content-Disposition"] = f'attachment; filename="{zip_name}"'
+        return streaming_response
 
     @decorators.action(
         methods=["delete"],
@@ -1344,6 +1393,160 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         page = self.paginate_queryset(qs)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="start_date",
+                type=OpenApiTypes.DATE,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Start of the date range (inclusive).",
+            ),
+            OpenApiParameter(
+                name="end_date",
+                type=OpenApiTypes.DATE,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="End of the date range (inclusive).",
+            ),
+            OpenApiParameter(
+                name="client",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by client user ID.",
+            ),
+            OpenApiParameter(
+                name="company",
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by company ID (via the client's company).",
+            ),
+        ]
+    )
+    @decorators.action(methods=["get"], detail=False, url_path="production-timeline")
+    def production_timeline(self, request, *args, **kwargs):
+        """Tasks whose customer order date, desired delivery date or in-hands
+        (delivered) date intersects the requested date range.
+
+        When pagination is disabled (``?paginate=false``) the date range is
+        required and may span at most one month, to bound the response size.
+        """
+        start_date = parse_date(request.query_params.get("start_date") or "")
+        end_date = parse_date(request.query_params.get("end_date") or "")
+
+        if start_date and end_date and end_date < start_date:
+            raise ValidationError(
+                {"end_date": "end_date must be on or after start_date."}
+            )
+
+        client_id = request.query_params.get("client")
+        company_id = request.query_params.get("company")
+
+        def scope_queryset(qs, *, client_lookups, company_lookups):
+            if client_id is not None:
+                q = Q()
+                for lookup in client_lookups:
+                    q |= Q(**{lookup: client_id})
+                qs = qs.filter(q)
+            if company_id is not None:
+                q = Q()
+                for lookup in company_lookups:
+                    q |= Q(**{lookup: company_id})
+                qs = qs.filter(q)
+            return qs
+
+        class PGArrayJSON(Func):
+            template = "ARRAY[%(expressions)s]"
+            output_field = ArrayField(JSONField())
+
+        def any_date_in_range(qs, date_specs, start, end):
+            """Keep rows where at least one listed date falls within [start, end]."""
+            q = Q()
+            for field_name, _ in date_specs:
+                q |= Q(**{f"{field_name}__range": (start, end)})
+            return qs.filter(q)
+
+        def annotate_dates(qs, content_type, date_specs):
+            return qs.annotate(
+                content_type=Value(content_type),
+                dates=PGArrayJSON(
+                    *(
+                        JSONObject(field=Value(name), value=expr)
+                        for name, expr in date_specs
+                    )
+                ),
+                code_text=Cast("code", CharField(max_length=64)),
+            ).values("id", "content_type", "dates", "status", "code_text")
+
+        CO_DATES = (
+            ("order_date", F("order_date")),
+            ("desired_delivery_date", F("desired_delivery_date")),
+            ("delivered_at", F("delivered_at")),
+        )
+
+        PO_DATES = (
+            ("order_date", F("order_date")),
+            ("due_date", F("due_date")),
+            ("delivered_at", F("delivered_at")),
+        )
+
+        SHIPMENT_DATES = (
+            ("in_transit_at", F("in_transit_at")),
+            ("delivered_at", F("delivered_at")),
+        )
+
+        co = annotate_dates(
+            any_date_in_range(
+                scope_queryset(
+                    COrder.objects.all(),
+                    client_lookups=["client_id", "tasks__project__client_id"],
+                    company_lookups=[
+                        "client__company_id",
+                        "tasks__project__client__company_id",
+                    ],
+                ),
+                CO_DATES,
+                start_date,
+                end_date,
+            ),
+            "client.order",
+            CO_DATES,
+        )
+        po = annotate_dates(
+            any_date_in_range(
+                scope_queryset(
+                    POrder.objects.all(),
+                    client_lookups=["tasks__project__client_id"],
+                    company_lookups=["tasks__project__client__company_id"],
+                ),
+                PO_DATES,
+                start_date,
+                end_date,
+            ),
+            "purchase_order.order",
+            PO_DATES,
+        )
+        shipment = annotate_dates(
+            any_date_in_range(
+                scope_queryset(
+                    Shipment.objects.all(),
+                    client_lookups=["client_id"],
+                    company_lookups=["client__company_id"],
+                ),
+                SHIPMENT_DATES,
+                start_date,
+                end_date,
+            ),
+            "client.shipment",
+            SHIPMENT_DATES,
+        )
+
+        qs = co.union(po).union(shipment)
+        page = self.paginate_queryset(qs)
+        return self.get_paginated_response(page)
 
 
 class ArchivedTaskViewSet(TaskViewSet):

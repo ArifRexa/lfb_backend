@@ -19,6 +19,7 @@ from social.views import (
     performance,
     portal,
     shoots,
+    social_accounts,
 )
 
 app_name = "social"
@@ -29,15 +30,58 @@ router = DefaultRouter()
 router.register(r"concepts", concepts.ConceptViewSet, basename="concept")
 router.register(r"batches", concepts.ConceptBatchViewSet, basename="batch")
 router.register(r"shoots", shoots.ShootViewSet, basename="shoot")
-router.register(r"content_items", content.ContentItemViewSet, basename="content-item")
+router.register(r"content-items", content.ContentItemViewSet, basename="content-item")
 router.register(
     r"date_change_requests", content.DateChangeRequestViewSet, basename="dcr"
 )
 router.register(
-    r"design_briefs", design_briefs.StaticDesignBriefViewSet, basename="brief"
+    r"design-briefs", design_briefs.StaticDesignBriefViewSet, basename="brief"
+)
+
+router.register(
+    r"shoot-checklist-items",
+    shoots.ShootChecklistItemViewSet,
+    basename="shoot-checklist-item",
+)
+
+router.register(
+    r"social-accounts",
+    social_accounts.SocialAccountsViewSet,
+    basename="social-accounts",
 )
 
 urlpatterns = router.urls
+
+
+# === Portal (client-facing) URL patterns ===
+#
+# Mount these wherever the F-workstream portal routes live, for example:
+#     path("api/portal/", include(("social.urls", "social_portal"), namespace="social_portal")),
+# and then use `urlpatterns_portal` as the include source if separation is
+# desired. For now they share the same module; the prefix lives at mount time.
+
+urlpatterns_portal = [
+    path(
+        "social_accounts/",
+        portal.portal_social_accounts_list,
+        name="portal-social-accounts-list",
+    ),
+    path(
+        "social_accounts/connect/",
+        portal.portal_social_accounts_connect,
+        name="portal-social-accounts-connect",
+    ),
+    path(
+        "social_accounts/select/",
+        portal.portal_social_accounts_select,
+        name="portal-social-accounts-select",
+    ),
+    path(
+        "social_accounts/<str:provider>/<int:account_id>/",
+        portal.portal_social_accounts_disconnect,
+        name="portal-social-accounts-disconnect",
+    ),
+]
 
 # urlpatterns_internal = [
 #     path('', include(router.urls)),
