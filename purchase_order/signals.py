@@ -1,11 +1,15 @@
-from user.constants import UserRoleChoices
-from user.models import User
-from project.constants import TaskStatusChoices
-from purchase_order.models import Order
-from project.models import Task
 from django.db.models.signals import post_save
 from django.dispatch import receiver
+
+from project.constants import TaskStatusChoices
+from project.models import Task
 from purchase_order.constants import OrderStatusChoices
+from purchase_order.models import Order
+from purchase_order.services.customer_order_status import (
+    get_customer_order_ids_for_po,
+    set_customer_order_po_received_if_all_pos_delivered,
+)
+from user.models import User
 
 
 def _get_user_to_process_po_delivery() -> User | None:
@@ -22,7 +26,7 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
     The task will be created when the PO status is changed to DELIVERED.
     The task will be created with the status "PENDING".
     """
-    if instance.status == OrderStatusChoices.PROCESSED:
+    if instance.status == OrderStatusChoices.DELIVERED:
         Task.objects.create(
             project=instance.task.project,
             title="Process Delivery for PO {instance.code}",
@@ -31,3 +35,18 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
             assignee=_get_user_to_process_po_delivery(),
             purchase_order=instance,
         )
+
+
+@receiver(post_save, sender="purchase_order.Order")
+def update_co_status_to_po_received_at_warehouse(sender, instance: Order, **kwargs):
+    """
+    When a PO is marked delivered, check every linked customer order. If all of its
+    POs are delivered (or processed), move the CO to PO_RECEIVED.
+    """
+    if instance.status != OrderStatusChoices.DELIVERED:
+        return
+    if instance._old_status == OrderStatusChoices.DELIVERED:
+        return
+
+    for co_id in get_customer_order_ids_for_po(instance):
+        set_customer_order_po_received_if_all_pos_delivered(co_id)

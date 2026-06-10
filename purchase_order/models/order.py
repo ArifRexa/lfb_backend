@@ -80,6 +80,7 @@ class Order(ModelMixin):
     out_for_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
+    processed_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     original_send_message_id = models.CharField(
         max_length=255,
