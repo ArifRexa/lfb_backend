@@ -110,6 +110,10 @@ class OrderSerializer(BaseModelSerializer):
         ref_name = "purchase_order"
 
     def _upsert_items(self, instance: Order, items_data: list[dict[str, Any]]) -> None:
+
+        if not items_data:
+            return
+
         existing_items = instance.items.in_bulk()
         to_update_items = []
         to_create_items = []
@@ -139,6 +143,10 @@ class OrderSerializer(BaseModelSerializer):
     def _upsert_vendor_services(
         self, instance: Order, vendor_services_data: list[dict[str, Any]]
     ) -> None:
+
+        if not vendor_services_data:
+            return
+
         existing_services = instance.vendor_services.in_bulk()
         to_update_services = []
         to_create_services = []
