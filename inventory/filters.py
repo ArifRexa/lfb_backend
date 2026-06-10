@@ -10,6 +10,14 @@ class ProductFilterSet(BaseModelFilterSet):
     client = filters.NumberFilter(method="filter_client")
     is_low_stock = filters.BooleanFilter(method="filter_is_low_stock")
     is_global = filters.BooleanFilter(method="filter_is_global")
+    has_stock = filters.BooleanFilter(method="filter_has_stock")
+
+    def filter_has_stock(self, queryset, name, value):
+        if value is None:
+            return queryset
+        if value:
+            return queryset.filter(total_quantity__gt=0)
+        return queryset.filter(total_quantity__lte=0)
 
     def filter_client(self, queryset, name, value):
         if value is None:
@@ -50,6 +58,7 @@ class ProductFilterSet(BaseModelFilterSet):
             "supplier",
             "brand",
             "category",
+            "has_stock",
         ]
 
 
