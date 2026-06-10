@@ -1255,6 +1255,32 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             {"items": items_serializer.data, "services": services_serializer.data}
         )
 
+    @decorators.action(methods=["get"], detail=True, url_path="client-billing-summary")
+    def client_billing_summary(self, request, pk, *args, **kargs):
+        summary = Invoice.objects.filter(project_id=pk).aggregate(
+            invoice_total=Coalesce(
+                Sum("total_amount"),
+                Decimal("0.00"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+            paid_total=Coalesce(
+                Sum(
+                    "total_amount",
+                    filter=Q(status=BillStatusChoices.PAID),
+                ),
+                Decimal("0.00"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+        )
+        total_amount = summary["invoice_total"]
+        paid = summary["paid_total"]
+        return response.Response(
+            {
+                "total_amount": total_amount,
+                "paid": paid,
+                "due": total_amount - paid,
+            }
+        )
 
 class InvoiceAssetViewSet(BaseModelViewSet):
     queryset = InvoiceAsset.objects.all()
