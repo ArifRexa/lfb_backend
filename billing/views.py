@@ -822,7 +822,14 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     "paid",
                     "overdue",
                 ],
-            )
+            ),
+            OpenApiParameter(
+                name="search",
+                description="Search receivables by name, code, client, or related task",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+            ),
         ],
     )
     @decorators.action(methods=["get"], detail=False, url_path="receivables")
@@ -887,16 +894,6 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     default=Value(5),
                 ),  # to order by certain statuses first
             )
-            .values(
-                "id",
-                "_name",
-                "code",
-                "client_info",
-                "related_tasks",
-                "type",
-                "amount",
-                "status",
-            )
         )
         projects = Project.objects.annotate(
             _name=F("name"),
@@ -927,7 +924,41 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 ),
                 default=Value(2),
             ),
-        ).values(
+        )
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            invoices = invoices.filter(
+                Q(_name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(client__name__icontains=search)
+                | Q(client__email__icontains=search)
+                | Q(client__code__icontains=search)
+                | Q(project__name__icontains=search)
+                | Q(project__code__icontains=search)
+                | Q(task_lines__name__icontains=search)
+                | Q(task_lines__task__name__icontains=search)
+            )
+            projects = projects.filter(
+                Q(_name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(client__name__icontains=search)
+                | Q(client__email__icontains=search)
+                | Q(client__code__icontains=search)
+                | Q(tasks__name__icontains=search)
+            )
+
+        invoices = invoices.values(
+            "id",
+            "_name",
+            "code",
+            "client_info",
+            "related_tasks",
+            "type",
+            "amount",
+            "status",
+        )
+        projects = projects.values(
             "id",
             "_name",
             "code",
@@ -1224,6 +1255,32 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             {"items": items_serializer.data, "services": services_serializer.data}
         )
 
+    @decorators.action(methods=["get"], detail=True, url_path="client-billing-summary")
+    def client_billing_summary(self, request, pk, *args, **kargs):
+        summary = Invoice.objects.filter(project_id=pk).aggregate(
+            invoice_total=Coalesce(
+                Sum("total_amount"),
+                Decimal("0.00"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+            paid_total=Coalesce(
+                Sum(
+                    "total_amount",
+                    filter=Q(status=BillStatusChoices.PAID),
+                ),
+                Decimal("0.00"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+        )
+        total_amount = summary["invoice_total"]
+        paid = summary["paid_total"]
+        return response.Response(
+            {
+                "total_amount": total_amount,
+                "paid": paid,
+                "due": total_amount - paid,
+            }
+        )
 
 class InvoiceAssetViewSet(BaseModelViewSet):
     queryset = InvoiceAsset.objects.all()

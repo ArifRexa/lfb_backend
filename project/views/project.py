@@ -674,6 +674,21 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
 
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
+    @decorators.action(detail=True, methods=["get"], url_path="next-milestone-banner-task")
+    def nextMilestoneBannerTask(self, request, pk=None):
+        upcoming_task = (
+            Task.objects
+            .filter(project_id=pk, due_at__isnull=False)
+            .exclude(status=TaskStatusChoices.COMPLETED)
+            .order_by("due_at", "?")
+            .first()
+        )
+        if upcoming_task is None:
+            return Response({})
+
+        serializer = TaskSerializer(upcoming_task)
+        return Response(serializer.data)
+
 
 class ProjectProposalViewSet(BaseModelViewSet):
     queryset = ProjectProposal.objects.select_related("project")

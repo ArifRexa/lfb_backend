@@ -431,6 +431,80 @@ WORKFLOW_REGISTRY = {
         "confirm_required": True,
         "allowed_roles": _STAFF_ROLES,
     },
+    "create_quote_proposal": {
+        "id": "create_quote_proposal",
+        "name": "Create Proposal from Quote",
+        "type": "guided_write",
+        "agent": "quote_management",
+        "triggers": [
+            "create a proposal",
+            "create proposal",
+            "proposal for this quote",
+            "build proposal from quote",
+            "make a proposal",
+            "generate proposal",
+            "build proposal for",
+            "proposal from quote",
+            "draft a proposal",
+        ],
+        "required_entities": ["quote_id"],
+        "optional_entities": [
+            "client_email",
+            "project_type",
+            "project_description",
+            "why_now",
+            "client_industry",
+            "client_contact_name",
+            "tone",
+            "template_id",
+            "valid_days",
+        ],
+        "steps": [
+            {
+                "name": "resolve_quote",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.resolve_quote_for_proposal",
+                "description": "Load quote, verify no existing proposal, extract client and pricing context",
+            },
+            {
+                "name": "collect_project_info",
+                "type": "llm",
+                "description": (
+                    "Ask the user for project context to improve the AI-generated proposal copy. "
+                    "Collect: project_type (seo/website/campaign/merchandise/other), "
+                    "project_description (2-3 sentences about what the client needs), "
+                    "why_now (what's driving this project), "
+                    "client_industry (what the client does). "
+                    "If the user already provided these in conversation, confirm rather than re-ask."
+                ),
+            },
+            {
+                "name": "generate_sections",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.generate_proposal_sections",
+                "description": "Generate 7 AI-written proposal sections using vault rules and project context",
+            },
+            {
+                "name": "preview_proposal",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.preview_quote_proposal",
+                "description": "Build preview card with template name, section summaries, and quote metadata",
+            },
+            {
+                "name": "confirm_creation",
+                "type": "hitl",
+                "description": "User reviews proposal preview (sections, template, client info) and approves creation",
+            },
+            {
+                "name": "execute_create_proposal",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.execute_create_quote_proposal",
+                "description": "Create quoting.Proposal with cached sections injected into GrapesJS template",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
     "check_proposal_readiness": {
         "id": "check_proposal_readiness",
         "name": "Check Proposal Readiness",
