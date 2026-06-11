@@ -1,6 +1,6 @@
 from decimal import Decimal
 from django.contrib.contenttypes.fields import GenericRelation
-from django.db.models import constraints, F
+from django.db.models import F
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from rest_framework.exceptions import ValidationError
@@ -16,17 +16,11 @@ from client.constants import (
     OrderStatusChoices,
     ShipmentStatusChoices,
 )
-from client.integrations import shipstation
+
 from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
 from user.models import Address, User, UserRoleChoices
-
-# Import the ShipStation integration
-from client.integrations.shipstation import (
-    format_shipment_for_shipstation,
-    create_shipstation_shipment,
-)
 
 CLIENT_USER_MODEL = "user.ClientUser"
 USER_MODEL = "user.User"

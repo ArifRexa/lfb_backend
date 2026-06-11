@@ -1,3 +1,4 @@
+from client.models import Shipment
 import logging
 import requests
 from django.conf import settings
@@ -113,14 +114,14 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
         "external_shipment_id": str(shipment_instance.id)
         if shipment_instance.id
         else None,  # Using Django ID as external ID
-        "shipment_status": map_shipment_status(
-            shipment_instance.status
-        ),
+        "shipment_status": map_shipment_status(shipment_instance.status),
         "create_sales_order": True,
         # Additional fields from test.py
         "carrier_id": getattr(settings, "SHIPSTATION_CARRIER_ID", ""),
         "store_id": os.getenv("SHIPSTATION_STORE_ID"),
-        "notes_from_buyer": getattr(shipment_instance, "notes_from_buyer", "LFB Shipment"),
+        "notes_from_buyer": getattr(
+            shipment_instance, "notes_from_buyer", "LFB Shipment"
+        ),
         "notes_for_gift": getattr(shipment_instance, "notes_for_gift", ""),
         "is_gift": getattr(shipment_instance, "is_gift", False),
         "zone": getattr(shipment_instance, "zone", 0),
@@ -163,15 +164,23 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
             "address_line1": shipment_instance.ship_to_address.address_line1
             or "Unknown Address",
             "address_line2": shipment_instance.ship_to_address.address_line2 or "",
-            "address_line3": getattr(shipment_instance.ship_to_address, "address_line3", ""),
+            "address_line3": getattr(
+                shipment_instance.ship_to_address, "address_line3", ""
+            ),
             "city_locality": shipment_instance.ship_to_address.city or "Unknown City",
             "state_province": shipment_instance.ship_to_address.state
             or "Unknown State",
             "postal_code": "4000",
             "country_code": "CA",  # Default to US
-            "address_residential_indicator": "yes" if shipment_instance.ship_to_address.is_residential else "unknown",
-            "instructions": getattr(shipment_instance.ship_to_address, "instructions", ""),
-            "geolocation": getattr(shipment_instance.ship_to_address, "geolocation", []),
+            "address_residential_indicator": "yes"
+            if shipment_instance.ship_to_address.is_residential
+            else "unknown",
+            "instructions": getattr(
+                shipment_instance.ship_to_address, "instructions", ""
+            ),
+            "geolocation": getattr(
+                shipment_instance.ship_to_address, "geolocation", []
+            ),
         }
     else:
         # Provide default required values if no address is available
@@ -201,14 +210,20 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
             "address_line1": shipment_instance.ship_from_address.address_line1
             or "Unknown Address",
             "address_line2": shipment_instance.ship_from_address.address_line2 or "",
-            "address_line3": getattr(shipment_instance.ship_from_address, "address_line3", ""),
+            "address_line3": getattr(
+                shipment_instance.ship_from_address, "address_line3", ""
+            ),
             "city_locality": shipment_instance.ship_from_address.city or "Unknown City",
             "state_province": shipment_instance.ship_from_address.state
             or "Unknown State",
             "postal_code": "38126",
             "country_code": "US",
-            "address_residential_indicator": "yes" if shipment_instance.ship_from_address.is_residential else "unknown",
-            "instructions": getattr(shipment_instance.ship_from_address, "instructions", ""),
+            "address_residential_indicator": "yes"
+            if shipment_instance.ship_from_address.is_residential
+            else "unknown",
+            "instructions": getattr(
+                shipment_instance.ship_from_address, "instructions", ""
+            ),
         }
     else:
         # Provide default required values if no address is available
@@ -230,70 +245,82 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
 
     # Add items from shipment
     items = []
-    if hasattr(shipment_instance, 'items'):
+    if hasattr(shipment_instance, "items"):
         for shipment_item in shipment_instance.items.all():
             item_data = {
-                "name": shipment_item.product.parent.name if hasattr(shipment_item.product, 'parent') else "Unknown Product",
+                "name": shipment_item.product.parent.name
+                if hasattr(shipment_item.product, "parent")
+                else "Unknown Product",
                 "quantity": shipment_item.quantity,
             }
-            
+
             # Add SKU if available on the product
-            if hasattr(shipment_item.product, 'sku') and shipment_item.product.sku:
+            if hasattr(shipment_item.product, "sku") and shipment_item.product.sku:
                 item_data["sku"] = shipment_item.product.sku
-            
+
             # Add unit price if available
             if shipment_item.unit_price:
                 item_data["unit_price"] = float(shipment_item.unit_price)
 
             if shipment_item.amount:
                 item_data["shipping_amount"] = float(shipment_item.amount)
-            
+
             # Add options for color and other variants
             options = []
             if shipment_item.color:
-                options.append({
-                    "name": "Color",
-                    "value": shipment_item.color
-                })
+                options.append({"name": "Color", "value": shipment_item.color})
 
             if shipment_item.product.name:
-                options.append({
-                    "name": "variant",
-                    "value": shipment_item.product.name
-                })
-            
+                options.append({"name": "variant", "value": shipment_item.product.name})
+
             # Add any other product attributes as options
             # You can extend this based on your product model attributes
-            if hasattr(shipment_item.product, 'size') and shipment_item.product.size:
-                options.append({
-                    "name": "Size",
-                    "value": shipment_item.product.size
-                })
-            
+            if hasattr(shipment_item.product, "size") and shipment_item.product.size:
+                options.append({"name": "Size", "value": shipment_item.product.size})
+
             if options:
                 item_data["options"] = options
-            
+
             # Add external order item ID if linked to an order item
             if shipment_item.client_order_item:
-                item_data["external_order_item_id"] = str(shipment_item.client_order_item.id)
-            
+                item_data["external_order_item_id"] = str(
+                    shipment_item.client_order_item.id
+                )
+
             # Add product ID
             if shipment_item.product.id:
                 item_data["product_id"] = str(shipment_item.product.id)
-            
+
             # Add image URL if product has one
-            if hasattr(shipment_item.product, 'image_url') and shipment_item.product.image_url:
+            if (
+                hasattr(shipment_item.product, "image_url")
+                and shipment_item.product.image_url
+            ):
                 item_data["image_url"] = shipment_item.product.image_url
-            
+
             # Add weight if product has weight information
-            if hasattr(shipment_item.product, 'weight') and shipment_item.product.weight:
+            if (
+                hasattr(shipment_item.product, "weight")
+                and shipment_item.product.weight
+            ):
                 item_data["weight"] = {
                     "value": float(shipment_item.product.weight),
-                    "unit": getattr(shipment_item.product, 'weight_unit', 'ounce')
+                    "unit": getattr(shipment_item.product, "weight_unit", "ounce"),
                 }
-            
+
             items.append(item_data)
-    
+
     shipment_data["items"] = items
 
     return shipment_data
+
+
+def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
+    shipment_data = format_shipment_for_shipstation(shipment)
+    shipstation_response = create_shipstation_shipment(shipment_data)
+    if shipstation_response:
+        shipment.shipstation_shipment_id = shipstation_response["shipments"][0][
+            "shipment_id"
+        ]
+        shipment.save()
+    return shipstation_response

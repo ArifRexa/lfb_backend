@@ -3,10 +3,6 @@ from __future__ import annotations
 from django.db import transaction
 
 from client.constants import ShipmentStatusChoices
-from client.integrations.shipstation import (
-    create_shipstation_shipment,
-    format_shipment_for_shipstation,
-)
 from client.models import Order, Shipment, ShipmentItem
 from user.models import Address
 
@@ -44,22 +40,18 @@ def _build_shipment_items(order: Order) -> list[ShipmentItem]:
     ]
 
 
-def create_pending_shipment_for_customer_order(order: Order) -> Shipment | None:
+def create_pending_shipment_for_customer_order(order: Order) -> Shipment:
     """
     Create a shipment and line items for a customer order, mirroring
     ShipmentSerializer.create(), then place it on ShipStation.
     """
-    if order.shipments.exists():
-        return None
-
     shipment_items = _build_shipment_items(order)
-    if not shipment_items:
-        return None
 
     ship_to_address = _resolve_ship_to_address(order)
     ship_from_address = _resolve_lfb_address()
-    if ship_to_address is None or ship_from_address is None:
-        return None
+
+    # if ship_to_address is None or ship_from_address is None:
+    #     return None
 
     with transaction.atomic():
         shipment = Shipment.objects.create(
@@ -73,6 +65,4 @@ def create_pending_shipment_for_customer_order(order: Order) -> Shipment | None:
         for item in shipment_items:
             item.shipment = shipment
         ShipmentItem.objects.bulk_create(shipment_items)
-
-    create_shipstation_shipment(format_shipment_for_shipstation(shipment))
     return shipment
