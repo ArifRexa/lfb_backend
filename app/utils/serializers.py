@@ -30,7 +30,7 @@ class BaseModelSerializer(ModelSerializer):
         "created_by",
         "updated_by",
         "deleted_at",
-        "is_active",
+        # "is_active",
     )  # fields that should always be excluded
 
     representor_serializers: dict[str, RepresentorSerializerEntry] = (
