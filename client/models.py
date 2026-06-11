@@ -876,6 +876,12 @@ class Shipment(ModelMixin):
         default="",
         help_text="ShipStation's unique identifier for this shipment",
     )
+    shipstation_sales_order_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="ShipStation sales order ID returned when the shipment is created",
+    )
 
     subtotal = models.DecimalField(
         max_digits=16,

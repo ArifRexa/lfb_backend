@@ -63,8 +63,7 @@ from client.serializers import (
 from client.constants import ShipmentStatusChoices
 from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
-    create_shipstation_shipment,
-    format_shipment_for_shipstation,
+    create_shipstation_order_for_shipment,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -470,35 +469,31 @@ class ClientReportsViewSetMixin(ExportMixin):
         min_date_subq = tracker_agg.values("min_date")[:1]
         max_date_subq = tracker_agg.values("max_date")[:1]
 
-        qs = (
-            Project.objects.annotate(
-                cumulative_hours=Round(
-                    Coalesce(
-                        ExpressionWrapper(
-                            Extract(Subquery(duration_subq), "epoch")
-                            / Value(3600.0),
-                            output_field=FloatField(),
-                        ),
-                        0.0,
+        qs = Project.objects.annotate(
+            cumulative_hours=Round(
+                Coalesce(
+                    ExpressionWrapper(
+                        Extract(Subquery(duration_subq), "epoch") / Value(3600.0),
+                        output_field=FloatField(),
                     ),
-                    2,
+                    0.0,
                 ),
-                min_timer_date=Subquery(min_date_subq),
-                max_timer_date=Subquery(max_date_subq),
-                client_name=F("client__name"),
-            )
-            .values(
-                "id",
-                "name",
-                "cumulative_hours",
-                "min_timer_date",
-                "max_timer_date",
-                "created_at",
-                "updated_at",
-                "status",
-                "client_name",
-                "client_id",
-            )
+                2,
+            ),
+            min_timer_date=Subquery(min_date_subq),
+            max_timer_date=Subquery(max_date_subq),
+            client_name=F("client__name"),
+        ).values(
+            "id",
+            "name",
+            "cumulative_hours",
+            "min_timer_date",
+            "max_timer_date",
+            "created_at",
+            "updated_at",
+            "status",
+            "client_name",
+            "client_id",
         )
         qs = ClientProjectTimeTrackingReportFilterSet(
             request.query_params, queryset=qs
@@ -886,37 +881,20 @@ class ShipmentViewSet(BaseModelViewSet):
             )
 
         try:
-            shipment_data = format_shipment_for_shipstation(shipment)
-            # shipment_data["store_id"] = store_id
-
-            response = create_shipstation_shipment(shipment_data)
+            response = create_shipstation_order_for_shipment(shipment)
             if not response:
                 return Response(
                     {"detail": "Failed to create shipment in ShipStation."},
                     status=502,
                 )
 
-            update_fields = {"is_shipstation_order": True}
-            shipstation_shipment = None
-            if isinstance(response, dict) and response.get("shipments"):
-                shipstation_shipment = response["shipments"][0]
-
-            if shipstation_shipment and shipstation_shipment.get("shipment_id"):
-                update_fields["shipstation_shipment_id"] = shipstation_shipment[
-                    "shipment_id"
-                ]
-
-            Shipment.objects.filter(pk=shipment.pk).update(**update_fields)
-            if "shipstation_shipment_id" in update_fields:
-                shipment.shipstation_shipment_id = update_fields[
-                    "shipstation_shipment_id"
-                ]
-
             return Response(
                 {
                     "detail": "Shipment created in ShipStation.",
                     "shipment_id": shipment.pk,
                     "shipstation_shipment_id": shipment.shipstation_shipment_id,
+                    "shipstation_sales_order_id": shipment.shipstation_sales_order_id,
+                    "tracking_number": shipment.tracking_number,
                     "shipstation_response": response,
                 }
             )

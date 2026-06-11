@@ -315,12 +315,60 @@ def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
     return shipment_data
 
 
+def _tracking_number_from_shipstation_shipment(
+    shipstation_shipment: dict[str, Any],
+) -> str:
+    tracking_number = shipstation_shipment.get("tracking_number")
+    if tracking_number:
+        tracking_number = str(tracking_number).strip()
+        if tracking_number:
+            return tracking_number
+
+    for package in shipstation_shipment.get("packages") or []:
+        package_tracking = package.get("tracking_number")
+        if package_tracking:
+            package_tracking = str(package_tracking).strip()
+            if package_tracking:
+                return package_tracking
+
+    return ""
+
+
+def _sales_order_id_from_shipstation_shipment(
+    shipstation_shipment: dict[str, Any],
+) -> str:
+    for item in shipstation_shipment.get("items") or []:
+        sales_order_id = item.get("sales_order_id")
+        if sales_order_id:
+            sales_order_id = str(sales_order_id).strip()
+            if sales_order_id:
+                return sales_order_id
+    return ""
+
+
 def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
     shipment_data = format_shipment_for_shipstation(shipment)
     shipstation_response = create_shipstation_shipment(shipment_data)
     if shipstation_response:
-        shipment.shipstation_shipment_id = shipstation_response["shipments"][0][
-            "shipment_id"
-        ]
-        shipment.save()
+        shipstation_shipment = shipstation_response["shipments"][0]
+        update_fields = ["is_shipstation_order", "updated_at"]
+        shipment.is_shipstation_order = True
+        shipment.shipstation_shipment_id = shipstation_shipment["shipment_id"]
+        update_fields.append("shipstation_shipment_id")
+
+        tracking_number = _tracking_number_from_shipstation_shipment(
+            shipstation_shipment
+        )
+        if tracking_number:
+            shipment.tracking_number = tracking_number
+            update_fields.append("tracking_number")
+
+        sales_order_id = _sales_order_id_from_shipstation_shipment(
+            shipstation_shipment
+        )
+        if sales_order_id:
+            shipment.shipstation_sales_order_id = sales_order_id
+            update_fields.append("shipstation_sales_order_id")
+
+        shipment.save(update_fields=update_fields)
     return shipstation_response
