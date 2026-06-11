@@ -75,7 +75,7 @@ services:
     volumes:
       - staticfiles_data:/app/staticfiles
       - mediafiles_data:/app/mediafiles
-      - /home/ubuntu/lfb-vault:/opt/lfb-vault:ro
+      - ${VAULT_HOST_PATH:-/home/ubuntu/lfb-vault}:/opt/lfb-vault:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -84,18 +84,13 @@ services:
     env_file:
       - .env
     environment:
-      # DEF_DB_ENGINE: django.db.backends.postgresql
-      # DEF_DB_NAME: ${POSTGRES_DB:-lfb}
-      # DEF_DB_USER: ${POSTGRES_USER:-postgres}
-      # DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      # DEF_DB_HOST: db
-      # DEF_DB_PORT: 5432
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
       REDIS_CACHE_URL: redis://redis:6379
+      VAULT_PATH: /opt/lfb-vault
     ports:
-      - "${HOST_FORWARD_APP_PORT:-8010}:8000"
+      - "${HOST_FORWARD_APP_PORT:-8000}:8000"
     # labels:
     #   - "traefik.enable=true"
     #   - "traefik.http.routers.api-web.rule=Host(`${APPLICATION_DOMAIN:-localhost}`) || Host(`localhost`) || Host(`127.0.0.1`)"
@@ -136,7 +131,7 @@ services:
     volumes:
       - mediafiles_data:/app/mediafiles
       - staticfiles_data:/app/staticfiles
-      - /home/ubuntu/lfb-vault:/opt/lfb-vault:ro
+      - ${VAULT_HOST_PATH:-/home/ubuntu/lfb-vault}:/opt/lfb-vault:ro
     depends_on:
       redis:
         condition: service_healthy
@@ -145,16 +140,11 @@ services:
     env_file:
       - .env
     environment:
-      # DEF_DB_ENGINE: django.db.backends.postgresql
-      # DEF_DB_NAME: ${POSTGRES_DB:-lfb}
-      # DEF_DB_USER: ${POSTGRES_USER:-postgres}
-      # DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      # DEF_DB_HOST: db
-      # DEF_DB_PORT: 5432
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
       REDIS_CACHE_URL: redis://redis:6379
+      VAULT_PATH: /opt/lfb-vault
     networks:
       - lfb_network
 
@@ -174,12 +164,6 @@ services:
     env_file:
       - .env
     environment:
-      # DEF_DB_ENGINE: django.db.backends.postgresql
-      # DEF_DB_NAME: ${POSTGRES_DB:-lfb}
-      # DEF_DB_USER: ${POSTGRES_USER:-postgres}
-      # DEF_DB_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
-      # DEF_DB_HOST: db
-      # DEF_DB_PORT: 5432
       CELERY_BROKER_URL: redis://redis:6379/0
       CHANNEL_REDIS_HOST: redis
       MEILISEARCH_URL: http://meilisearch:7700
