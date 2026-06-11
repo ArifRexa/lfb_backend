@@ -14,6 +14,7 @@ from .gmail import (
     SenderProjectMapping,
 )
 from .fireflies import FirefliesMeeting
+from .toast import ToastSalesEmail, ToastItemMapping, DemandSignal
 
 __all__ = [
     # Slack
@@ -33,4 +34,8 @@ __all__ = [
     "SenderProjectMapping",
     # Fireflies
     "FirefliesMeeting",
+    # Toast
+    "ToastSalesEmail",
+    "ToastItemMapping",
+    "DemandSignal",
 ]
