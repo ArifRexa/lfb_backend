@@ -1,14 +1,17 @@
 from .project import (
     MerchandiseOrderSerializer,
+    ProjectClientAttentionQuoteSerializer,
+    ProjectClientAttentionTaskSerializer,
     ProjectAssetSerializer,
     ProjectCalendarSerializer,
     ProjectMiniSerializer,
+    ProjectNeedAttentionOfClientSerializer,
     ProjectProposalSerializer,
     ProjectSerializer,
     ProjectStatusTrackingSerializer,
     ProjectStatusUpdateSerializer,
     ProjectAdditionalFeeSerializer,
-    ProjectOrderRowSerializer
+    ProjectOrderRowSerializer,
 )
 from .task import (
     AcceptAISuggestionSerializer,
@@ -40,9 +43,12 @@ __all__ = [
     "WorkTypeSerializer",
     # Project serializers
     "MerchandiseOrderSerializer",
+    "ProjectClientAttentionQuoteSerializer",
+    "ProjectClientAttentionTaskSerializer",
     "ProjectAssetSerializer",
     "ProjectCalendarSerializer",
     "ProjectMiniSerializer",
+    "ProjectNeedAttentionOfClientSerializer",
     "ProjectProposalSerializer",
     "ProjectSerializer",
     "ProjectStatusTrackingSerializer",

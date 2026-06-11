@@ -73,9 +73,13 @@ from project.serializers import (
     ProjectOrderRowSerializer,
 )
 from project.serializers.project import (
+    ProjectClientAttentionQuoteSerializer,
+    ProjectClientAttentionTaskSerializer,
     ProjectMerchItemSerializer,
+    ProjectNeedAttentionOfClientSerializer,
     UploadAsanaProjectSerializer,
 )
+from quoting.models import Quote, QuoteStatusChoices
 from user.constants import UserRoleChoices
 from project.views.task import role_audience_lookups as tasks_role_audience_lookups
 from project.services.calendar_service import ProjectCalendarService
@@ -122,6 +126,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         "calendar": ProjectCalendarSerializer,
         "merch_items": ProjectMerchItemSerializer,
         "list_mini": ProjectMiniSerializer,
+        "need_attention_of_client": ProjectNeedAttentionOfClientSerializer,
         "upload_asana_project": UploadAsanaProjectSerializer,
     }
     filter_backends = [
@@ -229,6 +234,60 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         )
 
         return Response(summary)
+
+    @decorators.action(
+        detail=True,
+        methods=["get"],
+        url_path="need-attention-of-client",
+        url_name="need-attention-of-client",
+    )
+    def need_attention_of_client(self, request, pk=None):
+        project = self.get_object()
+        today = timezone.localdate()
+
+        review_tasks = (
+            Task.objects.filter(
+                project=project,
+                parent__isnull=True,
+                status=TaskStatusChoices.REVIEW,
+            )
+            .select_related("project")
+            .order_by("created_at")
+        )
+
+        sent_quotes = (
+            Quote.objects.filter(project=project, status=QuoteStatusChoices.SENT)
+            .select_related("project")
+            .order_by("created_at")
+        )
+
+        serializer_context = {**self.get_serializer_context(), "today": today}
+        items = list(
+            ProjectClientAttentionTaskSerializer(
+                review_tasks, many=True, context=serializer_context
+            ).data
+        ) + list(
+            ProjectClientAttentionQuoteSerializer(
+                sent_quotes, many=True, context=serializer_context
+            ).data
+        )
+
+        items.sort(
+            key=lambda item: (
+                not item["has_passed_due_date"],
+                item["created_date"] or timezone.now(),
+            )
+        )
+
+        serializer = self.get_serializer(
+            {
+                "project_id": project.id,
+                "project_name": project.name,
+                "count": len(items),
+                "items": items,
+            }
+        )
+        return Response(serializer.data)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
