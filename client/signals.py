@@ -21,6 +21,7 @@ def create_shipment_for_customer_order_on_po_received(sender, instance: Order, *
         return
 
     shipment = create_pending_shipment_for_customer_order(instance)
+    
 
     Task.objects.create(
         project_id=instance.project_id,

@@ -3,6 +3,10 @@ from __future__ import annotations
 from django.db import transaction
 
 from client.constants import ShipmentStatusChoices
+from client.integrations.shipstation import (
+    create_shipstation_shipment,
+    format_shipment_for_shipstation,
+)
 from client.models import Order, Shipment, ShipmentItem
 from user.models import Address
 
@@ -20,7 +24,11 @@ def _resolve_ship_to_address(order: Order) -> Address | None:
 
 
 def _resolve_lfb_address() -> Address | None:
-    return Address.objects.filter(user__isnull=True).order_by("id").first()
+    return (
+        Address.objects.filter(user__isnull=True, is_default_shipping_address=True)
+        .order_by("id")
+        .first()
+    )
 
 
 def _build_shipment_items(order: Order) -> list[ShipmentItem]:
@@ -34,24 +42,6 @@ def _build_shipment_items(order: Order) -> list[ShipmentItem]:
         )
         for co_item in order.items.all()
     ]
-
-
-def place_shipment_on_shipstation(shipment: Shipment) -> bool:
-    """
-    Submit a shipment to ShipStation by transitioning it to PLACED, which
-    triggers Shipment.on_status_placed().
-    """
-    if shipment.is_shipstation_order and shipment.shipstation_shipment_id:
-        return True
-
-    if shipment.status != ShipmentStatusChoices.PLACED:
-        shipment.status = ShipmentStatusChoices.PLACED
-        shipment.save()
-    else:
-        shipment.on_status_placed()
-
-    shipment.refresh_from_db()
-    return bool(shipment.shipstation_shipment_id)
 
 
 def create_pending_shipment_for_customer_order(order: Order) -> Shipment | None:
@@ -84,5 +74,5 @@ def create_pending_shipment_for_customer_order(order: Order) -> Shipment | None:
             item.shipment = shipment
         ShipmentItem.objects.bulk_create(shipment_items)
 
-    place_shipment_on_shipstation(shipment)
+    create_shipstation_shipment(format_shipment_for_shipstation(shipment))
     return shipment
