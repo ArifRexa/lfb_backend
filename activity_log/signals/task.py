@@ -16,13 +16,18 @@ def task_pre_save(sender, instance, **kwargs):
         instance._activity_old_production_stage = ""
         return
 
-    try:
-        old = Task.objects.only("status", "production_stage").get(pk=instance.pk)
-        instance._activity_old_status = old.status
-        instance._activity_old_production_stage = old.production_stage
-    except Task.DoesNotExist:
+    old = (
+        Task._base_manager.filter(pk=instance.pk)
+        .values("status", "production_stage")
+        .first()
+    )
+    if old is None:
         instance._activity_old_status = None
         instance._activity_old_production_stage = ""
+        return
+
+    instance._activity_old_status = old["status"]
+    instance._activity_old_production_stage = old["production_stage"] or ""
 
 
 @receiver(post_save, sender=Task)
