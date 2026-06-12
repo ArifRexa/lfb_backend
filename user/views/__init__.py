@@ -69,6 +69,22 @@ class UserViewSet(BaseModelViewSet):
         return response.Response(
             serializer.data,
         )
+        
+    @decorators.action(
+        methods=["delete"],
+        detail=True,
+        url_name="delete_image",
+        url_path="delete-image",
+    )
+    def delete_image(self, request, pk):
+        user = self.get_object()
+        if user.image:
+            user.image.delete(save=False)
+        user.image = None
+        user.save()
+        return response.Response(
+            {"user": user.id, "image": None},
+        )
 
     @decorators.action(
         methods=["get"],
