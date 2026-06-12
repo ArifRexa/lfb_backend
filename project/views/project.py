@@ -2,8 +2,24 @@ import os
 import tempfile
 import traceback
 from pathlib import Path
-from django.db.models import F, Q, Count, ExpressionWrapper, FloatField, Sum, Value
-from django.db.models.functions import Cast, Extract, ExtractSecond, JSONObject, Round
+from django.db.models import (
+    DecimalField,
+    F,
+    Q,
+    Count,
+    ExpressionWrapper,
+    FloatField,
+    Sum,
+    Value,
+)
+from django.db.models.functions import (
+    Cast,
+    Coalesce,
+    Extract,
+    ExtractSecond,
+    JSONObject,
+    Round,
+)
 from django.http import JsonResponse
 
 from django.utils.timezone import timedelta
@@ -26,7 +42,7 @@ from app.utils.filters import (
 from app.utils.views import AudienceFilterFn, BaseModelViewSet, ExportMixin
 from library.serializers import AssetSerializer
 from ai_agents.agents import generate_tasks_for_project
-from project.constants import TaskStatusChoices
+from project.constants import ProjectStatusChoices, TaskStatusChoices
 from project.filters import (
     AdditionalFeeFilterSet,
     ProjectFilterSet,
@@ -188,6 +204,31 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
                 request.user.role, Value(0)
             )
         )
+
+    @decorators.action(detail=False, methods=["get"], url_path="pipeline-summary")
+    def pipeline_summary(self, request, *args, **kwargs):
+        filtered_project_ids = self.filter_queryset(self.get_queryset()).values("id")
+        queryset = Project.objects.filter(id__in=filtered_project_ids)
+
+        summary = queryset.aggregate(
+            active_projects=Count(
+                "id",
+                filter=Q(status=ProjectStatusChoices.IN_PROGRESS),
+                distinct=True,
+            ),
+            revenue=Coalesce(
+                Sum("invoices__total_amount"),
+                Value(0),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+            pending_approval=Count(
+                "id",
+                filter=Q(status=ProjectStatusChoices.PENDING),
+                distinct=True,
+            ),
+        )
+
+        return Response(summary)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):

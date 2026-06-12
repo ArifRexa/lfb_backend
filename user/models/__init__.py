@@ -8,7 +8,12 @@ from django.utils.translation import gettext_lazy as _
 from app.utils import convert_to_webp
 from app.utils.mixins.models import ModelMixin
 from client.constants import ClientBillingTypeChoices
-from user.constants import AccessHaltReasonChoices, UserRoleChoices, ValueTypeChoices
+from user.constants import (
+    AccessHaltReasonChoices,
+    DashboardRoleChoices,
+    UserRoleChoices,
+    ValueTypeChoices,
+)
 from django.contrib.auth.models import UserManager as UserManager_
 
 
@@ -53,6 +58,13 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     dob = models.DateField(null=True, blank=True)
     role = models.CharField(
         max_length=20, choices=UserRoleChoices.choices, blank=True, default=""
+    )
+    dashboard_role = models.CharField(
+        max_length=50,
+        choices=DashboardRoleChoices.choices,
+        default="",
+        null=True,
+        blank=True,
     )
     address = models.TextField(default="", blank=True)
     email_verified_at = models.DateTimeField(null=True, blank=True)
@@ -118,6 +130,19 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     payment_terms_days = models.PositiveIntegerField(default=30)
     code = models.CharField(unique=True, max_length=10, null=True, blank=True)
 
+    company = models.ForeignKey(
+        "client.Company",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="users",
+        help_text="Company this client belongs to",
+        verbose_name="Company",
+    )
+    has_social_contract = models.BooleanField(
+        default=False,
+        help_text="Whether the client has a social contetnts available for them",
+    )
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username", "name"]

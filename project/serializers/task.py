@@ -179,6 +179,9 @@ class TaskSerializer(BaseModelSerializer):
     latest_revision = serializers.SerializerMethodField(
         method_name="get_latest_revision"
     )
+    customer_order_date = serializers.DateField(required=False, allow_null=True)
+    desired_delivery_date = serializers.DateField(required=False, allow_null=True)
+    in_hands_date = serializers.DateField(required=False, allow_null=True)
 
     class Meta:
         model = Task
@@ -202,6 +205,9 @@ class TaskSerializer(BaseModelSerializer):
             "ai_suggestion_created_at",
             "ai_suggestion_reason",
             "production_stage_updated_at",
+            "customer_order_date",
+            "desired_delivery_date",
+            "in_hands_date",
         ]
 
     def get_latest_revision(self, obj):
@@ -299,7 +305,11 @@ class TaskSerializer(BaseModelSerializer):
 
     def update(self, instance, validated_data: dict):
         tagged_objects = validated_data.pop("tagged_objects", None)
-        instance = super().update(instance, validated_data)
+
+        if validated_data:
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            instance.save(update_fields=list(validated_data.keys()))
 
         if tagged_objects is None:
             return instance

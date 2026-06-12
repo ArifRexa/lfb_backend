@@ -9,7 +9,7 @@ from rest_framework import response, viewsets, generics, decorators
 from drf_spectacular.utils import extend_schema
 from app.utils import get_last_date_of_week
 from app.utils.filters import BaseModelFilterSet
-from app.utils.pagination import StandardPagination
+from app.utils.pagination import DummyPagination, StandardPagination
 from drf_spectacular.utils import OpenApiParameter
 
 from app.utils.validators import AnalyticsData
@@ -49,6 +49,18 @@ class BaseListView(generics.ListAPIView):
     ordering_field_map = {}
     extra_search_fields = []
 
+    def paginate_queryset(self, queryset):
+        if self.request.query_params.get("paginate", "").lower() in (
+            "false",
+            "0",
+            "no",
+        ):
+            self._paginator = DummyPagination()
+            return self._paginator.paginate_queryset(
+                queryset, self.request, view=self
+            )
+        return super().paginate_queryset(queryset)
+
 
 @extend_schema(
     parameters=[
@@ -56,7 +68,18 @@ class BaseListView(generics.ListAPIView):
             name="extend_fields",
             type=str,
             many=True,
-        )
+        ),
+        OpenApiParameter(
+            name="paginate",
+            type=OpenApiTypes.BOOL,
+            location=OpenApiParameter.QUERY,
+            required=False,
+            default=True,
+            description=(
+                "When true (default), list responses use standard page size (50). "
+                "When false, returns all matching rows in one page."
+            ),
+        ),
     ]
 )
 class BaseModelViewSet(

@@ -3,12 +3,13 @@ Celery tasks for integration app.
 Handles periodic message fetching and other background tasks.
 """
 
-from celery import shared_task
 import asyncio
 import logging
 from typing import Optional
 
-from project.constants import TaskStatusChoices
+from celery import shared_task
+
+from integration.models.fireflies import FirefliesMeeting
 
 logger = logging.getLogger(__name__)
 
@@ -105,11 +106,112 @@ def fetch_channel_messages_task(channel_id: int):
             "messages_fetched": messages_count,
         }
 
-    except SlackChannel.DoesNotExist:
+    except SlackChannel.DoesNotExist as e:
         logger.error(f"Channel with id={channel_id} not found")
         return {
+                    "status": "error",
+                    "error": str(e),
+                }
+
+
+# ============================================================================
+# Toast Daily Sales Summary Tasks
+# ============================================================================
+
+
+@shared_task(name="integration.process_toast_email")
+def process_toast_email_task(email_id: int):
+    """
+    Process a Gmail email as a Toast Daily Sales Summary.
+
+    Detects if the email is a Toast sales summary email and processes it
+    to create DemandSignal records for the replenishment system.
+
+    Args:
+        email_id: Database ID of the GmailEmail to process
+    """
+    from integration.models import GmailEmail
+    from integration.services import ToastEmailParser
+
+    logger.info(f"Starting Celery task: process_toast_email for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.select_related(
+            "gmail_account",
+            "client",
+            "project",
+        ).get(id=email_id, is_active=True)
+
+        parser = ToastEmailParser()
+
+        if not parser.can_parse(email):
+            logger.info(f"Email {email_id} is not a Toast sales summary email. Skipping.")
+            return {
+                "status": "skipped",
+                "reason": "not_toast_email",
+            }
+
+        result = parser.parse(email)
+
+        logger.info(
+            f"Toast email {email_id} processed: status={result.get('status')}, "
+            f"demands_created={result.get('demands_created', 0)}"
+        )
+
+        return result
+
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email with id={email_id} not found")
+        return {
             "status": "error",
-            "error": f"Channel with id={channel_id} not found",
+            "error": f"Email with id={email_id} not found",
+        }
+    except Exception as e:
+        logger.error(f"Toast email processing failed for {email_id}: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+@shared_task(name="integration.process_pending_toast_emails")
+def process_pending_toast_emails_task():
+    """
+    Find Toast emails that need review and queue them for processing.
+
+    Configure in CELERY_BEAT_SCHEDULE:
+    'process-pending-toast-emails': {
+        'task': 'integration.process_pending_toast_emails',
+        'schedule': crontab(hour='*', minute=30),  # Every hour at :30
+    },
+    """
+    from integration.models import ToastSalesEmail
+
+    logger.info("Starting Celery task: process_pending_toast_emails")
+
+    try:
+        pending_emails = ToastSalesEmail.objects.filter(
+            processing_status=ToastSalesEmail.ProcessingStatus.PENDING,
+            requires_review=True,
+        ).select_related("gmail_email")[:50]
+
+        queued = 0
+        for toast_record in pending_emails:
+            process_toast_email_task.delay(toast_record.gmail_email_id)
+            queued += 1
+
+        logger.info(f"Queued {queued} Toast emails for review processing")
+
+        return {
+            "status": "success",
+            "emails_queued": queued,
+        }
+
+    except Exception as e:
+        logger.error(f"Pending Toast emails task failed: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
         }
     except Exception as e:
         logger.error(f"Celery task failed: {e}", exc_info=True)
@@ -351,9 +453,9 @@ def process_email_with_ai_task(email_id: int):
     Args:
         email_id: Database ID of the GmailEmail to process
     """
-    from integration.models import GmailEmail, ProcessingStatus
     from ai_agents.agents.gmail_project_task_agent import run_gmail_task_agent
     from ai_agents.agents.gmail_sales_order_agent import run_gmail_sales_order_agent
+    from integration.models import GmailEmail, ProcessingStatus
     from project.models import Task
 
     logger.info(f"Starting Celery task: process_email_with_ai for email_id={email_id}")
@@ -607,8 +709,8 @@ def process_billing_for_email_task(email_id: int):
     Args:
         email_id: Database ID of the GmailEmail to process
     """
-    from integration.models import GmailEmail
     from billing.services.billing_email_processor import BillingEmailProcessorService
+    from integration.models import GmailEmail
 
     logger.info(
         f"Starting Celery task: process_billing_for_email for email_id={email_id}"
@@ -657,6 +759,7 @@ def process_pending_billing_emails_task():
     },
     """
     from django.db.models import Q
+
     from integration.models import GmailEmail
 
     logger.info("Starting Celery task: process_pending_billing_emails")
@@ -703,9 +806,9 @@ def process_new_email_pipeline_task(email_id: int):
     3. Run existing AI processing if project-linked
     """
     from integration.models import GmailEmail
-    from integration.services import GmailAttachmentService
     from integration.search import add_or_update_email_document
     from integration.search.types import EmailDocument
+    from integration.services import GmailAttachmentService
 
     logger.info(f"Starting email pipeline for email_id={email_id}")
 
@@ -805,11 +908,32 @@ def process_new_email_pipeline_task(email_id: int):
         #         for a in meta
         #         if a.get("asset_id")
         #     )
-        #     if has_pdf:
+#         if has_pdf:
         #         process_billing_for_email_task.delay(email_id)
         #         logger.info(
         #             f"Queued billing processing for email {email_id} (has PDFs)"
         #         )
+
+        # Step 3.5: Check if this is a Toast sales summary email
+        from integration.services.toast_email_parser import ToastEmailParser
+
+        toast_result = None
+        parser = ToastEmailParser()
+        if parser.can_parse(email):
+            logger.info(f"Detected Toast sales summary for email {email_id}")
+            toast_result = parser.parse(email)
+            logger.info(
+                f"Toast email {email_id} processed: status={toast_result.get('status')}, "
+                f"demands_created={toast_result.get('demands_created', 0)}, "
+                f"requires_review={toast_result.get('requires_review', False)}"
+            )
+            if toast_result.get("status") == "success" and not toast_result.get("requires_review"):
+                return {
+                    "status": "success",
+                    "email_id": email_id,
+                    "toast_processed": True,
+                    "demands_created": toast_result.get("demands_created", 0),
+                }
 
         # Step 4: Queue AI processing if project-linked
         project = email.project
@@ -823,6 +947,8 @@ def process_new_email_pipeline_task(email_id: int):
             "attachments_saved": len(email.attachments_metadata or []),
             "indexed": email.is_indexed,
             "ai_queued": project is not None,
+            "toast_processed": toast_result is not None and toast_result.get("status") == "success",
+            "toast_demands_created": toast_result.get("demands_created", 0) if toast_result else 0,
         }
 
     except GmailEmail.DoesNotExist:
@@ -892,9 +1018,9 @@ def retry_failed_attachments_task(email_id: int):
     Updates attachments_metadata and re-indexes in Meilisearch on success.
     """
     from integration.models import GmailEmail
-    from integration.services import GmailAttachmentService
     from integration.search import add_or_update_email_document
     from integration.search.types import EmailDocument
+    from integration.services import GmailAttachmentService
 
     logger.info(f"Retrying attachments for email_id={email_id}")
 
@@ -1118,8 +1244,8 @@ def process_order_intake_task(fireflies_meeting_id: int):
     Args:
         fireflies_meeting_id: Database ID of the FirefliesMeeting to process
     """
-    from integration.models import FirefliesMeeting
     from ai_agents.agents.order_intake_agent import OrderIntakeAgent
+    from integration.models import FirefliesMeeting
 
     logger.info(
         f"Starting Celery task: process_order_intake for meeting_id={fireflies_meeting_id}"

@@ -80,6 +80,7 @@ APPS = [
     "billing",
     "preference",
     "quoting",
+    "social",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS
@@ -504,6 +505,62 @@ SLACK_REDIRECT_URI = env.str(
 
 # Token encryption key (generate with: python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())")
 SLACK_ENCRYPTION_KEY = env.str("SLACK_ENCRYPTION_KEY", "")
+
+# ========================================
+# Social — Meta (Facebook + Instagram) OAuth
+# ========================================
+# Register a Meta app at https://developers.facebook.com/apps
+# and configure Facebook Login + Instagram Graph API products.
+META_APP_ID = env.str("META_APP_ID", "")
+META_APP_SECRET = env.str("META_APP_SECRET", "")
+META_REDIRECT_URI = env.str(
+    "META_REDIRECT_URI",
+    "http://localhost:8000/api/v1/social/social-accounts/meta/callback/",
+)
+META_GRAPH_API_VERSION = env.str("META_GRAPH_API_VERSION", "v21.0")
+# Defaults cover read + publish + insights for FB Pages and IG Business.
+# pages_manage_posts / instagram_content_publish require App Review (or app-role
+# test users in Development mode). Re-connect Meta after changing scopes.
+META_OAUTH_SCOPES = env.list(
+    "META_OAUTH_SCOPES",
+    default=[
+        "ads_management",
+        "ads_read",
+        "business_management",
+        "pages_manage_ads",
+        "pages_manage_metadata",
+        "pages_read_engagement",
+        "pages_show_list",
+    ],
+)
+
+# ========================================
+# Social — TikTok OAuth (TikTok for Business / Login Kit)
+# ========================================
+# Register an app at https://developers.tiktok.com/
+TIKTOK_CLIENT_KEY = env.str("TIKTOK_CLIENT_KEY", "")
+TIKTOK_CLIENT_SECRET = env.str("TIKTOK_CLIENT_SECRET", "")
+TIKTOK_REDIRECT_URI = env.str(
+    "TIKTOK_REDIRECT_URI",
+    "http://localhost:8000/api/v1/social/social-accounts/tiktok/callback/",
+)
+TIKTOK_OAUTH_SCOPES = env.list(
+    "TIKTOK_OAUTH_SCOPES",
+    default=[
+        "user.info.basic",
+        "user.info.profile",
+        "user.info.stats",
+        "video.list",
+        "video.upload",
+        "video.publish",
+    ],
+)
+
+# Where to redirect the browser after an OAuth roundtrip completes.
+SOCIAL_OAUTH_FRONTEND_REDIRECT = env.str(
+    "SOCIAL_OAUTH_FRONTEND_REDIRECT",
+    env.str("FRONTEND_URL", "http://localhost:5173") + "/social/settings",
+)
 
 # ========================================
 # Fireflies.ai Integration Configuration

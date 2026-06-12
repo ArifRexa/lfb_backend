@@ -36,4 +36,8 @@ urlpatterns = [
         r"v1/quoting/",
         include("quoting.urls", namespace="v1:quoting"),
     ),
+    re_path(
+        r"v1/social/",
+        include("social.urls", namespace="v1:social"),
+    ),
 ]

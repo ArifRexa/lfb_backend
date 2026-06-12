@@ -4,7 +4,7 @@ from django.db.models import Count, Q
 from rest_framework import serializers
 
 from app.utils.serializers import BaseModelSerializer
-from client.models import BrandKit, Order, OrderItem, Shipment, ShipmentItem
+from client.models import BrandKit, Company, Order, OrderItem, Shipment, ShipmentItem
 from client.constants import ShipmentStatusChoices
 from inventory.serializers import MiniProductSerializer
 from user.serializers import UserBasicInfoSerializer, AddressSerializer
@@ -19,6 +19,12 @@ User = get_user_model()
 class BrandKitSerializer(BaseModelSerializer):
     class Meta:
         model = BrandKit
+        fields = "__all__"
+
+
+class CompanySerializer(BaseModelSerializer):
+    class Meta:
+        model = Company
         fields = "__all__"
 
 

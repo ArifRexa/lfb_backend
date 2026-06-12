@@ -4,6 +4,7 @@ from django.db import models
 from django_userforeignkey.models.fields import UserForeignKey
 from app.utils.mixins.models.constants import ActivityStatusChoices
 from app.utils.mixins.models.fields import StatusField
+from app.utils.mixins.models.status_timestamp import StatusTimestampMixin
 
 
 class ModelQuerySet(models.QuerySet):

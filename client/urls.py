@@ -5,6 +5,7 @@ from client.views import (
     ActionRequiredTaskViewSet,
     BrandKitViewSet,
     ClientViewSet,
+    CompanyViewSet,
     OrderItemViewSet,
     OrderViewSet,
     ShippingReportViewSet,
@@ -22,6 +23,7 @@ router.register(r"action-required-tasks", ActionRequiredTaskViewSet)
 router.register(r"shipping-reports", ShippingReportViewSet, basename="shipping-report")
 router.register(r"shipments", ShipmentViewSet)
 router.register(r"clients", ClientViewSet, basename="clients")
+router.register(r"companies", CompanyViewSet)
 urlpatterns = router.urls
 urlpatterns += [
     path(

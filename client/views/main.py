@@ -672,8 +672,8 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
 class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
     def get_shipstation_report_queryset(self, request):
         qs = Shipment.objects.select_related("client", "order").filter(
-            # is_shipstation_order=True
-            is_shipstation_order=False
+            is_shipstation_order=True
+            # is_shipstation_order=False
         )
 
         search = request.query_params.get("search", "").strip()
@@ -737,6 +737,7 @@ class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
                 "placed_at",
                 "delivered_at",
                 "created_at",
+                "shipping_amount",
             )
         )
         return Response(qs)
