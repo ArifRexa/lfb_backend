@@ -27,17 +27,22 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
     The task will be created with the status "PENDING".
     """
 
-    if not instance.task:
+    if (
+        not instance.task
+        or instance.processed_at
+        or instance.status != OrderStatusChoices.DELIVERED
+    ):
+        # if the new status is not `delivered`, or the PO is already processed, or there is no task, return.
         return
-    if instance.status == OrderStatusChoices.DELIVERED:
-        Task.objects.create(
-            project=instance.task.project,
-            name=f"Process Delivery for PO {instance.code}",
-            description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
-            status=TaskStatusChoices.PENDING,
-            assignee=_get_user_to_process_po_delivery(),
-            purchase_order=instance,
-        )
+
+    Task.objects.create(
+        project=instance.task.project,
+        name=f"Process Delivery for PO {instance.code}",
+        description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
+        status=TaskStatusChoices.PENDING,
+        assignee=_get_user_to_process_po_delivery(),
+        purchase_order=instance,
+    )
 
 
 @receiver(post_save, sender="purchase_order.Order")
@@ -46,10 +51,6 @@ def update_co_status_to_po_received_at_warehouse(sender, instance: Order, **kwar
     When a PO is marked delivered, check every linked customer order. If all of its
     POs are delivered (or processed), move the CO to PO_RECEIVED.
     """
-    if instance.status != OrderStatusChoices.DELIVERED:
-        return
-    if instance._old_status == OrderStatusChoices.DELIVERED:
-        return
-
-    for co_id in get_customer_order_ids_for_po(instance):
-        set_customer_order_po_received_if_all_pos_delivered(co_id)
+    if instance.status == OrderStatusChoices.PROCESSED:
+        for co_id in get_customer_order_ids_for_po(instance):
+            set_customer_order_po_received_if_all_pos_delivered(co_id)
