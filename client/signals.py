@@ -22,7 +22,6 @@ def create_shipment_for_customer_order_on_po_received(
 ):
     if (
         instance.status != OrderStatusChoices.PO_RECEIVED
-        or instance.po_received_at
         or instance.shipments.exists()
         or not instance.project_id
     ):

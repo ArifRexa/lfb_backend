@@ -7,12 +7,7 @@ from client.models import Order as CustomerOrder
 from purchase_order.constants import OrderStatusChoices as POStatusChoices
 from purchase_order.models import Order, OrderItem, OrderVendorService
 
-FULFILLED_PO_STATUSES = frozenset(
-    {
-        POStatusChoices.DELIVERED,
-        POStatusChoices.PROCESSED,
-    }
-)
+FULFILLED_PO_STATUSES = frozenset({POStatusChoices.PROCESSED})
 EXCLUDED_PO_STATUSES = frozenset({POStatusChoices.RETURNED})
 CO_STATUSES_ELIGIBLE_FOR_PO_RECEIVED = frozenset(
     {
@@ -64,7 +59,7 @@ def get_purchase_order_ids_for_customer_order(co_id: int) -> set[int]:
     return po_ids
 
 
-def all_purchase_orders_delivered_for_customer_order(co_id: int) -> bool:
+def all_purchase_orders_processed_for_customer_order(co_id: int) -> bool:
     po_ids = get_purchase_order_ids_for_customer_order(co_id)
     if not po_ids:
         return False
@@ -78,14 +73,14 @@ def all_purchase_orders_delivered_for_customer_order(co_id: int) -> bool:
     return not relevant_pos.exclude(status__in=FULFILLED_PO_STATUSES).exists()
 
 
-def set_customer_order_po_received_if_all_pos_delivered(co_id: int) -> bool:
-    if not all_purchase_orders_delivered_for_customer_order(co_id):
+def set_customer_order_po_received_if_all_pos_processed(co_id: int) -> bool:
+    if not all_purchase_orders_processed_for_customer_order(co_id):
         return False
 
-    co = CustomerOrder.objects.filter(pk=co_id).first()
-    if co is None or co.status not in CO_STATUSES_ELIGIBLE_FOR_PO_RECEIVED:
-        return False
-
-    co.status = COStatusChoices.PO_RECEIVED
-    co.save(update_fields=["status", "po_received_at"])
-    return True
+    if co := CustomerOrder.objects.filter(pk=co_id).first():
+        # if co is None or co.status not in CO_STATUSES_ELIGIBLE_FOR_PO_RECEIVED: #TODO: add this check later as we don't follow the flow
+        #     return False
+        co.status = COStatusChoices.PO_RECEIVED
+        co.save(update_fields=["status", "po_received_at"])
+        return True
+    return False

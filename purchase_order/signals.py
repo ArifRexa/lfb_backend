@@ -7,7 +7,7 @@ from purchase_order.constants import OrderStatusChoices
 from purchase_order.models import Order
 from purchase_order.services.customer_order_status import (
     get_customer_order_ids_for_po,
-    set_customer_order_po_received_if_all_pos_delivered,
+    set_customer_order_po_received_if_all_pos_processed,
 )
 from user.models import User
 
@@ -48,9 +48,9 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
 @receiver(post_save, sender="purchase_order.Order")
 def update_co_status_to_po_received_at_warehouse(sender, instance: Order, **kwargs):
     """
-    When a PO is marked delivered, check every linked customer order. If all of its
-    POs are delivered (or processed), move the CO to PO_RECEIVED.
+    When a PO is marked processed, check every linked customer order. If all of its
+    POs are processed, move the CO to PO_RECEIVED.
     """
     if instance.status == OrderStatusChoices.PROCESSED:
         for co_id in get_customer_order_ids_for_po(instance):
-            set_customer_order_po_received_if_all_pos_delivered(co_id)
+            set_customer_order_po_received_if_all_pos_processed(co_id)
