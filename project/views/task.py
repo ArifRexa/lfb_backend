@@ -61,6 +61,7 @@ from project.filters import (
     TimeTrackerFilterSet,
 )
 from library.utils import safe_filename, stream_files_as_zip
+from project.utils.realtime import RealtimeService
 from project.models import (
     Project,
     SubTask,
@@ -594,7 +595,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
-            return super().destroy(request, *args, **kwargs)
+            task_response = super().destroy(request, *args, **kwargs)
+            # Publish real time event to Channels
+            RealtimeService.publish("task_deleted", {"task_id": task.id})
+            return task_response
 
         except (ProtectedError, RestrictedError, IntegrityError):
             return response.Response(
@@ -1243,6 +1247,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             task=task,
         )
         tracker.start()
+        # Publish real time event to Channels
+        RealtimeService.publish("task_timer_started", {"task_id": task.id})
 
         return response.Response(
             {
@@ -1267,6 +1273,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
         if tracker:
             tracker.stop()
+            # Publish real time event to Channels
+            RealtimeService.publish("task_timer_stopped", {"task_id": task.id})
 
         return response.Response(
             {
