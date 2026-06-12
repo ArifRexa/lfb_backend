@@ -480,7 +480,18 @@ CHANNEL_REDIS_HOST = env.str("CHANNEL_REDIS_HOST", "localhost")
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [(env.str("CHANNEL_REDIS_HOST", "localhost"), 6379)]},
+        "CONFIG": {
+            "hosts": [
+                {
+                    "host": env.str("CHANNEL_REDIS_HOST", "localhost"),
+                    "port": 6379,
+                    "socket_connect_timeout": 10,
+                    "socket_timeout": 30,
+                    "retry_on_timeout": True,
+                    "socket_keepalive": True,
+                }
+            ],
+        },
     },
 }
 

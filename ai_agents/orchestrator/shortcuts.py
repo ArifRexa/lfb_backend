@@ -33,6 +33,26 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         "task_management",
         None,
     ),
+    # Proposal from quote — must come before generic quote patterns so
+    # "create proposal for quote QT-00005" doesn't match "create.+quote".
+    (
+        re.compile(
+            r"\b(create|make|build|draft|generate|start|write)\b.+\bproposal\b.*"
+            r"\b(quote|QT-\d+|from\s+quote|for\s+quote)\b",
+            re.I,
+        ),
+        "quote_management",
+        "create_quote_proposal",
+    ),
+    (
+        re.compile(
+            r"\b(quote|QT-\d+|from\s+quote|for\s+quote)\b.*"
+            r"\b(create|make|build|draft|generate|start|write)\b.+\bproposal\b",
+            re.I,
+        ),
+        "quote_management",
+        "create_quote_proposal",
+    ),
     # Quote management — must come before order management so "create a quote"
     # doesn't fall through to the generic order shortcut.
     (
@@ -210,8 +230,25 @@ _SHORTCUT_PATTERNS: list[tuple[re.Pattern, str, str | None]] = [
         None,
     ),
     # Proposal management
+    # "create proposal" without quote context → proposal_management's
+    # create_standalone_proposal workflow (Qwilr, versioned proposal).
     (
-        re.compile(r"\b(show|get|view)\b.+\bproposal\b", re.I),
+        re.compile(
+            r"\b(create|make|build|draft|generate|start|write)\b.+\bproposals?\b", re.I
+        ),
+        "proposal_management",
+        "create_standalone_proposal",
+    ),
+    # "help me / I need / I want ... proposal" → standalone proposal workflow.
+    (
+        re.compile(
+            r"\b(help\s+me|i\s+need|i\s+want)\b.+\bproposals?\b", re.I
+        ),
+        "proposal_management",
+        "create_standalone_proposal",
+    ),
+    (
+        re.compile(r"\b(show|get|view)\b.+\bproposals?\b", re.I),
         "proposal_management",
         None,
     ),
