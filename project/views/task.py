@@ -1301,6 +1301,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 ),
                 timer_breakdown=ArrayAgg(
                     JSONObject(
+                        id=F("time_trackers__id"),
                         date=F("time_trackers__date"),
                         total_duration=F("time_trackers__total_duration"),
                     ),
