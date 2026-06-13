@@ -916,6 +916,8 @@ class Shipment(ModelMixin):
         db_persist=True,
     )
 
+    due_date = models.DateField(null=True, blank=True)
+
     def clean_client(self, value):
         if self.order:
             return self.order.client
