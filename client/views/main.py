@@ -8,7 +8,9 @@ from decimal import Decimal, ROUND_HALF_UP
 import requests
 from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.cache import cache_page
 from rest_framework.exceptions import ValidationError
 
 from datetime import date, timedelta
@@ -43,7 +45,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
 from rest_framework.filters import OrderingFilter
 from rest_framework.viewsets import GenericViewSet, ViewSet
-from app.utils.pagination import StandardCursorPagination
+from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from client.filters import (
     BrandKitFilterSet,
@@ -64,6 +66,7 @@ from client.constants import ShipmentStatusChoices
 from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
     create_shipstation_order_for_shipment,
+    get_shipstation_carriers,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -848,6 +851,25 @@ class ShipmentViewSet(BaseModelViewSet):
     ]
     filterset_class = ShipmentFilterSet
 
+    @method_decorator(cache_page(60 * 60 * 24))
+    @decorators.action(
+        detail=False,
+        methods=["get"],
+        url_path="shipstation-carriers",
+        pagination_class=DummyPagination,
+    )
+    def shipstation_carriers(self, request, *args, **kwargs):
+        response_data = get_shipstation_carriers()
+        if not response_data:
+            return Response(
+                {"detail": "Failed to fetch carriers from ShipStation."},
+                status=502,
+            )
+
+        carriers = response_data.get("carriers") or []
+        page = self.paginate_queryset(carriers)
+        return self.get_paginated_response(page)
+
     @decorators.action(
         detail=False, methods=["get", "post"], url_path="shipstation-tracking-webhook"
     )
@@ -882,9 +904,12 @@ class ShipmentViewSet(BaseModelViewSet):
 
         try:
             response = create_shipstation_order_for_shipment(shipment)
+            print("response ", response)
             if not response:
                 return Response(
-                    {"detail": "Failed to create shipment in ShipStation."},
+                    {
+                        "detail": "Failed to create shipment in ShipStation.",
+                    },
                     status=502,
                 )
 
@@ -895,6 +920,7 @@ class ShipmentViewSet(BaseModelViewSet):
                     "shipstation_shipment_id": shipment.shipstation_shipment_id,
                     "shipstation_sales_order_id": shipment.shipstation_sales_order_id,
                     "tracking_number": shipment.tracking_number,
+                    "shipstation_data": shipment.shipstation_data,
                     "shipstation_response": response,
                 }
             )

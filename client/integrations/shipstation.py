@@ -102,6 +102,10 @@ def _format_address(address: Address) -> dict[str, Any]:
     return data
 
 
+def get_shipstation_carriers() -> dict[str, Any] | None:
+    return _invoke("GET", "/v2/carriers")
+
+
 def validate_shipstation_addresses(
     addresses: dict[str, Any] | list[Any],
 ) -> list[dict[str, Any]] | None:
@@ -141,14 +145,28 @@ def _address_summary(address: dict[str, Any]) -> str:
     return ", ".join(part for part in parts if part)
 
 
-def _apply_validated_addresses(shipment_data: dict[str, Any]) -> bool:
+_ADDRESS_VALIDATION_FIELDS = {
+    "ship_to": "is_valid_ship_to_address",
+    "ship_from": "is_valid_ship_from_address",
+    "return_to": "is_valid_return_to_address",
+}
+
+
+def _address_validation_result(validated: dict[str, bool]) -> dict[str, bool]:
+    return {
+        _ADDRESS_VALIDATION_FIELDS[key]: value
+        for key, value in validated.items()
+    }
+
+
+def _apply_validated_addresses(shipment_data: dict[str, Any]) -> dict[str, bool]:
     keys = [
         key
         for key in ("ship_to", "ship_from", "return_to")
         if (shipment_data.get(key) or {}).get("address_line1")
     ]
     if not keys:
-        return True
+        return {}
 
     addresses = [shipment_data[key] for key in keys]
     results = validate_shipstation_addresses(addresses)
@@ -159,15 +177,16 @@ def _apply_validated_addresses(shipment_data: dict[str, Any]) -> bool:
                 key,
                 _address_summary(address),
             )
-        return False
+        return _address_validation_result(dict.fromkeys(keys, False))
 
     if len(results) != len(keys):
         logger.error(
             "ShipStation address validation result count mismatch for: %s",
             "; ".join(f"{key}={_address_summary(address)}" for key, address in zip(keys, addresses)),
         )
-        return False
+        return _address_validation_result(dict.fromkeys(keys, False))
 
+    validated: dict[str, bool] = {}
     for key, address, result in zip(keys, addresses, results):
         status = (result.get("status") or "").lower()
         if status not in ("verified", "warning"):
@@ -178,13 +197,15 @@ def _apply_validated_addresses(shipment_data: dict[str, Any]) -> bool:
                 result.get("status"),
                 result.get("messages") or [],
             )
-            return False
+            validated[key] = False
+            return _address_validation_result(validated)
         matched = result.get("matched_address") or {}
         shipment_data[key] = {
             **shipment_data[key],
             **{field: value for field, value in matched.items() if value},
         }
-    return True
+        validated[key] = True
+    return _address_validation_result(validated)
 
 
 def _shipstation_date(value: date | datetime | None) -> str | None:
@@ -265,6 +286,13 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
             default_email="billing@wearelfb.com",
         )
 
+    if shipment.return_to_address:
+        data["return_to"] = _address_from_model(
+            shipment.return_to_address,
+            default_name="LOADED FOR BEAR",
+            default_email="billing@wearelfb.com",
+        )
+
     for item in shipment.items.select_related("product", "product__parent"):
         product = item.product
         parent = getattr(product, "parent", None)
@@ -311,37 +339,46 @@ def create_shipstation_shipment(shipment_data: dict[str, Any]) -> dict[str, Any]
 
 def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
     shipment_data = format_shipment_for_shipstation(shipment)
-    if not _apply_validated_addresses(shipment_data):
-        return None
+    address_validation = _apply_validated_addresses(shipment_data)
+    shipment.shipstation_data = {
+        **(shipment.shipstation_data or {}),
+        **address_validation,
+    }
 
     response = create_shipstation_shipment(shipment_data)
+    update_fields = ["shipstation_data", "updated_at"]
+
+    if response:
+        ss_shipment = response["shipments"][0]
+        shipment.is_shipstation_order = True
+        shipment.shipstation_shipment_id = ss_shipment["shipment_id"]
+        update_fields.extend(["is_shipstation_order", "shipstation_shipment_id"])
+
+        tracking_number = ss_shipment.get("tracking_number") or ""
+        if not tracking_number:
+            for package in ss_shipment.get("packages") or []:
+                tracking_number = package.get("tracking_number") or ""
+                if tracking_number:
+                    break
+        if tracking_number:
+            shipment.tracking_number = str(tracking_number).strip()
+            update_fields.append("tracking_number")
+
+        sales_order_id = ""
+        for ss_item in ss_shipment.get("items") or []:
+            sales_order_id = (ss_item.get("sales_order_id") or "").strip()
+            if sales_order_id:
+                break
+        if sales_order_id:
+            shipment.shipstation_sales_order_id = sales_order_id
+            update_fields.append("shipstation_sales_order_id")
+
+    shipment.save(update_fields=update_fields)
+
     if not response:
         return None
 
-    ss_shipment = response["shipments"][0]
-    update_fields = ["is_shipstation_order", "updated_at"]
-    shipment.is_shipstation_order = True
-    shipment.shipstation_shipment_id = ss_shipment["shipment_id"]
-    update_fields.append("shipstation_shipment_id")
-
-    tracking_number = ss_shipment.get("tracking_number") or ""
-    if not tracking_number:
-        for package in ss_shipment.get("packages") or []:
-            tracking_number = package.get("tracking_number") or ""
-            if tracking_number:
-                break
-    if tracking_number:
-        shipment.tracking_number = str(tracking_number).strip()
-        update_fields.append("tracking_number")
-
-    sales_order_id = ""
-    for ss_item in ss_shipment.get("items") or []:
-        sales_order_id = (ss_item.get("sales_order_id") or "").strip()
-        if sales_order_id:
-            break
-    if sales_order_id:
-        shipment.shipstation_sales_order_id = sales_order_id
-        update_fields.append("shipstation_sales_order_id")
-
-    shipment.save(update_fields=update_fields)
-    return response
+    return {
+        **response,
+        **address_validation,
+    }

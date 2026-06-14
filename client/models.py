@@ -918,6 +918,13 @@ class Shipment(ModelMixin):
 
     due_date = models.DateField(null=True, blank=True)
 
+    shipstation_data = models.JSONField(
+        default=dict,
+        blank=True,
+        null=True,
+        help_text="ShipStation data for this shipment, i.e. addresses validation",
+    )
+
     def clean_client(self, value):
         if self.order:
             return self.order.client
