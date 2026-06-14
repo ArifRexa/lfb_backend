@@ -924,6 +924,16 @@ class Shipment(ModelMixin):
         null=True,
         help_text="ShipStation data for this shipment, i.e. addresses validation",
     )
+    packages = ArrayField(
+        models.JSONField(),
+        blank=True,
+        default=list,
+        help_text=(
+            "Shipment packages sent to ShipStation. Each entry supports "
+            "weight.value, weight.unit, and optional dimensions "
+            "(length, width, height, unit)."
+        ),
+    )
 
     def clean_client(self, value):
         if self.order:

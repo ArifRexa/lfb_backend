@@ -37,13 +37,13 @@ _SHIPMENT_STATUS_MAP = {
 
 
 def _headers() -> dict[str, str]:
-    api_key = os.getenv("SHIPSTATION_API_KEY", "")
+    api_key = (os.getenv("SHIPSTATION_API_KEY") or "").strip()
     if not api_key:
         logger.error("SHIPSTATION_API_KEY is not set")
         raise ValueError("SHIPSTATION_API_KEY is not set")
     return {
         "Content-Type": "application/json",
-        "api-key": api_key,
+        "API-Key": api_key,
     }
 
 
@@ -68,7 +68,21 @@ def _invoke(
         if not response.content:
             return None
         return response.json()
-    except requests.RequestException:
+    except requests.HTTPError as exc:
+        response = exc.response
+        body = response.text.strip() if response is not None and response.text else ""
+        logger.error(
+            "Failed to invoke ShipStation API %s %s: %s%s",
+            method.upper(),
+            path,
+            exc,
+            f" - {body}" if body else "",
+        )
+        return None
+    except requests.RequestException as exc:
+        logger.error(
+            "Failed to invoke ShipStation API %s %s: %s", method.upper(), path, exc
+        )
         return None
 
 
@@ -106,15 +120,30 @@ def get_shipstation_carriers() -> dict[str, Any] | None:
     return _invoke("GET", "/v2/carriers")
 
 
+def validate_shipstation_address(
+    address: dict[str, Any] | Address,
+) -> dict[str, Any] | None:
+    result = _invoke(
+        "POST",
+        "/v2/addresses/validate",
+        _format_address(address),
+    )
+    return result if isinstance(result, dict) else None
+
+
 def validate_shipstation_addresses(
     addresses: dict[str, Any] | list[Any],
 ) -> list[dict[str, Any]] | None:
     if not isinstance(addresses, list):
         addresses = [addresses]
-    result = _invoke("POST", "/v2/addresses/validate", [_format_address(a) for a in addresses])
-    if result is None:
-        return None
-    return result if isinstance(result, list) else [result]
+
+    results: list[dict[str, Any]] = []
+    for address in addresses:
+        result = validate_shipstation_address(address)
+        if result is None:
+            return None
+        results.append(result)
+    return results
 
 
 def _address_from_model(
@@ -153,10 +182,7 @@ _ADDRESS_VALIDATION_FIELDS = {
 
 
 def _address_validation_result(validated: dict[str, bool]) -> dict[str, bool]:
-    return {
-        _ADDRESS_VALIDATION_FIELDS[key]: value
-        for key, value in validated.items()
-    }
+    return {_ADDRESS_VALIDATION_FIELDS[key]: value for key, value in validated.items()}
 
 
 def _apply_validated_addresses(shipment_data: dict[str, Any]) -> dict[str, bool]:
@@ -182,7 +208,10 @@ def _apply_validated_addresses(shipment_data: dict[str, Any]) -> dict[str, bool]
     if len(results) != len(keys):
         logger.error(
             "ShipStation address validation result count mismatch for: %s",
-            "; ".join(f"{key}={_address_summary(address)}" for key, address in zip(keys, addresses)),
+            "; ".join(
+                f"{key}={_address_summary(address)}"
+                for key, address in zip(keys, addresses)
+            ),
         )
         return _address_validation_result(dict.fromkeys(keys, False))
 
@@ -223,13 +252,48 @@ def _deliver_by_date_for_shipment(shipment: Shipment) -> str | None:
     return _shipstation_date(deliver_by)
 
 
+def _packages_payload_for_shipment(shipment: Shipment) -> list[dict[str, Any]]:
+    packages: list[dict[str, Any]] = []
+    for package in shipment.packages or []:
+        if not isinstance(package, dict):
+            continue
+
+        weight = package.get("weight") or {}
+        weight_value = weight.get("value")
+        if weight_value is None:
+            continue
+
+        payload: dict[str, Any] = {
+            "weight": {
+                "value": float(weight_value),
+                "unit": weight.get("unit") or "pound",
+            }
+        }
+
+        dimensions = package.get("dimensions") or {}
+        if all(dimensions.get(key) is not None for key in ("length", "width", "height")):
+            payload["dimensions"] = {
+                "unit": dimensions.get("unit") or "inch",
+                "length": float(dimensions["length"]),
+                "width": float(dimensions["width"]),
+                "height": float(dimensions["height"]),
+            }
+
+        packages.append(payload)
+    return packages
+
+
 def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
+    shipstation_data = shipment.shipstation_data or {}
     data: dict[str, Any] = {
         "validate_address": "no_validation",
         "external_shipment_id": str(shipment.id) if shipment.id else None,
         "shipment_status": _SHIPMENT_STATUS_MAP.get(shipment.status.lower(), "pending"),
-        "create_sales_order": True,
-        "carrier_id": getattr(settings, "SHIPSTATION_CARRIER_ID", ""),
+        "create_sales_order": False,
+        "carrier_id": shipstation_data.get("carrier_id", ""),
+        "requested_shipment_service": shipstation_data.get(
+            "requested_shipment_service", ""
+        ),
         "store_id": os.getenv("SHIPSTATION_STORE_ID"),
         "notes_from_buyer": getattr(shipment, "notes_from_buyer", "LFB Shipment"),
         "notes_for_gift": getattr(shipment, "notes_for_gift", ""),
@@ -292,6 +356,9 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
             default_name="LOADED FOR BEAR",
             default_email="billing@wearelfb.com",
         )
+
+    if packages := _packages_payload_for_shipment(shipment):
+        data["packages"] = packages
 
     for item in shipment.items.select_related("product", "product__parent"):
         product = item.product
