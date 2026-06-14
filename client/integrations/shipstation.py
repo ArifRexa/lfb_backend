@@ -47,15 +47,26 @@ def _headers() -> dict[str, str]:
     }
 
 
-def _post(path: str, payload: Any) -> Any | None:
+def _invoke(
+    method: str,
+    path: str,
+    payload: Any | None = None,
+) -> Any | None:
     try:
-        response = requests.post(
+        kwargs: dict[str, Any] = {
+            "headers": _headers(),
+            "timeout": 30,
+        }
+        if payload is not None:
+            kwargs["json"] = payload
+        response = requests.request(
+            method.upper(),
             f"{SHIPSTATION_API_URL}{path}",
-            json=payload,
-            headers=_headers(),
-            timeout=30,
+            **kwargs,
         )
         response.raise_for_status()
+        if not response.content:
+            return None
         return response.json()
     except requests.RequestException:
         return None
@@ -96,7 +107,7 @@ def validate_shipstation_addresses(
 ) -> list[dict[str, Any]] | None:
     if not isinstance(addresses, list):
         addresses = [addresses]
-    result = _post("/v2/addresses/validate", [_format_address(a) for a in addresses])
+    result = _invoke("POST", "/v2/addresses/validate", [_format_address(a) for a in addresses])
     if result is None:
         return None
     return result if isinstance(result, list) else [result]
@@ -295,7 +306,7 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
 
 
 def create_shipstation_shipment(shipment_data: dict[str, Any]) -> dict[str, Any] | None:
-    return _post("/v2/shipments", {"shipments": [shipment_data]})
+    return _invoke("POST", "/v2/shipments", {"shipments": [shipment_data]})
 
 
 def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
