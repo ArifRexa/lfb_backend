@@ -1,4 +1,5 @@
 from user.models import Address
+import json
 import logging
 import os
 from datetime import date, datetime
@@ -59,9 +60,21 @@ def _invoke(
         }
         if payload is not None:
             kwargs["json"] = payload
+        url = f"{SHIPSTATION_API_URL}{path}"
+        safe_headers = {
+            **kwargs["headers"],
+            "API-Key": "***",
+        }
+        logger.info(
+            "ShipStation request %s %s\nheaders=%s\nbody=%s",
+            method.upper(),
+            url,
+            json.dumps(safe_headers, indent=2),
+            json.dumps(payload, indent=2, default=str) if payload is not None else None,
+        )
         response = requests.request(
             method.upper(),
-            f"{SHIPSTATION_API_URL}{path}",
+            url,
             **kwargs,
         )
         response.raise_for_status()
@@ -159,7 +172,7 @@ def _address_from_model(
         "state_province": address.state or _DEFAULT_US_STATE,
         "postal_code": address.postal_code or "",
         "country_code": "US",
-        "address_residential_indicator": "yes" if address.is_residential else "unknown",
+        "address_residential_indicator": "yes" if address.is_residential else "no",
     }
 
 
@@ -271,7 +284,9 @@ def _packages_payload_for_shipment(shipment: Shipment) -> list[dict[str, Any]]:
         }
 
         dimensions = package.get("dimensions") or {}
-        if all(dimensions.get(key) is not None for key in ("length", "width", "height")):
+        if all(
+            dimensions.get(key) is not None for key in ("length", "width", "height")
+        ):
             payload["dimensions"] = {
                 "unit": dimensions.get("unit") or "inch",
                 "length": float(dimensions["length"]),
@@ -289,7 +304,7 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
         "validate_address": "no_validation",
         "external_shipment_id": str(shipment.id) if shipment.id else None,
         "shipment_status": _SHIPMENT_STATUS_MAP.get(shipment.status.lower(), "pending"),
-        "create_sales_order": False,
+        "create_sales_order": True,
         "carrier_id": shipstation_data.get("carrier_id", ""),
         "requested_shipment_service": shipstation_data.get(
             "requested_shipment_service", ""
@@ -304,25 +319,25 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
         "items": [],
     }
 
-    if shipment.tracking_number:
-        data["tracking_number"] = shipment.tracking_number
+    # if shipment.tracking_number:
+    #     data["tracking_number"] = shipment.tracking_number
 
     deliver_by_date = _deliver_by_date_for_shipment(shipment)
     if deliver_by_date:
         data["deliver_by_date"] = deliver_by_date
 
     order = shipment.order
-    if order:
-        bills = getattr(order, "bills", None)
-        if bills and bills.exists():
-            bill = bills.first()
-            if bill.total_amount:
-                data["amount_paid"] = {
-                    "currency": "USD",
-                    "amount": float(bill.total_amount),
-                }
-            if bill.tax_amount:
-                data["tax_paid"] = {"currency": "USD", "amount": float(bill.tax_amount)}
+    # if order:
+    #     bills = getattr(order, "bills", None)
+    #     if bills and bills.exists():
+    #         bill = bills.first()
+    #         if bill.total_amount:
+    #             data["amount_paid"] = {
+    #                 "currency": "USD",
+    #                 "amount": float(bill.total_amount),
+    #             }
+    #         if bill.tax_amount:
+    #             data["tax_paid"] = {"currency": "USD", "amount": float(bill.tax_amount)}
 
     if shipment.ship_to_address:
         data["ship_to"] = _address_from_model(
