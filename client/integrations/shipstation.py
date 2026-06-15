@@ -419,6 +419,13 @@ def create_shipstation_shipment(shipment_data: dict[str, Any]) -> dict[str, Any]
     return _invoke("POST", "/v2/shipments", {"shipments": [shipment_data]})
 
 
+def update_shipstation_shipment(
+    shipment_id: str,
+    shipment_data: dict[str, Any],
+) -> dict[str, Any] | None:
+    return _invoke("PUT", f"/v2/shipments/{shipment_id}", shipment_data)
+
+
 def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
     shipment_data = format_shipment_for_shipstation(shipment)
     address_validation = _apply_validated_addresses(shipment_data)
