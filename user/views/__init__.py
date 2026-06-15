@@ -61,14 +61,14 @@ class UserViewSet(BaseModelViewSet):
         ],
     )
     def upload_image(self, request, pk):
+        target_user = self.get_object()
         serializer = self.get_serializer(
-            data={"image": request.data.get("image"), "user": self.get_object()}
+            data={"image": request.data.get("image")},
+            context={**self.get_serializer_context(), "target_user": target_user},
         )
         serializer.is_valid(raise_exception=True)
-        self.perform_update(serializer)
-        return response.Response(
-            serializer.data,
-        )
+        instance = serializer.save()
+        return response.Response(serializer.to_representation(instance))
         
     @decorators.action(
         methods=["delete"],
