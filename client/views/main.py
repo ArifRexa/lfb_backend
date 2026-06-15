@@ -67,6 +67,7 @@ from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
     create_shipstation_order_for_shipment,
     get_shipstation_carriers,
+    update_shipstation_shipment,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -932,6 +933,68 @@ class ShipmentViewSet(BaseModelViewSet):
             )
             return Response(
                 {"detail": "Error creating shipment in ShipStation."},
+                status=500,
+            )
+
+    @decorators.action(
+        detail=True, methods=["put"], url_path="update-shipment-at-shipstation"
+    )
+    def update_shipment_at_shipstation(self, request, pk=None):
+        shipment = self.get_object()
+        shipstation_shipment_id = (shipment.shipstation_shipment_id or "").strip()
+        if not shipstation_shipment_id:
+            return Response(
+                {"detail": "Shipment does not have a ShipStation shipment ID."},
+                status=400,
+            )
+
+        shipment_data = dict(request.data)
+        if not shipment_data:
+            return Response(
+                {"detail": "Request body is required."},
+                status=400,
+            )
+
+        try:
+            response = update_shipstation_shipment(
+                shipstation_shipment_id,
+                shipment_data,
+            )
+            if not response:
+                return Response(
+                    {"detail": "Failed to update shipment in ShipStation."},
+                    status=502,
+                )
+
+            update_fields = ["shipstation_data", "updated_at"]
+            shipment.shipstation_data = {
+                **(shipment.shipstation_data or {}),
+                "last_update_request": shipment_data,
+                "last_update_response": response,
+            }
+
+            if "packages" in shipment_data:
+                shipment.packages = shipment_data["packages"]
+                update_fields.append("packages")
+
+            shipment.save(update_fields=update_fields)
+
+            return Response(
+                {
+                    "detail": "Shipment updated in ShipStation.",
+                    "shipment_id": shipment.pk,
+                    "shipstation_shipment_id": shipment.shipstation_shipment_id,
+                    "shipstation_response": response,
+                }
+            )
+        except Exception as exc:
+            logger.error(
+                "Error updating ShipStation shipment from action for shipment %s: %s",
+                shipment.pk,
+                exc,
+            )
+            return Response(
+                {"detail": "Error updating shipment in ShipStation."},
                 status=500,
             )
 
