@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.cache import cache_page
+from environs import Env
 from rest_framework.exceptions import ValidationError
 
 from datetime import date, timedelta
@@ -97,6 +98,25 @@ from purchase_order.models import Order as POrder, OrderVendorService as POServi
 User = get_user_model()
 
 logger = logging.getLogger(__name__)
+env = Env()
+env.read_env()
+
+
+def get_shipstation_env(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    if not value:
+        value = env.str(name, default)
+    return value.strip() if isinstance(value, str) else value
+
+
+def get_shipstation_address_validation_url() -> str:
+    base_url = get_shipstation_env("SHIPSTATION_API_URL", "https://api.shipstation.com")
+    base_url = base_url.rstrip("/")
+    for suffix in ("/v2/shipments", "/v2"):
+        if base_url.endswith(suffix):
+            base_url = base_url[: -len(suffix)]
+            break
+    return f"{base_url}/v2/addresses/validate"
 
 
 class BrandKitViewSet(BaseModelViewSet):
@@ -871,6 +891,51 @@ class ShipmentViewSet(BaseModelViewSet):
         carriers = response_data.get("carriers") or []
         page = self.paginate_queryset(carriers)
         return self.get_paginated_response(page)
+
+    @decorators.action(
+        detail=False, methods=["post"], url_path="validate-shipstation-addresses"
+    )
+    def validate_shipstation_addresses(self, request, *args, **kwargs):
+        address = request.data.get("address") or request.data.get("adress")
+        if not isinstance(address, dict):
+            return Response(
+                {"detail": "Request body must include an address object."},
+                status=400,
+            )
+
+        data = dict(address)
+        data.setdefault("country_code", "US")
+        if "city_locality" not in data and data.get("city"):
+            data["city_locality"] = data.pop("city")
+        if "state_province" not in data and data.get("state"):
+            data["state_province"] = data.pop("state")
+
+        api_key = get_shipstation_env("SHIPSTATION_API_KEY")
+        if not api_key:
+            return Response(
+                {"detail": "SHIPSTATION_API_KEY is not configured."},
+                status=400,
+            )
+
+        try:
+            response = requests.post(
+                get_shipstation_address_validation_url(),
+                headers={
+                    "Content-Type": "application/json",
+                    "API-Key": api_key,
+                },
+                json=data,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            return Response({"detail": str(exc)}, status=502)
+
+        try:
+            response_data = response.json()
+        except ValueError:
+            response_data = response.text
+
+        return Response(response_data, status=response.status_code)
 
     @decorators.action(
         detail=False, methods=["get", "post"], url_path="shipstation-tracking-webhook"
