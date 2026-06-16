@@ -120,7 +120,7 @@ class Order(ModelMixin):
         max_length=128,
         blank=True,
         default="",
-        help_text="the order id from integration (think thread, sanmar, etc.) after the order is placed on the vendor",
+        help_text="Order ID from Vendors Portal",
     )
 
     shipping_cost = models.DecimalField(

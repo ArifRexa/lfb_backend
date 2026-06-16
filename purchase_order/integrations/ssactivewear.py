@@ -4,6 +4,13 @@ from urllib.parse import urlparse
 
 from rest_framework.exceptions import APIException, ValidationError
 from billing.services.invoice_aggregation import PurchaseOrder
+from purchase_order.integrations import VendorIntegration
+from purchase_order.schemas.ssactivewear import (
+    SSActivewearOrder,
+    SSActivewearTrackingRecord,
+    parse_ssactivewear_order_response,
+    parse_ssactivewear_tracking_response,
+)
 from user.models import Address
 import pandas as pd
 
@@ -119,3 +126,96 @@ def get_product_info_from_url(product_url):
         product["variants"] = variants
         break  # only keeping the first
     return product
+
+
+class SSActivewearIntegration(VendorIntegration):
+    base_url = "https://api.ssactivewear.com"
+    integration_code = "ssactivewear"
+
+    @property
+    def auth(self) -> httpx.Auth | tuple[str, str] | None:
+        assert os.getenv("S_AND_S_ACCOUNT_ID") and os.getenv("S_AND_S_API_KEY"), (
+            "S_AND_S_ACCOUNT_ID and S_AND_S_API_KEY must be set"
+        )
+        return httpx.BasicAuth(
+            os.getenv("S_AND_S_ACCOUNT_ID", ""), os.getenv("S_AND_S_API_KEY", "")
+        )
+
+    def get_order_details(
+        self,
+        integration_order_id: str | int | None = None,
+        *,
+        return_raw: bool = False,
+    ) -> SSActivewearOrder | list[SSActivewearOrder]:
+        """GET /v2/orders/{order_id}"""
+        if not integration_order_id and self.integration_order_id:
+            order_id = self.integration_order_id
+        if not order_id:
+            raise ValueError("No order ID provided")
+
+        response = self.invoke(
+            "GET",
+            f"/v2/orders/{order_id}",
+        )
+        if return_raw:
+            return response
+
+        orders = parse_ssactivewear_order_response(response)
+        if len(orders) == 1:
+            return orders[0]
+        return orders
+
+    def get_order_status(
+        self, integration_order_id: str | int | None = None
+    ) -> str | None:
+        order = self.get_order_details(order_id)
+        if isinstance(order, list):
+            order = order[0] if order else None
+        return order.mapped_po_status if order else None
+
+    def track_order_delivery(
+        self,
+        integration_order_ids: list[str | int] | None = None,
+        return_raw: bool = False,
+    ) -> list[SSActivewearTrackingRecord]:
+        """GET /v2/TrackingDataByOrderNum/{order1},{order2},..."""
+        if not integration_order_ids and self.integration_order_id:
+            integration_order_ids = [self.integration_order_id]
+
+        if not integration_order_ids:
+            raise ValueError("No order IDs provided")
+
+        response = self.invoke(
+            "GET",
+            f"/v2/TrackingDataByOrderNum/{','.join(str(order_id) for order_id in integration_order_ids)}",
+        )
+        if return_raw:
+            return response
+        return parse_ssactivewear_tracking_response(response)
+
+    def sync_order(
+        self,
+        purchase_order: PurchaseOrder | None,
+        integration_order_id: str | int | None = None,
+    ):
+        data = SSActivewearOrder()
+        if (
+            not integration_order_id
+            and purchase_order
+            and purchase_order.integration_order_id
+        ):
+            integration_order_id = purchase_order.integration_order_id
+        if integration_order_id and not purchase_order:
+            purchase_order = PurchaseOrder.objects.filter(
+                integration_order_id=integration_order_id,
+                vendor__integration_code=self.integration_code,
+            ).first()
+        if not purchase_order:
+            raise ValueError("No purchase order found")
+        order = self.get_order_details(integration_order_id)
+        if not order:
+            raise ValueError("No order found")
+        purchase_order.status = data.mapped_po_status
+        purchase_order.save()
+        return purchase_order
+        return None
