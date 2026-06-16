@@ -838,6 +838,7 @@ class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
 
 class ShipmentViewSet(BaseModelViewSet):
     serializer_class = ShipmentSerializer
+    ordering = ["-created_at"]
     queryset = (
         Shipment.objects.select_related(
             "ship_from_address", "ship_to_address", "return_to_address"
