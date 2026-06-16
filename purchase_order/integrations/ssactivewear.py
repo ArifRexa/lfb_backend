@@ -149,13 +149,13 @@ class SSActivewearIntegration(VendorIntegration):
     ) -> SSActivewearOrder:
         """GET /v2/orders/{order_id}"""
         if not integration_order_id and self.integration_order_id:
-            order_id = self.integration_order_id
-        if not order_id:
+            integration_order_id = self.integration_order_id
+        if not integration_order_id:
             raise ValueError("No order ID provided")
 
         response = self.invoke(
             "GET",
-            f"/v2/orders/{order_id}",
+            f"/v2/orders/{integration_order_id}",
         )
         if return_raw:
             return response
@@ -176,27 +176,14 @@ class SSActivewearIntegration(VendorIntegration):
         integration_order_ids: list[str | int] | None = None,
         return_raw: bool = False,
     ) -> list[SSActivewearTrackingRecord]:
-        """GET /v2/TrackingDataByOrderNum/{order1},{order2},..."""
-        if not integration_order_ids and self.integration_order_id:
-            integration_order_ids = [self.integration_order_id]
-
-        if not integration_order_ids:
-            raise ValueError("No order IDs provided")
-
-        response = self.invoke(
-            "GET",
-            f"/v2/TrackingDataByOrderNum/{','.join(str(order_id) for order_id in integration_order_ids)}",
-        )
-        if return_raw:
-            return response
-        return parse_ssactivewear_tracking_response(response)
+        pass
 
     def sync_order(
         self,
-        purchase_order: PurchaseOrder | None,
+        purchase_order: PurchaseOrder | None = None,
         integration_order_id: str | int | None = None,
     ):
-        data = SSActivewearOrder()
+        order = SSActivewearOrder()
         if (
             not integration_order_id
             and purchase_order
@@ -213,16 +200,35 @@ class SSActivewearIntegration(VendorIntegration):
         order = self.get_order_details(integration_order_id)
         if not order:
             raise ValueError("No order found")
-        purchase_order.status = data.mapped_po_status
+        purchase_order.status = order.mapped_po_status
+        purchase_order.tracking_number = order.tracking_number
+        purchase_order.ship_via = order.shipping_carrier
         purchase_order.integration_data = {
             "guid": order.guid,
             "invoice_number": order.invoice_number,
+            "subtotal": order.subtotal,
+            "shipping": order.shipping,
+            "shipping_saved": order.shipping_saved,
+            "cod": order.cod,
+            "tax": order.tax,
+            "small_order_fee": order.small_order_fee,
+            "cupon_discount": order.cupon_discount,
+            "sample_discount": order.sample_discount,
+            "set_up_fee": order.set_up_fee,
+            "restock_fee": order.restock_fee,
+            "debit_credit": order.debit_credit,
+            "total": order.total,
+            "total_pieces": order.total_pieces,
+            "total_lines": order.total_lines,
+            "total_weight": order.total_weight,
+            "total_boxes": order.total_boxes,
         }
         purchase_order.save(
             update_fields=[
                 "status",
+                "tracking_number",
+                "ship_via",
                 "integration_data",
             ]
         )
         return purchase_order
-        return None
