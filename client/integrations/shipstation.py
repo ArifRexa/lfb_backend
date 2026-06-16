@@ -381,9 +381,8 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
         item_data: dict[str, Any] = {
             "name": parent.name if parent else "Unknown Product",
             "quantity": item.quantity,
+            "sku": product.sku or "",
         }
-        if product.sku:
-            item_data["sku"] = product.sku
         if item.unit_price:
             item_data["unit_price"] = float(item.unit_price)
         if item.amount:
