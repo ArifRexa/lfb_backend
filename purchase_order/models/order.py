@@ -134,6 +134,13 @@ class Order(ModelMixin):
 
     assets = GenericRelation("library.Asset", related_query_name="purchase_order")
 
+    integration_data = models.JSONField(
+        default=dict,
+        blank=True,
+        null=True,
+        help_text="Data from the integration (think Thread, Sanmar, etc.)",
+    )
+
     @classmethod
     def generate_code(cls) -> int:
         latest_code = (

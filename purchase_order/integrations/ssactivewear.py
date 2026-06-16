@@ -146,7 +146,7 @@ class SSActivewearIntegration(VendorIntegration):
         integration_order_id: str | int | None = None,
         *,
         return_raw: bool = False,
-    ) -> SSActivewearOrder | list[SSActivewearOrder]:
+    ) -> SSActivewearOrder:
         """GET /v2/orders/{order_id}"""
         if not integration_order_id and self.integration_order_id:
             order_id = self.integration_order_id
@@ -161,9 +161,7 @@ class SSActivewearIntegration(VendorIntegration):
             return response
 
         orders = parse_ssactivewear_order_response(response)
-        if len(orders) == 1:
-            return orders[0]
-        return orders
+        return orders[0]
 
     def get_order_status(
         self, integration_order_id: str | int | None = None
@@ -216,6 +214,15 @@ class SSActivewearIntegration(VendorIntegration):
         if not order:
             raise ValueError("No order found")
         purchase_order.status = data.mapped_po_status
-        purchase_order.save()
+        purchase_order.integration_data = {
+            "guid": order.guid,
+            "invoice_number": order.invoice_number,
+        }
+        purchase_order.save(
+            update_fields=[
+                "status",
+                "integration_data",
+            ]
+        )
         return purchase_order
         return None
