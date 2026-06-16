@@ -88,7 +88,7 @@ from project.pdf_branding import (
 )
 from project.serializers import TaskSerializer
 from user.constants import UserRoleChoices
-from user.models import User
+from user.models import Address, User
 from user.serializers import UserBasicInfoSerializer
 from project.models.task import TimeTracker
 from django.utils.timezone import now
@@ -896,19 +896,40 @@ class ShipmentViewSet(BaseModelViewSet):
         detail=False, methods=["post"], url_path="validate-shipstation-addresses"
     )
     def validate_shipstation_addresses(self, request, *args, **kwargs):
-        address = request.data.get("address") or request.data.get("adress")
-        if not isinstance(address, dict):
+        address_id = request.data.get("address_id") or request.query_params.get(
+            "address_id"
+        )
+        if not address_id:
             return Response(
-                {"detail": "Request body must include an address object."},
+                {"detail": "address_id is required."},
                 status=400,
             )
 
-        data = dict(address)
-        data.setdefault("country_code", "US")
-        if "city_locality" not in data and data.get("city"):
-            data["city_locality"] = data.pop("city")
-        if "state_province" not in data and data.get("state"):
-            data["state_province"] = data.pop("state")
+        try:
+            address = Address.objects.get(id=address_id)
+        except (Address.DoesNotExist, ValueError, TypeError):
+            return Response(
+                {"detail": f"Address {address_id} not found."},
+                status=404,
+            )
+
+        data = {
+            "name": address.name or "",
+            "phone": address.phone or "",
+            "address_line1": address.address_line1,
+            "city_locality": address.city,
+            "state_province": address.state,
+            "postal_code": address.postal_code,
+            "country_code": "US",
+        }
+        if address.email:
+            data["email"] = address.email
+        if address.address_line2:
+            data["address_line2"] = address.address_line2
+        if address.is_residential is not None:
+            data["address_residential_indicator"] = (
+                "yes" if address.is_residential else "no"
+            )
 
         api_key = get_shipstation_env("SHIPSTATION_API_KEY")
         if not api_key:
