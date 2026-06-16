@@ -309,6 +309,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.check_badge_escalations",
         "schedule": crontab(minute=0),  # Every hour at :00
     },
+    # Email routing: hourly sweep for unrouted/digest-failed badges
+    "scan-email-badges": {
+        "task": "ai_agents.scan_email_badges",
+        "schedule": crontab(minute=30),  # Every hour at :30
+    },
     # Bravo vault: pull the lfb-vault git mirror every 5 minutes
     "vault-pull-lfb-vault": {
         "task": "ai_agents.vault.pull_vault",

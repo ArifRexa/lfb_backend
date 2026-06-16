@@ -935,18 +935,37 @@ def process_new_email_pipeline_task(email_id: int):
                     "demands_created": toast_result.get("demands_created", 0),
                 }
 
-        # Step 4: Queue AI processing if project-linked
-        project = email.project
-        if project:
+        # Step 4: Enhanced routing
+        from integration.services.email_router import EmailRoutingService
+
+        routing_result = EmailRoutingService.route_email(email)
+        email.refresh_from_db()
+
+        if routing_result.skipped:
+            return {
+                "status": "success",
+                "email_id": email_id,
+                "attachments_saved": len(email.attachments_metadata or []),
+                "indexed": email.is_indexed,
+                "routing": "skipped",
+                "skip_reason": routing_result.skip_reason,
+            }
+
+        # Step 5: Queue AI processing if routed to a project
+        ai_queued = False
+        if email.routing_status == "auto_routed" and email.project_id:
             process_email_with_ai_task.delay(email_id)
-            logger.info(f"Queued AI processing for email {email_id}")
+            logger.info(f"Queued AI processing for routed email {email_id}")
+            ai_queued = True
 
         return {
             "status": "success",
             "email_id": email_id,
             "attachments_saved": len(email.attachments_metadata or []),
             "indexed": email.is_indexed,
-            "ai_queued": project is not None,
+            "ai_queued": ai_queued,
+            "routing_status": email.routing_status,
+            "routing_strategy": email.routing_strategy,
             "toast_processed": toast_result is not None and toast_result.get("status") == "success",
             "toast_demands_created": toast_result.get("demands_created", 0) if toast_result else 0,
         }
