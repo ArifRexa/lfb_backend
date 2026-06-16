@@ -1,5 +1,6 @@
 from typing import Any
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Count, Q
 from rest_framework import serializers
 
@@ -402,6 +403,11 @@ class ShipmentItemSerializer(BaseModelSerializer):
 class ShipmentSerializer(BaseModelSerializer):
     items = ShipmentItemSerializer(many=True, required=False)
     amount = serializers.DecimalField(max_digits=16, decimal_places=2, read_only=True)
+    place_in_shipstation = serializers.BooleanField(
+        write_only=True,
+        required=False,
+        default=False,
+    )
     representor_serializers = {
         "ship_from_address": AddressSerializer,
         "ship_to_address": AddressSerializer,
@@ -415,18 +421,30 @@ class ShipmentSerializer(BaseModelSerializer):
         fields = "__all__"
 
     def create(self, validated_data):
+        from client.integrations.shipstation import create_shipstation_order_for_shipment
+
+        place_in_shipstation = validated_data.pop("place_in_shipstation", False)
         shipment_items_data = validated_data.pop("items", [])
 
-        # Create shipment directly
-        shipment = Shipment.objects.create(**validated_data)
+        with transaction.atomic():
+            shipment = Shipment.objects.create(**validated_data)
 
-        # Bulk create shipment items
-        if shipment_items_data:
-            items = [
-                ShipmentItem(shipment=shipment, **item_data)
-                for item_data in shipment_items_data
-            ]
-            ShipmentItem.objects.bulk_create(items)
+            if shipment_items_data:
+                items = [
+                    ShipmentItem(shipment=shipment, **item_data)
+                    for item_data in shipment_items_data
+                ]
+                ShipmentItem.objects.bulk_create(items)
+
+            if place_in_shipstation:
+                if not create_shipstation_order_for_shipment(shipment):
+                    raise serializers.ValidationError(
+                        {
+                            "place_in_shipstation": (
+                                "Failed to create shipment in ShipStation."
+                            )
+                        }
+                    )
 
         return shipment
 

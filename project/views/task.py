@@ -61,6 +61,7 @@ from project.filters import (
     TimeTrackerFilterSet,
 )
 from library.utils import safe_filename, stream_files_as_zip
+from project.utils.realtime import RealtimeService
 from project.models import (
     Project,
     SubTask,
@@ -594,7 +595,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
-            return super().destroy(request, *args, **kwargs)
+            task_response = super().destroy(request, *args, **kwargs)
+            # Publish real time event to Channels
+            RealtimeService.publish("task_deleted", {"task_id": task.id})
+            return task_response
 
         except (ProtectedError, RestrictedError, IntegrityError):
             return response.Response(
@@ -1243,6 +1247,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             task=task,
         )
         tracker.start()
+        # Publish real time event to Channels
+        RealtimeService.publish("task_timer_started", {"task_id": task.id})
 
         return response.Response(
             {
@@ -1267,6 +1273,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
         if tracker:
             tracker.stop()
+            # Publish real time event to Channels
+            RealtimeService.publish("task_timer_stopped", {"task_id": task.id})
 
         return response.Response(
             {
@@ -1301,6 +1309,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 ),
                 timer_breakdown=ArrayAgg(
                     JSONObject(
+                        id=F("time_trackers__id"),
                         date=F("time_trackers__date"),
                         total_duration=F("time_trackers__total_duration"),
                     ),
@@ -1412,10 +1421,10 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             ),
             OpenApiParameter(
                 name="client",
-                type=OpenApiTypes.INT,
+                type=OpenApiTypes.STR,
                 location=OpenApiParameter.QUERY,
                 required=False,
-                description="Filter by client user ID.",
+                description="Filter by one or more client user IDs. Use CSV for multiple values, e.g. 1,2,3.",
             ),
             OpenApiParameter(
                 name="company",
@@ -1423,6 +1432,13 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 location=OpenApiParameter.QUERY,
                 required=False,
                 description="Filter by company ID (via the client's company).",
+            ),
+            OpenApiParameter(
+                name="project",
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+                required=False,
+                description="Filter by one or more project IDs. Use CSV for multiple values, e.g. 1,2,3.",
             ),
         ]
     )
@@ -1442,19 +1458,44 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 {"end_date": "end_date must be on or after start_date."}
             )
 
-        client_id = request.query_params.get("client")
-        company_id = request.query_params.get("company")
+        def parse_csv_ids(param_name):
+            ids = []
+            invalid_values = []
+            for value in request.query_params.getlist(param_name):
+                for raw_value in value.split(","):
+                    raw_value = raw_value.strip()
+                    if not raw_value:
+                        continue
+                    try:
+                        ids.append(int(raw_value))
+                    except ValueError:
+                        invalid_values.append(raw_value)
 
-        def scope_queryset(qs, *, client_lookups, company_lookups):
-            if client_id is not None:
+            if invalid_values:
+                raise ValidationError(
+                    {param_name: "Expected comma-separated integer IDs."}
+                )
+            return list(dict.fromkeys(ids))
+
+        client_ids = parse_csv_ids("client")
+        company_id = request.query_params.get("company")
+        project_ids = parse_csv_ids("project")
+
+        def scope_queryset(qs, *, client_lookups, company_lookups, project_lookups):
+            if client_ids:
                 q = Q()
                 for lookup in client_lookups:
-                    q |= Q(**{lookup: client_id})
+                    q |= Q(**{f"{lookup}__in": client_ids})
                 qs = qs.filter(q)
             if company_id is not None:
                 q = Q()
                 for lookup in company_lookups:
                     q |= Q(**{lookup: company_id})
+                qs = qs.filter(q)
+            if project_ids:
+                q = Q()
+                for lookup in project_lookups:
+                    q |= Q(**{f"{lookup}__in": project_ids})
                 qs = qs.filter(q)
             return qs
 
@@ -1507,6 +1548,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                         "client__company_id",
                         "tasks__project__client__company_id",
                     ],
+                    project_lookups=["project_id", "tasks__project_id"],
                 ),
                 CO_DATES,
                 start_date,
@@ -1521,6 +1563,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                     POrder.objects.all(),
                     client_lookups=["tasks__project__client_id"],
                     company_lookups=["tasks__project__client__company_id"],
+                    project_lookups=["tasks__project_id", "sale_order__project_id"],
                 ),
                 PO_DATES,
                 start_date,
@@ -1535,6 +1578,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                     Shipment.objects.all(),
                     client_lookups=["client_id"],
                     company_lookups=["client__company_id"],
+                    project_lookups=["order__project_id", "tasks__project_id"],
                 ),
                 SHIPMENT_DATES,
                 start_date,

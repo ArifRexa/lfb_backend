@@ -21,6 +21,8 @@ from django.db import transaction
 from django.http import HttpResponse
 from django.db.models import (
     Case,
+    DateField,
+    DateTimeField,
     DecimalField,
     ExpressionWrapper,
     F,
@@ -66,7 +68,10 @@ from openpyxl.worksheet.table import Table, TableStyleInfo
 from styleframe import StyleFrame
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
-from app.utils.pagination import DummyPagination, InvoiceDueDateCursorPagination
+from app.utils.pagination import (
+    DummyPagination,
+    StandardPagination,
+)
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.parsers import CloudEventsJSONParser
 from app.utils.views import BaseModelViewSet
@@ -519,15 +524,77 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         methods=["get"],
         detail=False,
         url_path="cross-due-date",
-        pagination_class=InvoiceDueDateCursorPagination,
+        pagination_class=DummyPagination,
     )
     def cross_due_date(self, request, *args, **kwargs):
-        queryset = self.filter_queryset(
-            self.get_queryset().filter(due_date__lt=timezone.now().date())
+        today = timezone.localdate()
+        recent_paid_invoice_ids = (
+            self.get_queryset()
+            .filter(paid_at__isnull=False)
+            .order_by("-paid_at", "-id")
+            .values("id")[:4]
         )
-        page = self.paginate_queryset(queryset)
-        serializer = self.get_serializer(page, many=True)
-        return self.get_paginated_response(serializer.data)
+        fields = [
+            "id",
+            "record_type",
+            "name",
+            "code",
+            "portal_status",
+            "total_amount",
+            "amount_paid",
+            "due_date",
+            "bill_date",
+            "created_at",
+            "updated_at",
+        ]
+        queryset = (
+            self.get_queryset()
+            .filter(
+                Q(paid_at__isnull=True) | Q(id__in=Subquery(recent_paid_invoice_ids))
+            )
+            .annotate(
+                record_type=Value("invoice", output_field=CharField()),
+                code=Concat(
+                    Value("INV-"),
+                    LPad(Cast("id", CharField()), 5, Value("0")),
+                    output_field=CharField(),
+                ),
+                portal_status=Case(
+                    When(paid_at__isnull=False, then=Value("paid")),
+                    When(due_date__lt=today, then=Value("overdue")),
+                    default=Value("due"),
+                    output_field=CharField(),
+                ),
+                status_priority=Case(
+                    When(paid_at__isnull=False, then=Value(3)),
+                    When(due_date__lt=today, then=Value(1)),
+                    default=Value(2),
+                    output_field=IntegerField(),
+                ),
+                sort_due_date=Case(
+                    When(paid_at__isnull=True, then=F("due_date")),
+                    default=Value(None),
+                    output_field=DateField(),
+                ),
+                sort_paid_at=Case(
+                    When(paid_at__isnull=False, then=F("paid_at")),
+                    default=Value(None),
+                    output_field=DateTimeField(),
+                ),
+            )
+            .order_by()
+            .order_by(
+                "status_priority",
+                F("sort_due_date").asc(nulls_last=True),
+                F("sort_paid_at").desc(nulls_last=True),
+                "id",
+            )
+            .values(*fields)
+        )
+        page = list(self.paginate_queryset(queryset))
+        for item in page:
+            item["status"] = item.pop("portal_status")
+        return self.get_paginated_response(page)
 
     @extend_schema(
         parameters=[
@@ -755,7 +822,14 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     "paid",
                     "overdue",
                 ],
-            )
+            ),
+            OpenApiParameter(
+                name="search",
+                description="Search receivables by name, code, client, or related task",
+                required=False,
+                type=OpenApiTypes.STR,
+                location=OpenApiParameter.QUERY,
+            ),
         ],
     )
     @decorators.action(methods=["get"], detail=False, url_path="receivables")
@@ -820,16 +894,6 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     default=Value(5),
                 ),  # to order by certain statuses first
             )
-            .values(
-                "id",
-                "_name",
-                "code",
-                "client_info",
-                "related_tasks",
-                "type",
-                "amount",
-                "status",
-            )
         )
         projects = Project.objects.annotate(
             _name=F("name"),
@@ -860,7 +924,41 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 ),
                 default=Value(2),
             ),
-        ).values(
+        )
+
+        search = request.query_params.get("search", "").strip()
+        if search:
+            invoices = invoices.filter(
+                Q(_name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(client__name__icontains=search)
+                | Q(client__email__icontains=search)
+                | Q(client__code__icontains=search)
+                | Q(project__name__icontains=search)
+                | Q(project__code__icontains=search)
+                | Q(task_lines__name__icontains=search)
+                | Q(task_lines__task__name__icontains=search)
+            )
+            projects = projects.filter(
+                Q(_name__icontains=search)
+                | Q(code__icontains=search)
+                | Q(client__name__icontains=search)
+                | Q(client__email__icontains=search)
+                | Q(client__code__icontains=search)
+                | Q(tasks__name__icontains=search)
+            )
+
+        invoices = invoices.values(
+            "id",
+            "_name",
+            "code",
+            "client_info",
+            "related_tasks",
+            "type",
+            "amount",
+            "status",
+        )
+        projects = projects.values(
             "id",
             "_name",
             "code",
@@ -1157,6 +1255,32 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             {"items": items_serializer.data, "services": services_serializer.data}
         )
 
+    @decorators.action(methods=["get"], detail=True, url_path="client-billing-summary")
+    def client_billing_summary(self, request, pk, *args, **kargs):
+        summary = Invoice.objects.filter(project_id=pk).aggregate(
+            invoice_total=Coalesce(
+                Sum("total_amount"),
+                Decimal("0.00"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+            paid_total=Coalesce(
+                Sum(
+                    "total_amount",
+                    filter=Q(status=BillStatusChoices.PAID),
+                ),
+                Decimal("0.00"),
+                output_field=DecimalField(max_digits=16, decimal_places=2),
+            ),
+        )
+        total_amount = summary["invoice_total"]
+        paid = summary["paid_total"]
+        return response.Response(
+            {
+                "total_amount": total_amount,
+                "paid": paid,
+                "due": total_amount - paid,
+            }
+        )
 
 class InvoiceAssetViewSet(BaseModelViewSet):
     queryset = InvoiceAsset.objects.all()

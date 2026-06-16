@@ -13,10 +13,11 @@ class UserFilterSet(BaseModelFilterSet):
     superior = filters.NumberFilter(method="filter_superior")
     production_roles_only = filters.BooleanFilter(method="filter_production_roles_only")
     is_staff_only = filters.BooleanFilter(method="filter_is_staff_only")
+    is_active = filters.BooleanFilter(field_name="is_active")
 
     class Meta:
         model = User
-        fields = ["user_role", "username", "superior", "role"]
+        fields = ["user_role", "username", "superior", "role", "is_active"]
 
     def filter_superior(self, queryset, name, value):
         """* Keep the commented code for future usage. They might be needed later.

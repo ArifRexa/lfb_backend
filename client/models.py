@@ -1,6 +1,6 @@
 from decimal import Decimal
 from django.contrib.contenttypes.fields import GenericRelation
-from django.db.models import constraints, F
+from django.db.models import F
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 from rest_framework.exceptions import ValidationError
@@ -16,17 +16,11 @@ from client.constants import (
     OrderStatusChoices,
     ShipmentStatusChoices,
 )
-from client.integrations import shipstation
+
 from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
 from user.models import Address, User, UserRoleChoices
-
-# Import the ShipStation integration
-from client.integrations.shipstation import (
-    format_shipment_for_shipstation,
-    create_shipstation_shipment,
-)
 
 CLIENT_USER_MODEL = "user.ClientUser"
 USER_MODEL = "user.User"
@@ -555,6 +549,7 @@ class Order(ModelMixin):
     confirmed_at = models.DateTimeField(null=True, blank=True, editable=False)
     in_progress_at = models.DateTimeField(null=True, blank=True, editable=False)
     in_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
+    po_received_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     billed_at = models.DateTimeField(null=True, blank=True, editable=False)
     paid_at = models.DateTimeField(null=True, blank=True, editable=False)
@@ -881,6 +876,12 @@ class Shipment(ModelMixin):
         default="",
         help_text="ShipStation's unique identifier for this shipment",
     )
+    shipstation_sales_order_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="ShipStation sales order ID returned when the shipment is created",
+    )
 
     subtotal = models.DecimalField(
         max_digits=16,
@@ -915,6 +916,25 @@ class Shipment(ModelMixin):
         db_persist=True,
     )
 
+    due_date = models.DateField(null=True, blank=True)
+
+    shipstation_data = models.JSONField(
+        default=dict,
+        blank=True,
+        null=True,
+        help_text="ShipStation data for this shipment, i.e. addresses validation",
+    )
+    packages = ArrayField(
+        models.JSONField(),
+        blank=True,
+        default=list,
+        help_text=(
+            "Shipment packages sent to ShipStation. Each entry supports "
+            "weight.value, weight.unit, and optional dimensions "
+            "(length, width, height, unit)."
+        ),
+    )
+
     def clean_client(self, value):
         if self.order:
             return self.order.client
@@ -925,62 +945,62 @@ class Shipment(ModelMixin):
     #         setattr(self, f"{value}_at", timezone.now())
     #     return value
 
-    def on_status_placed(self):
-        logger.info(
-            f"Shipment {self.pk} status changed to placed. Initiating ShipStation integration..."
-        )
+    # def on_status_placed(self):
+    #     logger.info(
+    #         f"Shipment {self.pk} status changed to placed. Initiating ShipStation integration..."
+    #     )
 
-        # Set the flag to indicate this shipment is handled by ShipStation
-        if not self.is_shipstation_order:
-            self.is_shipstation_order = True
-            # Use update() to bypass save() and avoid triggering status hooks
-            Shipment.objects.filter(pk=self.pk).update(is_shipstation_order=True)
-            # Update the instance attribute to reflect the change
-            # (already set above, but keeping for clarity)
+    #     # Set the flag to indicate this shipment is handled by ShipStation
+    #     if not self.is_shipstation_order:
+    #         self.is_shipstation_order = True
+    #         # Use update() to bypass save() and avoid triggering status hooks
+    #         Shipment.objects.filter(pk=self.pk).update(is_shipstation_order=True)
+    #         # Update the instance attribute to reflect the change
+    #         # (already set above, but keeping for clarity)
 
-        try:
-            # Format the shipment data for ShipStation
-            shipment_data = format_shipment_for_shipstation(self)
+    #     try:
+    #         # Format the shipment data for ShipStation
+    #         shipment_data = format_shipment_for_shipstation(self)
 
-            # Print the request body before sending to API
-            import json
+    #         # Print the request body before sending to API
+    #         import json
 
-            logger.info(
-                f"Sending shipment data to ShipStation API for shipment {self.pk}:"
-            )
-            logger.info(json.dumps({"shipments": [shipment_data]}, indent=2))
+    #         logger.info(
+    #             f"Sending shipment data to ShipStation API for shipment {self.pk}:"
+    #         )
+    #         logger.info(json.dumps({"shipments": [shipment_data]}, indent=2))
 
-            # Call the ShipStation API to create the shipment
-            response = create_shipstation_shipment(shipment_data)
+    #         # Call the ShipStation API to create the shipment
+    #         response = create_shipstation_shipment(shipment_data)
 
-            if response:
-                # Store the ShipStation shipment ID if available in response
-                if isinstance(response, dict) and "shipments" in response:
-                    shipstation_shipment = (
-                        response["shipments"][0] if response["shipments"] else None
-                    )
-                    if shipstation_shipment and "shipment_id" in shipstation_shipment:
-                        # Use update() to bypass save() and avoid triggering status hooks
-                        Shipment.objects.filter(pk=self.pk).update(
-                            shipstation_shipment_id=shipstation_shipment["shipment_id"]
-                        )
-                        self.shipstation_shipment_id = shipstation_shipment[
-                            "shipment_id"
-                        ]
+    #         if response:
+    #             # Store the ShipStation shipment ID if available in response
+    #             if isinstance(response, dict) and "shipments" in response:
+    #                 shipstation_shipment = (
+    #                     response["shipments"][0] if response["shipments"] else None
+    #                 )
+    #                 if shipstation_shipment and "shipment_id" in shipstation_shipment:
+    #                     # Use update() to bypass save() and avoid triggering status hooks
+    #                     Shipment.objects.filter(pk=self.pk).update(
+    #                         shipstation_shipment_id=shipstation_shipment["shipment_id"]
+    #                     )
+    #                     self.shipstation_shipment_id = shipstation_shipment[
+    #                         "shipment_id"
+    #                     ]
 
-                # Print the success response
-                logger.info(
-                    f"Success response from ShipStation API for shipment {self.pk}:"
-                )
-                logger.info(json.dumps(response, indent=2))
-                logger.info(
-                    f"Successfully placed shipment {self.pk} with ShipStation, ID: {self.shipstation_shipment_id}"
-                )
-            else:
-                logger.error(f"Failed to place shipment {self.pk} with ShipStation")
+    #             # Print the success response
+    #             logger.info(
+    #                 f"Success response from ShipStation API for shipment {self.pk}:"
+    #             )
+    #             logger.info(json.dumps(response, indent=2))
+    #             logger.info(
+    #                 f"Successfully placed shipment {self.pk} with ShipStation, ID: {self.shipstation_shipment_id}"
+    #             )
+    #         else:
+    #             logger.error(f"Failed to place shipment {self.pk} with ShipStation")
 
-        except Exception as e:
-            logger.error(f"Error placing shipment {self.pk} with ShipStation: {str(e)}")
+    #     except Exception as e:
+    #         logger.error(f"Error placing shipment {self.pk} with ShipStation: {str(e)}")
 
     def save(self, *args, **kwargs):
         status_changed = self.pk and self.status != self._old_status
