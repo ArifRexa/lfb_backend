@@ -1,4 +1,6 @@
+from purchase_order.constants import OrderStatusChoices
 import django.db.transaction
+from django.db.models import F
 from inventory.constants import MovementTypeChoices
 from project.serializers.project import ProjectMiniSerializer
 from purchase_order.serializers.vendor import (
@@ -211,6 +213,7 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
         fields["stock_movements"] = StockMovementSerializer(many=True)
         return fields
 
+    @django.db.transaction.atomic
     def create(self, validated_data: Any) -> Any:
         from inventory.serializers import StockMovementSerializer
 
@@ -254,6 +257,13 @@ class OrderReceiveShipmentSerializer(serializers.Serializer):
                     to_update_items, fields=["received_quantity", "updated_at"]
                 )
         StockMovement.objects.bulk_create(to_create_stock_movements)
+        if purchase_order:
+            is_fully_received = not OrderItem.objects.filter(
+                order=purchase_order, received_quantity__lt=F("quantity")
+            ).exists()
+            if is_fully_received:
+                purchase_order.status = OrderStatusChoices.PROCESSED
+                purchase_order.save(update_fields=["status"])
         return validated_data
 
 

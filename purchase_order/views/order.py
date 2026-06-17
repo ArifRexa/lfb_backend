@@ -198,7 +198,7 @@ class OrderViewSet(BaseModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return response.Response({"message": "Shipment Received!"})
+        return response.Response({"message": "Shipment Processed!"})
 
     @decorators.action(methods=["get"], detail=False, url_path="generate-code")
     def generate_code(self, request, *args, **kwargs):
