@@ -67,6 +67,7 @@ from client.constants import ShipmentStatusChoices
 from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
     create_shipstation_order_for_shipment,
+    format_shipment_update_for_shipstation,
     get_shipstation_carriers,
     update_shipstation_shipment,
 )
@@ -1035,12 +1036,7 @@ class ShipmentViewSet(BaseModelViewSet):
                 status=400,
             )
 
-        shipment_data = dict(request.data)
-        if not shipment_data:
-            return Response(
-                {"detail": "Request body is required."},
-                status=400,
-            )
+        shipment_data = format_shipment_update_for_shipstation(shipment)
 
         try:
             response = update_shipstation_shipment(
@@ -1059,10 +1055,6 @@ class ShipmentViewSet(BaseModelViewSet):
                 "last_update_request": shipment_data,
                 "last_update_response": response,
             }
-
-            if "packages" in shipment_data:
-                shipment.packages = shipment_data["packages"]
-                update_fields.append("packages")
 
             shipment.save(update_fields=update_fields)
 
