@@ -86,6 +86,7 @@ class OrderViewSet(BaseModelViewSet):
         "code",
         "vendor__name",
         "status",
+        "total",
         "order_date",
         "due_date",
         "created_at",
