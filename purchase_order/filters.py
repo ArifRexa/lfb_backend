@@ -18,12 +18,15 @@ class VendorServiceFilterSet(BaseModelFilterSet):
 
 class OrderFilterSet(BaseModelFilterSet):
     customer_order = dj_filters.NumberFilter(method="filter_customer_order")
+    order_date = dj_filters.DateFromToRangeFilter(field_name="order_date")
+    due_date = dj_filters.DateFromToRangeFilter(field_name="due_date")
 
     class Meta:
         model = Order
         fields = [
             # "client",
             # "project",
+            "status",
             "vendor",
         ]
 
@@ -45,4 +48,4 @@ class VendorFilterSet(BaseModelFilterSet):
 class OrderVendorServiceFilterSet(BaseModelFilterSet):
     class Meta:
         model = OrderVendorService
-        fields = ['id', 'project']
+        fields = ["id", "project"]

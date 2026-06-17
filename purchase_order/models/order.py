@@ -120,7 +120,7 @@ class Order(ModelMixin):
         max_length=128,
         blank=True,
         default="",
-        help_text="the order id from integration (think thread, sanmar, etc.) after the order is placed on the vendor",
+        help_text="Order ID from Vendors Portal",
     )
 
     shipping_cost = models.DecimalField(
@@ -133,6 +133,13 @@ class Order(ModelMixin):
     attn_to = models.CharField(max_length=255, blank=True, default="")
 
     assets = GenericRelation("library.Asset", related_query_name="purchase_order")
+
+    integration_data = models.JSONField(
+        default=dict,
+        blank=True,
+        null=True,
+        help_text="Data from the integration (think Thread, Sanmar, etc.)",
+    )
 
     @classmethod
     def generate_code(cls) -> int:

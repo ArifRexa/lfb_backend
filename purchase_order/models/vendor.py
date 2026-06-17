@@ -34,7 +34,7 @@ class Vendor(NameModelMixin):
             ),
         ),
         output_field=models.CharField(max_length=24),
-        db_persist=True
+        db_persist=True,
     )
     lead_time_days = models.PositiveIntegerField(
         null=True,
@@ -54,13 +54,13 @@ class Vendor(NameModelMixin):
         max_length=512,
         default="",
         blank=True,
-        help_text="integration `place order` function path. i.e. for s&s: 'purchase_order.integrations.s_and_s_activewear:place_order'",
+        help_text="integration `place order` function path. i.e. for s&s: 'purchase_order.integrations.ssactivewear:place_order'",
     )
     path_cancel_order = models.CharField(
         max_length=512,
         default="",
         blank=True,
-        help_text="integration `cancel order` function path. i.e. for s&s: 'purchase_order.integrations.s_and_s_activewear:cancel_order'",
+        help_text="integration `cancel order` function path. i.e. for s&s: 'purchase_order.integrations.ssactivewear:cancel_order'",
     )
 
     followup_threshold_days = models.PositiveIntegerField(
@@ -70,11 +70,11 @@ class Vendor(NameModelMixin):
     followup_channel_preference = models.CharField(
         max_length=10,
         choices=[
-            ('email', 'Email reply-thread'),
-            ('phone', 'Phone call (Slack ping)'),
-            ('portal', 'Vendor portal'),
+            ("email", "Email reply-thread"),
+            ("phone", "Phone call (Slack ping)"),
+            ("portal", "Vendor portal"),
         ],
-        default='email',
+        default="email",
     )
     primary_contact_name = models.CharField(
         max_length=255,
@@ -84,6 +84,12 @@ class Vendor(NameModelMixin):
     primary_contact_email = models.EmailField(
         null=True,
         blank=True,
+    )
+    integration_code = models.CharField(
+        max_length=255,
+        default="",
+        blank=True,
+        help_text="integration code. i.e. for s&s: 'ssactivewear'. To dynamically use the integration services.",
     )
 
 

@@ -477,3 +477,13 @@ class CeleryBeatScheduleTests(TestCase):
             schedule["scan-stale-vendor-pos"]["task"],
             "purchase_order.scan_stale_vendor_pos"
         )
+
+    def test_update_ssactivewear_orders_task_registered(self):
+        """Test update_ssactivewear_orders task is registered."""
+        from django.conf import settings
+        schedule = settings.CELERY_BEAT_SCHEDULE
+        self.assertIn("update-ssactivewear-orders", schedule)
+        self.assertEqual(
+            schedule["update-ssactivewear-orders"]["task"],
+            "purchase_order.update_ssactivewear_orders",
+        )

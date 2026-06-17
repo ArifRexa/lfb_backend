@@ -189,3 +189,15 @@ def scan_stale_vendor_pos():
         created_count += 1
 
     return f"Created {created_count} vendor follow-up drafts"
+
+
+@shared_task(name="purchase_order.update_ssactivewear_orders")
+def update_ssactivewear_orders():
+    """
+    Sync unprocessed SS Activewear POs with the vendor API.
+    Runs via Celery beat every 15 minutes.
+    """
+    from purchase_order.integrations.ssactivewear import SSActiveWearIntegration
+
+    updated_orders = SSActiveWearIntegration().update_unprocessed_orders()
+    return f"Updated {len(updated_orders)} SS Activewear orders"
