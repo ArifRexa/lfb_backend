@@ -1,5 +1,6 @@
 from django.contrib.auth.hashers import make_password
 from django.core.validators import FileExtensionValidator
+from django.utils import timezone
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 
@@ -10,6 +11,7 @@ from project.models import (
     ProjectAsset,
     ProjectProposal,
     ProjectStatusTracking,
+    Task,
 )
 from project.models.project import ProjectAdditionalFee, ProjectMerchItem
 from project.serializers.catalog import (
@@ -18,6 +20,7 @@ from project.serializers.catalog import (
     MerchItemSerializer,
     WorkTypeSerializer,
 )
+from quoting.models import Quote
 from user.serializers import MiniUserSerializer
 from user.constants import UserRoleChoices
 
@@ -31,6 +34,110 @@ class ProjectMiniSerializer(BaseModelSerializer):
             "name",
             "status",
         ]
+
+
+class ProjectClientAttentionTaskSerializer(BaseModelSerializer):
+    item_type = serializers.SerializerMethodField()
+    id = serializers.SerializerMethodField()
+    task_id = serializers.IntegerField(source="id", read_only=True)
+    project_name = serializers.CharField(source="project.name", read_only=True)
+    title = serializers.CharField(source="name", read_only=True)
+    created_date = serializers.DateTimeField(source="created_at", read_only=True)
+    due_date = serializers.SerializerMethodField()
+    has_passed_due_date = serializers.SerializerMethodField()
+    destination = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Task
+        fields = [
+            "item_type",
+            "id",
+            "task_id",
+            "project_id",
+            "project_name",
+            "title",
+            "status",
+            "created_date",
+            "due_date",
+            "has_passed_due_date",
+            "destination",
+        ]
+
+    def get_item_type(self, obj):
+        return "review_designs"
+
+    def get_id(self, obj):
+        return f"task-{obj.id}"
+
+    def get_due_date(self, obj):
+        return timezone.localtime(obj.due_at).date() if obj.due_at else None
+
+    def get_has_passed_due_date(self, obj):
+        due_date = self.get_due_date(obj)
+        today = self.context.get("today") or timezone.localdate()
+        return bool(due_date and due_date < today)
+
+    def get_destination(self, obj):
+        return {
+            "type": "design_review",
+            "project_id": obj.project_id,
+            "task_id": obj.id,
+        }
+
+
+class ProjectClientAttentionQuoteSerializer(BaseModelSerializer):
+    item_type = serializers.SerializerMethodField()
+    id = serializers.SerializerMethodField()
+    quote_id = serializers.IntegerField(source="id", read_only=True)
+    project_name = serializers.CharField(source="project.name", read_only=True)
+    title = serializers.SerializerMethodField()
+    created_date = serializers.DateTimeField(source="created_at", read_only=True)
+    due_date = serializers.DateField(source="expiry_date", read_only=True)
+    has_passed_due_date = serializers.SerializerMethodField()
+    destination = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Quote
+        fields = [
+            "item_type",
+            "id",
+            "quote_id",
+            "project_id",
+            "project_name",
+            "title",
+            "status",
+            "created_date",
+            "due_date",
+            "has_passed_due_date",
+            "destination",
+        ]
+
+    def get_item_type(self, obj):
+        return "approve_quote"
+
+    def get_id(self, obj):
+        return f"quote-{obj.id}"
+
+    def get_title(self, obj):
+        return obj.title or obj.code
+
+    def get_has_passed_due_date(self, obj):
+        today = self.context.get("today") or timezone.localdate()
+        return bool(obj.expiry_date and obj.expiry_date < today)
+
+    def get_destination(self, obj):
+        return {
+            "type": "quote_approval",
+            "project_id": obj.project_id,
+            "quote_id": obj.id,
+        }
+
+
+class ProjectNeedAttentionOfClientSerializer(serializers.Serializer):
+    project_id = serializers.IntegerField()
+    project_name = serializers.CharField()
+    count = serializers.IntegerField()
+    items = serializers.ListField(child=serializers.DictField())
 
 
 class ProjectProposalPlainSerializer(BaseModelSerializer):

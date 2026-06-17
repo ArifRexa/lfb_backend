@@ -64,23 +64,22 @@ class UserSerializer(ExtendableModelSerializer):
 
 
 class UserImageUploadSerializer(serializers.Serializer):
-    user = serializers.HiddenField(default=serializers.CurrentUserDefault())
     image = serializers.ImageField(allow_null=True)
 
     def save(self, **kwargs):
-        if user := self.validated_data.get("user"):
-            user.image = self.validated_data.get("image", None)
-            user.save()
-            return {"image": user.image.url, "id": user.id}
+        user = self.context["target_user"]
+        user.image = self.validated_data.get("image")
+        user.save()
+        self.instance = {"user": user, "image": user.image.url}
+        return self.instance
 
     def to_representation(self, instance):
         request = self.context.get("request")
-        return {
-            "user": instance.get("user").id,
-            "image": request.build_absolute_uri(instance.get("user").image.url)
-            if request and instance.get("user").image
-            else None,
-        }
+        user = instance["user"]
+        image_url = instance.get("image") or (user.image.url if user.image else None)
+        if request and image_url:
+            image_url = request.build_absolute_uri(image_url)
+        return {"user": user.id, "image": image_url}
 
 
 class PartialUserCreationSerializer(BaseModelSerializer):
