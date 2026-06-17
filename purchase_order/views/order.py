@@ -80,6 +80,16 @@ class OrderViewSet(BaseModelViewSet):
     filterset_class = OrderFilterSet
     action_serializers = {"receive_shipment": OrderReceiveShipmentSerializer}
     search_fields = ["code", "vendor__name"]
+    ordering_fields = [
+        "id",
+        "code",
+        "vendor__name",
+        "status",
+        "order_date",
+        "due_date",
+        "created_at",
+        "updated_at",
+    ]
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
