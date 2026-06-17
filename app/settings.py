@@ -320,6 +320,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "purchase_order.scan_stale_vendor_pos",
         "schedule": crontab(hour=9, minute=0),  # Daily at 9:00 AM
     },
+    # Purchase Order: Sync unprocessed SS Activewear orders
+    "update-ssactivewear-orders": {
+        "task": "purchase_order.update_ssactivewear_orders",
+        "schedule": crontab(minute="*/15"),  # Every 15 minutes
+    },
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
