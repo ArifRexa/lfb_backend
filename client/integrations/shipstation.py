@@ -298,6 +298,83 @@ def _packages_payload_for_shipment(shipment: Shipment) -> list[dict[str, Any]]:
     return packages
 
 
+def _number_or_zero(value: Any) -> int | float:
+    if value is None:
+        return 0
+
+    amount = float(value)
+    return int(amount) if amount.is_integer() else amount
+
+
+def format_shipment_update_for_shipstation(shipment: Shipment) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "external_shipment_id": str(shipment.id),
+        "items": [],
+    }
+
+    order = shipment.order
+
+    if shipment.ship_to_address:
+        data["ship_to"] = _address_from_model(
+            shipment.ship_to_address,
+            default_name="Unknown Customer",
+            default_email="unknown@example.com",
+        )
+    elif order and order.client:
+        data["ship_to"] = {
+            "name": order.client.name,
+            "phone": order.client.phone or "000-000-0000",
+            "company_name": order.client.name,
+            "address_line1": "ADDRESS UNKNOWN",
+            "city_locality": "ADDRESS UNKNOWN",
+            "state_province": _DEFAULT_US_STATE,
+            "postal_code": "00000",
+            "country_code": "US",
+            "address_residential_indicator": "unknown",
+        }
+
+    if shipment.ship_from_address:
+        data["ship_from"] = _address_from_model(
+            shipment.ship_from_address,
+            default_name="LOADED FOR BEAR",
+            default_email="billing@wearelfb.com",
+        )
+
+    if shipment.return_to_address:
+        data["return_to"] = _address_from_model(
+            shipment.return_to_address,
+            default_name="LOADED FOR BEAR",
+            default_email="billing@wearelfb.com",
+        )
+
+    if packages := _packages_payload_for_shipment(shipment):
+        data["packages"] = packages
+
+    for item in shipment.items.select_related("product"):
+        product = item.product
+        item_data: dict[str, Any] = {
+            "name": product.name or "Unknown Product",
+            "quantity": item.quantity,
+            "sku": product.sku or "",
+            "unit_price": _number_or_zero(item.unit_price),
+        }
+
+        if item.client_order_item_id:
+            item_data["external_order_item_id"] = str(item.client_order_item_id)
+        if product.id:
+            item_data["product_id"] = str(product.id)
+
+        options = []
+        if item.color:
+            options.append({"name": "Color", "value": item.color})
+        if options:
+            item_data["options"] = options
+
+        data["items"].append(item_data)
+
+    return data
+
+
 def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
     shipstation_data = shipment.shipstation_data or {}
     data: dict[str, Any] = {
@@ -381,9 +458,8 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
         item_data: dict[str, Any] = {
             "name": parent.name if parent else "Unknown Product",
             "quantity": item.quantity,
+            "sku": product.sku or "no-sku",
         }
-        if product.sku:
-            item_data["sku"] = product.sku
         if item.unit_price:
             item_data["unit_price"] = float(item.unit_price)
         if item.amount:
@@ -417,6 +493,13 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
 
 def create_shipstation_shipment(shipment_data: dict[str, Any]) -> dict[str, Any] | None:
     return _invoke("POST", "/v2/shipments", {"shipments": [shipment_data]})
+
+
+def update_shipstation_shipment(
+    shipment_id: str,
+    shipment_data: dict[str, Any],
+) -> dict[str, Any] | None:
+    return _invoke("PUT", f"/v2/shipments/{shipment_id}", shipment_data)
 
 
 def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
