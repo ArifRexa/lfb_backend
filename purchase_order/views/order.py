@@ -22,6 +22,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from app.utils.views import BaseModelViewSet
 from app.utils.views import ExportMixin
 from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
+from purchase_order.integrations.ssactivewear import SSActiveWearIntegration
 from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
@@ -81,15 +82,12 @@ class OrderViewSet(BaseModelViewSet):
     action_serializers = {"receive_shipment": OrderReceiveShipmentSerializer}
     search_fields = ["code", "vendor__name"]
     ordering_fields = [
-        "id",
-        "code",
-        "vendor__name",
-        "status",
         "order_date",
         "due_date",
-        "created_at",
-        "updated_at",
-    ]
+        "total",
+        "code",
+        "status",
+    ]  # TODO: work on ordering
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -201,7 +199,7 @@ class OrderViewSet(BaseModelViewSet):
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         serializer.save()
-        return response.Response({"message": "Shipment Received!"})
+        return response.Response({"message": "Shipment Processed!"})
 
     @decorators.action(methods=["get"], detail=False, url_path="generate-code")
     def generate_code(self, request, *args, **kwargs):
@@ -391,6 +389,14 @@ class OrderViewSet(BaseModelViewSet):
         page = self.paginate_queryset(qs)
         serializer = OrderVendorServiceSerializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["post"], detail=True, url_path="sync-vendor-order")
+    def sync_vendor_order(self, request, *args, **kwargs):
+        obj = self.get_object()
+        if obj.vendor.integration_code == "ssactivewear":
+            SSActiveWearIntegration().sync_order(obj)
+        obj.refresh_from_db()
+        return response.Response(self.get_serializer(obj).data)
 
 
 class OrderVendorServiceViewSet(BaseModelViewSet):
