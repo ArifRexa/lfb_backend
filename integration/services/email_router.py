@@ -133,9 +133,9 @@ class EmailRoutingService:
     def _strategy_sender_client_project(
         cls, email: GmailEmail, sender_email: str, result: RoutingResult
     ):
-        from integration.services.gmail_message_fetcher import GmailMessageFetcher
+        from integration.services.gmail_message_fetcher import GmailMessageFetcherService
 
-        client = email.client or GmailMessageFetcher.auto_link_client(sender_email)
+        client = email.client or GmailMessageFetcherService.auto_link_client(sender_email)
         if not client:
             return
 
@@ -345,8 +345,8 @@ class EmailRoutingService:
             return True
         if header_dict.get("list-unsubscribe"):
             sender = email.sender_email or ""
-            from integration.services.gmail_message_fetcher import GmailMessageFetcher
-            if not GmailMessageFetcher.auto_link_client(sender):
+            from integration.services.gmail_message_fetcher import GmailMessageFetcherService
+            if not GmailMessageFetcherService.auto_link_client(sender):
                 return True
 
         return False
