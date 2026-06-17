@@ -25,6 +25,7 @@ def map_ssactivewear_delivery_status(
         return None
     return SS_ACTIVEWEAR_DELIVERY_STATUS_MAP.get(delivery_status.strip())
 
+
 class SSActivewearShippingAddress(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -36,7 +37,7 @@ class SSActivewearShippingAddress(BaseModel):
     zip: str | None = None
 
 
-class SSActivewearOrder(BaseModel):
+class SSActiveWearOrder(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
     guid: str | None = None
@@ -128,14 +129,14 @@ class SSActivewearTrackingRecord(BaseModel):
     invoice_number: str | None = Field(default=None, alias="invoiceNumber")
 
 
-def parse_ssactivewear_order_response(data: Any) -> list[SSActivewearOrder]:
+def parse_ssactivewear_order_response(data: Any) -> list[SSActiveWearOrder]:
     if isinstance(data, dict):
-        return [SSActivewearOrder.model_validate(data)]
+        return [SSActiveWearOrder.model_validate(data)]
     if not isinstance(data, list):
         return []
 
     return [
-        SSActivewearOrder.model_validate(item)
+        SSActiveWearOrder.model_validate(item)
         for item in data
         if isinstance(item, dict)
     ]
