@@ -22,6 +22,7 @@ from rest_framework.parsers import FormParser, MultiPartParser
 from app.utils.views import BaseModelViewSet
 from app.utils.views import ExportMixin
 from purchase_order.filters import OrderFilterSet, OrderVendorServiceFilterSet
+from purchase_order.integrations.ssactivewear import SSActiveWearIntegration
 from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
@@ -388,6 +389,14 @@ class OrderViewSet(BaseModelViewSet):
         page = self.paginate_queryset(qs)
         serializer = OrderVendorServiceSerializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @decorators.action(methods=["post"], detail=True, url_path="sync-vendor-order")
+    def sync_vendor_order(self, request, *args, **kwargs):
+        obj = self.get_object()
+        if obj.vendor.integration_code == "ssactivewear":
+            SSActiveWearIntegration().sync_order(obj)
+        obj.refresh_from_db()
+        return response.Response(self.get_serializer(obj).data)
 
 
 class OrderVendorServiceViewSet(BaseModelViewSet):
