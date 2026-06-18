@@ -447,95 +447,106 @@ def fetch_emails_for_sender_task(
 @shared_task(name="integration.process_email_with_ai")
 def process_email_with_ai_task(email_id: int):
     """
-    Process a Gmail email with AI agents:
-    1. Task agent - creates/updates tasks
-    2. Sales order agent - creates sales orders
-
-    Args:
-        email_id: Database ID of the GmailEmail to process
+    Process a Gmail email with AI:
+    1. Digest — classify and summarize (gpt-4o-mini structured output)
+    2. Task agent — create/update tasks (if actionable)
+    3. Sales order agent — create orders (if actionable + client linked)
+    4. Post-process — TaskComments, tracking FKs
     """
     from ai_agents.agents.gmail_project_task_agent import run_gmail_task_agent
     from ai_agents.agents.gmail_sales_order_agent import run_gmail_sales_order_agent
     from integration.models import GmailEmail, ProcessingStatus
-    from project.models import Task
+    from integration.services.email_digest import EmailDigestService
+    from project.models import Task, TaskComment
 
-    logger.info(f"Starting Celery task: process_email_with_ai for email_id={email_id}")
+    logger.info(f"Starting process_email_with_ai for email_id={email_id}")
 
     try:
         email = GmailEmail.objects.select_related(
-            "gmail_account",
-            "client",
-            "project",
+            "gmail_account", "client", "project",
         ).get(id=email_id, is_active=True)
 
-        # Resolve project from direct link
         project = email.project
-
         if not project:
-            logger.warning(
-                f"Email {email_id} is not linked to a project. Skipping AI processing."
-            )
-            return {
-                "status": "skipped",
-                "reason": "Email not linked to project",
-            }
+            logger.warning(f"Email {email_id} not linked to project. Skipping.")
+            return {"status": "skipped", "reason": "Email not linked to project"}
 
-        # Resolve client: direct link or via project
         client = email.client or getattr(project, "client", None)
 
-        # Mark email as processing
         email.processing_status = ProcessingStatus.PROCESSING
         email.save(update_fields=["processing_status"])
 
-        # Get existing tasks for the project (with dependency information)
-        existing_tasks = Task.objects.filter(
-            project=project,
-        ).order_by("-created_at")
+        # ----- Build existing tasks list (reused by digest + task agent) -----
+        existing_tasks_qs = Task.objects.filter(project=project).order_by("-created_at")
+        existing_tasks_simple = [
+            {"id": t.id, "name": t.name, "status": t.status}
+            for t in existing_tasks_qs
+        ]
 
-        # Format tasks with dependency information
-        formatted_tasks = []
-        for task in existing_tasks:
-            task_data = {
-                "id": task.id,
-                "name": task.name,
-                "description": task.description,
-                "status": task.status,
-                "priority": task.priority,
-                "is_ai_generated": task.is_ai_generated,
-                "depends_on_task_id": task.depends_on.id if task.depends_on else None,
-                "dependent_status": task.dependent_status if task.depends_on else None,
+        # =====================================================================
+        # STEP 1: AI Digest — classify + summarize
+        # =====================================================================
+        digest = EmailDigestService.digest(
+            subject=email.subject or "",
+            body=email.body_text or email.body_html or "",
+            sender=email.sender_name or email.sender_email or "",
+            project_name=project.name,
+            project_type=getattr(project, "work_type_category", "") or "",
+            existing_tasks=existing_tasks_simple,
+        )
+
+        email.ai_summary = digest.ai_summary
+        email.action_type = digest.action_type
+        email.save(update_fields=["ai_summary", "action_type"])
+
+        logger.info(
+            f"Email {email_id} digest: action_type={digest.action_type}, "
+            f"related_tasks={digest.related_task_ids}"
+        )
+
+        # =====================================================================
+        # STEP 2: Gate — skip agents for non-actionable emails
+        # =====================================================================
+        if digest.action_type in ("informational", "no_action"):
+            email.processing_status = ProcessingStatus.COMPLETED
+            email.is_processed_by_ai = True
+            email.task_processed = True
+            email.processed_at = timezone.now()
+            email.ai_processing_result = {
+                "digest": {
+                    "ai_summary": digest.ai_summary,
+                    "action_type": digest.action_type,
+                    "related_task_ids": digest.related_task_ids,
+                },
+                "task_agent": {"skipped": True, "reason": digest.action_type},
+                "sales_order_agent": {"skipped": True, "reason": digest.action_type},
+            }
+            email.save(update_fields=[
+                "processing_status", "is_processed_by_ai",
+                "task_processed", "processed_at", "ai_processing_result",
+            ])
+            logger.info(f"Email {email_id} classified as {digest.action_type} — agents skipped.")
+            return {
+                "status": "success",
+                "email_id": email_id,
+                "action_type": digest.action_type,
+                "agents_skipped": True,
             }
 
-            # Add dependency task details
-            if task.depends_on:
-                task_data["depends_on_task"] = {
-                    "id": task.depends_on.id,
-                    "name": task.depends_on.name,
-                    "status": task.depends_on.status,
-                }
+        # =====================================================================
+        # STEP 3: Task agent (existing functionality)
+        # =====================================================================
+        formatted_tasks = _build_formatted_tasks(existing_tasks_qs)
 
-            # Add parent task details (for subtasks)
-            if task.parent:
-                task_data["parent_task"] = {
-                    "id": task.parent.id,
-                    "name": task.parent.name,
-                    "status": task.parent.status,
-                }
-
-            formatted_tasks.append(task_data)
-
-        # Prepare email data for agents
         email_data = {
             "user": email.sender_name or email.sender_email,
             "email": email.sender_email,
             "subject": email.subject,
             "body": email.body_text or email.body_html or "",
             "received_at": email.received_at.isoformat() if email.received_at else None,
+            "ai_summary": digest.ai_summary,
         }
 
-        # ==================================================
-        # AGENT 1: Task Agent (existing functionality)
-        # ==================================================
         logger.info(f"Running GmailProjectTaskAgent for email {email_id}...")
         task_agent_result = run_gmail_task_agent(
             project_id=project.id,
@@ -544,14 +555,10 @@ def process_email_with_ai_task(email_id: int):
             existing_tasks=formatted_tasks,
         )
 
-        # ==================================================
-        # AGENT 2: Sales Order Agent (requires client)
-        # ==================================================
-        sales_order_result = {
-            "success": False,
-            "skipped": True,
-            "reason": "No client linked",
-        }
+        # =====================================================================
+        # STEP 4: Sales order agent (if client linked)
+        # =====================================================================
+        sales_order_result = {"success": False, "skipped": True, "reason": "No client linked"}
         if client:
             logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
             sales_order_result = run_gmail_sales_order_agent(
@@ -561,57 +568,57 @@ def process_email_with_ai_task(email_id: int):
                 project_name=project.name,
                 email_id=email.id,
             )
-        else:
-            logger.info(
-                f"Skipping sales order agent for email {email_id} (no client linked)"
-            )
 
-        # ==================================================
-        # Combine Results
-        # ==================================================
+        # =====================================================================
+        # STEP 5: Post-processing — TaskComments + tracking FKs
+        # =====================================================================
+        _post_process_agent_results(
+            email=email,
+            digest=digest,
+            task_agent_result=task_agent_result,
+        )
+
         combined_result = {
+            "digest": {
+                "ai_summary": digest.ai_summary,
+                "action_type": digest.action_type,
+                "related_task_ids": digest.related_task_ids,
+            },
             "task_agent": task_agent_result,
             "sales_order_agent": sales_order_result,
         }
-
-        # Mark email as completed and store result
         email.processing_status = ProcessingStatus.COMPLETED
         email.is_processed_by_ai = True
+        email.task_processed = True
+        email.processed_at = timezone.now()
         email.ai_processing_result = combined_result
-        email.save(
-            update_fields=[
-                "processing_status",
-                "is_processed_by_ai",
-                "ai_processing_result",
-            ]
-        )
+        email.save(update_fields=[
+            "processing_status", "is_processed_by_ai",
+            "task_processed", "processed_at", "ai_processing_result",
+            "task_created", "task_comment_added_to",
+        ])
 
         logger.info(
             f"AI processing completed for email {email_id}: "
-            f"Tasks={task_agent_result.get('success', False)}, "
-            f"Orders={sales_order_result.get('success', False)}"
+            f"action_type={digest.action_type}, "
+            f"tasks_created={task_agent_result.get('metrics', {}).get('tasks_created_ids', [])}, "
+            f"tasks_updated={task_agent_result.get('metrics', {}).get('tasks_updated_ids', [])}"
         )
 
         return {
             "status": "success",
             "email_id": email_id,
             "project_id": project.id,
-            "project_name": project.name,
+            "action_type": digest.action_type,
             "task_agent_success": task_agent_result.get("success", False),
             "sales_order_agent_success": sales_order_result.get("success", False),
-            "result": combined_result,
         }
 
     except GmailEmail.DoesNotExist:
         logger.error(f"Email with id={email_id} not found")
-        return {
-            "status": "error",
-            "error": f"Email with id={email_id} not found",
-        }
+        return {"status": "error", "error": f"Email with id={email_id} not found"}
     except Exception as e:
         logger.error(f"AI processing failed for email {email_id}: {e}", exc_info=True)
-
-        # Mark email as failed
         try:
             email = GmailEmail.objects.get(id=email_id)
             email.processing_status = ProcessingStatus.FAILED
@@ -622,11 +629,77 @@ def process_email_with_ai_task(email_id: int):
             email.save(update_fields=["processing_status", "ai_processing_result"])
         except Exception as save_err:
             logger.error("Failed to mark email %d as failed: %s", email_id, save_err)
+        return {"status": "error", "error": str(e)}
 
-        return {
-            "status": "error",
-            "error": str(e),
+
+def _build_formatted_tasks(tasks_qs):
+    """Format task queryset for the task agent prompt."""
+    formatted = []
+    for task in tasks_qs:
+        task_data = {
+            "id": task.id,
+            "name": task.name,
+            "description": task.description,
+            "status": task.status,
+            "priority": task.priority,
+            "is_ai_generated": task.is_ai_generated,
+            "depends_on_task_id": task.depends_on.id if task.depends_on else None,
+            "dependent_status": task.dependent_status if task.depends_on else None,
         }
+        if task.depends_on:
+            task_data["depends_on_task"] = {
+                "id": task.depends_on.id,
+                "name": task.depends_on.name,
+                "status": task.depends_on.status,
+            }
+        if task.parent:
+            task_data["parent_task"] = {
+                "id": task.parent.id,
+                "name": task.parent.name,
+                "status": task.parent.status,
+            }
+        formatted.append(task_data)
+    return formatted
+
+
+def _post_process_agent_results(*, email, digest, task_agent_result):
+    """Create TaskComments and populate tracking FKs after agents run."""
+    from project.models import Task, TaskComment
+
+    metrics = task_agent_result.get("metrics", {})
+    created_ids = metrics.get("tasks_created_ids", [])
+    updated_ids = metrics.get("tasks_updated_ids", [])
+
+    subject = email.subject or "(no subject)"
+    summary = digest.ai_summary or ""
+    comment_body_create = f"\U0001f4e7 Created from email: {subject}\n\n{summary}"
+    comment_body_update = f"\U0001f4e7 Email update: {subject}\n\n{summary}"
+
+    for task_id in created_ids:
+        try:
+            task = Task.objects.get(id=task_id)
+            TaskComment.objects.create(task=task, comment=comment_body_create)
+        except Task.DoesNotExist:
+            logger.warning(f"Task {task_id} from agent result not found, skipping comment")
+
+    for task_id in updated_ids:
+        try:
+            task = Task.objects.get(id=task_id)
+            TaskComment.objects.create(task=task, comment=comment_body_update)
+        except Task.DoesNotExist:
+            logger.warning(f"Task {task_id} from agent result not found, skipping comment")
+
+    if created_ids:
+        try:
+            email.task_created = Task.objects.get(id=created_ids[0])
+        except Task.DoesNotExist:
+            pass
+
+    if updated_ids:
+        try:
+            email.task_comment_added_to = Task.objects.get(id=updated_ids[0])
+        except Task.DoesNotExist:
+            pass
 
 
 @shared_task(name="integration.process_gmail_pubsub_notification")
