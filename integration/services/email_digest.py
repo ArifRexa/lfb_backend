@@ -1,11 +1,11 @@
 import logging
 from dataclasses import dataclass
-from typing import Optional
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel, Field
 
-from ai_agents.agents.base import get_llm
+# get_llm is imported lazily inside digest() to break a circular import:
+# integration.services → ai_agents.agents → ai_agents.tools → integration.services
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +102,7 @@ class EmailDigestService:
             f"EMAIL:\nFrom: {sender}\nSubject: {subject}\n\n{truncated_body}"
         )
 
+        from ai_agents.agents.base import get_llm  # lazy import — avoids circular dep
         llm = get_llm(fast=True, max_tokens=500)
         structured_llm = llm.with_structured_output(EmailDigestOutput)
 
