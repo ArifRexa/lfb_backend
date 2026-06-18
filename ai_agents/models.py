@@ -947,6 +947,190 @@ class Badge(ModelMixin):
 
 
 # ---------------------------------------------------------------------------
+# Action Item Badge — extends Badge for Fireflies meetings & email digestion
+# ---------------------------------------------------------------------------
+
+
+class ActionItemBadge(Badge):
+    """
+    Extends Badge for meeting and email action-item tracking.
+
+    Shared model for two input sources:
+    - Fireflies meeting transcripts (action items extracted by AI)
+    - Email digestion (action items extracted from incoming emails)
+
+    Multi-table inheritance — the Badge base handles GenericFK, ownership,
+    resolution, escalation, and snooze. This child adds source tracking,
+    confidence, task linkage, and meeting/email source FKs.
+    """
+
+    SOURCE_CHOICES = [
+        ("fireflies", "From meeting transcript"),
+        ("email", "From email digestion"),
+        ("bravo", "Bravo clarification request"),
+        ("manual", "Manually created"),
+    ]
+    ACTION_STATUS_CHOICES = [
+        ("pending", "Pending Review"),
+        ("accepted", "Task Created (self)"),
+        ("delegated", "Task Created (delegated)"),
+        ("rejected", "Not Needed"),
+        ("linked", "Linked to Existing Task"),
+        ("snoozed", "Snoozed"),
+        ("expired", "Auto-dismissed"),
+    ]
+
+    source = models.CharField(
+        max_length=20,
+        choices=SOURCE_CHOICES,
+        default="fireflies",
+    )
+    source_meeting = models.ForeignKey(
+        "integration.FirefliesMeeting",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="action_badges",
+    )
+    source_email = models.ForeignKey(
+        "integration.GmailEmail",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="action_badges",
+    )
+
+    title = models.CharField(max_length=255, blank=True, default="")
+    suggested_assignee = models.CharField(
+        max_length=100,
+        blank=True,
+        default="",
+        help_text="Name of the person AI thinks should own this action item",
+    )
+    is_external = models.BooleanField(
+        default=False,
+        help_text="True if the assignee is NOT a Scout/HRM user",
+    )
+    priority = models.CharField(
+        max_length=10,
+        choices=[("high", "High"), ("medium", "Medium"), ("low", "Low")],
+        default="medium",
+    )
+    confidence = models.FloatField(
+        default=0.8,
+        help_text="AI confidence score (0.0-1.0) for this action item extraction",
+    )
+    action_status = models.CharField(
+        max_length=20,
+        choices=ACTION_STATUS_CHOICES,
+        default="pending",
+        db_index=True,
+    )
+    created_task = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="source_badge",
+    )
+    linked_task = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="linked_badges",
+    )
+    delegated_to = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="delegated_badges",
+    )
+    expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Auto-dismiss after this datetime (default: created_at + 5 days)",
+    )
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["source", "action_status"]),
+            models.Index(fields=["source_meeting", "action_status"]),
+            models.Index(fields=["confidence"]),
+        ]
+
+    @property
+    def is_pending(self):
+        return self.action_status == "pending" and not self.is_resolved
+
+    @property
+    def should_expire(self):
+        if self.is_resolved or self.action_status not in ("pending", "snoozed"):
+            return False
+        from django.utils import timezone
+        return self.expires_at and timezone.now() >= self.expires_at
+
+    def accept(self, creator=None):
+        import time
+        from django.utils import timezone
+        from project.models import Task
+
+        project = self.source_meeting.project if self.source_meeting else None
+        task = Task.objects.create(
+            project=project,
+            name=self.title or self.description[:255],
+            description=self.description,
+            assignee=self.owner,
+            priority=self._map_priority(),
+            is_ai_generated=True,
+            created_by=creator,
+        )
+        self.created_task = task
+        self.action_status = "accepted"
+        self.resolve(method="bravo", note=f"Task #{task.id} created")
+        self.save(update_fields=["created_task", "action_status"])
+        return task
+
+    def delegate(self, delegate_to_user):
+        from django.utils import timezone
+        from project.models import Task
+
+        project = self.source_meeting.project if self.source_meeting else None
+        task = Task.objects.create(
+            project=project,
+            name=self.title or self.description[:255],
+            description=self.description,
+            assignee=delegate_to_user,
+            priority=self._map_priority(),
+            is_ai_generated=True,
+        )
+        self.created_task = task
+        self.delegated_to = delegate_to_user
+        self.action_status = "delegated"
+        self.resolve(method="bravo", note=f"Task #{task.id} created, assigned to {delegate_to_user}")
+        self.save(update_fields=["created_task", "delegated_to", "action_status"])
+        return task
+
+    def reject(self, reason=""):
+        from django.utils import timezone
+        self.action_status = "rejected"
+        self.resolve(method="bravo", note=reason or "Marked as not needed")
+        self.save(update_fields=["action_status"])
+
+    def link_to_task(self, task):
+        from django.utils import timezone
+        self.linked_task = task
+        self.action_status = "linked"
+        self.resolve(method="bravo", note=f"Linked to Task #{task.id}")
+        self.save(update_fields=["linked_task", "action_status"])
+
+    def _map_priority(self):
+        mapping = {"high": 1, "medium": 3, "low": 5}
+        return mapping.get(self.priority, 3)
+
+
+# ---------------------------------------------------------------------------
 # User Badge Gamification Stats (Gap 3)
 # ---------------------------------------------------------------------------
 

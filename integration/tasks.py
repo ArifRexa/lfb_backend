@@ -8,6 +8,7 @@ import logging
 from typing import Optional
 
 from celery import shared_task
+from django.utils import timezone
 
 from integration.models.fireflies import FirefliesMeeting
 
@@ -1307,14 +1308,15 @@ def process_fireflies_webhook_task(
 ):
     """
     Process Fireflies webhook and fetch meeting transcript.
-    This task is triggered when Fireflies sends a webhook notification.
+    Routes meeting through intake or directly to extraction based on user config.
 
     Args:
         meeting_id: Fireflies meeting/transcript ID
         client_reference_id: Optional custom reference ID from upload
     """
-    from integration.models import FirefliesMeeting
+    from integration.models import FirefliesMeeting, FirefliesUserConfig
     from integration.services import FirefliesService
+    from user.models import User
 
     logger.info(
         f"Starting Celery task: process_fireflies_webhook for meeting_id={meeting_id}"
@@ -1347,7 +1349,8 @@ def process_fireflies_webhook_task(
                 }
 
         meeting.processing_status = "processing"
-        meeting.save(update_fields=["processing_status"])
+        meeting.status = "intake_pending"
+        meeting.save(update_fields=["processing_status", "status"])
 
         logger.info(
             f"Fetching transcript from Fireflies API for meeting_id={meeting_id}"
@@ -1384,22 +1387,53 @@ def process_fireflies_webhook_task(
         meeting.organizer_email = parsed.get("organizer_email")
         meeting.recording_url = parsed.get("recording_url")
 
+        organizer_email = meeting.organizer_email
+        recorded_by = None
+        if organizer_email:
+            recorded_by = User.objects.filter(
+                email__iexact=organizer_email, is_active=True
+            ).first()
+            if recorded_by:
+                meeting.recorded_by = recorded_by
+
         meeting.save()
 
         logger.info(
             f"Meeting {meeting_id} saved to DB: title={meeting.title}, "
             f"transcript_length={len(meeting.transcript_text or '')}, "
-            f"summary_length={len(meeting.summary or '')}"
+            f"summary_length={len(meeting.summary or '')}, "
+            f"recorded_by={recorded_by.id if recorded_by else 'None'}"
         )
 
-        process_fireflies_transcript_task.delay(meeting.id)
+        config = None
+        if recorded_by:
+            try:
+                config = FirefliesUserConfig.objects.filter(user=recorded_by).first()
+            except Exception:
+                pass
 
-        logger.info(f"Meeting {meeting_id} saved and queued for transcript processing")
+        if config and not config.needs_intake and config.default_project:
+            meeting.project = config.default_project
+            meeting.status = "processing"
+            meeting.save(update_fields=["project", "status"])
+            logger.info(
+                f"Meeting {meeting_id} auto-assigned to project "
+                f"{config.default_project_id} (skipped intake for user {recorded_by.id})"
+            )
+            extract_meeting_action_items_task.delay(meeting.id)
+        else:
+            meeting.status = "intake_pending"
+            meeting.save(update_fields=["status"])
+            _create_intake_badges_for_meeting(meeting, recorded_by)
+            logger.info(
+                f"Meeting {meeting_id} set to intake_pending, "
+                f"intake badges created for {recorded_by.id if recorded_by else 'organizer'}"
+            )
 
         return {
             "status": "success",
             "meeting_id": meeting.id,
-            "message": "Meeting saved and queued for processing",
+            "message": "Meeting saved and routed",
         }
 
     except Exception as e:
@@ -1410,52 +1444,363 @@ def process_fireflies_webhook_task(
         }
 
 
-@shared_task(name="integration.process_fireflies_transcript")
-def process_fireflies_transcript_task(meeting_id: int):
+def _create_intake_badges_for_meeting(meeting, recorded_by):
+    """Create intake ActionItemBadges for the meeting's recorded-by user."""
+    from django.contrib.contenttypes.models import ContentType
+
+    from ai_agents.models import ActionItemBadge
+
+    ct = ContentType.objects.get_for_model(meeting)
+    owner = recorded_by
+
+    title = meeting.title or "Untitled Meeting"
+    badge = ActionItemBadge.objects.create(
+        badge_type="warning",
+        description=f"New Fireflies meeting needs client assignment: {title}",
+        rule_key="fireflies_intake",
+        content_type=ct,
+        object_id=meeting.pk,
+        owner=owner,
+        source="fireflies",
+        source_meeting=meeting,
+        title=f"Intake: {title}",
+        action_status="pending",
+        priority="medium",
+        confidence=1.0,
+    )
+    logger.info(
+        "Created intake badge %s for user %s, meeting %s",
+        badge.id, owner.id if owner else "unknown", meeting.id,
+    )
+    return badge
+
+
+@shared_task(name="integration.extract_meeting_action_items")
+def extract_meeting_action_items_task(meeting_id: int):
     """
-    Process Fireflies transcript with AI for order intake.
-    This task triggers the Order Intake Agent to analyze the transcript and create orders.
+    Extract action items from a Fireflies meeting transcript using LLM.
+
+    Runs after intake is resolved (project assigned). Uses the extraction
+    service to get structured action items, matches participants, routes
+    by confidence, and creates ActionItemBadges.
 
     Args:
-        meeting_id: Database ID of the FirefliesMeeting to process
+        meeting_id: Database ID of the FirefliesMeeting
     """
+    from datetime import timedelta
+
+    from django.contrib.contenttypes.models import ContentType
+
+    from ai_agents.models import ActionItemBadge
+    from integration.models import FirefliesMeeting
+    from integration.services import (
+        FirefliesExtractionService,
+        FirefliesParticipantMatcher,
+    )
+
     logger.info(
-        f"Starting Celery task: process_fireflies_transcript for meeting_id={meeting_id}"
+        f"Starting Celery task: extract_meeting_action_items for meeting_id={meeting_id}"
     )
 
     try:
-        # Trigger the order intake processing
-        order_intake_result = process_order_intake_task.delay(meeting_id)
+        meeting = FirefliesMeeting.objects.select_related(
+            "project", "recorded_by"
+        ).get(id=meeting_id)
+
+        if meeting.status == "disregarded":
+            logger.info(f"Meeting {meeting_id} is disregarded, skipping extraction")
+            return {"status": "skipped", "reason": "meeting_disregarded"}
+
+        meeting.status = "processing"
+        meeting.save(update_fields=["status"])
+
+        from django.contrib.contenttypes.models import ContentType
+        meeting_ct = ContentType.objects.get_for_model(meeting)
+
+        items = FirefliesExtractionService.extract_action_items(meeting_id)
+        action_items, clarification_items = (
+            FirefliesExtractionService.route_by_confidence(items)
+        )
+
+        now = timezone.now()
+        expires_default = now + timedelta(days=5)
+
+        created_count = 0
+        external_count = 0
+        clarification_count = 0
+
+        for item in action_items:
+            assignee_name = item.get("assignee", "")
+            matched_user = FirefliesParticipantMatcher.match_participant(
+                assignee_name
+            ) if assignee_name else None
+
+            if item.get("is_external"):
+                owner = meeting.recorded_by
+                priority = "medium"
+            else:
+                owner = matched_user or meeting.recorded_by
+                priority = item.get("priority", "medium")
+
+            if not owner:
+                logger.warning(
+                    "No owner for action item '%s' in meeting %s, skipping",
+                    item.get("title", "")[:50], meeting_id,
+                )
+                continue
+
+            badge = ActionItemBadge.objects.create(
+                badge_type="warning",
+                description=item.get("description", ""),
+                rule_key="fireflies_action_item",
+                content_type=meeting_ct,
+                object_id=meeting.pk,
+                owner=owner,
+                source="fireflies",
+                source_meeting=meeting,
+                title=item.get("title", "Untitled Action Item"),
+                suggested_assignee=assignee_name,
+                is_external=item.get("is_external", False),
+                priority=priority,
+                confidence=item.get("confidence", 0.8),
+                action_status="pending",
+                expires_at=expires_default,
+            )
+            created_count += 1
+            if item.get("is_external"):
+                external_count += 1
+
+            owner_name = owner.name if owner else "unknown"
+            logger.debug(
+                "Created action badge %s: '%s' -> %s (conf=%.2f)",
+                badge.id, badge.title[:50], owner_name, badge.confidence,
+            )
+
+        for item in clarification_items:
+            owner = meeting.recorded_by or None
+            if not owner:
+                continue
+
+            options_text = item.get("description", "")
+            clarification_count += 1
+
+            badge = ActionItemBadge.objects.create(
+                badge_type="bravo",
+                description=options_text,
+                rule_key="fireflies_clarification",
+                content_type=meeting_ct,
+                object_id=meeting.pk,
+                owner=owner,
+                source="bravo",
+                source_meeting=meeting,
+                title=f"Bravo needs help: {item.get('title', '')[:120]}",
+                suggested_assignee=item.get("assignee", ""),
+                confidence=item.get("confidence", 0.6),
+                action_status="pending",
+                expires_at=expires_default,
+            )
+            logger.debug("Created clarification badge %s", badge.id)
+
+        meeting.status = "processed"
+        meeting.is_processed = True
+        meeting.save(update_fields=["status", "is_processed"])
 
         logger.info(
-            f"Order intake processing triggered for meeting {meeting_id}, "
-            f"task_id={order_intake_result.id}"
+            f"Extraction complete for meeting {meeting_id}: "
+            f"{created_count} action badges ({external_count} external), "
+            f"{clarification_count} clarification badges"
         )
 
         return {
             "status": "success",
             "meeting_id": meeting_id,
-            "order_intake_task_id": order_intake_result.id,
-            "message": "Order intake processing queued",
+            "action_items_created": created_count,
+            "external_items": external_count,
+            "clarifications": clarification_count,
         }
 
     except FirefliesMeeting.DoesNotExist:
         logger.error(f"Meeting {meeting_id} not found")
-        return {
-            "status": "error",
-            "error": "Meeting not found",
-        }
+        return {"status": "error", "error": "Meeting not found"}
     except Exception as e:
-        logger.error(f"Failed to process Fireflies transcript: {e}", exc_info=True)
+        logger.error(
+            f"Failed to extract action items for meeting {meeting_id}: {e}",
+            exc_info=True,
+        )
+        return {"status": "error", "error": str(e)}
 
-        try:
-            meeting = FirefliesMeeting.objects.get(id=meeting_id)
-            meeting.processing_status = "failed"
-            meeting.save(update_fields=["processing_status"])
-        except Exception:
-            pass
 
-        return {
-            "status": "error",
-            "error": str(e),
-        }
+# ============================================================================
+# Phase 4: Badge Lifecycle Tasks
+# ============================================================================
+
+
+@shared_task(name="integration.generate_daily_digest")
+def generate_daily_digest_task():
+    """
+    Generate daily digest badges for all users with unresolved action items.
+
+    Runs at 5 PM via Celery beat. Creates one summary ActionItemBadge per user
+    listing all unresolved items grouped by meeting.
+    """
+    from collections import defaultdict
+    from django.contrib.contenttypes.models import ContentType
+
+    from ai_agents.models import ActionItemBadge
+    from user.models import User
+
+    logger.info("Starting daily digest generation")
+
+    pending = ActionItemBadge.objects.filter(
+        action_status__in=("pending", "snoozed"),
+        resolved_at__isnull=True,
+        source="fireflies",
+    ).select_related("owner", "source_meeting")
+
+    user_meetings = defaultdict(lambda: defaultdict(list))
+    for badge in pending:
+        if badge.owner:
+            meeting_id = badge.source_meeting_id
+            user_meetings[badge.owner_id][meeting_id].append(badge)
+
+    created = 0
+    for user_id, meetings in user_meetings.items():
+        user = User.objects.filter(id=user_id).first()
+        if not user:
+            continue
+
+        total_items = sum(len(badges) for badges in meetings.values())
+        meeting_count = len(meetings)
+
+        meeting_lines = []
+        for meeting_id, badges in meetings.items():
+            first_badge = badges[0]
+            meeting_title = (
+                first_badge.source_meeting.title
+                if first_badge.source_meeting
+                else "Unknown Meeting"
+            )
+            meeting_lines.append(
+                f"  {meeting_title} \u2014 {len(badges)} items"
+            )
+
+        description = (
+            f"You have {total_items} unresolved action items from "
+            f"{meeting_count} meetings.\n"
+        ) + "\n".join(meeting_lines)
+
+        day = timezone.now().strftime("%B %d")
+        user_ct = ContentType.objects.get_for_model(User)
+        badge = ActionItemBadge.objects.create(
+            badge_type="info",
+            description=description,
+            rule_key="daily_digest",
+            content_type=user_ct,
+            object_id=user.pk,
+            owner=user,
+            source="fireflies",
+            title=f"Daily Digest \u2014 {day}",
+            action_status="pending",
+            priority="low",
+            confidence=1.0,
+        )
+        created += 1
+
+    logger.info(f"Generated {created} daily digest badges")
+    return {"status": "success", "digests_created": created}
+
+
+@shared_task(name="integration.expire_old_badges")
+def expire_old_badges_task():
+    """
+    Auto-dismiss ActionItemBadges older than 5 days.
+
+    Runs daily via Celery beat.
+    """
+    from datetime import timedelta
+
+    from ai_agents.models import ActionItemBadge
+    from django.utils import timezone as _tz
+
+    logger.info("Starting badge expiration check")
+
+    cutoff = _tz.now() - timedelta(days=5)
+    expired = ActionItemBadge.objects.filter(
+        action_status__in=("pending", "snoozed"),
+        resolved_at__isnull=True,
+        created_at__lt=cutoff,
+    )
+
+    count = 0
+    for badge in expired:
+        badge.action_status = "expired"
+        badge.resolve(method="auto", note="Auto-dismissed after 5 days")
+        badge.save(update_fields=["action_status", "resolved_at", "resolution_method", "resolution_note", "updated_at"])
+        count += 1
+
+    logger.info(f"Expired {count} old badges")
+    return {"status": "success", "expired_count": count}
+
+
+@shared_task(name="integration.escalate_stale_badges")
+def escalate_stale_badges_task():
+    """
+    Escalate unresolved high/low-priority ActionItemBadges that exceed thresholds.
+
+    - High priority / critical badges unresolved > 2 days -> escalate
+    - Medium/low priority badges unresolved > 5 days -> escalate
+
+    Runs every 30 minutes via Celery beat.
+    """
+    from datetime import timedelta
+
+    from ai_agents.models import ActionItemBadge
+    from user.models import User
+
+    logger.info("Starting badge escalation check")
+
+    now = timezone.now()
+    critical_cutoff = now - timedelta(days=2)
+    warning_cutoff = now - timedelta(days=5)
+
+    critical = ActionItemBadge.objects.filter(
+        action_status="pending",
+        resolved_at__isnull=True,
+        escalated=False,
+        priority="high",
+        created_at__lt=critical_cutoff,
+    ).select_related("owner")
+
+    warning = ActionItemBadge.objects.filter(
+        action_status="pending",
+        resolved_at__isnull=True,
+        escalated=False,
+        priority__in=("medium", "low"),
+        created_at__lt=warning_cutoff,
+    ).select_related("owner")
+
+    escalated_count = 0
+
+    for badge_set in (critical, warning):
+        for badge in badge_set:
+            from django.conf import settings
+            manager_id = getattr(settings, "BADGE_ESCALATION_MANAGER_ID", None)
+            manager = None
+            if manager_id:
+                manager = User.objects.filter(id=manager_id, is_active=True).first()
+
+            if not manager:
+                logger.debug(
+                    "No escalation manager configured for badge %s", badge.id
+                )
+                continue
+
+            badge.escalate(manager)
+            escalated_count += 1
+            logger.info(
+                "Escalated badge %s to user %s (priority=%s, age=%s)",
+                badge.id, manager.name, badge.priority, badge.hours_open,
+            )
+
+    logger.info(f"Escalated {escalated_count} stale badges")
+    return {"status": "success", "escalated_count": escalated_count}

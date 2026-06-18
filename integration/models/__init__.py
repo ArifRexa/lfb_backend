@@ -14,6 +14,7 @@ from .gmail import (
     SenderProjectMapping,
 )
 from .fireflies import FirefliesMeeting
+from .fireflies_config import FirefliesUserConfig, ParticipantAlias
 from .toast import ToastSalesEmail, ToastItemMapping, DemandSignal
 
 __all__ = [
@@ -34,6 +35,8 @@ __all__ = [
     "SenderProjectMapping",
     # Fireflies
     "FirefliesMeeting",
+    "FirefliesUserConfig",
+    "ParticipantAlias",
     # Toast
     "ToastSalesEmail",
     "ToastItemMapping",
