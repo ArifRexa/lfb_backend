@@ -1513,9 +1513,15 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         def annotate_dates(qs, content_type, date_specs):
             return qs.annotate(
                 content_type=Value(content_type),
-                task_details=JSONObject(
-                    id=F("task_id"),
-                    name=F("task__name"),
+                task_details=Case(
+                    When(
+                        task__isnull=False,
+                        then=JSONObject(
+                            id=F("task_id"),
+                            name=F("task__name"),
+                        ),
+                    ),
+                    default=None,
                 ),
                 dates=PGArrayJSON(
                     *(
@@ -1524,7 +1530,9 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                     )
                 ),
                 code_text=Cast("code", CharField(max_length=64)),
-            ).values("id", "content_type", "dates", "status", "code_text", "task")
+            ).values(
+                "id", "content_type", "dates", "status", "code_text", "task_details"
+            )
 
         CO_DATES = (
             ("order_date", F("order_date")),
