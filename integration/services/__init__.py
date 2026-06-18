@@ -8,6 +8,7 @@ from .gmail_oauth import GmailOAuthService
 from .gmail_message_fetcher import GmailMessageFetcherService
 from .gmail_watch import GmailWatchService
 from .gmail_attachment_service import GmailAttachmentService
+from .email_digest import EmailDigestService, DigestResult
 from .gmail_service_account import (
     GmailServiceAccountService,
     get_access_token_for_auth_mode,
@@ -29,6 +30,8 @@ __all__ = [
     "GmailMessageFetcherService",
     "GmailWatchService",
     "GmailAttachmentService",
+    "EmailDigestService",
+    "DigestResult",
     "GmailServiceAccountService",
     "get_access_token_for_auth_mode",
     "get_access_token_for_auth_mode_async",
