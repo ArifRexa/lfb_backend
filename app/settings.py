@@ -81,6 +81,7 @@ APPS = [
     "preference",
     "quoting",
     "social",
+    "activity_log",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS

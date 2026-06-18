@@ -11,8 +11,13 @@ from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
 from app.utils.views import BaseModelViewSet
-from ai_agents.models import Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage
+from ai_agents.models import ActionItemBadge, Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage
 from ai_agents.serializers import (
+    ActionItemBadgeAcceptSerializer,
+    ActionItemBadgeDelegateSerializer,
+    ActionItemBadgeLinkSerializer,
+    ActionItemBadgeListSerializer,
+    ActionItemBadgeRejectSerializer,
     BadgeApplyOptionSerializer,
     BadgeDetailSerializer,
     BadgeEscalateSerializer,
@@ -768,6 +773,228 @@ class BadgeViewSet(BaseModelViewSet):
         ).select_related("owner", "escalated_to").order_by("-created_at")
 
         return response.Response(BadgeListSerializer(badges, many=True).data)
+
+    # -----------------------------------------------------------------------
+    # Action Item Badge endpoints (Fireflies + email action items)
+    # -----------------------------------------------------------------------
+
+    @extend_schema(
+        description="Accept an action item: creates an HRM task assigned to you.",
+        request=ActionItemBadgeAcceptSerializer,
+        responses={200: ActionItemBadgeListSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="accept")
+    def accept(self, request, pk=None):
+        badge = self._get_action_item_badge(pk, request)
+        if isinstance(badge, response.Response):
+            return badge
+        badge.accept(creator=request.user)
+        badge.refresh_from_db()
+        return response.Response(ActionItemBadgeListSerializer(badge).data)
+
+    @extend_schema(
+        description="Delegate an action item: creates an HRM task assigned to someone else.",
+        request=ActionItemBadgeDelegateSerializer,
+        responses={200: ActionItemBadgeListSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="delegate")
+    def delegate(self, request, pk=None):
+        badge = self._get_action_item_badge(pk, request)
+        if isinstance(badge, response.Response):
+            return badge
+
+        ser = ActionItemBadgeDelegateSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+
+        from user.models import User
+        delegate_to = User.objects.filter(
+            id=ser.validated_data["delegate_to"], is_active=True
+        ).first()
+        if not delegate_to:
+            return response.Response(
+                {"error": "Delegate user not found"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        badge.delegate(delegate_to)
+        badge.refresh_from_db()
+        return response.Response(ActionItemBadgeListSerializer(badge).data)
+
+    @extend_schema(
+        description="Reject an action item: marks it as not needed.",
+        request=ActionItemBadgeRejectSerializer,
+        responses={200: ActionItemBadgeListSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="reject")
+    def reject(self, request, pk=None):
+        badge = self._get_action_item_badge(pk, request)
+        if isinstance(badge, response.Response):
+            return badge
+
+        ser = ActionItemBadgeRejectSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+
+        badge.reject(reason=ser.validated_data.get("reason", ""))
+        badge.refresh_from_db()
+        return response.Response(ActionItemBadgeListSerializer(badge).data)
+
+    @extend_schema(
+        description="Link an action item to an existing HRM task.",
+        request=ActionItemBadgeLinkSerializer,
+        responses={200: ActionItemBadgeListSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="link")
+    def link(self, request, pk=None):
+        badge = self._get_action_item_badge(pk, request)
+        if isinstance(badge, response.Response):
+            return badge
+
+        ser = ActionItemBadgeLinkSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+
+        from project.models import Task
+        task = Task.objects.filter(id=ser.validated_data["task_id"]).first()
+        if not task:
+            return response.Response(
+                {"error": "Task not found"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        badge.link_to_task(task)
+        badge.refresh_from_db()
+        return response.Response(ActionItemBadgeListSerializer(badge).data)
+
+    @extend_schema(
+        description="Snooze an action item badge for 24 hours.",
+        responses={200: ActionItemBadgeListSerializer},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="snooze")
+    def snooze(self, request, pk=None):
+        badge = self._get_action_item_badge(pk, request)
+        if isinstance(badge, response.Response):
+            return badge
+
+        from datetime import timedelta
+        badge.snoozed_until = timezone.now() + timedelta(hours=24)
+        badge.action_status = "snoozed"
+        badge.save(update_fields=["snoozed_until", "action_status"])
+        badge.refresh_from_db()
+        return response.Response(ActionItemBadgeListSerializer(badge).data)
+
+    @extend_schema(
+        description="List ActionItemBadges grouped by meeting.",
+        parameters=[
+            OpenApiParameter(name="group_by", description="Group by 'meeting'", type=str),
+        ],
+        responses={200: dict},
+    )
+    @decorators.action(detail=False, methods=["get"], url_path="action-items")
+    def action_items(self, request):
+        group_by = request.query_params.get("group_by", "")
+        qs = ActionItemBadge.objects.filter(
+            Q(owner=request.user) | Q(routed_to=request.user),
+            resolved_at__isnull=True,
+        ).select_related("source_meeting", "owner").order_by("-created_at")
+
+        if group_by == "meeting":
+            meetings_map = {}
+            for badge in qs:
+                meeting_key = badge.source_meeting_id or 0
+                if meeting_key not in meetings_map:
+                    meetings_map[meeting_key] = {
+                        "meeting_id": badge.source_meeting_id,
+                        "meeting_title": (
+                            badge.source_meeting.title if badge.source_meeting else "Unknown"
+                        ),
+                        "meeting_date": (
+                            badge.source_meeting.meeting_date.isoformat()
+                            if badge.source_meeting and badge.source_meeting.meeting_date
+                            else None
+                        ),
+                        "badges": [],
+                    }
+                meetings_map[meeting_key]["badges"].append(
+                    ActionItemBadgeListSerializer(badge).data
+                )
+
+            grouped = sorted(
+                meetings_map.values(),
+                key=lambda m: m["meeting_date"] or "",
+                reverse=True,
+            )
+            return response.Response({"meetings": grouped, "total": qs.count()})
+
+        serializer = ActionItemBadgeListSerializer(qs, many=True)
+        return response.Response({"badges": serializer.data, "total": qs.count()})
+
+    @extend_schema(
+        description="Bulk accept all pending action items for a meeting.",
+        responses={200: dict},
+    )
+    @decorators.action(detail=False, methods=["post"], url_path="accept-all")
+    def accept_all(self, request):
+        meeting_id = request.data.get("meeting_id")
+        if not meeting_id:
+            return response.Response(
+                {"error": "meeting_id is required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        badges = ActionItemBadge.objects.filter(
+            source_meeting_id=meeting_id,
+            action_status="pending",
+            resolved_at__isnull=True,
+        )
+
+        accepted = 0
+        for badge in badges:
+            try:
+                badge.accept(creator=request.user)
+                accepted += 1
+            except Exception:
+                pass
+
+        return response.Response({"accepted": accepted, "total": badges.count()})
+
+    @extend_schema(
+        description="Bulk reject all pending action items for a meeting.",
+        responses={200: dict},
+    )
+    @decorators.action(detail=False, methods=["post"], url_path="dismiss-all")
+    def dismiss_all(self, request):
+        meeting_id = request.data.get("meeting_id")
+        if not meeting_id:
+            return response.Response(
+                {"error": "meeting_id is required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        badges = ActionItemBadge.objects.filter(
+            source_meeting_id=meeting_id,
+            action_status="pending",
+            resolved_at__isnull=True,
+        )
+
+        rejected = 0
+        for badge in badges:
+            try:
+                badge.reject(reason="Bulk dismissed")
+                rejected += 1
+            except Exception:
+                pass
+
+        return response.Response({"rejected": rejected, "total": badges.count()})
+
+    def _get_action_item_badge(self, pk, request):
+        try:
+            badge = ActionItemBadge.objects.get(id=pk)
+        except ActionItemBadge.DoesNotExist:
+            return response.Response(
+                {"error": "Action item badge not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if badge.is_resolved:
+            return response.Response(
+                {"error": "Action item is already resolved"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return badge
 
 
 # ---------------------------------------------------------------------------

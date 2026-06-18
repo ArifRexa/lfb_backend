@@ -219,6 +219,18 @@ fireflies_urlpatterns = [
         FirefliesViewSet.as_view({"get": "meeting_detail"}),
         name="fireflies-meeting-detail",
     ),
+    # Intake resolution
+    path(
+        "fireflies/meetings/<str:meeting_id>/resolve-intake",
+        FirefliesViewSet.as_view({"post": "resolve_intake"}),
+        name="fireflies-resolve-intake",
+    ),
+    # Reprocess
+    path(
+        "fireflies/meetings/<str:meeting_id>/reprocess",
+        FirefliesViewSet.as_view({"post": "reprocess_meeting"}),
+        name="fireflies-reprocess",
+    ),
 ]
 
 # Combine all URL patterns

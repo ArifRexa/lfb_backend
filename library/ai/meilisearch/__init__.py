@@ -43,13 +43,20 @@ except Exception as e:
 if client:
     try:
         client.get_index(collection_name)
-    except Exception as e:
+    except meilisearch.errors.MeilisearchError:
         logging.info(f"Index {collection_name} not found. Creating it.")
-        client.create_index(
-            collection_name,
-            options={"primaryKey": "id"},
-        )
-        client.index(collection_name).update_settings(options)
+        try:
+            client.create_index(
+                collection_name,
+                options={"primaryKey": "id"},
+            )
+            client.index(collection_name).update_settings(options)
+        except meilisearch.errors.MeilisearchError:
+            logging.error(
+                "Failed to create Meilisearch index %s. "
+                "Search will be unavailable.", collection_name
+            )
+            client = None
 
 
 def dict_to_filter(filter):

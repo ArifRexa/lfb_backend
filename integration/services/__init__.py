@@ -15,6 +15,9 @@ from .gmail_service_account import (
 )
 from .fireflies_service import FirefliesService
 from .fireflies_meeting_service import FirefliesMeetingService
+from .fireflies_participant_matching import FirefliesParticipantMatcher
+from .fireflies_extraction import FirefliesExtractionService
+from .intake_service import IntakeService
 from .toast_email_parser import ToastEmailParser, process_toast_email
 
 __all__ = [
@@ -32,6 +35,9 @@ __all__ = [
     # Fireflies
     "FirefliesService",
     "FirefliesMeetingService",
+    "FirefliesParticipantMatcher",
+    "FirefliesExtractionService",
+    "IntakeService",
     # Toast
     "ToastEmailParser",
     "process_toast_email",

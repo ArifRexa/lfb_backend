@@ -14,6 +14,7 @@ from user.constants import (
     UserRoleChoices,
     ValueTypeChoices,
 )
+from user.validators import validate_additional_roles
 from django.contrib.auth.models import UserManager as UserManager_
 
 
@@ -143,6 +144,15 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         default=False,
         help_text="Whether the client has a social contetnts available for them",
     )
+
+    additional_roles = models.JSONField(
+        default=dict,
+        help_text="Additional roles for the user",
+        validators=[validate_additional_roles],
+        null=True,
+        blank=True,
+    )
+
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username", "name"]
@@ -156,6 +166,9 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         if value and not self.shopify_store_code:
             raise ValidationError("Must provide `Shopify Store Code`")
         return value
+
+    def clean_additional_roles(self, value):
+        return validate_additional_roles(value)
 
     @property
     def is_email_verified(self) -> bool:

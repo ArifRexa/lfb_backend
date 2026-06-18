@@ -18,6 +18,13 @@ class FirefliesMeeting(ModelMixin):
         ("transcription_completed", "Transcription Completed"),
     ]
 
+    INTAKE_STATUS_CHOICES = [
+        ("intake_pending", "Waiting for client assignment"),
+        ("processing", "Extracting action items"),
+        ("processed", "Complete"),
+        ("disregarded", "Disregarded by user"),
+    ]
+
     fireflies_id = models.CharField(
         max_length=100,
         unique=True,
@@ -127,13 +134,35 @@ class FirefliesMeeting(ModelMixin):
         blank=True,
         help_text="Result from AI processing (orders created, tasks, etc.)",
     )
-    linked_project = models.ForeignKey(
+    status = models.CharField(
+        max_length=20,
+        choices=INTAKE_STATUS_CHOICES,
+        default="intake_pending",
+        db_index=True,
+        help_text="Meeting lifecycle status (intake -> processing -> processed/disregarded)",
+    )
+    recorded_by = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        blank=True,
+        null=True,
+        related_name="recorded_meetings",
+        help_text="Scout user whose Fireflies account recorded the meeting",
+    )
+    passed_to = models.ManyToManyField(
+        "user.User",
+        blank=True,
+        related_name="passed_meetings",
+        help_text="Users this meeting was forwarded to via Pass intake action",
+    )
+    project = models.ForeignKey(
         Project,
         on_delete=models.SET_NULL,
         blank=True,
         null=True,
         related_name="fireflies_meetings",
         help_text="Project linked to this meeting",
+        db_column="linked_project_id",
     )
 
     class Meta:
@@ -143,8 +172,9 @@ class FirefliesMeeting(ModelMixin):
         ordering = ["-created_at"]
         indexes = [
             models.Index(fields=["fireflies_id"]),
-            models.Index(fields=["linked_project", "is_processed"]),
+            models.Index(fields=["project", "is_processed"]),
             models.Index(fields=["processing_status"]),
+            models.Index(fields=["status"]),
         ]
 
     def __str__(self):

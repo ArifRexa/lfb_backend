@@ -1,3 +1,6 @@
+from django.db.models import Q
+from django_filters import rest_framework as dj_filters
+
 from app.utils.filters import BaseModelFilterSet
 from purchase_order.models import OrderVendorService, Vendor
 from purchase_order.models.vendor import VendorService
@@ -14,6 +17,8 @@ class VendorServiceFilterSet(BaseModelFilterSet):
 
 
 class OrderFilterSet(BaseModelFilterSet):
+    customer_order = dj_filters.NumberFilter(method="filter_customer_order")
+
     class Meta:
         model = Order
         fields = [
@@ -21,6 +26,14 @@ class OrderFilterSet(BaseModelFilterSet):
             # "project",
             "vendor",
         ]
+
+    def filter_customer_order(self, queryset, name, value):
+        """POs linked to a customer order through vendor services or order items."""
+        return queryset.filter(
+            Q(vendor_services__customer_order=value)
+            | Q(vendor_services__client_order_item__order=value)
+            | Q(items__client_order_item__order=value)
+        ).distinct()
 
 
 class VendorFilterSet(BaseModelFilterSet):

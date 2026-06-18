@@ -1939,7 +1939,7 @@ class FirefliesMeetingAdmin(admin.ModelAdmin):
                     "is_processed",
                     "processing_status",
                     "processing_result",
-                    "linked_project",
+                    "project",
                 )
             },
         ),

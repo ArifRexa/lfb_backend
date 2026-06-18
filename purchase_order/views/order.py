@@ -146,7 +146,7 @@ class OrderViewSet(BaseModelViewSet):
                 ),
             )
             .annotate(
-                total=F("items_total") + F("vendor_services_total"),
+                grand_total=F("items_total") + F("vendor_services_total"),
             )
             .annotate(
                 name=Concat(
@@ -169,7 +169,7 @@ class OrderViewSet(BaseModelViewSet):
                 "order_date",
                 "due_date",
                 "items_count",
-                "total",
+                "grand_total",
                 "name",
             ],
             rename_columns={
@@ -179,7 +179,7 @@ class OrderViewSet(BaseModelViewSet):
                 "order_date": "Order Date",
                 "due_date": "Due Date",
                 "items_count": "Items Count",
-                "total": "Total",
+                "grand_total": "Total",
                 "name": "Name",
             },
             ordered_column=["id", "vendor__name"],

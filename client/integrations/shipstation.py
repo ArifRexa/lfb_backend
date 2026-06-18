@@ -1,299 +1,473 @@
+from user.models import Address
+import json
 import logging
+import os
+from datetime import date, datetime
+from typing import Any
+
 import requests
 from django.conf import settings
-from typing import Dict, Any, Optional
-import os
+
 from client.constants import ShipmentStatusChoices
+from client.models import Shipment
 
 logger = logging.getLogger(__name__)
-
+SHIPSTATION_API_URL = "https://api.shipstation.com"
+_DEFAULT_US_STATE = "TN"
 
 SHIPSTATION_TRACKING_STATUS_MAPPING = {
     "Accepted": ShipmentStatusChoices.ACCEPTED,
     "In Transit": ShipmentStatusChoices.IN_TRANSIT,
     "Delivered": ShipmentStatusChoices.DELIVERED,
     "Exception": ShipmentStatusChoices.PENDING,
-    # "Unknown": ShipmentStatusChoices.PENDING, # Keep the previous status
     "Not Yet In System": ShipmentStatusChoices.PENDING,
     "Delivered To The Collection Location": ShipmentStatusChoices.DELIVERED,
 }
 
-
-def map_shipment_status(django_status: str) -> str:
-    """
-    Maps Django shipment status to ShipStation shipment status.
-
-    Args:
-        django_status: The status from Django Shipment model
-
-    Returns:
-        Corresponding ShipStation status
-    """
-    # Define mapping from Django statuses to ShipStation statuses
-    # ShipStation statuses: "pending", "processing", "label_purchased", "cancelled"
-    status_mapping = {
-        # Common mappings
-        "pending": "pending",
-        "processing": "processing",
-        "shipped": "label_purchased",  # Shipped means label was purchased
-        "in_transit": "label_purchased",  # In transit means label was purchased
-        "delivered": "label_purchased",  # Delivered means label was purchased and used
-        "cancelled": "cancelled",
-        "canceled": "cancelled",  # Alternative spelling
-        "on_hold": "pending",  # On hold could be treated as pending
-        "ready_to_ship": "processing",  # Ready to ship means processing
-        # Add more mappings as needed based on your ShipmentStatusChoices
-    }
-
-    # Return the mapped status or default to 'pending'
-    return status_mapping.get(django_status.lower(), "pending")
+_SHIPMENT_STATUS_MAP = {
+    "pending": "pending",
+    "processing": "processing",
+    "shipped": "label_purchased",
+    "in_transit": "label_purchased",
+    "delivered": "label_purchased",
+    "cancelled": "cancelled",
+    "canceled": "cancelled",
+    "on_hold": "pending",
+    "ready_to_ship": "processing",
+}
 
 
-def create_shipstation_shipment(
-    shipment_data: Dict[str, Any],
-) -> Optional[Dict[str, Any]]:
-    """
-    Creates a shipment in ShipStation using the provided shipment data.
-
-    Args:
-        shipment_data: Dictionary containing shipment information formatted for ShipStation API
-
-    Returns:
-        Response from ShipStation API or None if request failed
-    """
-    # Get the API key from settings
-    api_key = os.getenv("SHIPSTATION_API_KEY")
-
-    # Use the v2 API endpoint as in the test
-    url = os.getenv("SHIPSTATION_API_URL")
-
-    headers = {
+def _headers() -> dict[str, str]:
+    api_key = (os.getenv("SHIPSTATION_API_KEY") or "").strip()
+    if not api_key:
+        logger.error("SHIPSTATION_API_KEY is not set")
+        raise ValueError("SHIPSTATION_API_KEY is not set")
+    return {
         "Content-Type": "application/json",
-        "api-key": api_key,
+        "API-Key": api_key,
     }
 
-    payload = {"shipments": [shipment_data]}
 
+def _invoke(
+    method: str,
+    path: str,
+    payload: Any | None = None,
+) -> Any | None:
     try:
-        response = requests.post(url, json=payload, headers=headers)
-        response.raise_for_status()  # Raise an exception for bad status codes
-
-        logger.info(f"Successfully created shipment in ShipStation: {response.json()}")
+        kwargs: dict[str, Any] = {
+            "headers": _headers(),
+            "timeout": 30,
+        }
+        if payload is not None:
+            kwargs["json"] = payload
+        url = f"{SHIPSTATION_API_URL}{path}"
+        safe_headers = {
+            **kwargs["headers"],
+            "API-Key": "***",
+        }
+        logger.info(
+            "ShipStation request %s %s\nheaders=%s\nbody=%s",
+            method.upper(),
+            url,
+            json.dumps(safe_headers, indent=2),
+            json.dumps(payload, indent=2, default=str) if payload is not None else None,
+        )
+        response = requests.request(
+            method.upper(),
+            url,
+            **kwargs,
+        )
+        response.raise_for_status()
+        if not response.content:
+            return None
         return response.json()
-
-    except requests.exceptions.RequestException as e:
-        logger.error(f"Failed to create shipment in ShipStation: {str(e)}")
+    except requests.HTTPError as exc:
+        response = exc.response
+        body = response.text.strip() if response is not None and response.text else ""
         logger.error(
-            f"Response content: {getattr(e.response, 'text', 'No response content')}"
-        )
-        logger.error(
-            f"Response status code: {getattr(e.response, 'status_code', 'No status code')}"
-        )
-        return None
-    except Exception as e:
-        logger.error(
-            f"Unexpected error when creating shipment in ShipStation: {str(e)}"
+            "Failed to invoke ShipStation API %s %s: %s%s",
+            method.upper(),
+            path,
+            exc,
+            f" - {body}" if body else "",
         )
         return None
+    except requests.RequestException as exc:
+        logger.error(
+            "Failed to invoke ShipStation API %s %s: %s", method.upper(), path, exc
+        )
+        return None
 
 
-def format_shipment_for_shipstation(shipment_instance) -> Dict[str, Any]:
-    """
-    Formats a Django Shipment instance to match ShipStation API requirements.
+def _format_address(address: Address) -> dict[str, Any]:
+    if isinstance(address, dict):
+        data = dict(address)
+        data.setdefault("country_code", "US")
+        if "city_locality" not in data and data.get("city"):
+            data["city_locality"] = data.pop("city")
+        if "state_province" not in data and data.get("state"):
+            data["state_province"] = data.pop("state")
+        return data
 
-    Args:
-        shipment_instance: Django Shipment model instance
+    data: dict[str, Any] = {
+        "name": address.name or "",
+        "phone": address.phone or "",
+        "address_line1": address.address_line1,
+        "city_locality": address.city,
+        "state_province": address.state or _DEFAULT_US_STATE,
+        "postal_code": address.postal_code,
+        "country_code": "US",
+    }
+    if address.email:
+        data["email"] = address.email
+    if address.address_line2:
+        data["address_line2"] = address.address_line2
+    if address.is_residential is not None:
+        data["address_residential_indicator"] = (
+            "yes" if address.is_residential else "no"
+        )
+    return data
 
-    Returns:
-        Dictionary formatted for ShipStation API
-    """
-    # Map Django shipment fields to ShipStation fields
-    shipment_data = {
-        "validate_address": "no_validation",  # Default validation setting
-        "external_shipment_id": str(shipment_instance.id)
-        if shipment_instance.id
-        else None,  # Using Django ID as external ID
-        "shipment_status": map_shipment_status(
-            shipment_instance.status
-        ),
-        "create_sales_order": True,
-        # Additional fields from test.py
-        "carrier_id": getattr(settings, "SHIPSTATION_CARRIER_ID", ""),
-        "store_id": os.getenv("SHIPSTATION_STORE_ID"),
-        "notes_from_buyer": getattr(shipment_instance, "notes_from_buyer", "LFB Shipment"),
-        "notes_for_gift": getattr(shipment_instance, "notes_for_gift", ""),
-        "is_gift": getattr(shipment_instance, "is_gift", False),
-        "zone": getattr(shipment_instance, "zone", 0),
-        "display_scheme": getattr(shipment_instance, "display_scheme", "paperless"),
-        "assigned_user": getattr(shipment_instance, "assigned_user", ""),
+
+def get_shipstation_carriers() -> dict[str, Any] | None:
+    return _invoke("GET", "/v2/carriers")
+
+
+def validate_shipstation_address(
+    address: dict[str, Any] | Address,
+) -> dict[str, Any] | None:
+    result = _invoke(
+        "POST",
+        "/v2/addresses/validate",
+        _format_address(address),
+    )
+    return result if isinstance(result, dict) else None
+
+
+def validate_shipstation_addresses(
+    addresses: dict[str, Any] | list[Any],
+) -> list[dict[str, Any]] | None:
+    if not isinstance(addresses, list):
+        addresses = [addresses]
+
+    results: list[dict[str, Any]] = []
+    for address in addresses:
+        result = validate_shipstation_address(address)
+        if result is None:
+            return None
+        results.append(result)
+    return results
+
+
+def _address_from_model(
+    address, *, default_name: str, default_email: str = ""
+) -> dict[str, Any]:
+    return {
+        "name": address.name or default_name,
+        "phone": address.phone or "000-000-0000",
+        "email": address.email or default_email,
+        "address_line1": address.address_line1 or "Unknown Address",
+        "address_line2": address.address_line2 or "",
+        "city_locality": address.city or "",
+        "state_province": address.state or _DEFAULT_US_STATE,
+        "postal_code": address.postal_code or "",
+        "country_code": "US",
+        "address_residential_indicator": "yes" if address.is_residential else "no",
     }
 
-    # Add tracking number if available
-    if shipment_instance.tracking_number:
-        shipment_data["tracking_number"] = shipment_instance.tracking_number
 
-    # Add financial information (amount_paid, shipping_paid, tax_paid) if available in your models
-    # These would typically come from the bill linked to the order
-    order = shipment_instance.order
-    if order:
-        # Check if there's a bill linked to this order that contains financial data
-        bill = getattr(order, "bills", None)
-        if bill and bill.exists():
-            bill_instance = bill.first()  # Get the first bill associated with the order
-            # Add amount_paid using the total_amount from the bill
-            if hasattr(bill_instance, "total_amount") and bill_instance.total_amount:
-                shipment_data["amount_paid"] = {
-                    "currency": "USD",  # You might want to make this configurable
-                    "amount": float(bill_instance.total_amount),
-                }
+def _address_summary(address: dict[str, Any]) -> str:
+    parts = [
+        address.get("address_line1"),
+        address.get("address_line2"),
+        address.get("city_locality"),
+        address.get("state_province"),
+        address.get("postal_code"),
+    ]
+    return ", ".join(part for part in parts if part)
 
-            # Add tax_paid using the tax_amount from the bill
-            if hasattr(bill_instance, "tax_amount") and bill_instance.tax_amount:
-                shipment_data["tax_paid"] = {
-                    "currency": "USD",  # You might want to make this configurable
-                    "amount": float(bill_instance.tax_amount),
-                }
 
-    # Add ship_to address if available (REQUIRED FIELD)
-    if shipment_instance.ship_to_address:
-        shipment_data["ship_to"] = {
-            "name": shipment_instance.ship_to_address.name or "Unknown Customer",
-            "phone": shipment_instance.ship_to_address.phone or "000-000-0000",
-            "email": shipment_instance.ship_to_address.email or "unknown@example.com",
-            "address_line1": shipment_instance.ship_to_address.address_line1
-            or "Unknown Address",
-            "address_line2": shipment_instance.ship_to_address.address_line2 or "",
-            "address_line3": getattr(shipment_instance.ship_to_address, "address_line3", ""),
-            "city_locality": shipment_instance.ship_to_address.city or "Unknown City",
-            "state_province": shipment_instance.ship_to_address.state
-            or "Unknown State",
-            "postal_code": "4000",
-            "country_code": "CA",  # Default to US
-            "address_residential_indicator": "yes" if shipment_instance.ship_to_address.is_residential else "unknown",
-            "instructions": getattr(shipment_instance.ship_to_address, "instructions", ""),
-            "geolocation": getattr(shipment_instance.ship_to_address, "geolocation", []),
+_ADDRESS_VALIDATION_FIELDS = {
+    "ship_to": "is_valid_ship_to_address",
+    "ship_from": "is_valid_ship_from_address",
+    "return_to": "is_valid_return_to_address",
+}
+
+
+def _address_validation_result(validated: dict[str, bool]) -> dict[str, bool]:
+    return {_ADDRESS_VALIDATION_FIELDS[key]: value for key, value in validated.items()}
+
+
+def _apply_validated_addresses(shipment_data: dict[str, Any]) -> dict[str, bool]:
+    keys = [
+        key
+        for key in ("ship_to", "ship_from", "return_to")
+        if (shipment_data.get(key) or {}).get("address_line1")
+    ]
+    if not keys:
+        return {}
+
+    addresses = [shipment_data[key] for key in keys]
+    results = validate_shipstation_addresses(addresses)
+    if results is None:
+        for key, address in zip(keys, addresses):
+            logger.error(
+                "ShipStation address validation request failed for %s: %s",
+                key,
+                _address_summary(address),
+            )
+        return _address_validation_result(dict.fromkeys(keys, False))
+
+    if len(results) != len(keys):
+        logger.error(
+            "ShipStation address validation result count mismatch for: %s",
+            "; ".join(
+                f"{key}={_address_summary(address)}"
+                for key, address in zip(keys, addresses)
+            ),
+        )
+        return _address_validation_result(dict.fromkeys(keys, False))
+
+    validated: dict[str, bool] = {}
+    for key, address, result in zip(keys, addresses, results):
+        status = (result.get("status") or "").lower()
+        if status not in ("verified", "warning"):
+            logger.error(
+                "ShipStation could not validate %s address (%s): status=%s messages=%s",
+                key,
+                _address_summary(address),
+                result.get("status"),
+                result.get("messages") or [],
+            )
+            validated[key] = False
+            return _address_validation_result(validated)
+        matched = result.get("matched_address") or {}
+        shipment_data[key] = {
+            **shipment_data[key],
+            **{field: value for field, value in matched.items() if value},
         }
-    else:
-        # Provide default required values if no address is available
-        shipment_data["ship_to"] = {
-            "name": "Unknown Customer",
-            "phone": "000-000-0000",
-            "email": "unknown@example.com",
-            "company_name": "",
-            "address_line1": "Unknown Address",
-            "address_line2": "",
-            "address_line3": "",
-            "city_locality": "Unknown City",
-            "state_province": "Unknown State",
-            "postal_code": "00000",
-            "country_code": "US",
-            "address_residential_indicator": "unknown",
-            "instructions": "",
-            "geolocation": [],
-        }
+        validated[key] = True
+    return _address_validation_result(validated)
 
-    # Add ship_from address if available (REQUIRED FIELD)
-    if shipment_instance.ship_from_address:
-        shipment_data["ship_from"] = {
-            "name": shipment_instance.ship_from_address.name or "Unknown Sender",
-            "phone": shipment_instance.ship_from_address.phone or "000-000-0000",
-            "email": shipment_instance.ship_from_address.email or "unknown@example.com",
-            "address_line1": shipment_instance.ship_from_address.address_line1
-            or "Unknown Address",
-            "address_line2": shipment_instance.ship_from_address.address_line2 or "",
-            "address_line3": getattr(shipment_instance.ship_from_address, "address_line3", ""),
-            "city_locality": shipment_instance.ship_from_address.city or "Unknown City",
-            "state_province": shipment_instance.ship_from_address.state
-            or "Unknown State",
-            "postal_code": "38126",
-            "country_code": "US",
-            "address_residential_indicator": "yes" if shipment_instance.ship_from_address.is_residential else "unknown",
-            "instructions": getattr(shipment_instance.ship_from_address, "instructions", ""),
-        }
-    else:
-        # Provide default required values if no address is available
-        shipment_data["ship_from"] = {
-            "name": "Unknown Sender",
-            "phone": "000-000-0000",
-            "email": "unknown@example.com",
-            "company_name": "",
-            "address_line1": "Unknown Address",
-            "address_line2": "",
-            "address_line3": "",
-            "city_locality": "Unknown City",
-            "state_province": "Unknown State",
-            "postal_code": "00000",
-            "country_code": "US",
-            "address_residential_indicator": "unknown",
-            "instructions": "",
-        }
 
-    # Add items from shipment
-    items = []
-    if hasattr(shipment_instance, 'items'):
-        for shipment_item in shipment_instance.items.all():
-            item_data = {
-                "name": shipment_item.product.parent.name if hasattr(shipment_item.product, 'parent') else "Unknown Product",
-                "quantity": shipment_item.quantity,
+def _shipstation_date(value: date | datetime | None) -> str | None:
+    if not value:
+        return None
+    if isinstance(value, datetime):
+        value = value.date()
+    return f"{value.isoformat()}T00:00:00.000Z"
+
+
+def _deliver_by_date_for_shipment(shipment: Shipment) -> str | None:
+    deliver_by = shipment.due_date
+    if not deliver_by and shipment.order_id:
+        deliver_by = shipment.order.desired_delivery_date
+    return _shipstation_date(deliver_by)
+
+
+def _packages_payload_for_shipment(shipment: Shipment) -> list[dict[str, Any]]:
+    packages: list[dict[str, Any]] = []
+    for package in shipment.packages or []:
+        if not isinstance(package, dict):
+            continue
+
+        weight = package.get("weight") or {}
+        weight_value = weight.get("value")
+        if weight_value is None:
+            continue
+
+        payload: dict[str, Any] = {
+            "weight": {
+                "value": float(weight_value),
+                "unit": weight.get("unit") or "pound",
             }
-            
-            # Add SKU if available on the product
-            if hasattr(shipment_item.product, 'sku') and shipment_item.product.sku:
-                item_data["sku"] = shipment_item.product.sku
-            
-            # Add unit price if available
-            if shipment_item.unit_price:
-                item_data["unit_price"] = float(shipment_item.unit_price)
+        }
 
-            if shipment_item.amount:
-                item_data["shipping_amount"] = float(shipment_item.amount)
-            
-            # Add options for color and other variants
-            options = []
-            if shipment_item.color:
-                options.append({
-                    "name": "Color",
-                    "value": shipment_item.color
-                })
+        dimensions = package.get("dimensions") or {}
+        if all(
+            dimensions.get(key) is not None for key in ("length", "width", "height")
+        ):
+            payload["dimensions"] = {
+                "unit": dimensions.get("unit") or "inch",
+                "length": float(dimensions["length"]),
+                "width": float(dimensions["width"]),
+                "height": float(dimensions["height"]),
+            }
 
-            if shipment_item.product.name:
-                options.append({
-                    "name": "variant",
-                    "value": shipment_item.product.name
-                })
-            
-            # Add any other product attributes as options
-            # You can extend this based on your product model attributes
-            if hasattr(shipment_item.product, 'size') and shipment_item.product.size:
-                options.append({
-                    "name": "Size",
-                    "value": shipment_item.product.size
-                })
-            
-            if options:
-                item_data["options"] = options
-            
-            # Add external order item ID if linked to an order item
-            if shipment_item.client_order_item:
-                item_data["external_order_item_id"] = str(shipment_item.client_order_item.id)
-            
-            # Add product ID
-            if shipment_item.product.id:
-                item_data["product_id"] = str(shipment_item.product.id)
-            
-            # Add image URL if product has one
-            if hasattr(shipment_item.product, 'image_url') and shipment_item.product.image_url:
-                item_data["image_url"] = shipment_item.product.image_url
-            
-            # Add weight if product has weight information
-            if hasattr(shipment_item.product, 'weight') and shipment_item.product.weight:
-                item_data["weight"] = {
-                    "value": float(shipment_item.product.weight),
-                    "unit": getattr(shipment_item.product, 'weight_unit', 'ounce')
-                }
-            
-            items.append(item_data)
-    
-    shipment_data["items"] = items
+        packages.append(payload)
+    return packages
 
-    return shipment_data
+
+def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
+    shipstation_data = shipment.shipstation_data or {}
+    data: dict[str, Any] = {
+        "validate_address": "no_validation",
+        "external_shipment_id": str(shipment.id) if shipment.id else None,
+        "shipment_status": _SHIPMENT_STATUS_MAP.get(shipment.status.lower(), "pending"),
+        "create_sales_order": True,
+        "carrier_id": shipstation_data.get("carrier_id", ""),
+        "requested_shipment_service": shipstation_data.get(
+            "requested_shipment_service", ""
+        ),
+        "store_id": os.getenv("SHIPSTATION_STORE_ID"),
+        "notes_from_buyer": getattr(shipment, "notes_from_buyer", "LFB Shipment"),
+        "notes_for_gift": getattr(shipment, "notes_for_gift", ""),
+        "is_gift": getattr(shipment, "is_gift", False),
+        "zone": getattr(shipment, "zone", 0),
+        "display_scheme": getattr(shipment, "display_scheme", "paperless"),
+        "assigned_user": getattr(shipment, "assigned_user", ""),
+        "items": [],
+    }
+
+    # if shipment.tracking_number:
+    #     data["tracking_number"] = shipment.tracking_number
+
+    deliver_by_date = _deliver_by_date_for_shipment(shipment)
+    if deliver_by_date:
+        data["deliver_by_date"] = deliver_by_date
+
+    order = shipment.order
+    # if order:
+    #     bills = getattr(order, "bills", None)
+    #     if bills and bills.exists():
+    #         bill = bills.first()
+    #         if bill.total_amount:
+    #             data["amount_paid"] = {
+    #                 "currency": "USD",
+    #                 "amount": float(bill.total_amount),
+    #             }
+    #         if bill.tax_amount:
+    #             data["tax_paid"] = {"currency": "USD", "amount": float(bill.tax_amount)}
+
+    if shipment.ship_to_address:
+        data["ship_to"] = _address_from_model(
+            shipment.ship_to_address,
+            default_name="Unknown Customer",
+            default_email="unknown@example.com",
+        )
+    elif order and order.client:
+        data["ship_to"] = {
+            "name": order.client.name,
+            "phone": order.client.phone or "000-000-0000",
+            "company_name": order.client.name,
+            "address_line1": "ADDRESS UNKNOWN",
+            "city_locality": "ADDRESS UNKNOWN",
+            "state_province": _DEFAULT_US_STATE,
+            "postal_code": "00000",
+            "country_code": "US",
+            "address_residential_indicator": "unknown",
+        }
+
+    if shipment.ship_from_address:
+        data["ship_from"] = _address_from_model(
+            shipment.ship_from_address,
+            default_name="LOADED FOR BEAR",
+            default_email="billing@wearelfb.com",
+        )
+
+    if shipment.return_to_address:
+        data["return_to"] = _address_from_model(
+            shipment.return_to_address,
+            default_name="LOADED FOR BEAR",
+            default_email="billing@wearelfb.com",
+        )
+
+    if packages := _packages_payload_for_shipment(shipment):
+        data["packages"] = packages
+
+    for item in shipment.items.select_related("product", "product__parent"):
+        product = item.product
+        parent = getattr(product, "parent", None)
+        item_data: dict[str, Any] = {
+            "name": parent.name if parent else "Unknown Product",
+            "quantity": item.quantity,
+        }
+        if product.sku:
+            item_data["sku"] = product.sku
+        if item.unit_price:
+            item_data["unit_price"] = float(item.unit_price)
+        if item.amount:
+            item_data["shipping_amount"] = float(item.amount)
+
+        options = []
+        if item.color:
+            options.append({"name": "Color", "value": item.color})
+        if product.name:
+            options.append({"name": "variant", "value": product.name})
+        if getattr(product, "size", None):
+            options.append({"name": "Size", "value": product.size})
+        if options:
+            item_data["options"] = options
+
+        if item.client_order_item_id:
+            item_data["external_order_item_id"] = str(item.client_order_item_id)
+        if product.id:
+            item_data["product_id"] = str(product.id)
+        if getattr(product, "image_url", None):
+            item_data["image_url"] = product.image_url
+        if getattr(product, "weight", None):
+            item_data["weight"] = {
+                "value": float(product.weight),
+                "unit": getattr(product, "weight_unit", "ounce"),
+            }
+        data["items"].append(item_data)
+
+    return data
+
+
+def create_shipstation_shipment(shipment_data: dict[str, Any]) -> dict[str, Any] | None:
+    return _invoke("POST", "/v2/shipments", {"shipments": [shipment_data]})
+
+
+def update_shipstation_shipment(
+    shipment_id: str,
+    shipment_data: dict[str, Any],
+) -> dict[str, Any] | None:
+    return _invoke("PUT", f"/v2/shipments/{shipment_id}", shipment_data)
+
+
+def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
+    shipment_data = format_shipment_for_shipstation(shipment)
+    address_validation = _apply_validated_addresses(shipment_data)
+    shipment.shipstation_data = {
+        **(shipment.shipstation_data or {}),
+        **address_validation,
+    }
+
+    response = create_shipstation_shipment(shipment_data)
+    update_fields = ["shipstation_data", "updated_at"]
+
+    if response:
+        ss_shipment = response["shipments"][0]
+        shipment.is_shipstation_order = True
+        shipment.shipstation_shipment_id = ss_shipment["shipment_id"]
+        update_fields.extend(["is_shipstation_order", "shipstation_shipment_id"])
+
+        tracking_number = ss_shipment.get("tracking_number") or ""
+        if not tracking_number:
+            for package in ss_shipment.get("packages") or []:
+                tracking_number = package.get("tracking_number") or ""
+                if tracking_number:
+                    break
+        if tracking_number:
+            shipment.tracking_number = str(tracking_number).strip()
+            update_fields.append("tracking_number")
+
+        sales_order_id = ""
+        for ss_item in ss_shipment.get("items") or []:
+            sales_order_id = (ss_item.get("sales_order_id") or "").strip()
+            if sales_order_id:
+                break
+        if sales_order_id:
+            shipment.shipstation_sales_order_id = sales_order_id
+            update_fields.append("shipstation_sales_order_id")
+
+    shipment.save(update_fields=update_fields)
+
+    if not response:
+        return None
+
+    return {
+        **response,
+        **address_validation,
+    }

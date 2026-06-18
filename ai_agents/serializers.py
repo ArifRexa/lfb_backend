@@ -6,6 +6,7 @@ Serializers for chat sessions and messages.
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from ai_agents.models import (
+    ActionItemBadge,
     Badge,
     BadgeType,
     BadgeResolutionMethod,
@@ -546,4 +547,81 @@ class BadgeEscalateSerializer(serializers.Serializer):
     reason = serializers.CharField(
         required=False, default="", allow_blank=True,
         help_text="Optional note appended to resolution_note as [escalation reason]",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Action Item Badge serializers
+# ---------------------------------------------------------------------------
+
+
+class ActionItemBadgeListSerializer(BadgeListSerializer):
+    representor_serializers = {
+        **BadgeListSerializer.representor_serializers,
+        "delegated_to": UserBasicInfoSerializer,
+    }
+
+    class Meta(BadgeListSerializer.Meta):
+        model = ActionItemBadge
+        fields = BadgeListSerializer.Meta.fields + [
+            "source",
+            "source_meeting",
+            "source_email",
+            "title",
+            "suggested_assignee",
+            "is_external",
+            "priority",
+            "confidence",
+            "action_status",
+            "created_task",
+            "linked_task",
+            "delegated_to",
+            "expires_at",
+        ]
+        read_only_fields = fields
+
+
+class ActionItemBadgeDetailSerializer(ActionItemBadgeListSerializer):
+    class Meta(ActionItemBadgeListSerializer.Meta):
+        fields = ActionItemBadgeListSerializer.Meta.fields + [
+            "resolution_note",
+            "escalated_at",
+            "escalated_to",
+        ]
+        read_only_fields = fields
+
+
+class ActionItemBadgeAcceptSerializer(serializers.Serializer):
+    pass
+
+
+class ActionItemBadgeDelegateSerializer(serializers.Serializer):
+    delegate_to = serializers.IntegerField(
+        help_text="User ID to delegate this action item to",
+    )
+
+
+class ActionItemBadgeRejectSerializer(serializers.Serializer):
+    reason = serializers.CharField(
+        required=False, default="", allow_blank=True,
+        help_text="Optional reason for rejecting (used for AI learning)",
+    )
+
+
+class ActionItemBadgeLinkSerializer(serializers.Serializer):
+    task_id = serializers.IntegerField(
+        help_text="ID of the existing task to link to",
+    )
+
+
+class IntakeResolveSerializer(serializers.Serializer):
+    action = serializers.ChoiceField(
+        choices=["select_client", "pass", "disregard"],
+    )
+    project_id = serializers.IntegerField(required=False)
+    user_ids = serializers.ListField(
+        child=serializers.IntegerField(),
+        required=False,
+        default=[],
+        help_text="User IDs to pass the intake to (for 'pass' action)",
     )

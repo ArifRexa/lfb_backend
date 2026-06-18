@@ -9,3 +9,4 @@ class UserPreference(models.Model):
     menu_preferences = models.JSONField(default=dict, blank=True)
     task_filters = models.JSONField(default=dict, blank=True)
     project_filters = models.JSONField(default=dict, blank=True)
+    production_timeline_filters = models.JSONField(default=dict, blank=True)
