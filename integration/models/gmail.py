@@ -595,6 +595,12 @@ class SenderProjectMapping(ModelMixin):
         default=MappingConfidence.AUTO,
     )
     times_used = models.PositiveIntegerField(default=1)
+    times_accepted = models.PositiveIntegerField(
+        default=0, help_text="Badge acceptances for items routed via this mapping"
+    )
+    times_rejected = models.PositiveIntegerField(
+        default=0, help_text="Badge rejections for items routed via this mapping"
+    )
     last_used = models.DateTimeField(auto_now=True)
     is_active = models.BooleanField(default=True)
 
