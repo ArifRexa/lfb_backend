@@ -119,10 +119,10 @@ def portfolio_summary(request):
     start = end.replace(day=1)
     prior_start = (start - timedelta(days=1)).replace(day=1)
     
-    from apps.client.models import Client  # ADAPT import
+    from user.models import ClientUser
     
     rows = []
-    for client in Client.objects.filter(has_social_contract=True):
+    for client in ClientUser.objects.filter(has_social_contract=True):
         items = ContentItem.objects.filter(
             client=client, status='deployed',
             deployed_at__date__gte=start, deployed_at__date__lte=end,
