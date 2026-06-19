@@ -316,3 +316,102 @@ class TestGetProjectHealth(AgendaTestMixin, TestCase):
         result = WeeklyAgendaService._get_project_health(self.owner)
 
         self.assertEqual(result["at_risk_count"], 0)
+
+
+class TestBuildAgenda(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_build_full_agenda_with_all_sections(self):
+        """Full agenda includes all 5 sections."""
+        today = timezone.now()
+        self._create_action_badge(self.owner, source="email")
+        Task.objects.create(
+            name="Due soon", project=self.project,
+            due_at=today + timedelta(days=2),
+            status=TaskStatusChoices.PENDING, assignee=self.owner,
+        )
+
+        from integration.services.agenda import WeeklyAgendaService
+        agenda = WeeklyAgendaService.build_full_agenda(self.owner)
+
+        self.assertIn("action_items", agenda)
+        self.assertIn("tasks", agenda)
+        self.assertIn("emails", agenda)
+        self.assertIn("learning", agenda)
+        self.assertIn("projects", agenda)
+
+    def test_build_full_agenda_empty_user(self):
+        """User with zero items returns empty sections but valid structure."""
+        from integration.services.agenda import WeeklyAgendaService
+        agenda = WeeklyAgendaService.build_full_agenda(self.other_user)
+
+        total = (
+            agenda["action_items"]["email"]["count"]
+            + agenda["action_items"]["fireflies"]["count"]
+            + agenda["tasks"].get("due_this_week", {}).get("count", 0)
+            + agenda["tasks"]["overdue"]["count"]
+        )
+        self.assertEqual(total, 0)
+
+    def test_build_lite_agenda_no_learning_or_projects(self):
+        """Lite agenda skips learning and projects sections."""
+        from integration.services.agenda import WeeklyAgendaService
+        agenda = WeeklyAgendaService.build_lite_agenda(self.owner)
+
+        self.assertIn("action_items", agenda)
+        self.assertIn("tasks", agenda)
+        self.assertNotIn("learning", agenda)
+        self.assertNotIn("projects", agenda)
+
+    def test_build_lite_agenda_today_tasks_only(self):
+        """Lite tasks use due_today, not due_this_week."""
+        from integration.services.agenda import WeeklyAgendaService
+        agenda = WeeklyAgendaService.build_lite_agenda(self.owner)
+
+        self.assertIn("due_today", agenda["tasks"])
+        self.assertNotIn("due_this_week", agenda["tasks"])
+
+
+class TestFormatAgendaText(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_format_full_contains_all_sections(self):
+        """Formatted full text has all section headers."""
+        from integration.services.agenda import WeeklyAgendaService
+        agenda = WeeklyAgendaService.build_full_agenda(self.owner)
+        text = WeeklyAgendaService.format_agenda_text(agenda, "full")
+
+        self.assertIn("Weekly Agenda", text)
+        self.assertIn("Action Items", text)
+        self.assertIn("Tasks", text)
+
+    def test_format_lite_shorter(self):
+        """Lite format does not include Learning or Projects sections."""
+        from integration.services.agenda import WeeklyAgendaService
+        agenda = WeeklyAgendaService.build_lite_agenda(self.owner)
+        text = WeeklyAgendaService.format_agenda_text(agenda, "lite")
+
+        self.assertIn("Daily Briefing", text)
+        self.assertNotIn("Learning", text)
+        self.assertNotIn("Projects", text)
+
+    def test_format_truncation_under_2k(self):
+        """Output stays under 2000 chars even with lots of data."""
+        now = timezone.now()
+        for i in range(20):
+            self._create_action_badge(self.owner, source="email", title=f"Long action item number {i} with extra text padding")
+            Task.objects.create(
+                name=f"Task {i} with a fairly long name for testing truncation behavior",
+                project=self.project, due_at=now + timedelta(days=i % 7),
+                status=TaskStatusChoices.PENDING, assignee=self.owner,
+            )
+
+        from integration.services.agenda import WeeklyAgendaService
+        agenda = WeeklyAgendaService.build_full_agenda(self.owner)
+        text = WeeklyAgendaService.format_agenda_text(agenda, "full")
+
+        self.assertLessEqual(len(text), 2000)

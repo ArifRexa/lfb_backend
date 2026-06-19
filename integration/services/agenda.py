@@ -184,3 +184,127 @@ class WeeklyAgendaService:
             "at_risk": at_risk,
             "blocked_count": blocked_count,
         }
+
+    @classmethod
+    def build_full_agenda(cls, user):
+        yesterday = timezone.now() - timedelta(days=1)
+        return {
+            "action_items": cls._get_action_item_badges(user, since=yesterday),
+            "tasks": cls._get_tasks_summary(user, week_range=True),
+            "emails": cls._get_email_status(user),
+            "learning": cls._get_learning_stats(days_back=7),
+            "projects": cls._get_project_health(user),
+        }
+
+    @classmethod
+    def build_lite_agenda(cls, user):
+        yesterday = timezone.now() - timedelta(days=1)
+        return {
+            "action_items": cls._get_action_item_badges(user, since=yesterday),
+            "tasks": cls._get_tasks_summary(user, week_range=False),
+            "emails": cls._get_email_status(user),
+        }
+
+    @classmethod
+    def has_actionable_items(cls, agenda):
+        ai = agenda.get("action_items", {})
+        total_badges = ai.get("email", {}).get("count", 0) + ai.get("fireflies", {}).get("count", 0)
+        tasks = agenda.get("tasks", {})
+        task_count = (
+            tasks.get("due_this_week", {}).get("count", 0)
+            + tasks.get("due_today", {}).get("count", 0)
+            + tasks.get("overdue", {}).get("count", 0)
+        )
+        email_count = agenda.get("emails", {}).get("unrouted_count", 0)
+        return (total_badges + task_count + email_count) > 0
+
+    @classmethod
+    def format_agenda_text(cls, agenda, scope):
+        lines = []
+        today_str = timezone.now().strftime("%B %d")
+
+        if scope == "full":
+            lines.append(f"\U0001f4cb Weekly Agenda — {today_str}")
+        else:
+            lines.append(f"\U0001f4cb Daily Briefing — {today_str}")
+
+        # Action items
+        ai = agenda.get("action_items", {})
+        email_c = ai.get("email", {}).get("count", 0)
+        ff_c = ai.get("fireflies", {}).get("count", 0)
+        total = email_c + ff_c
+        parts = []
+        if email_c:
+            parts.append(f"{email_c} email")
+        if ff_c:
+            parts.append(f"{ff_c} meetings")
+        source_str = f" ({', '.join(parts)})" if parts else ""
+
+        if scope == "lite":
+            new_email = ai.get("email", {}).get("new_count", 0)
+            new_ff = ai.get("fireflies", {}).get("new_count", 0)
+            new_total = new_email + new_ff
+            lines.append(f"\n\U0001f514 Action Items: {total} pending (+{new_total} new)")
+            for src in ("email", "fireflies"):
+                for item in ai.get(src, {}).get("items", [])[:2]:
+                    if item.get("age_days", 99) <= 1:
+                        lines.append(f"  New: \"{item['title']}\" ({src})")
+        else:
+            lines.append(f"\n\U0001f514 Action Items: {total} pending{source_str}")
+            shown = 0
+            for src in ("email", "fireflies"):
+                for item in ai.get(src, {}).get("items", []):
+                    if shown >= 3:
+                        break
+                    lines.append(f"  {item['priority'].title()}: \"{item['title']}\" ({src}, {item['age_days']}d old)")
+                    shown += 1
+            remaining = total - shown
+            if remaining > 0:
+                lines.append(f"  + {remaining} more")
+
+        # Tasks
+        tasks = agenda.get("tasks", {})
+        overdue_c = tasks.get("overdue", {}).get("count", 0)
+        if scope == "full":
+            week_c = tasks.get("due_this_week", {}).get("count", 0)
+            lines.append(f"\n\U0001f4cc Tasks This Week: {week_c} due ({overdue_c} overdue)")
+            for item in tasks.get("overdue", {}).get("items", [])[:2]:
+                lines.append(f"  OVERDUE: \"{item['name']}\" (due {item['due_date']})")
+            for item in tasks.get("due_this_week", {}).get("items", [])[:3]:
+                lines.append(f"  {item['due']}: \"{item['name']}\"")
+            total_shown = min(2, overdue_c) + min(3, week_c)
+            remaining = (week_c + overdue_c) - total_shown
+            if remaining > 0:
+                lines.append(f"  + {remaining} more")
+        else:
+            today_c = tasks.get("due_today", {}).get("count", 0)
+            lines.append(f"\n\U0001f4cc Today: {today_c} tasks due, {overdue_c} overdue")
+            for item in tasks.get("due_today", {}).get("items", [])[:3]:
+                lines.append(f"  \"{item['name']}\"")
+
+        # Emails (both scopes, brief)
+        emails = agenda.get("emails", {})
+        unrouted = emails.get("unrouted_count", 0)
+        if unrouted > 0:
+            lines.append(f"\n\U0001f4e7 Emails: {unrouted} unrouted")
+
+        # Full-only sections
+        if scope == "full":
+            learning = agenda.get("learning", {})
+            deact = learning.get("deactivated_count", 0)
+            trusted = learning.get("trusted_domains", 0)
+            noisy = learning.get("noisy_domains", 0)
+            if deact or trusted or noisy:
+                lines.append(f"\n\U0001f4ca Learning: {deact} sender deactivated, {trusted} trusted domains, {noisy} noisy domains")
+
+            projects = agenda.get("projects", {})
+            at_risk_c = projects.get("at_risk_count", 0)
+            if at_risk_c > 0:
+                lines.append(f"\n⚠️ Projects: {at_risk_c} at risk")
+                for p in projects.get("at_risk", [])[:3]:
+                    lines.append(f"  \"{p['name']}\" — deadline {p['due_date']}, {p['incomplete_tasks']}/{p['total_tasks']} tasks incomplete")
+
+        text = "\n".join(lines)
+        if len(text) > 2000:
+            text = text[:1950] + "\n  ... (truncated)"
+        return text
