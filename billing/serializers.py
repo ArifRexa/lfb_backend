@@ -442,7 +442,9 @@ class InvoiceSerializer(BaseModelSerializer):
 
         co_lines = data.get("customer_order_lines") or []
         if co_lines:
-            data["customer_order_lines"] = sorted(co_lines, key=lambda x: x.get("order", 0))
+            data["customer_order_lines"] = sorted(
+                co_lines, key=lambda x: x.get("order", 0)
+            )
 
         po_lines = data.get("purchase_order_lines") or []
         if not po_lines:
@@ -1154,3 +1156,15 @@ class AuditCOItemSerializer(BaseModelSerializer):
         data["purchase_order_items"] = purchase_order_items
         data["cost_tax"] = as_money(cost_tax)
         return data
+
+
+class InvoiceTaskLineMiniSerializer(BaseModelSerializer):
+    """
+    Mini serializer for InvoiceTaskLine to be used in TaskSerializer and other serializers that need to display the invoice task line
+    """
+
+    invoice_code = serializers.CharField(source="invoice.code", read_only=True)
+
+    class Meta:
+        model = InvoiceTaskLine
+        fields = ["id", "amount", "invoice", "invoice_code"]

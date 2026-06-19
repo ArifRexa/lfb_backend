@@ -128,7 +128,9 @@ class PartialUserCreationSerializer(BaseModelSerializer):
 class UserBasicInfoSerializer(BaseModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "name", "image", "email", "role"]
+        fields = ["id", "name", "image", "email", "role", "is_active", "last_login"]
+        ignore_always_exclude_fields = ["is_active"]
+
 
 
 class ClientUserListSerializer(BaseModelSerializer):

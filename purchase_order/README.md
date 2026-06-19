@@ -111,7 +111,7 @@ Standalone invoice extraction endpoint:
   - `library.Asset` via generic relation on `Order`
   - `ai_agents` (invoice extraction service + invoice schemas, badge models in tolerance helper)
 - External/API dependencies:
-  - `httpx` integration client for S&S Activewear (`purchase_order.integrations.s_and_s_activewear`)
+  - `httpx` integration client for S&S Activewear (`purchase_order.integrations.ssactivewear`)
   - Pandas in S&S product parsing helper
   - DRF + django-filter + drf-spectacular
   - Pydantic schemas for invoice matching response composition

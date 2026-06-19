@@ -65,6 +65,7 @@ class UserAdmin(_UserAdmin):
                     "superior",
                     "groups",
                     "user_permissions",
+                    "additional_roles",
                 ),
             },
         ),

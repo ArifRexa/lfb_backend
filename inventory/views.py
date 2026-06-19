@@ -48,7 +48,7 @@ from inventory.integration.shopify import (
     sync_product_with_variants,
 )
 from urllib3 import util
-from purchase_order.integrations.s_and_s_activewear import (
+from purchase_order.integrations.ssactivewear import (
     get_product_info_from_url as get_sns_product_info_from_url,
 )
 
@@ -360,7 +360,7 @@ class ProductViewSet(BaseModelViewSet):
                 data={"message": str(e)}, status=status.HTTP_400_BAD_REQUEST
             )
         return response.Response(data={"message": "Success"})
-    
+
     # New addition to inventory app:
     @action(detail=False, methods=["get"])
     def low_stock_report(self, request):
@@ -370,10 +370,10 @@ class ProductViewSet(BaseModelViewSet):
         Returns all products currently at or below their alert threshold.
         """
         from inventory.services.reorder import ReorderService
+
         service = ReorderService()
         alerts = service.check_all_stock_levels()
         return Response(alerts)
-
 
     @action(detail=True, methods=["get"])
     def reorder_recommendation(self, request, pk=None):
@@ -383,11 +383,11 @@ class ProductViewSet(BaseModelViewSet):
         Returns reorder recommendation for a specific product.
         """
         from inventory.services.reorder import ReorderService
+
         product = self.get_object()
         service = ReorderService()
         recommendation = service.generate_reorder_recommendation(product)
         return Response(recommendation)
-
 
     @action(detail=False, methods=["post"])
     def trigger_stock_check(self, request):
@@ -398,14 +398,17 @@ class ProductViewSet(BaseModelViewSet):
         Normally runs on schedule via Celery beat.
         """
         from inventory.services.reorder import ReorderService
+
         service = ReorderService()
         alerts = service.check_all_stock_levels()
         created = service.create_restock_alerts(alerts) if alerts else 0
-        return Response({
-            "alerts_found": len(alerts),
-            "alerts_created": created,
-        })
-    
+        return Response(
+            {
+                "alerts_found": len(alerts),
+                "alerts_created": created,
+            }
+        )
+
 
 # New addition to inventory app FOR STORE REORDER EMAIL GENERATION:
 @api_view(["POST"])

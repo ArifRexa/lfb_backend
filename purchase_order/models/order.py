@@ -22,6 +22,15 @@ class Order(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
+    task = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="purchase_orders",
+        help_text="Task to control the PO. i.e. update the status of the PO, create tasks for the PO, etc.",
+    )
+
     vendor = models.ForeignKey(
         "Vendor",
         on_delete=models.CASCADE,
@@ -71,6 +80,7 @@ class Order(ModelMixin):
     out_for_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
+    processed_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     original_send_message_id = models.CharField(
         max_length=255,
@@ -110,7 +120,7 @@ class Order(ModelMixin):
         max_length=128,
         blank=True,
         default="",
-        help_text="the order id from integration (think thread, sanmar, etc.) after the order is placed on the vendor",
+        help_text="Order ID from Vendors Portal",
     )
 
     shipping_cost = models.DecimalField(
@@ -123,6 +133,13 @@ class Order(ModelMixin):
     attn_to = models.CharField(max_length=255, blank=True, default="")
 
     assets = GenericRelation("library.Asset", related_query_name="purchase_order")
+
+    integration_data = models.JSONField(
+        default=dict,
+        blank=True,
+        null=True,
+        help_text="Data from the integration (think Thread, Sanmar, etc.)",
+    )
 
     @classmethod
     def generate_code(cls) -> int:
@@ -167,11 +184,18 @@ class Order(ModelMixin):
 
     @property
     def total(self) -> Decimal:
+        annotated_total = getattr(self, "_annotated_total", None)
+        if annotated_total is not None:
+            return annotated_total
         total = Decimal("0")
         for item in self.items.all():
             if item.amount:
                 total += item.amount
         return total
+
+    @total.setter
+    def total(self, value: Decimal) -> None:
+        self._annotated_total = value
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
