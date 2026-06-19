@@ -3,11 +3,11 @@
 Returns a normalised dict the Celery ingestion task writes into
 `PerformanceMetric` rows. Raw Graph payload is preserved on the model.
 
-Available metrics differ by media type:
-    - IG Reels:    plays, reach, total_interactions, likes, comments, shares, saved
-    - IG Image:    impressions, reach, engagement, likes, comments, saved
-    - IG Carousel: impressions, reach, engagement, likes, comments, saved
-    - IG Story:    impressions, reach, exits, replies, taps_forward, taps_back
+Available metrics differ by media type (via GET /{media-id}/insights):
+    - IG Reels:    views, reach, total_interactions, likes, comments, shares, saved
+    - IG Image:    views, reach, total_interactions, likes, comments, saved
+    - IG Carousel: views, reach, total_interactions, likes, comments, saved
+    - IG Story:    views, reach, exits, replies, taps_forward, taps_back
     - FB Post:     post_impressions, post_engaged_users, post_reactions_by_type_total,
                    post_clicks, post_video_views (if video)
 """
@@ -31,10 +31,11 @@ class MetaMetricsError(Exception):
     pass
 
 
+# `impressions` / `plays` are deprecated for media created after Jul 2024; use `views`.
 _IG_METRICS_BY_PLATFORM: dict[str, list[str]] = {
     PlatformChoices.IG_REEL: [
         "reach",
-        "plays",
+        "views",
         "likes",
         "comments",
         "shares",
@@ -42,8 +43,8 @@ _IG_METRICS_BY_PLATFORM: dict[str, list[str]] = {
         "total_interactions",
     ],
     PlatformChoices.IG_GRID: [
-        "impressions",
         "reach",
+        "views",
         "likes",
         "comments",
         "shares",
@@ -51,8 +52,8 @@ _IG_METRICS_BY_PLATFORM: dict[str, list[str]] = {
         "total_interactions",
     ],
     PlatformChoices.IG_CAROUSEL: [
-        "impressions",
         "reach",
+        "views",
         "likes",
         "comments",
         "shares",
@@ -60,8 +61,8 @@ _IG_METRICS_BY_PLATFORM: dict[str, list[str]] = {
         "total_interactions",
     ],
     PlatformChoices.IG_STORY: [
-        "impressions",
         "reach",
+        "views",
         "replies",
         "taps_forward",
         "taps_back",
@@ -115,27 +116,51 @@ def fetch_for_item(item: ContentItem) -> dict[str, Any] | None:
 
 
 def _fetch_ig(item: ContentItem, token: str) -> dict[str, Any]:
+    media_id = item.deployed_platform_id
     metrics = _IG_METRICS_BY_PLATFORM[item.platform]
     raw = _graph_get(
-        item.deployed_platform_id,
+        f"{media_id}/insights",
         params={"metric": ",".join(metrics), "access_token": token},
     )
 
-    bucket: dict[str, int] = {}
-    for entry in raw.get("data", []) or []:
-        name = entry.get("name")
-        values = entry.get("values") or []
-        value = values[0].get("value") if values else 0
-        bucket[name] = _coerce_int(value)
+    bucket = _parse_ig_insights_bucket(raw)
 
     reach = bucket.get("reach", 0)
-    impressions = bucket.get("impressions") or bucket.get("plays") or 0
+    impressions = (
+        bucket.get("views")
+        or bucket.get("impressions")
+        or bucket.get("plays")
+        or 0
+    )
     likes = bucket.get("likes", 0)
     comments = bucket.get("comments", 0)
     shares = bucket.get("shares", 0)
     saves = bucket.get("saved", 0)
-    interactions = bucket.get("total_interactions", likes + comments + shares + saves)
+
+    if item.platform == PlatformChoices.IG_STORY:
+        interactions = (
+            bucket.get("replies", 0)
+            + bucket.get("taps_forward", 0)
+            + bucket.get("taps_back", 0)
+        )
+    else:
+        interactions = bucket.get(
+            "total_interactions", likes + comments + shares + saves
+        )
+
+    # Fallback when insights are empty but public counts exist on the media node.
+    media_fields: dict[str, Any] = {}
+    if not interactions and item.platform != PlatformChoices.IG_STORY:
+        media_fields = _fetch_ig_media_fields(media_id, token)
+        likes = likes or _coerce_int(media_fields.get("like_count"))
+        comments = comments or _coerce_int(media_fields.get("comments_count"))
+        interactions = likes + comments + shares + saves
+
     engagement_rate = round((interactions / reach * 100), 2) if reach else 0
+
+    raw_payload: dict[str, Any] = {"insights": raw}
+    if media_fields:
+        raw_payload["media"] = media_fields
 
     return {
         "reach": reach,
@@ -145,8 +170,34 @@ def _fetch_ig(item: ContentItem, token: str) -> dict[str, Any]:
         "saves": saves,
         "shares": shares,
         "comments": comments,
-        "raw_payload": raw,
+        "raw_payload": raw_payload,
     }
+
+
+def _parse_ig_insights_bucket(raw: dict[str, Any]) -> dict[str, int]:
+    bucket: dict[str, int] = {}
+    for entry in raw.get("data", []) or []:
+        name = entry.get("name")
+        if not name:
+            continue
+        values = entry.get("values") or []
+        value = values[0].get("value") if values else 0
+        bucket[name] = _coerce_int(value)
+    return bucket
+
+
+def _fetch_ig_media_fields(media_id: str, token: str) -> dict[str, Any]:
+    try:
+        return _graph_get(
+            media_id,
+            params={
+                "fields": "like_count,comments_count",
+                "access_token": token,
+            },
+        )
+    except MetaMetricsError as exc:
+        logger.warning("IG media fields fallback failed for %s: %s", media_id, exc)
+        return {}
 
 
 # ----------------------------------------------------------------------
