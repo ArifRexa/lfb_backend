@@ -1,0 +1,156 @@
+"""
+Tests for WeeklyAgendaService — weekly/daily agenda system.
+
+Run:
+    MEILI_MASTER_KEY=test uv run python manage.py test integration.tests.test_agenda -v2
+"""
+import os
+os.environ.setdefault("MEILI_MASTER_KEY", "test-master-key-for-tests")
+os.environ.setdefault("OPENAI_API_KEY", "test-openai-key-for-tests")
+
+from datetime import timedelta
+
+from django.test import TestCase
+from django.utils import timezone
+from django.contrib.auth.hashers import make_password
+from django.contrib.contenttypes.models import ContentType
+
+from ai_agents.models import ActionItemBadge
+from integration.models import GmailEmail, GmailAccount, SenderProjectMapping
+from integration.models.extraction_feedback import ExtractionFeedback
+from integration.models.gmail import RoutingStatus
+from project.models import Project, Task
+from project.constants import TaskStatusChoices, ProjectStatusChoices
+from user.models import User
+from user.constants import UserRoleChoices
+
+
+class AgendaTestMixin:
+    """Shared setup for agenda tests."""
+
+    def _create_base_objects(self):
+        self.owner = User.objects.create(
+            email="owner@wearelfb.com",
+            name="Owner User",
+            username="owner",
+            role=UserRoleChoices.OWNER,
+            password=make_password("test"),
+            is_active=True,
+        )
+        self.other_user = User.objects.create(
+            email="other@wearelfb.com",
+            name="Other User",
+            username="other",
+            role=UserRoleChoices.OWNER,
+            password=make_password("test"),
+            is_active=True,
+        )
+        self.client_user = User.objects.create(
+            email="client@acme.com",
+            name="Client User",
+            username="clientuser",
+            role=UserRoleChoices.CLIENT,
+            password=make_password("test"),
+        )
+        self.project = Project.objects.create(
+            name="Test Project",
+            code="PRJ-001",
+            client=self.client_user,
+        )
+        self.gmail_account = GmailAccount.objects.create(
+            email_address="inbox@wearelfb.com",
+            user=self.owner,
+            access_token="test",
+            refresh_token="test",
+            token_expiry=timezone.now() + timedelta(hours=1),
+        )
+        self.email_ct = ContentType.objects.get_for_model(GmailEmail)
+        self.user_ct = ContentType.objects.get_for_model(User)
+
+    def _create_email(self, subject="Test email", sender="sender@acme.com"):
+        return GmailEmail.objects.create(
+            gmail_account=self.gmail_account,
+            message_id=f"msg-{timezone.now().timestamp()}",
+            thread_id="thread-001",
+            sender_email=sender,
+            subject=subject,
+            body_text="Test body",
+            received_at=timezone.now(),
+            project=self.project,
+            client=self.client_user,
+        )
+
+    def _create_action_badge(self, owner, source="email", status="pending", priority="medium", confidence=0.85, title="Test action"):
+        email = self._create_email() if source == "email" else None
+        return ActionItemBadge.objects.create(
+            badge_type="warning",
+            description=f"Action: {title}",
+            rule_key="email_action_item" if source == "email" else "fireflies_action_item",
+            content_type=self.email_ct if email else self.user_ct,
+            object_id=email.pk if email else owner.pk,
+            owner=owner,
+            source=source,
+            source_email=email,
+            title=title,
+            action_status=status,
+            priority=priority,
+            confidence=confidence,
+        )
+
+
+class TestGetActionItemBadges(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_action_item_badges_grouped_by_source(self):
+        """Email and fireflies badges separated in result."""
+        self._create_action_badge(self.owner, source="email", title="Email task")
+        self._create_action_badge(self.owner, source="email", title="Email task 2")
+        self._create_action_badge(self.owner, source="fireflies", title="Meeting task")
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_action_item_badges(self.owner)
+
+        self.assertEqual(result["email"]["count"], 2)
+        self.assertEqual(result["fireflies"]["count"], 1)
+        self.assertEqual(len(result["email"]["items"]), 2)
+        self.assertEqual(len(result["fireflies"]["items"]), 1)
+
+    def test_badges_filtered_by_owner(self):
+        """Only badges owned by requested user are returned."""
+        self._create_action_badge(self.owner, title="Mine")
+        self._create_action_badge(self.other_user, title="Not mine")
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_action_item_badges(self.owner)
+
+        total = result["email"]["count"] + result["fireflies"]["count"]
+        self.assertEqual(total, 1)
+
+    def test_resolved_badges_excluded(self):
+        """Badges with action_status not in pending/snoozed are excluded."""
+        self._create_action_badge(self.owner, status="pending")
+        self._create_action_badge(self.owner, status="accepted")
+        self._create_action_badge(self.owner, status="rejected")
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_action_item_badges(self.owner)
+
+        total = result["email"]["count"] + result["fireflies"]["count"]
+        self.assertEqual(total, 1)
+
+    def test_since_filter_for_lite(self):
+        """When since is provided, new_count only counts badges created after cutoff."""
+        old_badge = self._create_action_badge(self.owner, title="Old")
+        old_badge.created_at = timezone.now() - timedelta(days=3)
+        old_badge.save(update_fields=["created_at"])
+
+        self._create_action_badge(self.owner, title="New")
+
+        from integration.services.agenda import WeeklyAgendaService
+        yesterday = timezone.now() - timedelta(days=1)
+        result = WeeklyAgendaService._get_action_item_badges(self.owner, since=yesterday)
+
+        self.assertEqual(result["email"]["count"], 2)  # total pending
+        self.assertEqual(result["email"]["new_count"], 1)  # only new one
