@@ -502,3 +502,37 @@ class TestDailyAgendaTask(AgendaTestMixin, TestCase):
         result = generate_daily_agenda_task()
 
         self.assertEqual(result["agendas_created"], 0)
+
+
+class TestGetWeeklyAgendaTool(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_explicit_full_scope(self):
+        """Explicit full scope returns full agenda."""
+        self._create_action_badge(self.owner, source="email")
+
+        from ai_agents.tools.dashboard_tools import GetWeeklyAgendaTool
+        tool = GetWeeklyAgendaTool()
+        result = tool._run(user_id=self.owner.id, scope="full")
+
+        self.assertIn("Weekly Agenda", result["title"])
+
+    def test_explicit_lite_scope(self):
+        """Explicit lite scope returns lite regardless of day."""
+        self._create_action_badge(self.owner, source="email")
+
+        from ai_agents.tools.dashboard_tools import GetWeeklyAgendaTool
+        tool = GetWeeklyAgendaTool()
+        result = tool._run(user_id=self.owner.id, scope="lite")
+
+        self.assertIn("Daily Briefing", result["title"])
+
+    def test_empty_agenda(self):
+        """User with no items gets appropriate message."""
+        from ai_agents.tools.dashboard_tools import GetWeeklyAgendaTool
+        tool = GetWeeklyAgendaTool()
+        result = tool._run(user_id=self.owner.id, scope="lite")
+
+        self.assertIn("no actionable items", result["summary"].lower())
