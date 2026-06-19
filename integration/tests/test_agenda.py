@@ -154,3 +154,84 @@ class TestGetActionItemBadges(AgendaTestMixin, TestCase):
 
         self.assertEqual(result["email"]["count"], 2)  # total pending
         self.assertEqual(result["email"]["new_count"], 1)  # only new one
+
+
+class TestGetTasksSummary(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def _create_task(self, name, due_at, status=TaskStatusChoices.PENDING, assignee=None):
+        return Task.objects.create(
+            name=name,
+            project=self.project,
+            due_at=due_at,
+            status=status,
+            assignee=assignee or self.owner,
+        )
+
+    def test_week_range_returns_week_tasks(self):
+        """week_range=True returns tasks due in next 7 days."""
+        now = timezone.now()
+        self._create_task("Due today", now)
+        self._create_task("Due in 3 days", now + timedelta(days=3))
+        self._create_task("Due in 10 days", now + timedelta(days=10))
+        self._create_task("Overdue", now - timedelta(days=2))
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_tasks_summary(self.owner, week_range=True)
+
+        self.assertEqual(result["due_this_week"]["count"], 2)
+        self.assertEqual(result["overdue"]["count"], 1)
+
+    def test_today_only_returns_today_tasks(self):
+        """week_range=False returns only today's tasks."""
+        now = timezone.now()
+        self._create_task("Due today", now)
+        self._create_task("Due tomorrow", now + timedelta(days=1))
+        self._create_task("Overdue", now - timedelta(days=2))
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_tasks_summary(self.owner, week_range=False)
+
+        self.assertEqual(result["due_today"]["count"], 1)
+        self.assertEqual(result["overdue"]["count"], 1)
+
+    def test_completed_tasks_excluded(self):
+        """Completed/cancelled/archived tasks not counted."""
+        now = timezone.now()
+        self._create_task("Active", now, status=TaskStatusChoices.PENDING)
+        self._create_task("Done", now, status=TaskStatusChoices.COMPLETED)
+        self._create_task("Cancelled", now, status=TaskStatusChoices.CANCELLED)
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_tasks_summary(self.owner, week_range=False)
+
+        self.assertEqual(result["due_today"]["count"], 1)
+
+
+class TestGetEmailStatus(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_unrouted_email_count_and_samples(self):
+        """Returns count and oldest 3 unrouted emails."""
+        for i in range(5):
+            email = self._create_email(subject=f"Unrouted {i}", sender=f"s{i}@test.com")
+            email.routing_status = RoutingStatus.UNROUTED
+            email.save(update_fields=["routing_status"])
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_email_status(self.owner)
+
+        self.assertEqual(result["unrouted_count"], 5)
+        self.assertEqual(len(result["unrouted_samples"]), 3)
+
+    def test_no_unrouted_emails(self):
+        """Empty result when no unrouted emails."""
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_email_status(self.owner)
+
+        self.assertEqual(result["unrouted_count"], 0)
+        self.assertEqual(len(result["unrouted_samples"]), 0)
