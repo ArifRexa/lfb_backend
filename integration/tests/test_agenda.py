@@ -415,3 +415,90 @@ class TestFormatAgendaText(AgendaTestMixin, TestCase):
         text = WeeklyAgendaService.format_agenda_text(agenda, "full")
 
         self.assertLessEqual(len(text), 2000)
+
+
+from unittest.mock import patch
+
+
+class TestWeeklyAgendaTask(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_weekly_agenda_task_creates_badges(self):
+        """Task creates one badge per active user with actionable items."""
+        today = timezone.now()
+        self._create_action_badge(self.owner, source="email")
+        Task.objects.create(
+            name="Due soon", project=self.project,
+            due_at=today + timedelta(days=2),
+            status=TaskStatusChoices.PENDING, assignee=self.other_user,
+        )
+
+        from integration.tasks import generate_weekly_agenda_task
+        result = generate_weekly_agenda_task()
+
+        self.assertEqual(result["agendas_created"], 2)
+
+        owner_badge = ActionItemBadge.objects.filter(
+            owner=self.owner, rule_key="weekly_agenda",
+        ).first()
+        self.assertIsNotNone(owner_badge)
+        self.assertEqual(owner_badge.source, "bravo")
+        self.assertIn("Weekly Agenda", owner_badge.title)
+
+    def test_weekly_agenda_skips_empty_users(self):
+        """No badge created for users with zero actionable items."""
+        from integration.tasks import generate_weekly_agenda_task
+        result = generate_weekly_agenda_task()
+
+        self.assertEqual(result["agendas_created"], 0)
+        self.assertEqual(
+            ActionItemBadge.objects.filter(rule_key="weekly_agenda").count(), 0
+        )
+
+    def test_duplicate_prevention(self):
+        """Running task twice same day does not create duplicate badges."""
+        self._create_action_badge(self.owner, source="email")
+
+        from integration.tasks import generate_weekly_agenda_task
+        generate_weekly_agenda_task()
+        generate_weekly_agenda_task()
+
+        count = ActionItemBadge.objects.filter(
+            owner=self.owner, rule_key="weekly_agenda",
+            created_at__date=timezone.now().date(),
+        ).count()
+        self.assertEqual(count, 1)
+
+
+class TestDailyAgendaTask(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_daily_agenda_creates_lite_badges(self):
+        """Daily task creates lite badges."""
+        self._create_action_badge(self.owner, source="email")
+
+        from integration.tasks import generate_daily_agenda_task
+        result = generate_daily_agenda_task()
+
+        self.assertGreaterEqual(result["agendas_created"], 1)
+        badge = ActionItemBadge.objects.filter(
+            owner=self.owner, rule_key="daily_agenda",
+        ).first()
+        self.assertIsNotNone(badge)
+        self.assertIn("Daily Briefing", badge.title)
+
+    def test_no_active_users_returns_zero(self):
+        """Deactivated users produce no badges."""
+        self.owner.is_active = False
+        self.owner.save()
+        self.other_user.is_active = False
+        self.other_user.save()
+
+        from integration.tasks import generate_daily_agenda_task
+        result = generate_daily_agenda_task()
+
+        self.assertEqual(result["agendas_created"], 0)

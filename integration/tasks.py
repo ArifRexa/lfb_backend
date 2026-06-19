@@ -1982,3 +1982,80 @@ def escalate_stale_badges_task():
 
     logger.info(f"Escalated {escalated_count} stale badges")
     return {"status": "success", "escalated_count": escalated_count}
+
+
+# ============================================================================
+# Phase 4.2: Weekly/Daily Agenda Tasks
+# ============================================================================
+
+
+@shared_task(name="integration.generate_weekly_agenda")
+def generate_weekly_agenda_task():
+    """
+    Generate full weekly agenda badges for all active users.
+
+    Runs Monday 7 AM via Celery beat.
+    """
+    return _generate_agenda("full", "weekly_agenda")
+
+
+@shared_task(name="integration.generate_daily_agenda")
+def generate_daily_agenda_task():
+    """
+    Generate lite daily agenda badges for all active users.
+
+    Runs Tue-Fri 8 AM via Celery beat.
+    """
+    return _generate_agenda("lite", "daily_agenda")
+
+
+def _generate_agenda(scope, rule_key):
+    from django.contrib.contenttypes.models import ContentType
+
+    from ai_agents.models import ActionItemBadge
+    from integration.services.agenda import WeeklyAgendaService
+    from user.models import User
+
+    logger.info("Starting %s agenda generation", scope)
+    today = timezone.now().date()
+
+    users = User.objects.filter(is_active=True)
+    created = 0
+
+    for user in users:
+        already_exists = ActionItemBadge.objects.filter(
+            owner=user, rule_key=rule_key, created_at__date=today,
+        ).exists()
+        if already_exists:
+            continue
+
+        if scope == "full":
+            agenda = WeeklyAgendaService.build_full_agenda(user)
+        else:
+            agenda = WeeklyAgendaService.build_lite_agenda(user)
+
+        if not WeeklyAgendaService.has_actionable_items(agenda):
+            continue
+
+        text = WeeklyAgendaService.format_agenda_text(agenda, scope)
+        title_prefix = "Weekly Agenda" if scope == "full" else "Daily Briefing"
+        day_str = timezone.now().strftime("%B %d")
+
+        user_ct = ContentType.objects.get_for_model(User)
+        ActionItemBadge.objects.create(
+            badge_type="info",
+            description=text,
+            rule_key=rule_key,
+            content_type=user_ct,
+            object_id=user.pk,
+            owner=user,
+            source="bravo",
+            title=f"{title_prefix} — {day_str}",
+            action_status="pending",
+            priority="low",
+            confidence=1.0,
+        )
+        created += 1
+
+    logger.info("Generated %d %s agenda badges", created, scope)
+    return {"status": "success", "agendas_created": created}
