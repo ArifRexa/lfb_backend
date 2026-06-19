@@ -385,6 +385,7 @@ class ProcessEmailWithAiTaskTests(TestCase):
         self.user = _make_user("pm2@test.com", "PM User 2")
         self.gmail_account = _make_gmail_account(self.user)
         self.project = Project.objects.create(name="Test Project 2", created_by=self.user)
+        self.project.assignees.add(self.user)
 
     def _create_email(self, **overrides):
         defaults = {
@@ -403,10 +404,9 @@ class ProcessEmailWithAiTaskTests(TestCase):
         return GmailEmail.objects.create(**defaults)
 
     @patch("ai_agents.agents.gmail_sales_order_agent.run_gmail_sales_order_agent")
-    @patch("ai_agents.agents.gmail_project_task_agent.run_gmail_task_agent")
     @patch("integration.services.email_digest.EmailDigestService.digest")
     def test_informational_email_skips_agents(
-        self, mock_digest, mock_task_agent, mock_sales_agent,
+        self, mock_digest, mock_sales_agent,
     ):
         email = self._create_email()
         mock_digest.return_value = DigestResult(
@@ -419,7 +419,6 @@ class ProcessEmailWithAiTaskTests(TestCase):
 
         self.assertEqual(result["action_type"], "informational")
         self.assertTrue(result["agents_skipped"])
-        mock_task_agent.assert_not_called()
         mock_sales_agent.assert_not_called()
 
         email.refresh_from_db()
@@ -430,50 +429,43 @@ class ProcessEmailWithAiTaskTests(TestCase):
         self.assertEqual(email.processing_status, ProcessingStatus.COMPLETED)
 
     @patch("ai_agents.agents.gmail_sales_order_agent.run_gmail_sales_order_agent")
-    @patch("ai_agents.agents.gmail_project_task_agent.run_gmail_task_agent")
     @patch("integration.services.email_digest.EmailDigestService.digest")
-    def test_actionable_email_runs_agents_and_creates_comments(
-        self, mock_digest, mock_task_agent, mock_sales_agent,
+    def test_actionable_email_creates_badges(
+        self, mock_digest, mock_sales_agent,
     ):
         email = self._create_email()
-        task = Task.objects.create(
-            name="Existing task", project=self.project, created_by=self.user,
-        )
 
         mock_digest.return_value = DigestResult(
             ai_summary="Client requests update to existing task.",
             action_type="task_updated",
-            related_task_ids=[task.id],
+            related_task_ids=[],
+            action_items=[{
+                "title": "Update the thing",
+                "description": "Client wants the thing updated",
+                "suggested_assignee_email": None,
+                "priority": "high",
+                "confidence": 0.9,
+            }],
         )
-        mock_task_agent.return_value = {
-            "success": True,
-            "output": "Updated task.",
-            "metrics": {
-                "tasks_created_ids": [],
-                "tasks_updated_ids": [task.id],
-            },
-        }
         mock_sales_agent.return_value = {"success": False, "skipped": True}
 
         result = process_email_with_ai_task(email.id)
 
         self.assertEqual(result["status"], "success")
         self.assertEqual(result["action_type"], "task_updated")
-        mock_task_agent.assert_called_once()
+        self.assertEqual(result["badges_created"], 1)
+        self.assertNotIn("task_agent_success", result)
 
         email.refresh_from_db()
         self.assertTrue(email.task_processed)
-        self.assertEqual(email.task_comment_added_to_id, task.id)
 
-        comments = TaskComment.objects.filter(task=task)
-        self.assertEqual(comments.count(), 1)
-        self.assertIn("Email update:", comments.first().comment)
+        badges = ActionItemBadge.objects.filter(source="email", source_email=email)
+        self.assertEqual(badges.count(), 1)
 
     @patch("ai_agents.agents.gmail_sales_order_agent.run_gmail_sales_order_agent")
-    @patch("ai_agents.agents.gmail_project_task_agent.run_gmail_task_agent")
     @patch("integration.services.email_digest.EmailDigestService.digest")
     def test_no_project_returns_skipped(
-        self, mock_digest, mock_task_agent, mock_sales_agent,
+        self, mock_digest, mock_sales_agent,
     ):
         email = self._create_email(project=None)
 
@@ -483,10 +475,9 @@ class ProcessEmailWithAiTaskTests(TestCase):
         mock_digest.assert_not_called()
 
     @patch("ai_agents.agents.gmail_sales_order_agent.run_gmail_sales_order_agent")
-    @patch("ai_agents.agents.gmail_project_task_agent.run_gmail_task_agent")
     @patch("integration.services.email_digest.EmailDigestService.digest")
     def test_email_not_found_returns_error(
-        self, mock_digest, mock_task_agent, mock_sales_agent,
+        self, mock_digest, mock_sales_agent,
     ):
         result = process_email_with_ai_task(99999)
 
@@ -696,3 +687,95 @@ class CreateEmailActionBadgesTests(TestCase):
         self.assertIsNotNone(badge.expires_at)
         delta = badge.expires_at - timezone.now()
         self.assertAlmostEqual(delta.days, 5, delta=1)
+
+
+class ProcessEmailWithBadgesTests(TestCase):
+    """Tests for the rewired process_email_with_ai_task using badges."""
+
+    def setUp(self):
+        self.user = _make_user("pipeline_pm@wearelfb.com", "Pipeline PM", role=UserRoleChoices.OWNER)
+        self.project = Project.objects.create(name="Pipeline Test Project")
+        self.project.assignees.add(self.user)
+        self.gmail_account = _make_gmail_account(self.user)
+
+    def _create_email(self, subject="Test email", body="Do something please"):
+        return GmailEmail.objects.create(
+            gmail_account=self.gmail_account,
+            message_id=f"test-pipeline-{GmailEmail.objects.count()}",
+            thread_id=f"test-pipeline-thread-{GmailEmail.objects.count()}",
+            subject=subject,
+            sender_email="client@example.com",
+            body_text=body,
+            received_at=timezone.now(),
+            project=self.project,
+        )
+
+    @patch("ai_agents.agents.gmail_sales_order_agent.run_gmail_sales_order_agent")
+    @patch("integration.services.email_digest.EmailDigestService.digest")
+    def test_actionable_email_creates_badges_not_tasks(self, mock_digest, mock_sales):
+        mock_digest.return_value = DigestResult(
+            ai_summary="Client needs logo update.",
+            action_type="task_created",
+            related_task_ids=[],
+            action_items=[{
+                "title": "Update logo",
+                "description": "Update logo per brand guide",
+                "suggested_assignee_email": None,
+                "priority": "high",
+                "confidence": 0.9,
+            }],
+        )
+        mock_sales.return_value = {"success": False, "skipped": True}
+
+        email = self._create_email()
+        result = process_email_with_ai_task(email.id)
+
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["action_type"], "task_created")
+        self.assertEqual(result["badges_created"], 1)
+        self.assertNotIn("task_agent_success", result)
+
+        badges = ActionItemBadge.objects.filter(source="email", source_email=email)
+        self.assertEqual(badges.count(), 1)
+        self.assertEqual(badges.first().title, "Update logo")
+
+        email.refresh_from_db()
+        self.assertTrue(email.task_processed)
+        self.assertIsNotNone(email.processed_at)
+
+    @patch("integration.services.email_digest.EmailDigestService.digest")
+    def test_informational_email_skips_badges_and_agents(self, mock_digest):
+        mock_digest.return_value = DigestResult(
+            ai_summary="Status update.",
+            action_type="informational",
+            related_task_ids=[],
+            action_items=[],
+        )
+
+        email = self._create_email(subject="FYI", body="Just an update")
+        result = process_email_with_ai_task(email.id)
+
+        self.assertTrue(result["agents_skipped"])
+        self.assertEqual(ActionItemBadge.objects.count(), 0)
+
+    @patch("ai_agents.agents.gmail_sales_order_agent.run_gmail_sales_order_agent")
+    @patch("integration.services.email_digest.EmailDigestService.digest")
+    def test_sales_order_agent_still_runs_when_client_linked(self, mock_digest, mock_sales):
+        mock_digest.return_value = DigestResult(
+            ai_summary="Order request.",
+            action_type="order_created",
+            related_task_ids=[],
+            action_items=[],
+        )
+        mock_sales.return_value = {"success": True}
+
+        email = self._create_email(subject="PO#1234", body="Order 500 shirts")
+        # Link a client to the email
+        client_user = _make_user("testclient@example.com", "Test Client", role=UserRoleChoices.CLIENT)
+        email.client = client_user
+        email.save(update_fields=["client"])
+
+        result = process_email_with_ai_task(email.id)
+
+        mock_sales.assert_called_once()
+        self.assertTrue(result["sales_order_agent_success"])

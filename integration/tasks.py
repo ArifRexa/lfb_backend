@@ -448,16 +448,14 @@ def fetch_emails_for_sender_task(
 def process_email_with_ai_task(email_id: int):
     """
     Process a Gmail email with AI:
-    1. Digest — classify and summarize (gpt-4o-mini structured output)
-    2. Task agent — create/update tasks (if actionable)
-    3. Sales order agent — create orders (if actionable + client linked)
-    4. Post-process — TaskComments, tracking FKs
+    1. Digest — classify, summarize, extract action items (gpt-4o-mini)
+    2. Gate — skip non-actionable emails
+    3. Create ActionItemBadges from extracted action items
+    4. Sales order agent — create orders (if actionable + client linked)
     """
-    from ai_agents.agents.gmail_project_task_agent import run_gmail_task_agent
     from ai_agents.agents.gmail_sales_order_agent import run_gmail_sales_order_agent
     from integration.models import GmailEmail, ProcessingStatus
     from integration.services.email_digest import EmailDigestService
-    from project.models import Task, TaskComment
 
     logger.info(f"Starting process_email_with_ai for email_id={email_id}")
 
@@ -476,7 +474,8 @@ def process_email_with_ai_task(email_id: int):
         email.processing_status = ProcessingStatus.PROCESSING
         email.save(update_fields=["processing_status"])
 
-        # ----- Build existing tasks list (reused by digest + task agent) -----
+        # ----- Build existing tasks list for digest context -----
+        from project.models import Task
         existing_tasks_qs = Task.objects.filter(project=project).order_by("-created_at")
         existing_tasks_simple = [
             {"id": t.id, "name": t.name, "status": t.status}
@@ -484,7 +483,7 @@ def process_email_with_ai_task(email_id: int):
         ]
 
         # =====================================================================
-        # STEP 1: AI Digest — classify + summarize
+        # STEP 1: AI Digest — classify + summarize + extract action items
         # =====================================================================
         digest = EmailDigestService.digest(
             subject=email.subject or "",
@@ -501,11 +500,12 @@ def process_email_with_ai_task(email_id: int):
 
         logger.info(
             f"Email {email_id} digest: action_type={digest.action_type}, "
+            f"action_items={len(digest.action_items)}, "
             f"related_tasks={digest.related_task_ids}"
         )
 
         # =====================================================================
-        # STEP 2: Gate — skip agents for non-actionable emails
+        # STEP 2: Gate — skip for non-actionable emails
         # =====================================================================
         if digest.action_type in ("informational", "no_action"):
             email.processing_status = ProcessingStatus.COMPLETED
@@ -517,8 +517,9 @@ def process_email_with_ai_task(email_id: int):
                     "ai_summary": digest.ai_summary,
                     "action_type": digest.action_type,
                     "related_task_ids": digest.related_task_ids,
+                    "action_items_count": 0,
                 },
-                "task_agent": {"skipped": True, "reason": digest.action_type},
+                "badges": {"skipped": True, "reason": digest.action_type},
                 "sales_order_agent": {"skipped": True, "reason": digest.action_type},
             }
             email.save(update_fields=[
@@ -534,32 +535,23 @@ def process_email_with_ai_task(email_id: int):
             }
 
         # =====================================================================
-        # STEP 3: Task agent (existing functionality)
+        # STEP 3: Create ActionItemBadges from extracted action items
         # =====================================================================
-        formatted_tasks = _build_formatted_tasks(existing_tasks_qs)
-
-        email_data = {
-            "user": email.sender_name or email.sender_email,
-            "email": email.sender_email,
-            "subject": email.subject,
-            "body": email.body_text or email.body_html or "",
-            "received_at": email.received_at.isoformat() if email.received_at else None,
-            "ai_summary": digest.ai_summary,
-        }
-
-        logger.info(f"Running GmailProjectTaskAgent for email {email_id}...")
-        task_agent_result = run_gmail_task_agent(
-            project_id=project.id,
-            project_name=project.name,
-            email=email_data,
-            existing_tasks=formatted_tasks,
-        )
+        badge_result = _create_email_action_badges(email, digest)
 
         # =====================================================================
         # STEP 4: Sales order agent (if client linked)
         # =====================================================================
         sales_order_result = {"success": False, "skipped": True, "reason": "No client linked"}
         if client:
+            email_data = {
+                "user": email.sender_name or email.sender_email,
+                "email": email.sender_email,
+                "subject": email.subject,
+                "body": email.body_text or email.body_html or "",
+                "received_at": email.received_at.isoformat() if email.received_at else None,
+                "ai_summary": digest.ai_summary,
+            }
             logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
             sales_order_result = run_gmail_sales_order_agent(
                 email=email_data,
@@ -570,21 +562,16 @@ def process_email_with_ai_task(email_id: int):
             )
 
         # =====================================================================
-        # STEP 5: Post-processing — TaskComments + tracking FKs
+        # STEP 5: Finalize
         # =====================================================================
-        _post_process_agent_results(
-            email=email,
-            digest=digest,
-            task_agent_result=task_agent_result,
-        )
-
         combined_result = {
             "digest": {
                 "ai_summary": digest.ai_summary,
                 "action_type": digest.action_type,
                 "related_task_ids": digest.related_task_ids,
+                "action_items_count": len(digest.action_items),
             },
-            "task_agent": task_agent_result,
+            "badges": badge_result,
             "sales_order_agent": sales_order_result,
         }
         email.processing_status = ProcessingStatus.COMPLETED
@@ -595,14 +582,12 @@ def process_email_with_ai_task(email_id: int):
         email.save(update_fields=[
             "processing_status", "is_processed_by_ai",
             "task_processed", "processed_at", "ai_processing_result",
-            "task_created", "task_comment_added_to",
         ])
 
         logger.info(
             f"AI processing completed for email {email_id}: "
             f"action_type={digest.action_type}, "
-            f"tasks_created={task_agent_result.get('metrics', {}).get('tasks_created_ids', [])}, "
-            f"tasks_updated={task_agent_result.get('metrics', {}).get('tasks_updated_ids', [])}"
+            f"badges={badge_result}"
         )
 
         return {
@@ -610,7 +595,8 @@ def process_email_with_ai_task(email_id: int):
             "email_id": email_id,
             "project_id": project.id,
             "action_type": digest.action_type,
-            "task_agent_success": task_agent_result.get("success", False),
+            "badges_created": badge_result["action_badges_created"],
+            "clarifications_created": badge_result["clarification_badges_created"],
             "sales_order_agent_success": sales_order_result.get("success", False),
         }
 
