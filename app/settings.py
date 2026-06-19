@@ -325,6 +325,16 @@ CELERY_BEAT_SCHEDULE = {
         "task": "purchase_order.scan_stale_vendor_pos",
         "schedule": crontab(hour=9, minute=0),  # Daily at 9:00 AM
     },
+    # Phase 4.2: Weekly agenda — full Monday briefing
+    "generate-weekly-agenda": {
+        "task": "integration.generate_weekly_agenda",
+        "schedule": crontab(hour=7, minute=0, day_of_week=1),  # Monday 7 AM
+    },
+    # Phase 4.2: Daily agenda — lite Tue-Fri briefing
+    "generate-daily-agenda": {
+        "task": "integration.generate_daily_agenda",
+        "schedule": crontab(hour=8, minute=0, day_of_week="2-5"),  # Tue-Fri 8 AM
+    },
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
