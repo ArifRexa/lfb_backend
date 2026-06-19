@@ -691,12 +691,14 @@ def _post_process_agent_results(*, email, digest, task_agent_result):
 def _create_email_action_badges(email, digest):
     """
     Create ActionItemBadges from email digest action items.
-    Mirrors Fireflies badge creation pattern with same confidence thresholds.
+    Mirrors Fireflies badge creation pattern with confidence thresholds
+    adjusted by the learning loop.
     """
     from ai_agents.models import ActionItemBadge
     from django.contrib.contenttypes.models import ContentType
     from django.utils import timezone as tz
     from datetime import timedelta
+    from integration.services.learning import RoutingLearningService
 
     action_items = digest.action_items
     if not action_items:
@@ -710,6 +712,11 @@ def _create_email_action_badges(email, digest):
     email_ct = ContentType.objects.get_for_model(email)
     expires_default = tz.now() + timedelta(days=5)
 
+    sender = (email.sender_email or "").lower()
+    sender_domain = sender.split("@")[-1] if "@" in sender else ""
+    action_threshold = RoutingLearningService.get_confidence_threshold(sender_domain)
+    drop_threshold = action_threshold - 0.2
+
     action_count = 0
     clarification_count = 0
     dropped_count = 0
@@ -717,11 +724,11 @@ def _create_email_action_badges(email, digest):
     for item in action_items:
         confidence = float(item.get("confidence", 0.8))
 
-        if confidence < 0.5:
+        if confidence < drop_threshold:
             dropped_count += 1
             continue
 
-        if confidence >= 0.7:
+        if confidence >= action_threshold:
             ActionItemBadge.objects.create(
                 badge_type="warning",
                 description=item.get("description", ""),
@@ -740,7 +747,6 @@ def _create_email_action_badges(email, digest):
             )
             action_count += 1
         else:
-            # 0.5 <= confidence < 0.7 → clarification badge
             ActionItemBadge.objects.create(
                 badge_type="bravo",
                 description=item.get("description", ""),
@@ -759,8 +765,8 @@ def _create_email_action_badges(email, digest):
             clarification_count += 1
 
     logger.info(
-        "Email %s badge creation: %d action, %d clarification, %d dropped",
-        email.id, action_count, clarification_count, dropped_count,
+        "Email %s badge creation: %d action, %d clarification, %d dropped (threshold=%.2f)",
+        email.id, action_count, clarification_count, dropped_count, action_threshold,
     )
 
     return {

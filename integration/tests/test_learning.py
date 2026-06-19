@@ -18,6 +18,8 @@ from integration.models import GmailEmail, GmailAccount, SenderProjectMapping
 from integration.models.extraction_feedback import ExtractionFeedback
 from integration.models.gmail import MappingConfidence
 from integration.services.learning import RoutingLearningService
+from unittest.mock import MagicMock
+from integration.tasks import _create_email_action_badges
 from project.models import Project
 from user.models import User
 from user.constants import UserRoleChoices
@@ -326,3 +328,101 @@ class GetSenderStatsTests(LearningServiceTestMixin, TestCase):
         self.assertEqual(stats["routing_times_rejected"], 2)
         self.assertEqual(stats["extraction_accepted"], 4)
         self.assertEqual(stats["extraction_rejected"], 1)
+
+
+class DynamicThresholdBadgeCreationTests(LearningServiceTestMixin, TestCase):
+    """Tests that _create_email_action_badges uses dynamic confidence threshold."""
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_uses_lowered_threshold_for_trusted_domain(self):
+        for i in range(6):
+            e = GmailEmail.objects.create(
+                gmail_account=self.gmail_account,
+                message_id=f"trusted-{i}",
+                thread_id=f"thread-trusted-{i}",
+                sender_email=f"user{i}@acme.com",
+                received_at=timezone.now(),
+            )
+            ExtractionFeedback.objects.create(
+                email=e,
+                sender_email=f"user{i}@acme.com",
+                sender_domain="acme.com",
+                total_items_extracted=3,
+                items_accepted=3,
+                items_rejected=0,
+            )
+
+        digest = MagicMock()
+        digest.action_items = [
+            {
+                "title": "Follow up on order",
+                "description": "Check order status",
+                "confidence": 0.6,
+                "priority": "medium",
+            }
+        ]
+
+        result = _create_email_action_badges(self.email, digest)
+
+        self.assertEqual(result["action_badges_created"], 1)
+        self.assertEqual(result["clarification_badges_created"], 0)
+
+    def test_uses_raised_threshold_for_noisy_domain(self):
+        for i in range(6):
+            e = GmailEmail.objects.create(
+                gmail_account=self.gmail_account,
+                message_id=f"noisy-{i}",
+                thread_id=f"thread-noisy-{i}",
+                sender_email=f"bot{i}@spam.org",
+                received_at=timezone.now(),
+            )
+            ExtractionFeedback.objects.create(
+                email=e,
+                sender_email=f"bot{i}@spam.org",
+                sender_domain="spam.org",
+                total_items_extracted=5,
+                items_accepted=1,
+                items_rejected=4,
+            )
+
+        noisy_email = GmailEmail.objects.create(
+            gmail_account=self.gmail_account,
+            message_id="noisy-new",
+            thread_id="thread-noisy-new",
+            sender_email="bot7@spam.org",
+            received_at=timezone.now(),
+            project=self.project,
+            client=self.client_user,
+        )
+
+        digest = MagicMock()
+        digest.action_items = [
+            {
+                "title": "Subscribe now",
+                "description": "Click here",
+                "confidence": 0.75,
+                "priority": "low",
+            }
+        ]
+
+        result = _create_email_action_badges(noisy_email, digest)
+
+        self.assertEqual(result["action_badges_created"], 0)
+        self.assertEqual(result["clarification_badges_created"], 1)
+
+    def test_default_threshold_without_feedback_data(self):
+        digest = MagicMock()
+        digest.action_items = [
+            {
+                "title": "Review docs",
+                "description": "Check the docs",
+                "confidence": 0.72,
+                "priority": "medium",
+            }
+        ]
+
+        result = _create_email_action_badges(self.email, digest)
+
+        self.assertEqual(result["action_badges_created"], 1)
