@@ -548,3 +548,151 @@ class ActionItemBadgeEmailSourceTests(TestCase):
         self.badge.refresh_from_db()
         self.assertEqual(self.badge.action_status, "delegated")
         self.assertEqual(self.badge.delegated_to, delegate_user)
+
+
+class CreateEmailActionBadgesTests(TestCase):
+    """Tests for _create_email_action_badges helper."""
+
+    def setUp(self):
+        self.user = _make_user("badges_pm@wearelfb.com", "Badge PM", role=UserRoleChoices.OWNER)
+        self.project = Project.objects.create(
+            name="Badge Test Project",
+        )
+        self.project.assignees.add(self.user)
+        self.gmail_account = _make_gmail_account(self.user)
+        self.email = GmailEmail.objects.create(
+            gmail_account=self.gmail_account,
+            message_id="test-msg-badges-001",
+            thread_id="test-thread-badges-001",
+            subject="Please handle these items",
+            sender_email="client@example.com",
+            received_at=timezone.now(),
+            project=self.project,
+        )
+
+    def test_high_confidence_creates_pending_badge(self):
+        from integration.tasks import _create_email_action_badges
+
+        digest = DigestResult(
+            ai_summary="Client requests two things.",
+            action_type="task_created",
+            related_task_ids=[],
+            action_items=[{
+                "title": "Update logo",
+                "description": "Update logo colors per brand guide",
+                "suggested_assignee_email": None,
+                "priority": "high",
+                "confidence": 0.85,
+            }],
+        )
+        result = _create_email_action_badges(self.email, digest)
+
+        self.assertEqual(result["action_badges_created"], 1)
+        badge = ActionItemBadge.objects.get(source="email", source_email=self.email)
+        self.assertEqual(badge.title, "Update logo")
+        self.assertEqual(badge.action_status, "pending")
+        self.assertEqual(badge.badge_type, "warning")
+        self.assertEqual(badge.priority, "high")
+        self.assertAlmostEqual(badge.confidence, 0.85)
+        self.assertEqual(badge.owner, self.user)
+        self.assertEqual(badge.rule_key, "email_action_item")
+
+    def test_medium_confidence_creates_clarification_badge(self):
+        from integration.tasks import _create_email_action_badges
+
+        digest = DigestResult(
+            ai_summary="Vague request from client.",
+            action_type="task_created",
+            related_task_ids=[],
+            action_items=[{
+                "title": "Maybe review something",
+                "description": "Client mentioned reviewing something unclear",
+                "suggested_assignee_email": None,
+                "priority": "low",
+                "confidence": 0.6,
+            }],
+        )
+        result = _create_email_action_badges(self.email, digest)
+
+        self.assertEqual(result["action_badges_created"], 0)
+        self.assertEqual(result["clarification_badges_created"], 1)
+        badge = ActionItemBadge.objects.get(source="bravo", source_email=self.email)
+        self.assertEqual(badge.badge_type, "bravo")
+        self.assertIn("Bravo needs help:", badge.title)
+
+    def test_low_confidence_dropped(self):
+        from integration.tasks import _create_email_action_badges
+
+        digest = DigestResult(
+            ai_summary="Mostly noise.",
+            action_type="task_created",
+            related_task_ids=[],
+            action_items=[{
+                "title": "Unclear item",
+                "description": "Something vague",
+                "suggested_assignee_email": None,
+                "priority": "low",
+                "confidence": 0.4,
+            }],
+        )
+        result = _create_email_action_badges(self.email, digest)
+
+        self.assertEqual(result["action_badges_created"], 0)
+        self.assertEqual(result["clarification_badges_created"], 0)
+        self.assertEqual(result["items_dropped"], 1)
+        self.assertEqual(ActionItemBadge.objects.count(), 0)
+
+    def test_empty_action_items_returns_zero_counts(self):
+        from integration.tasks import _create_email_action_badges
+
+        digest = DigestResult(
+            ai_summary="FYI email.",
+            action_type="informational",
+            related_task_ids=[],
+            action_items=[],
+        )
+        result = _create_email_action_badges(self.email, digest)
+
+        self.assertEqual(result["action_badges_created"], 0)
+        self.assertEqual(result["clarification_badges_created"], 0)
+        self.assertEqual(result["items_dropped"], 0)
+
+    def test_multiple_items_creates_multiple_badges(self):
+        from integration.tasks import _create_email_action_badges
+
+        digest = DigestResult(
+            ai_summary="Client wants three things.",
+            action_type="task_created",
+            related_task_ids=[],
+            action_items=[
+                {"title": "Item 1", "description": "Desc 1", "suggested_assignee_email": None, "priority": "high", "confidence": 0.9},
+                {"title": "Item 2", "description": "Desc 2", "suggested_assignee_email": None, "priority": "medium", "confidence": 0.8},
+                {"title": "Item 3", "description": "Desc 3", "suggested_assignee_email": None, "priority": "low", "confidence": 0.55},
+            ],
+        )
+        result = _create_email_action_badges(self.email, digest)
+
+        self.assertEqual(result["action_badges_created"], 2)
+        self.assertEqual(result["clarification_badges_created"], 1)
+
+    def test_badge_expires_in_5_days(self):
+        from integration.tasks import _create_email_action_badges
+
+        digest = DigestResult(
+            ai_summary="Action needed.",
+            action_type="task_created",
+            related_task_ids=[],
+            action_items=[{
+                "title": "Do thing",
+                "description": "Do the thing",
+                "suggested_assignee_email": None,
+                "priority": "medium",
+                "confidence": 0.85,
+            }],
+        )
+        _create_email_action_badges(self.email, digest)
+
+        badge = ActionItemBadge.objects.first()
+        self.assertIsNotNone(badge.expires_at)
+        delta = badge.expires_at - timezone.now()
+        self.assertAlmostEqual(delta.days, 5, delta=1)

@@ -702,6 +702,100 @@ def _post_process_agent_results(*, email, digest, task_agent_result):
             pass
 
 
+def _create_email_action_badges(email, digest):
+    """
+    Create ActionItemBadges from email digest action items.
+    Mirrors Fireflies badge creation pattern with same confidence thresholds.
+    """
+    from ai_agents.models import ActionItemBadge
+    from django.contrib.contenttypes.models import ContentType
+    from django.utils import timezone as tz
+    from datetime import timedelta
+
+    action_items = digest.action_items
+    if not action_items:
+        return {"action_badges_created": 0, "clarification_badges_created": 0, "items_dropped": 0}
+
+    owner = _resolve_badge_owner(email)
+    if not owner:
+        logger.warning("No badge owner for email %s, skipping badge creation", email.id)
+        return {"action_badges_created": 0, "clarification_badges_created": 0, "items_dropped": 0}
+
+    email_ct = ContentType.objects.get_for_model(email)
+    expires_default = tz.now() + timedelta(days=5)
+
+    action_count = 0
+    clarification_count = 0
+    dropped_count = 0
+
+    for item in action_items:
+        confidence = float(item.get("confidence", 0.8))
+
+        if confidence < 0.5:
+            dropped_count += 1
+            continue
+
+        if confidence >= 0.7:
+            ActionItemBadge.objects.create(
+                badge_type="warning",
+                description=item.get("description", ""),
+                rule_key="email_action_item",
+                content_type=email_ct,
+                object_id=email.pk,
+                owner=owner,
+                source="email",
+                source_email=email,
+                title=item.get("title", "Untitled Action Item")[:255],
+                suggested_assignee=item.get("suggested_assignee_email") or "",
+                priority=item.get("priority", "medium") if item.get("priority") in ("high", "medium", "low") else "medium",
+                confidence=confidence,
+                action_status="pending",
+                expires_at=expires_default,
+            )
+            action_count += 1
+        else:
+            # 0.5 <= confidence < 0.7 → clarification badge
+            ActionItemBadge.objects.create(
+                badge_type="bravo",
+                description=item.get("description", ""),
+                rule_key="email_clarification",
+                content_type=email_ct,
+                object_id=email.pk,
+                owner=owner,
+                source="bravo",
+                source_email=email,
+                title=f"Bravo needs help: {item.get('title', '')[:120]}",
+                suggested_assignee=item.get("suggested_assignee_email") or "",
+                confidence=confidence,
+                action_status="pending",
+                expires_at=expires_default,
+            )
+            clarification_count += 1
+
+    logger.info(
+        "Email %s badge creation: %d action, %d clarification, %d dropped",
+        email.id, action_count, clarification_count, dropped_count,
+    )
+
+    return {
+        "action_badges_created": action_count,
+        "clarification_badges_created": clarification_count,
+        "items_dropped": dropped_count,
+    }
+
+
+def _resolve_badge_owner(email):
+    """Resolve badge owner: first project assignee → email account owner."""
+    project = email.project
+    if project:
+        first_assignee = project.assignees.first()
+        if first_assignee:
+            return first_assignee
+    if email.gmail_account and email.gmail_account.user:
+        return email.gmail_account.user
+    return None
+
+
 @shared_task(name="integration.process_gmail_pubsub_notification")
 def process_gmail_pubsub_notification_task(gmail_account_id: int, new_history_id: str):
     """
