@@ -21,6 +21,7 @@ from integration.tasks import process_email_with_ai_task, _post_process_agent_re
 from integration.services.email_digest import (
     EmailDigestService,
     EmailDigestOutput,
+    ActionItemOutput,
     DigestResult,
     ACTION_TYPE_CHOICES,
 )
@@ -174,6 +175,72 @@ class EmailDigestServiceTests(SimpleTestCase):
         result = EmailDigestService.digest(**{**self.base_kwargs, "existing_tasks": []})
 
         self.assertEqual(result.action_type, "task_created")
+
+    @patch("ai_agents.agents.base.get_llm")
+    def test_digest_extracts_action_items(self, mock_get_llm):
+        mock_structured = MagicMock()
+        mock_structured.invoke.return_value = EmailDigestOutput(
+            ai_summary="Client requests logo update and brand review.",
+            action_type="task_created",
+            related_task_ids=[],
+            action_items=[
+                ActionItemOutput(
+                    title="Update logo colors",
+                    description="Update logo colors to match new brand guidelines",
+                    suggested_assignee_email="designer@wearelfb.com",
+                    priority="high",
+                    confidence=0.9,
+                ),
+                ActionItemOutput(
+                    title="Review brand guidelines doc",
+                    description="Review the brand guidelines document sent by client",
+                    suggested_assignee_email=None,
+                    priority="medium",
+                    confidence=0.75,
+                ),
+            ],
+        )
+        mock_llm = MagicMock()
+        mock_llm.with_structured_output.return_value = mock_structured
+        mock_get_llm.return_value = mock_llm
+
+        result = EmailDigestService.digest(**self.base_kwargs)
+
+        self.assertEqual(len(result.action_items), 2)
+        self.assertEqual(result.action_items[0]["title"], "Update logo colors")
+        self.assertEqual(result.action_items[0]["confidence"], 0.9)
+        self.assertEqual(result.action_items[1]["suggested_assignee_email"], None)
+
+    @patch("ai_agents.agents.base.get_llm")
+    def test_digest_returns_empty_action_items_for_informational(self, mock_get_llm):
+        mock_structured = MagicMock()
+        mock_structured.invoke.return_value = EmailDigestOutput(
+            ai_summary="Status update from vendor.",
+            action_type="informational",
+            related_task_ids=[],
+            action_items=[],
+        )
+        mock_llm = MagicMock()
+        mock_llm.with_structured_output.return_value = mock_structured
+        mock_get_llm.return_value = mock_llm
+
+        result = EmailDigestService.digest(**self.base_kwargs)
+
+        self.assertEqual(result.action_items, [])
+        self.assertEqual(result.action_type, "informational")
+
+    @patch("ai_agents.agents.base.get_llm")
+    def test_digest_llm_failure_returns_empty_action_items(self, mock_get_llm):
+        mock_llm = MagicMock()
+        mock_llm.with_structured_output.return_value = MagicMock(
+            invoke=MagicMock(side_effect=Exception("LLM timeout"))
+        )
+        mock_get_llm.return_value = mock_llm
+
+        result = EmailDigestService.digest(**self.base_kwargs)
+
+        self.assertEqual(result.action_items, [])
+        self.assertEqual(result.action_type, "no_action")
 
 
 # ============================================================================
