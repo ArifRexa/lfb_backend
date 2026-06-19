@@ -428,6 +428,16 @@ class AgentOrchestrator:
             if self._cancelled:
                 return
 
+            # Bravo Brain: JARVIS-style perceive→discover→plan→execute loop.
+            # Owns fresh turns when enabled; returns False to fall back to the
+            # existing routing (fast-lane direct commands, sticky conversations,
+            # and any plan it declines all flow through the gates below).
+            if getattr(settings, "BRAVO_BRAIN_ENABLED", False):
+                from ai_agents.brain.brain import BravoBrain
+
+                if await BravoBrain(self).run(user_message, state):
+                    return
+
             # If a domain agent is active, delegate directly (all roles).
             # Exception 1: if the client is in client_portal but expresses a
             # project creation intent, transfer to project_intake so the guided
