@@ -1094,6 +1094,7 @@ class ActionItemBadge(Badge):
         self.action_status = "accepted"
         self.resolve(method="bravo", note=f"Task #{task.id} created")
         self.save(update_fields=["created_task", "action_status"])
+        self._record_learning_feedback(accepted=True)
         return task
 
     def delegate(self, delegate_to_user):
@@ -1118,6 +1119,7 @@ class ActionItemBadge(Badge):
         self.action_status = "delegated"
         self.resolve(method="bravo", note=f"Task #{task.id} created, assigned to {delegate_to_user}")
         self.save(update_fields=["created_task", "delegated_to", "action_status"])
+        self._record_learning_feedback(accepted=True)
         return task
 
     def reject(self, reason=""):
@@ -1125,6 +1127,7 @@ class ActionItemBadge(Badge):
         self.action_status = "rejected"
         self.resolve(method="bravo", note=reason or "Marked as not needed")
         self.save(update_fields=["action_status"])
+        self._record_learning_feedback(accepted=False)
 
     def link_to_task(self, task):
         from django.utils import timezone
@@ -1132,10 +1135,21 @@ class ActionItemBadge(Badge):
         self.action_status = "linked"
         self.resolve(method="bravo", note=f"Linked to Task #{task.id}")
         self.save(update_fields=["linked_task", "action_status"])
+        self._record_learning_feedback(accepted=True)
 
     def _map_priority(self):
         mapping = {"high": 1, "medium": 3, "low": 5}
         return mapping.get(self.priority, 3)
+
+    def _record_learning_feedback(self, accepted: bool):
+        try:
+            from integration.services.learning import RoutingLearningService
+            RoutingLearningService.record_badge_feedback(self, accepted=accepted)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception(
+                "Learning feedback failed for badge %s", self.pk
+            )
 
 
 # ---------------------------------------------------------------------------
