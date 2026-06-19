@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 from django.test import SimpleTestCase, TestCase
 from django.utils import timezone
 
+from ai_agents.models import ActionItemBadge
 from integration.models import GmailEmail, ProcessingStatus
 from integration.models.gmail import GmailAccount
 from integration.tasks import process_email_with_ai_task, _post_process_agent_results
@@ -423,3 +424,60 @@ class ProcessEmailWithAiTaskTests(TestCase):
         result = process_email_with_ai_task(99999)
 
         self.assertEqual(result["status"], "error")
+
+
+class ActionItemBadgeEmailSourceTests(TestCase):
+    """Tests for ActionItemBadge accept/delegate with email source."""
+
+    def setUp(self):
+        from django.contrib.contenttypes.models import ContentType
+
+        self.user = _make_user("pm@wearelfb.com", "Project Manager", role=UserRoleChoices.OWNER)
+        self.project = Project.objects.create(
+            name="Test Project",
+            created_by=self.user,
+        )
+        self.gmail_account = _make_gmail_account(self.user)
+        self.email = GmailEmail.objects.create(
+            gmail_account=self.gmail_account,
+            message_id="test-msg-001",
+            thread_id="test-thread-001",
+            subject="Action needed",
+            sender_email="client@example.com",
+            received_at=timezone.now(),
+            project=self.project,
+        )
+        email_ct = ContentType.objects.get_for_model(GmailEmail)
+        self.badge = ActionItemBadge.objects.create(
+            badge_type="warning",
+            description="Review client feedback",
+            rule_key="email_action_item",
+            content_type=email_ct,
+            object_id=self.email.pk,
+            owner=self.user,
+            source="email",
+            source_email=self.email,
+            title="Review client feedback",
+            priority="high",
+            confidence=0.85,
+            action_status="pending",
+        )
+
+    def test_accept_creates_task_with_email_project(self):
+        task = self.badge.accept(creator=self.user)
+        self.assertEqual(task.project, self.project)
+        self.assertEqual(task.assignee, self.user)
+        self.assertEqual(task.priority, 1)  # high → 1
+        self.assertTrue(task.is_ai_generated)
+        self.badge.refresh_from_db()
+        self.assertEqual(self.badge.action_status, "accepted")
+        self.assertTrue(self.badge.is_resolved)
+
+    def test_delegate_creates_task_with_email_project(self):
+        delegate_user = _make_user("delegate@wearelfb.com", "Delegate User", role=UserRoleChoices.OWNER)
+        task = self.badge.delegate(delegate_user)
+        self.assertEqual(task.project, self.project)
+        self.assertEqual(task.assignee, delegate_user)
+        self.badge.refresh_from_db()
+        self.assertEqual(self.badge.action_status, "delegated")
+        self.assertEqual(self.badge.delegated_to, delegate_user)

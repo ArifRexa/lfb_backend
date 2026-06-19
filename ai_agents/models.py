@@ -1076,7 +1076,11 @@ class ActionItemBadge(Badge):
         from django.utils import timezone
         from project.models import Task
 
-        project = self.source_meeting.project if self.source_meeting else None
+        project = None
+        if self.source_meeting:
+            project = self.source_meeting.project
+        elif self.source_email:
+            project = self.source_email.project
         task = Task.objects.create(
             project=project,
             name=self.title or self.description[:255],
@@ -1096,7 +1100,11 @@ class ActionItemBadge(Badge):
         from django.utils import timezone
         from project.models import Task
 
-        project = self.source_meeting.project if self.source_meeting else None
+        project = None
+        if self.source_meeting:
+            project = self.source_meeting.project
+        elif self.source_email:
+            project = self.source_email.project
         task = Task.objects.create(
             project=project,
             name=self.title or self.description[:255],
