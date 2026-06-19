@@ -426,3 +426,90 @@ class DynamicThresholdBadgeCreationTests(LearningServiceTestMixin, TestCase):
         result = _create_email_action_badges(self.email, digest)
 
         self.assertEqual(result["action_badges_created"], 1)
+
+
+class EndToEndLearningTests(LearningServiceTestMixin, TestCase):
+    """E2E: badge resolution feeds back into future badge creation thresholds."""
+
+    def setUp(self):
+        self._create_base_objects()
+        SenderProjectMapping.objects.create(
+            sender_email="sender@acme.com",
+            sender_domain="acme.com",
+            project=self.project,
+            client=self.client_user,
+            confidence=MappingConfidence.AUTO,
+            times_used=5,
+        )
+
+    def test_accepted_badges_lower_future_threshold(self):
+        for i in range(6):
+            email = GmailEmail.objects.create(
+                gmail_account=self.gmail_account,
+                message_id=f"e2e-accept-{i}",
+                thread_id=f"thread-e2e-accept-{i}",
+                sender_email="sender@acme.com",
+                received_at=timezone.now(),
+                project=self.project,
+                client=self.client_user,
+            )
+            badge = ActionItemBadge.objects.create(
+                badge_type="warning",
+                description=f"Action {i}",
+                rule_key="email_action_item",
+                content_type=self.email_ct,
+                object_id=email.pk,
+                owner=self.owner,
+                source="email",
+                source_email=email,
+                title=f"Action {i}",
+                confidence=0.85,
+                action_status="pending",
+                expires_at=timezone.now() + timezone.timedelta(days=5),
+            )
+            badge.accept(creator=self.owner)
+
+        threshold = RoutingLearningService.get_confidence_threshold("acme.com")
+        self.assertEqual(threshold, 0.55)
+
+    def test_rejected_badges_raise_future_threshold(self):
+        for i in range(6):
+            email = GmailEmail.objects.create(
+                gmail_account=self.gmail_account,
+                message_id=f"e2e-reject-{i}",
+                thread_id=f"thread-e2e-reject-{i}",
+                sender_email="noisy@spammer.net",
+                received_at=timezone.now(),
+                project=self.project,
+                client=self.client_user,
+            )
+            badge = ActionItemBadge.objects.create(
+                badge_type="warning",
+                description=f"Noise {i}",
+                rule_key="email_action_item",
+                content_type=self.email_ct,
+                object_id=email.pk,
+                owner=self.owner,
+                source="email",
+                source_email=email,
+                title=f"Noise {i}",
+                confidence=0.85,
+                action_status="pending",
+                expires_at=timezone.now() + timezone.timedelta(days=5),
+            )
+            badge.reject(reason="Not relevant")
+
+        threshold = RoutingLearningService.get_confidence_threshold("spammer.net")
+        self.assertEqual(threshold, 0.85)
+
+    def test_rejections_deactivate_mapping(self):
+        mapping = SenderProjectMapping.objects.get(
+            sender_email="sender@acme.com", project=self.project,
+        )
+        SenderProjectMapping.objects.filter(pk=mapping.pk).update(times_accepted=1, times_rejected=3)
+
+        badge = self._create_email_badge()
+        badge.reject(reason="Bad routing")
+
+        mapping.refresh_from_db()
+        self.assertFalse(mapping.is_active)
