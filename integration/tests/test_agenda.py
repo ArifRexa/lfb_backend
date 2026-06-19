@@ -235,3 +235,84 @@ class TestGetEmailStatus(AgendaTestMixin, TestCase):
 
         self.assertEqual(result["unrouted_count"], 0)
         self.assertEqual(len(result["unrouted_samples"]), 0)
+
+
+class TestGetLearningStats(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_deactivated_mappings_counted(self):
+        """Counts mappings deactivated in last 7 days."""
+        SenderProjectMapping.objects.create(
+            sender_email="noisy@spam.com",
+            sender_domain="spam.com",
+            project=self.project,
+            is_active=False,
+        )
+        SenderProjectMapping.objects.create(
+            sender_email="good@acme.com",
+            sender_domain="acme.com",
+            project=self.project,
+            is_active=True,
+        )
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_learning_stats(days_back=7)
+
+        self.assertEqual(result["deactivated_count"], 1)
+
+    def test_domain_trust_levels(self):
+        """Counts trusted vs noisy domains based on ExtractionFeedback."""
+        email1 = self._create_email(sender="a@trusted.com")
+        ExtractionFeedback.objects.create(
+            email=email1, sender_email="a@trusted.com",
+            sender_domain="trusted.com",
+            total_items_extracted=10, items_accepted=9, items_rejected=1,
+        )
+        email2 = self._create_email(sender="b@noisy.com")
+        ExtractionFeedback.objects.create(
+            email=email2, sender_email="b@noisy.com",
+            sender_domain="noisy.com",
+            total_items_extracted=10, items_accepted=2, items_rejected=8,
+        )
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_learning_stats(days_back=7)
+
+        self.assertGreaterEqual(result["trusted_domains"], 1)
+        self.assertGreaterEqual(result["noisy_domains"], 1)
+
+
+class TestGetProjectHealth(AgendaTestMixin, TestCase):
+
+    def setUp(self):
+        self._create_base_objects()
+
+    def test_at_risk_projects(self):
+        """Projects with deadline within 7 days and incomplete tasks."""
+        today = timezone.now().date()
+        self.project.est_end_date = today + timedelta(days=5)
+        self.project.status = ProjectStatusChoices.IN_PROGRESS
+        self.project.save()
+        Task.objects.create(
+            name="Incomplete task", project=self.project,
+            status=TaskStatusChoices.PENDING, assignee=self.owner,
+        )
+        Task.objects.create(
+            name="Done task", project=self.project,
+            status=TaskStatusChoices.COMPLETED, assignee=self.owner,
+        )
+
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_project_health(self.owner)
+
+        self.assertEqual(result["at_risk_count"], 1)
+        self.assertEqual(result["at_risk"][0]["incomplete_tasks"], 1)
+
+    def test_no_at_risk_projects(self):
+        """No at-risk projects when deadlines are far away."""
+        from integration.services.agenda import WeeklyAgendaService
+        result = WeeklyAgendaService._get_project_health(self.owner)
+
+        self.assertEqual(result["at_risk_count"], 0)

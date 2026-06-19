@@ -103,3 +103,84 @@ class WeeklyAgendaService:
             "unrouted_count": unrouted_qs.count(),
             "unrouted_samples": samples,
         }
+
+    @classmethod
+    def _get_learning_stats(cls, days_back=7):
+        from django.db.models import Sum
+        from integration.models import SenderProjectMapping
+        from integration.models.extraction_feedback import ExtractionFeedback
+
+        cutoff = timezone.now() - timedelta(days=days_back)
+
+        deactivated = SenderProjectMapping.objects.filter(
+            is_active=False,
+            updated_at__gte=cutoff,
+        ).count()
+
+        domain_stats = (
+            ExtractionFeedback.objects.values("sender_domain")
+            .annotate(
+                total_accepted=Sum("items_accepted"),
+                total_rejected=Sum("items_rejected"),
+            )
+            .filter(total_accepted__gt=0)
+        )
+
+        trusted = 0
+        noisy = 0
+        for d in domain_stats:
+            total = (d["total_accepted"] or 0) + (d["total_rejected"] or 0)
+            if total < 3:
+                continue
+            rate = (d["total_accepted"] or 0) / total
+            if rate >= 0.8:
+                trusted += 1
+            elif rate < 0.3:
+                noisy += 1
+
+        return {
+            "deactivated_count": deactivated,
+            "trusted_domains": trusted,
+            "noisy_domains": noisy,
+        }
+
+    @classmethod
+    def _get_project_health(cls, user):
+        from project.models import Task, Project
+        from project.constants import TaskStatusChoices, ProjectStatusChoices
+
+        today = timezone.now().date()
+        week_end = today + timedelta(days=7)
+
+        at_risk_qs = Project.objects.filter(
+            est_end_date__gte=today,
+            est_end_date__lte=week_end,
+        ).exclude(
+            status__in=[ProjectStatusChoices.COMPLETED, ProjectStatusChoices.CANCELLED, ProjectStatusChoices.ARCHIVED],
+        )
+
+        at_risk = []
+        for p in at_risk_qs[:3]:
+            total = p.tasks.count()
+            incomplete = p.tasks.exclude(
+                status__in=[TaskStatusChoices.COMPLETED, TaskStatusChoices.CANCELLED],
+            ).count()
+            at_risk.append({
+                "id": p.id,
+                "name": p.name,
+                "code": p.code,
+                "due_date": str(p.est_end_date),
+                "total_tasks": total,
+                "incomplete_tasks": incomplete,
+            })
+
+        blocked_count = Task.objects.filter(
+            assignee=user,
+            status=TaskStatusChoices.BLOCKED,
+        ).count()
+
+        return {
+            "at_risk_count": at_risk_qs.count(),
+            "at_risk": at_risk,
+            "blocked_count": blocked_count,
+        }
