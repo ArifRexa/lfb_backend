@@ -16,6 +16,7 @@ orchestrator routing.
 """
 
 import logging
+import time
 from typing import List, Optional
 
 from asgiref.sync import sync_to_async
@@ -62,8 +63,15 @@ class BravoBrain:
 
         registry = await sync_to_async(get_registry_for_user)(self.orch.user)
 
+        # Context: focus (resolved entities) + recent turns so perception and
+        # planning can bind pronouns / follow-ups instead of guessing.
+        focus_text = self._focus_text(state)
+        history_text = self._history_text(state)
+
         # [1] PERCEIVE
-        frame = await sync_to_async(Perceiver().perceive)(user_message, registry)
+        frame = await sync_to_async(Perceiver().perceive)(
+            user_message, registry, focus_text, history_text
+        )
         await self._emit({
             "type": "brain_perceived",
             "mode": frame.mode,
@@ -84,7 +92,7 @@ class BravoBrain:
             return True
 
         # [2] DISCOVER → [3] PLAN
-        plan = await self._build_plan(user_message, frame, registry)
+        plan = await self._build_plan(user_message, frame, registry, focus_text)
         if plan is None:
             logger.info("[brain] no plan; falling back to existing routing")
             return False
@@ -93,9 +101,41 @@ class BravoBrain:
         await self._drive(user_message, frame, plan, [], preview_ok=False, state=state)
         return True
 
+    # -- context helpers --------------------------------------------------
+    @staticmethod
+    def _focus_text(state: dict) -> str:
+        """Readable focus summary (client/project/task/order in scope)."""
+        try:
+            focus = (state.get("agent_context") or {}).get("focus") or {}
+            if not focus:
+                return ""
+            from ai_agents.context.focus import format_focus_for_prompt
+
+            return format_focus_for_prompt(focus)
+        except Exception as exc:
+            logger.debug("[brain] focus_text failed: %s", exc)
+            return ""
+
+    @staticmethod
+    def _history_text(state: dict, max_turns: int = 6) -> str:
+        """Last few human/assistant turns as plain text for perception."""
+        msgs = state.get("messages") or []
+        lines: List[str] = []
+        for m in msgs[-max_turns:]:
+            role = getattr(m, "type", None) or getattr(m, "role", None) or ""
+            content = getattr(m, "content", None)
+            if isinstance(content, list):
+                content = " ".join(str(c) for c in content)
+            content = (content or "").strip()
+            if not content:
+                continue
+            who = "User" if role in ("human", "user") else "Bravo"
+            lines.append(f"{who}: {content[:300]}")
+        return "\n".join(lines)
+
     # -- planning ---------------------------------------------------------
     async def _build_plan(
-        self, user_message: str, frame: IntentFrame, registry: dict
+        self, user_message: str, frame: IntentFrame, registry: dict, focus_text: str = ""
     ) -> Optional[BrainPlan]:
         role = getattr(self.orch.user, "role", None)
         discover_text = f"{frame.summary} {user_message}"
@@ -104,7 +144,7 @@ class BravoBrain:
         )
         try:
             return await sync_to_async(BrainPlanner().plan)(
-                user_message, frame, cards, registry
+                user_message, frame, cards, registry, focus_text
             )
         except Exception as exc:
             logger.warning("[brain] planning failed: %s", exc)
@@ -151,7 +191,16 @@ class BravoBrain:
                 await self._pause_preview(query, frame, plan, results)
                 return
 
-            result = await self.executor.run_step(step, query, results)
+            result = await self.executor.run_step(step, query, results, state=state)
+
+            # If the step handed off to HITL (a write tool opened an approval
+            # card), STOP driving the plan. The standard approve→resume flow
+            # (process_approval → _resume_after_approval) now owns execution and
+            # continuation — synthesizing here would talk over a live approval.
+            if await self._has_pending_approval():
+                logger.info("[brain] step %s opened HITL approval — handing off", step.n)
+                return
+
             results.append(result)
             remaining = [s for s in remaining if s.n != step.n]
             if result.success:
@@ -160,7 +209,7 @@ class BravoBrain:
                 # REFLECT: if a failed step blocks others, try one bounded replan.
                 blocks_others = any(step.n in s.depends_on for s in remaining)
                 if blocks_others and replans_left > 0:
-                    revised = await self._replan(query, frame, results)
+                    revised = await self._replan(query, frame, results, state)
                     if revised is not None:
                         logger.info("[brain] replanning (%d left)", replans_left - 1)
                         await self._drive(query, frame, revised, results,
@@ -182,6 +231,15 @@ class BravoBrain:
         decision = {"ai_message": AIMessage(content=final), "response_type": "text"}
         await self.orch._finalize_response(decision, agent_name="bravo")
         await self._clear_pause()
+
+    async def _has_pending_approval(self) -> bool:
+        try:
+            pending = await sync_to_async(
+                self.orch.session_manager.get_pending_approvals
+            )()
+            return bool(pending)
+        except Exception:
+            return False
 
     async def _emit_plan(self, plan: BrainPlan, results: List[StepResult]) -> None:
         done = {r.n for r in results if r.success}
@@ -211,7 +269,7 @@ class BravoBrain:
             logger.debug("[brain] plan_event emit failed: %s", exc)
 
     async def _replan(
-        self, query: str, frame: IntentFrame, results: List[StepResult]
+        self, query: str, frame: IntentFrame, results: List[StepResult], state: dict
     ) -> Optional[BrainPlan]:
         failed = [r for r in results if not r.success]
         note = "; ".join(f"step {r.n} ({r.agent}) failed: {r.summary}" for r in failed)
@@ -221,7 +279,7 @@ class BravoBrain:
         )
         registry = await sync_to_async(get_registry_for_user)(self.orch.user)
         new_frame = frame.model_copy(update={"summary": augmented})
-        return await self._build_plan(augmented, new_frame, registry)
+        return await self._build_plan(augmented, new_frame, registry, self._focus_text(state))
 
     # -- pause / resume ---------------------------------------------------
     async def _resume(self, user_message: str, pause: dict, state: dict) -> bool:
@@ -262,11 +320,15 @@ class BravoBrain:
             await self._clear_pause()
             augmented = f"{query}\n\n(User clarification: {user_message})"
             registry = await sync_to_async(get_registry_for_user)(self.orch.user)
-            new_frame = await sync_to_async(Perceiver().perceive)(augmented, registry)
+            focus_text = self._focus_text(state)
+            history_text = self._history_text(state)
+            new_frame = await sync_to_async(Perceiver().perceive)(
+                augmented, registry, focus_text, history_text
+            )
             if new_frame.mode == "direct" and new_frame.direct_agent:
                 await self.orch._route_to_agent(new_frame.direct_agent, augmented, state)
                 return True
-            new_plan = await self._build_plan(augmented, new_frame, registry)
+            new_plan = await self._build_plan(augmented, new_frame, registry, focus_text)
             if new_plan is None:
                 return False
             await self._drive(augmented, new_frame, new_plan, [], preview_ok=False, state=state)
@@ -323,9 +385,20 @@ class BravoBrain:
             meta = getattr(self.orch.session_manager.session, "metadata", None) or {}
             return meta.get("brain_pause")
         try:
-            return await sync_to_async(_read)()
+            pause = await sync_to_async(_read)()
         except Exception:
             return None
+        if not pause:
+            return None
+        # Expire stale pauses so a long-abandoned preview/clarify can't resume
+        # against an outdated plan and mis-execute a write much later.
+        ttl = int(getattr(settings, "BRAIN_PAUSE_TTL_SECONDS", 1800))
+        saved_at = pause.get("saved_at", 0)
+        if saved_at and (time.time() - saved_at) > ttl:
+            logger.info("[brain] discarding stale pause (age > %ss)", ttl)
+            await self._clear_pause()
+            return None
+        return pause
 
     async def _save_pause(
         self, kind: str, query: str, frame: IntentFrame,
@@ -334,6 +407,7 @@ class BravoBrain:
         payload = {
             "kind": kind,
             "query": query,
+            "saved_at": time.time(),
             "frame": frame.model_dump(),
             "plan": plan.model_dump(),
             "results": [r.model_dump() for r in results],

@@ -689,6 +689,9 @@ BRAVO_NEW_ROUTER = env.bool("BRAVO_NEW_ROUTER", False)
 BRAVO_BRAIN_ENABLED = env.bool("BRAVO_BRAIN_ENABLED", False)
 # Max bounded replans when a blocking step fails before giving up.
 BRAIN_MAX_REPLANS = env.int("BRAIN_MAX_REPLANS", 2)
+# How long a paused brain plan (plan-preview / clarify) can sit before it is
+# discarded instead of resumed. Prevents a stale write from firing much later.
+BRAIN_PAUSE_TTL_SECONDS = env.int("BRAIN_PAUSE_TTL_SECONDS", 1800)
 
 # ========================================
 # Bravo Workflow Engine Configuration

@@ -50,14 +50,29 @@ class Perceiver:
         self.llm = get_llm(fast=True, temperature=0.0, max_tokens=400)
         self.structured = self.llm.with_structured_output(IntentFrame)
 
-    def perceive(self, message: str, agent_registry: Dict[str, dict]) -> IntentFrame:
+    def perceive(
+        self,
+        message: str,
+        agent_registry: Dict[str, dict],
+        focus_text: str = "",
+        history_text: str = "",
+    ) -> IntentFrame:
         agents_block = "\n".join(
             f"- {name}: {meta.get('description', '')}"
             for name, meta in sorted(agent_registry.items())
         )
+        context_block = ""
+        if focus_text:
+            context_block += (
+                "\nWhat's already in focus (resolve pronouns like 'it'/'that'/'their' "
+                f"against this — do NOT treat a referenced entity as missing):\n{focus_text}\n"
+            )
+        if history_text:
+            context_block += f"\nRecent conversation (most recent last):\n{history_text}\n"
         prompt = (
             f"{SYSTEM_PROMPT}\n\n"
-            f"Available agents:\n{agents_block}\n\n"
+            f"Available agents:\n{agents_block}\n"
+            f"{context_block}\n"
             f"User command:\n{message}"
         )
         try:

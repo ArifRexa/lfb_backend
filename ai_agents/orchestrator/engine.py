@@ -623,6 +623,16 @@ class AgentOrchestrator:
             )
             return
 
+        # Re-resolve the agent that owns the tool BEFORE executing. The approval
+        # arrives on a later message, by which point the in-memory active_agent
+        # may have been cleared or restored (e.g. the Bravo Brain executor
+        # restores active_agent after each step). Rebuilding from the operation's
+        # agent_name guarantees _execute_tool finds the tool regardless.
+        if operation.agent_name and operation.agent_name in AGENT_REGISTRY:
+            owner = await sync_to_async(self.supervisor.get_agent)(operation.agent_name)
+            if owner is not None:
+                self.active_agent = owner
+
         if approved:
             await self.callbacks.on_status("executing", tool=operation.tool_name)
 
@@ -2224,10 +2234,26 @@ class AgentOrchestrator:
             except Exception:
                 pass  # some AIMessage subclasses may be frozen; guards still work via `content` var
 
+        # Persist the structured envelope (chips / quick_actions) into message
+        # metadata so it survives a reload — loadMessages() on the frontend
+        # reads metadata.chips / metadata.quick_actions to re-render them.
+        # Without this the chips emit over the socket but vanish on refresh.
+        save_metadata: dict = {}
+        if bravo_reply is not None:
+            try:
+                frame_payload = serialize_for_frame(bravo_reply)
+                if frame_payload.get("chips"):
+                    save_metadata["chips"] = frame_payload["chips"]
+                if frame_payload.get("quick_actions"):
+                    save_metadata["quick_actions"] = frame_payload["quick_actions"]
+            except Exception as meta_exc:
+                logger.debug("chip metadata build failed: %s", meta_exc)
+
         await sync_to_async(self.session_manager.save_message)(
             role="assistant",
             content=content,
             agent_name=agent_name,
+            metadata=save_metadata or None,
         )
 
         async def _emit_chips_if_any() -> None:

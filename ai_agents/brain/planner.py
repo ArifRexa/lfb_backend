@@ -67,6 +67,7 @@ class BrainPlanner:
         frame: IntentFrame,
         tool_cards: List[ToolCard],
         agent_registry: Dict[str, dict],
+        focus_text: str = "",
     ) -> BrainPlan:
         tools_block = "\n".join(c.to_prompt_line() for c in tool_cards) or "(none discovered)"
         agents_block = "\n".join(
@@ -78,10 +79,18 @@ class BrainPlanner:
             f"Mode: {frame.mode}\n"
             f"Likely domains: {', '.join(frame.candidate_domains) or '(unknown)'}"
         )
+        focus_block = ""
+        if focus_text:
+            focus_block = (
+                "\nAlready in focus — REUSE these, do NOT add a gather step to "
+                "re-resolve an entity that is already here, and bind pronouns "
+                f"('it'/'that'/'their') to them:\n{focus_text}\n"
+            )
         prompt = (
             f"{SYSTEM_PROMPT}\n\n"
             f"Available agents:\n{agents_block}\n\n"
-            f"Discovered tools (prefer these):\n{tools_block}\n\n"
+            f"Discovered tools (prefer these):\n{tools_block}\n"
+            f"{focus_block}\n"
             f"{context}\n\n"
             f"User command:\n{query}"
         )

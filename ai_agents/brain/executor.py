@@ -39,7 +39,11 @@ class BrainExecutor:
         return [s for s in remaining if all(d in done_ok for d in s.depends_on)]
 
     async def run_step(
-        self, step: BrainStep, query: str, results: List[StepResult]
+        self,
+        step: BrainStep,
+        query: str,
+        results: List[StepResult],
+        state: dict | None = None,
     ) -> StepResult:
         """Run a single gather/execute step through the orchestrator tool loop."""
         callbacks = self.orch.callbacks
@@ -115,7 +119,12 @@ class BrainExecutor:
             if not agent:
                 return self._failed(step, "agent not found")
             self.orch.active_agent = agent
-            decision = await sync_to_async(agent.get_llm_decision)(step_query, {"messages": []})
+            # Pass the REAL conversation state (history + focus) so the domain
+            # agent can resolve pronouns / scope to focused entities, exactly as
+            # it would under normal _route_to_agent. Falls back to empty only if
+            # the brain didn't supply state.
+            step_state = state if state is not None else {"messages": []}
+            decision = await sync_to_async(agent.get_llm_decision)(step_query, step_state)
             await self.orch._tool_loop(decision, step.agent)
         except Exception as exc:
             logger.exception("[brain] step %d (%s) crashed", step.n, step.agent)
