@@ -49,28 +49,48 @@ class BravoBrain:
         if not getattr(settings, "BRAVO_BRAIN_ENABLED", False):
             return False
 
+        active = state.get("current_agent", "supervisor")
+
         # Resume a paused plan if one exists for this session (takes priority).
         pause = await self._load_pause()
         if pause:
+            # A delegated flow that's still running owns the turn — stay out of
+            # its way entirely until it completes (the engine hands back to the
+            # brain on completion via resume_after_delegation).
+            if pause.get("kind") == "delegate" and active and active != "supervisor":
+                return False
             return await self._resume(user_message, pause, state)
 
         # Don't hijack an in-progress multi-turn agent conversation (wizards
         # like project_intake / task_planner). Let the existing sticky-agent
         # flow continue it; the brain only owns fresh turns.
-        active = state.get("current_agent", "supervisor")
         if active and active != "supervisor":
             return False
 
         registry = await sync_to_async(get_registry_for_user)(self.orch.user)
 
+        # Belt-and-suspenders: project creation is the headline dedicated flow.
+        # Hand it off deterministically so it can NEVER be micro-executed
+        # tool-by-tool, even if perception later misclassifies it.
+        if self._is_project_creation(user_message):
+            agent = self._project_flow_agent()
+            logger.info("[brain] deterministic delegate -> %s (project creation)", agent)
+            await self._delegate(agent, None, user_message, state)
+            return True
+
         # Context: focus (resolved entities) + recent turns so perception and
         # planning can bind pronouns / follow-ups instead of guessing.
         focus_text = self._focus_text(state)
         history_text = self._history_text(state)
+        role = getattr(self.orch.user, "role", None)
+        flow_cards = await sync_to_async(get_catalog().discover_flows)(
+            f"{user_message}", role=role
+        )
+        flows_text = "\n".join(c.to_prompt_line() for c in flow_cards)
 
         # [1] PERCEIVE
         frame = await sync_to_async(Perceiver().perceive)(
-            user_message, registry, focus_text, history_text
+            user_message, registry, focus_text, history_text, flows_text
         )
         await self._emit({
             "type": "brain_perceived",
@@ -83,6 +103,14 @@ class BravoBrain:
         if frame.mode == "direct" and frame.direct_agent:
             logger.info("[brain] fast-lane -> %s", frame.direct_agent)
             await self.orch._route_to_agent(frame.direct_agent, user_message, state)
+            return True
+
+        # Delegate-lane: a single dedicated flow covers the whole goal. Hand the
+        # multi-turn flow off and step aside — do NOT micro-execute its tools.
+        if frame.mode == "delegate" and frame.delegate_agent:
+            agent = self._resolve_flow_agent(frame.delegate_agent, state)
+            logger.info("[brain] delegate-lane -> %s (wf=%s)", agent, frame.delegate_workflow)
+            await self._delegate(agent, frame.delegate_workflow, user_message, state)
             return True
 
         # Ask up-front when the request is unworkable without more info.
@@ -142,9 +170,12 @@ class BravoBrain:
         cards = await sync_to_async(get_catalog().discover)(
             discover_text, role=role, boost_agents=frame.candidate_domains
         )
+        flow_cards = await sync_to_async(get_catalog().discover_flows)(
+            discover_text, role=role
+        )
         try:
             return await sync_to_async(BrainPlanner().plan)(
-                user_message, frame, cards, registry, focus_text
+                user_message, frame, cards, registry, focus_text, flow_cards
             )
         except Exception as exc:
             logger.warning("[brain] planning failed: %s", exc)
@@ -164,7 +195,11 @@ class BravoBrain:
         if replans_left is None:
             replans_left = int(getattr(settings, "BRAIN_MAX_REPLANS", 2))
 
-        needs_preview = plan.has_writes and (plan.write_count > 1 or len(plan.steps) > 1)
+        # Only a genuine multi-write BATCH earns an up-front "here's my plan,
+        # proceed?" briefing. A single write relies on its own per-write HITL
+        # card (still confirms before the DB write), and delegate steps carry
+        # their own workflow HITL — so neither triggers a brain preview.
+        needs_preview = plan.write_count > 1
         done_ok = {r.n for r in results if r.success}
         seen = {r.n for r in results}
         remaining = [s for s in plan.steps if s.n not in seen]
@@ -185,6 +220,34 @@ class BravoBrain:
 
             if step.kind == "clarify":
                 await self._pause_clarify(query, frame, plan, results, step.question)
+                return
+
+            if step.kind == "delegate":
+                # Hand the whole sub-goal to its dedicated multi-turn flow. If
+                # anything downstream still depends on this, persist the plan so
+                # the engine can hand control back to the brain when the flow
+                # completes; otherwise it's a clean one-shot hand-off.
+                agent = self._resolve_flow_agent(step.agent, state)
+                downstream = [s for s in remaining if s.n != step.n]
+                if downstream:
+                    await self._save_pause(
+                        "delegate", query, frame, plan, results,
+                        extra={"awaiting_agent": agent, "awaiting_step": step.n},
+                    )
+                logger.info(
+                    "[brain] delegate step %s -> %s (downstream=%d)",
+                    step.n, agent, len(downstream),
+                )
+                await self._emit({
+                    "type": "brain_step_start", "n": step.n, "kind": "delegate",
+                    "agent": agent, "intent": step.intent,
+                })
+                # Hand the flow a SCOPED instruction (this step's goal + context
+                # from completed dependencies) — NOT the full original request,
+                # so it does only its step and doesn't run ahead into later ones.
+                await self._delegate(
+                    agent, step.workflow, self._delegate_message(step, results), state
+                )
                 return
 
             if step.kind == "execute" and needs_preview and not preview_ok:
@@ -240,6 +303,127 @@ class BravoBrain:
             return bool(pending)
         except Exception:
             return False
+
+    # -- delegation (hand a whole flow to a dedicated agent) --------------
+    def _is_project_creation(self, message: str) -> bool:
+        try:
+            return bool(self.orch._is_project_creation_intent(message))
+        except Exception:
+            return False
+
+    def _is_client(self) -> bool:
+        try:
+            from user.constants import UserRoleChoices
+
+            return getattr(self.orch.user, "role", None) == UserRoleChoices.CLIENT
+        except Exception:
+            return False
+
+    def _project_flow_agent(self) -> str:
+        """CLIENTs use the scoped intake wizard; staff use the creation wizard
+        (mirrors the existing engine fast-path)."""
+        return "project_intake" if self._is_client() else "project_creation"
+
+    def _resolve_flow_agent(self, agent: str, state: dict) -> str:
+        """Pick the role-correct variant for project creation; pass others through."""
+        if agent in ("project_creation", "project_intake"):
+            return self._project_flow_agent()
+        return agent
+
+    async def _delegate(
+        self, agent: str, workflow: Optional[str], user_message: str, state: dict
+    ) -> None:
+        """Hand the turn to a dedicated wizard/workflow via the proven sticky
+        path. ``_route_to_agent`` makes the agent sticky and runs its first turn
+        (its own first question/HITL); the brain then steps aside on subsequent
+        turns until the flow completes."""
+        agent = self._resolve_flow_agent(agent, state)
+        await self.orch._route_to_agent(agent, user_message, state)
+
+    @staticmethod
+    def _delegate_message(step, results: List[StepResult]) -> str:
+        """Scoped instruction for a delegate step: the step's own goal plus a
+        short carry-over from completed dependencies (e.g. the quote a proposal
+        builds on). Deliberately omits the full original request so the flow
+        stays inside its lane."""
+        lines = [step.intent]
+        deps = [r for r in results if r.n in step.depends_on and r.success]
+        if deps:
+            lines.append("\nContext from earlier steps:")
+            for r in deps:
+                lines.append(f"- {r.summary or r.output}")
+        lines.append(
+            "\n(Do ONLY this. Any later/related actions are handled separately "
+            "by Bravo — don't run ahead.)"
+        )
+        return "\n".join(lines)
+
+    async def has_delegation_pause_for(self, agent_name: str) -> bool:
+        """True if the brain is waiting on ``agent_name``'s flow to finish."""
+        pause = await self._load_pause()
+        return bool(
+            pause
+            and pause.get("kind") == "delegate"
+            and pause.get("awaiting_agent") == agent_name
+        )
+
+    async def resume_after_delegation(
+        self, completed_agent: str, done_data: Optional[dict], state: dict
+    ) -> bool:
+        """Called by the engine when a delegated flow completes. Records the
+        flow's result against the paused plan and advances to the next step
+        (which may be another delegate, or the final synthesis). Returns True
+        if the brain took over the continuation."""
+        pause = await self._load_pause()
+        if not pause or pause.get("kind") != "delegate":
+            return False
+        if pause.get("awaiting_agent") != completed_agent:
+            return False
+        try:
+            frame = IntentFrame.model_validate(pause["frame"])
+            plan = BrainPlan.model_validate(pause["plan"])
+            results = [StepResult.model_validate(r) for r in pause.get("results", [])]
+        except Exception as exc:
+            logger.warning("[brain] corrupt delegate pause, clearing: %s", exc)
+            await self._clear_pause()
+            return False
+
+        query = pause.get("query", "")
+        n = pause.get("awaiting_step")
+        summary = self._summarize_done(completed_agent, done_data)
+        results.append(StepResult(
+            n=n, kind="delegate", agent=completed_agent,
+            success=True, output=summary, summary=summary,
+        ))
+        await self._clear_pause()
+
+        # The completed flow left itself sticky; reset to supervisor so that if
+        # the chain ends in synthesis we don't strand a stale active agent. The
+        # next delegate step (if any) re-stickies via _route_to_agent.
+        await sync_to_async(self.orch.session_manager.update_current_agent)("supervisor")
+        self.orch.active_agent = None
+
+        logger.info(
+            "[brain] resuming plan after %s completed (step %s done)",
+            completed_agent, n,
+        )
+        await self._drive(query, frame, plan, results, preview_ok=True, state=state)
+        return True
+
+    @staticmethod
+    def _summarize_done(agent: str, done_data: Optional[dict]) -> str:
+        """One-line result of a completed flow for the next step + synthesis."""
+        if not done_data:
+            return f"The {agent.replace('_', ' ')} flow completed."
+        bits = []
+        for key in ("project_code", "quote_number", "proposal_number",
+                    "opportunity_code", "invoice_number", "order_code",
+                    "project_name", "client_name"):
+            val = done_data.get(key)
+            if val:
+                bits.append(f"{key}={val}")
+        detail = ", ".join(bits) if bits else "completed"
+        return f"The {agent.replace('_', ' ')} flow finished ({detail})."
 
     async def _emit_plan(self, plan: BrainPlan, results: List[StepResult]) -> None:
         done = {r.n for r in results if r.success}
@@ -334,6 +518,16 @@ class BravoBrain:
             await self._drive(augmented, new_frame, new_plan, [], preview_ok=False, state=state)
             return True
 
+        if kind == "delegate":
+            # We only reach here on a FRESH user message while a delegate pause
+            # is set AND no flow is active (active == supervisor) — i.e. the
+            # flow ended without the engine handing back (abnormal/cancelled).
+            # Drop the stale chain and treat this message normally rather than
+            # force-resuming a write the user may have abandoned.
+            logger.info("[brain] dropping stale delegate chain; routing fresh")
+            await self._clear_pause()
+            return False
+
         await self._clear_pause()
         return False
 
@@ -402,7 +596,8 @@ class BravoBrain:
 
     async def _save_pause(
         self, kind: str, query: str, frame: IntentFrame,
-        plan: BrainPlan, results: List[StepResult]
+        plan: BrainPlan, results: List[StepResult],
+        extra: Optional[dict] = None,
     ) -> None:
         payload = {
             "kind": kind,
@@ -412,6 +607,8 @@ class BravoBrain:
             "plan": plan.model_dump(),
             "results": [r.model_dump() for r in results],
         }
+        if extra:
+            payload.update(extra)
         await sync_to_async(self.orch.session_manager.update_metadata)(brain_pause=payload)
 
     async def _clear_pause(self) -> None:

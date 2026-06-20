@@ -1502,6 +1502,23 @@ class AgentOrchestrator:
                 }
             )
 
+        # --- Bravo Brain hand-back (Phase 2 chaining) ---
+        # If the brain delegated this flow as one step of a multi-step plan
+        # (e.g. the proposal pipeline: quote → proposal), let it record the
+        # result and advance to the next step instead of ending here. The
+        # flow's own completion message + events have already been emitted
+        # above; the brain takes over from the now-supervisor state.
+        if getattr(settings, "BRAVO_BRAIN_ENABLED", False) and not self._cancelled:
+            try:
+                from ai_agents.brain.brain import BravoBrain
+
+                brain = BravoBrain(self)
+                if await brain.has_delegation_pause_for(agent_name):
+                    st = await self.load_state()
+                    await brain.resume_after_delegation(agent_name, done_data, st)
+            except Exception as exc:
+                logger.warning("[brain] delegation hand-back failed: %s", exc)
+
     @staticmethod
     def _handoff_key(parent: str, target: str, reason: str) -> tuple[str, str, str]:
         """Normalized idempotency key for a parent→child handoff."""

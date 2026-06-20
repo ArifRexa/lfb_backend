@@ -6,6 +6,8 @@ Usage:
     uv run python manage.py dump_capability_catalog --writes
     uv run python manage.py dump_capability_catalog --discover "create a quote and email it"
     uv run python manage.py dump_capability_catalog --discover "show my orders" --client
+    uv run python manage.py dump_capability_catalog --flows
+    uv run python manage.py dump_capability_catalog --discover "create a proposal" --flows
 """
 
 from django.core.management.base import BaseCommand
@@ -23,25 +25,48 @@ class Command(BaseCommand):
         parser.add_argument(
             "--client", action="store_true", help="Apply CLIENT role filtering to --discover."
         )
+        parser.add_argument(
+            "--flows", action="store_true",
+            help="Show dedicated guided flows (or flow discovery when paired with --discover).",
+        )
 
     def handle(self, *args, **opts):
         catalog = get_catalog()
 
-        if opts.get("discover"):
-            role = None
-            if opts.get("client"):
-                try:
-                    from user.constants import UserRoleChoices
+        role = None
+        if opts.get("client"):
+            try:
+                from user.constants import UserRoleChoices
 
-                    role = UserRoleChoices.CLIENT
-                except Exception:
-                    pass
-            cards = catalog.discover(opts["discover"], role=role)
+                role = UserRoleChoices.CLIENT
+            except Exception:
+                pass
+
+        if opts.get("discover"):
             self.stdout.write(self.style.MIGRATE_HEADING(f"\nDiscovery for: {opts['discover']!r}"))
+            if opts.get("flows"):
+                flows = catalog.discover_flows(opts["discover"], role=role)
+                self.stdout.write(self.style.HTTP_INFO("Guided flows:"))
+                if not flows:
+                    self.stdout.write("  (no flows matched)")
+                for fc in flows:
+                    self.stdout.write("  " + fc.to_prompt_line())
+                return
+            cards = catalog.discover(opts["discover"], role=role)
             if not cards:
                 self.stdout.write("  (no tools matched)")
             for c in cards:
                 self.stdout.write("  " + c.to_prompt_line())
+            return
+
+        if opts.get("flows"):
+            flows = catalog.all_flows()
+            self.stdout.write(
+                self.style.MIGRATE_HEADING(f"\nDedicated guided flows: {len(flows)}\n")
+            )
+            for fc in sorted(flows, key=lambda f: (f.agent, f.workflow or "")):
+                tag = "  [client-safe]" if fc.allowed_for_clients else "  [internal]"
+                self.stdout.write("  " + fc.to_prompt_line() + tag)
             return
 
         cards = catalog.all_cards()

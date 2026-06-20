@@ -26,19 +26,34 @@ Pick `mode`:
 - "direct": ONE agent can satisfy this in a single hop — a plain lookup
   ("show project C001", "list overdue tasks") OR a single, fully-specified
   write ("mark task 42 done"). Set `direct_agent` to that agent.
+- "delegate": the command maps to exactly ONE dedicated guided flow listed
+  under "Dedicated guided flows" below (creating a project, quote, proposal,
+  opportunity, invoice, planning tasks, onboarding a team, etc.) and that single
+  flow fully covers the request. These flows own their own multi-turn Q&A — hand
+  the WHOLE thing to them, do not break it into tool steps. Set `delegate_agent`
+  to the flow's agent and, if a workflow id is shown, `delegate_workflow` to it.
+  Prefer this whenever ONE flow matches, even if the user hasn't supplied every
+  detail (the flow will ask). Use delegate ONLY when a single flow suffices — if
+  the request strings together several actions ("create a quote AND THEN a
+  proposal", "create the project then assign tasks"), it is "task", not delegate.
 - "query": a READ request that spans 2+ lookups or domains
   ("summarize everything about client Acme", "compare PO X to invoice Y").
-- "task": needs one or more WRITES/actions, possibly across steps
-  ("create a quote for Acme and email it", "set up the project then assign tasks").
+- "task": needs one or more WRITES/actions that DON'T map to a single dedicated
+  flow ("update these 3 task statuses", "create a quote for Acme then email it"
+  — a multi-flow pipeline).
 - "ambiguous": under-specified — a required entity is missing and you cannot
-  proceed without it ("create a quote" with no client named). Set
-  needs_clarification=true and write ONE clarifying_question.
+  proceed without it AND no dedicated flow can ask for it ("compare the quotes"
+  with nothing named). Set needs_clarification=true and write ONE
+  clarifying_question.
 
 Rules:
-- `direct_agent` and `candidate_domains` MUST be names from the provided list.
+- `direct_agent`, `delegate_agent`, and `candidate_domains` MUST be names from
+  the provided lists.
+- Prefer "delegate" over "task" whenever a single dedicated flow covers the goal.
 - Prefer "direct" when truly one-hop — it keeps trivial commands fast.
 - Only set needs_clarification=true when planning is genuinely impossible
-  without the missing fact. A vague-but-workable request is "query"/"task".
+  without the missing fact. A vague-but-workable request is "query"/"task";
+  a request that maps to a flow is "delegate" (the flow collects the details).
 - `summary` = one sentence restating the user's actual goal.
 - `entities`: extract codes/names you actually see. Never invent values."""
 
@@ -56,11 +71,18 @@ class Perceiver:
         agent_registry: Dict[str, dict],
         focus_text: str = "",
         history_text: str = "",
+        flows_text: str = "",
     ) -> IntentFrame:
         agents_block = "\n".join(
             f"- {name}: {meta.get('description', '')}"
             for name, meta in sorted(agent_registry.items())
         )
+        flows_block = ""
+        if flows_text:
+            flows_block = (
+                "\nDedicated guided flows (prefer mode=delegate when one matches):\n"
+                f"{flows_text}\n"
+            )
         context_block = ""
         if focus_text:
             context_block += (
@@ -72,6 +94,7 @@ class Perceiver:
         prompt = (
             f"{SYSTEM_PROMPT}\n\n"
             f"Available agents:\n{agents_block}\n"
+            f"{flows_block}"
             f"{context_block}\n"
             f"User command:\n{message}"
         )
@@ -88,9 +111,10 @@ class Perceiver:
 
         frame = self._sanitize(frame, set(agent_registry.keys()))
         logger.info(
-            "[perceive] mode=%s direct_agent=%s domains=%s clarify=%s",
+            "[perceive] mode=%s direct_agent=%s delegate_agent=%s domains=%s clarify=%s",
             frame.mode,
             frame.direct_agent,
+            frame.delegate_agent,
             frame.candidate_domains,
             frame.needs_clarification,
         )
@@ -102,9 +126,15 @@ class Perceiver:
         frame.candidate_domains = [d for d in frame.candidate_domains if d in valid_agents]
         if frame.direct_agent and frame.direct_agent not in valid_agents:
             frame.direct_agent = None
+        if frame.delegate_agent and frame.delegate_agent not in valid_agents:
+            frame.delegate_agent = None
         # Consistency: direct mode needs a target; clarify needs a question.
         if frame.mode == "direct" and not frame.direct_agent:
             frame.direct_agent = frame.candidate_domains[0] if frame.candidate_domains else None
+        # Delegate mode needs a target agent; if the LLM lost it, demote to task
+        # so the planner still produces something rather than a dead end.
+        if frame.mode == "delegate" and not frame.delegate_agent:
+            frame.mode = "task"
         if frame.mode == "ambiguous":
             frame.needs_clarification = True
             if not frame.clarifying_question:
