@@ -33,7 +33,7 @@ from purchase_order.serializers.order import (
 from purchase_order.services.invoice_matching import InvoiceMatchingService
 
 
-class OrderViewSet(BaseModelViewSet):
+class OrderViewSet(BaseModelViewSet, ExportMixin):
     queryset = (
         Order.objects.select_related(
             "vendor",
