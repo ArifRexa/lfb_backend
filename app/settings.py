@@ -345,11 +345,15 @@ CELERY_BEAT_SCHEDULE = {
         "task": "social.tasks.monitor_shoot_prep",
         "schedule": 3600.0,
     },
+    "social-ingest-ads-metrics": {
+        "task": "social.tasks.ingest_ads_performance_metrics",
+        "schedule": crontab(minute="*/30"),
+    },
     # Purchase Order: Sync unprocessed SS Activewear orders
     "update-ssactivewear-orders": {
         "task": "purchase_order.update_ssactivewear_orders",
         "schedule": crontab(minute="*/15"),  # Every 15 minutes
-    },
+    }
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
