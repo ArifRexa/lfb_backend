@@ -182,12 +182,120 @@ def portfolio_summary(request):
     })
 
 
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+def ads_performance(request):
+    """
+    GET /api/v1/social/performance/ads/?client_id=X
+
+    Reads stored ads performance from AdsPerformanceMetric (populated by Celery
+    every 30 minutes). Does not call the Meta API.
+
+    Without ad_account_id: lists ad accounts with stored snapshots.
+    With ad_account_id: returns the latest stored insights for that account.
+
+    Query params:
+      client_id (required)
+      ad_account_id — Meta ad account id (act_123 or 123)
+      range — 7d | 30d | 90d | month (default 30d; used for period lookup)
+      level — account (default; only account-level data is stored)
+      platform — facebook | instagram (optional)
+    """
+    from ..services.meta_ads_metrics import (
+        MetaAdsMetricsError,
+        ads_metric_to_response,
+        latest_stored_ads_metric,
+        list_stored_ad_accounts,
+        resolve_period,
+    )
+
+    client_id = request.query_params.get("client_id")
+    if not client_id:
+        return Response({"error": "client_id required"}, status=status.HTTP_400_BAD_REQUEST)
+
+    try:
+        client_id_int = int(client_id)
+    except ValueError:
+        return Response({"error": "client_id must be an integer"}, status=400)
+
+    ad_account_id = request.query_params.get("ad_account_id")
+    range_str = request.query_params.get("range", "30d")
+    level = request.query_params.get("level", "account")
+    platform = request.query_params.get("platform")
+
+    try:
+        if not ad_account_id:
+            accounts = list_stored_ad_accounts(client_id=client_id_int)
+            if not accounts:
+                return Response(
+                    {
+                        "client_id": client_id_int,
+                        "ad_accounts": [],
+                        "message": (
+                            "No ads performance data stored yet. "
+                            "Data is ingested every 30 minutes after Meta is connected."
+                        ),
+                    }
+                )
+            return Response(
+                {
+                    "client_id": client_id_int,
+                    "ad_accounts": accounts,
+                    "message": "Pass ad_account_id to fetch stored insights.",
+                }
+            )
+
+        if level != "account":
+            return Response(
+                {
+                    "error": (
+                        f"Stored ads data is only available at account level, "
+                        f"not {level!r}."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            period_start, period_end = resolve_period(range_str)
+        except MetaAdsMetricsError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        stored = latest_stored_ads_metric(
+            client_id=client_id_int,
+            ad_account_id=ad_account_id,
+            period_start=period_start,
+            period_end=period_end,
+            level=level,
+            platform=platform,
+        )
+        if not stored:
+            return Response(
+                {
+                    "error": (
+                        "No stored ads performance for this client/ad account. "
+                        "Wait for the next ingest cycle or run "
+                        "ingest_ads_performance_metrics manually."
+                    ),
+                    "client_id": client_id_int,
+                    "ad_account_id": ad_account_id,
+                    "platform": platform,
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        payload = ads_metric_to_response(stored, range_str=range_str)
+        return Response(payload)
+    except MetaAdsMetricsError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+
 def _delta_pct(current, prior):
     if not prior:
         return 0
     if not current:
         return -100
-    return round(((current - prior) / prior) * 100, 1)
+    return round(((float(current) - float(prior)) / float(prior)) * 100, 1)
 
 
 def _delta_pp(current, prior):

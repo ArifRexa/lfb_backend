@@ -321,7 +321,7 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=9, minute=0),  # Daily at 9:00 AM
     },
     # Social:
-        "social-ingest-metrics-daily": {
+    "social-ingest-metrics-daily": {
         "task": "social.tasks.ingest_performance_metrics",
         "schedule": crontab(hour=6, minute=0),
     },
@@ -344,6 +344,10 @@ CELERY_BEAT_SCHEDULE = {
     "social-shoot-prep-monitor": {
         "task": "social.tasks.monitor_shoot_prep",
         "schedule": 3600.0,
+    },
+    "social-ingest-ads-metrics": {
+        "task": "social.tasks.ingest_ads_performance_metrics",
+        "schedule": crontab(minute="*/30"),
     },
 }
 

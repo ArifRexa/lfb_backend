@@ -26,6 +26,10 @@ Wire into Celery beat (extend CELERY_BEAT_SCHEDULE in app/settings.py):
         "task": "social.tasks.monitor_shoot_prep",
         "schedule": 3600.0,
     },
+    "social-ingest-ads-metrics": {
+        "task": "social.tasks.ingest_ads_performance_metrics",
+        "schedule": crontab(minute="*/30"),
+    },
 """
 
 from datetime import datetime, timedelta
@@ -232,6 +236,40 @@ def ingest_performance_metrics():
             )
 
     return {"captured": captured, "failed": failed, "total": items.count()}
+
+
+@shared_task
+def ingest_ads_performance_metrics():
+    """Every 30 minutes: pull Meta ads insights into AdsPerformanceMetric."""
+    import logging
+
+    from .models import MetaAccount
+    from .services.meta_ads_metrics import (
+        MetaAdsMetricsError,
+        ingest_client_ads_metrics,
+    )
+
+    log = logging.getLogger(__name__)
+    client_ids = (
+        MetaAccount.objects.filter(is_active=True)
+        .values_list("client_id", flat=True)
+        .distinct()
+    )
+
+    totals = {"clients": 0, "captured": 0, "failed": 0, "skipped": 0}
+    for client_id in client_ids:
+        try:
+            result = ingest_client_ads_metrics(client_id=client_id)
+        except MetaAdsMetricsError as exc:
+            totals["skipped"] += 1
+            log.warning("Skipping ads ingest for client %s: %s", client_id, exc)
+            continue
+
+        totals["clients"] += 1
+        totals["captured"] += result.get("captured", 0)
+        totals["failed"] += result.get("failed", 0)
+
+    return totals
 
 
 def _fetch_platform_metrics(item):
