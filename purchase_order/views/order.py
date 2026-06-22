@@ -91,12 +91,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         "due_date",
         "created_at",
         "updated_at",
-        "order_date",
-        "due_date",
-        "total",
-        "code",
-        "status",
-    ]  
+    ]
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
