@@ -50,7 +50,12 @@ router.register(
     basename="social-accounts",
 )
 
-urlpatterns = router.urls
+# urlpatterns = router.urls
+urlpatterns = [
+    *router.urls,
+    path('performance/summary/', performance.client_summary, name='performance-summary'),
+    path('performance/portfolio/', performance.portfolio_summary, name='performance-portfolio'),
+]
 
 
 # === Portal (client-facing) URL patterns ===
@@ -83,25 +88,25 @@ urlpatterns_portal = [
     ),
 ]
 
-# urlpatterns_internal = [
-#     path('', include(router.urls)),
+urlpatterns_internal = [
+    path('', include(router.urls)),
 
-#     # Nested shoot checklist
-#     path(
-#         'shoots/<int:shoot_id>/checklist/',
-#         shoots.ShootChecklistItemViewSet.as_view({'get': 'list'}),
-#         name='shoot-checklist',
-#     ),
-#     path(
-#         'shoots/<int:shoot_id>/checklist/<int:pk>/',
-#         shoots.ShootChecklistItemViewSet.as_view({'patch': 'partial_update'}),
-#         name='shoot-checklist-detail',
-#     ),
+    # Nested shoot checklist
+    path(
+        'shoots/<int:shoot_id>/checklist/',
+        shoots.ShootChecklistItemViewSet.as_view({'get': 'list'}),
+        name='shoot-checklist',
+    ),
+    path(
+        'shoots/<int:shoot_id>/checklist/<int:pk>/',
+        shoots.ShootChecklistItemViewSet.as_view({'patch': 'partial_update'}),
+        name='shoot-checklist-detail',
+    ),
 
-#     # Performance
-#     path('performance/summary/', performance.client_summary, name='performance-summary'),
-#     path('performance/portfolio/', performance.portfolio_summary, name='performance-portfolio'),
-# ]
+    # Performance
+    path('performance/summary/', performance.client_summary, name='performance-summary'),
+    path('performance/portfolio/', performance.portfolio_summary, name='performance-portfolio'),
+]
 
 
 # # === Portal (client-facing) URL patterns ===

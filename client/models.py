@@ -772,6 +772,15 @@ class Shipment(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
+    task = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        related_name="+",
+        null=True,
+        blank=True,
+        help_text="Task this shipment is associated with. sets the shipment field for task",
+    )
+
     tracking_number = models.CharField(
         max_length=255,
         unique=True,
