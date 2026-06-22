@@ -422,8 +422,9 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
 )
 class ProposalViewSet(viewsets.ModelViewSet):
     queryset = Proposal.objects.select_related("quote", "quote__client")
-    filter_backends = [DjangoFilterBackend, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, OrderingFilter, SearchFilter]
     filterset_fields = ["quote", "status"]
+    search_fields = ["client_email", "id", "status"]
     ordering_fields = ["created_at"]
     ordering = ["-created_at"]
     http_method_names = ["get", "post", "patch","head", "options"]
