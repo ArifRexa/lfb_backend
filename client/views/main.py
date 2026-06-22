@@ -8,7 +8,10 @@ from decimal import Decimal, ROUND_HALF_UP
 import requests
 from django.http import JsonResponse
 from django.utils import timezone
+from django.utils.decorators import method_decorator
 from django.views import View
+from django.views.decorators.cache import cache_page
+from environs import Env
 from rest_framework.exceptions import ValidationError
 
 from datetime import date, timedelta
@@ -43,7 +46,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework.response import Response
 from rest_framework.filters import OrderingFilter
 from rest_framework.viewsets import GenericViewSet, ViewSet
-from app.utils.pagination import StandardCursorPagination
+from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from client.filters import (
     BrandKitFilterSet,
@@ -63,8 +66,10 @@ from client.serializers import (
 from client.constants import ShipmentStatusChoices
 from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
-    create_shipstation_shipment,
-    format_shipment_for_shipstation,
+    create_shipstation_order_for_shipment,
+    format_shipment_update_for_shipstation,
+    get_shipstation_carriers,
+    update_shipstation_shipment,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -84,7 +89,7 @@ from project.pdf_branding import (
 )
 from project.serializers import TaskSerializer
 from user.constants import UserRoleChoices
-from user.models import User
+from user.models import Address, User
 from user.serializers import UserBasicInfoSerializer
 from project.models.task import TimeTracker
 from django.utils.timezone import now
@@ -94,6 +99,25 @@ from purchase_order.models import Order as POrder, OrderVendorService as POServi
 User = get_user_model()
 
 logger = logging.getLogger(__name__)
+env = Env()
+env.read_env()
+
+
+def get_shipstation_env(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    if not value:
+        value = env.str(name, default)
+    return value.strip() if isinstance(value, str) else value
+
+
+def get_shipstation_address_validation_url() -> str:
+    base_url = get_shipstation_env("SHIPSTATION_API_URL", "https://api.shipstation.com")
+    base_url = base_url.rstrip("/")
+    for suffix in ("/v2/shipments", "/v2"):
+        if base_url.endswith(suffix):
+            base_url = base_url[: -len(suffix)]
+            break
+    return f"{base_url}/v2/addresses/validate"
 
 
 class BrandKitViewSet(BaseModelViewSet):
@@ -470,35 +494,31 @@ class ClientReportsViewSetMixin(ExportMixin):
         min_date_subq = tracker_agg.values("min_date")[:1]
         max_date_subq = tracker_agg.values("max_date")[:1]
 
-        qs = (
-            Project.objects.annotate(
-                cumulative_hours=Round(
-                    Coalesce(
-                        ExpressionWrapper(
-                            Extract(Subquery(duration_subq), "epoch")
-                            / Value(3600.0),
-                            output_field=FloatField(),
-                        ),
-                        0.0,
+        qs = Project.objects.annotate(
+            cumulative_hours=Round(
+                Coalesce(
+                    ExpressionWrapper(
+                        Extract(Subquery(duration_subq), "epoch") / Value(3600.0),
+                        output_field=FloatField(),
                     ),
-                    2,
+                    0.0,
                 ),
-                min_timer_date=Subquery(min_date_subq),
-                max_timer_date=Subquery(max_date_subq),
-                client_name=F("client__name"),
-            )
-            .values(
-                "id",
-                "name",
-                "cumulative_hours",
-                "min_timer_date",
-                "max_timer_date",
-                "created_at",
-                "updated_at",
-                "status",
-                "client_name",
-                "client_id",
-            )
+                2,
+            ),
+            min_timer_date=Subquery(min_date_subq),
+            max_timer_date=Subquery(max_date_subq),
+            client_name=F("client__name"),
+        ).values(
+            "id",
+            "name",
+            "cumulative_hours",
+            "min_timer_date",
+            "max_timer_date",
+            "created_at",
+            "updated_at",
+            "status",
+            "client_name",
+            "client_id",
         )
         qs = ClientProjectTimeTrackingReportFilterSet(
             request.query_params, queryset=qs
@@ -839,6 +859,7 @@ class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
 
 class ShipmentViewSet(BaseModelViewSet):
     serializer_class = ShipmentSerializer
+    ordering = ["-created_at"]
     queryset = (
         Shipment.objects.select_related(
             "ship_from_address", "ship_to_address", "return_to_address"
@@ -852,6 +873,91 @@ class ShipmentViewSet(BaseModelViewSet):
         "order",
     ]
     filterset_class = ShipmentFilterSet
+
+    @method_decorator(cache_page(60 * 60 * 24))
+    @decorators.action(
+        detail=False,
+        methods=["get"],
+        url_path="shipstation-carriers",
+        pagination_class=DummyPagination,
+    )
+    def shipstation_carriers(self, request, *args, **kwargs):
+        response_data = get_shipstation_carriers()
+        if not response_data:
+            return Response(
+                {"detail": "Failed to fetch carriers from ShipStation."},
+                status=502,
+            )
+
+        carriers = response_data.get("carriers") or []
+        page = self.paginate_queryset(carriers)
+        return self.get_paginated_response(page)
+
+    @decorators.action(
+        detail=False, methods=["post"], url_path="validate-shipstation-addresses"
+    )
+    def validate_shipstation_addresses(self, request, *args, **kwargs):
+        address_id = request.data.get("address_id") or request.query_params.get(
+            "address_id"
+        )
+        if not address_id:
+            return Response(
+                {"detail": "address_id is required."},
+                status=400,
+            )
+
+        try:
+            address = Address.objects.get(id=address_id)
+        except (Address.DoesNotExist, ValueError, TypeError):
+            return Response(
+                {"detail": f"Address {address_id} not found."},
+                status=404,
+            )
+
+        data = {
+            "name": address.name or "",
+            "phone": address.phone or "",
+            "address_line1": address.address_line1,
+            "city_locality": address.city,
+            "state_province": address.state,
+            "postal_code": address.postal_code,
+            "country_code": "US",
+        }
+        if address.email:
+            data["email"] = address.email
+        if address.address_line2:
+            data["address_line2"] = address.address_line2
+        if address.is_residential is not None:
+            data["address_residential_indicator"] = (
+                "yes" if address.is_residential else "no"
+            )
+
+        api_key = get_shipstation_env("SHIPSTATION_API_KEY")
+        if not api_key:
+            return Response(
+                {"detail": "SHIPSTATION_API_KEY is not configured."},
+                status=400,
+            )
+
+        try:
+            response = requests.post(
+                get_shipstation_address_validation_url(),
+                headers={
+                    "Content-Type": "application/json",
+                    "API-Key": api_key,
+                },
+                json=data,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            return Response({"detail": str(exc)}, status=502)
+
+        try:
+            response_data = response.json()
+        except ValueError:
+            response_data = response.text
+
+        return Response(response_data, status=response.status_code)
 
     @decorators.action(
         detail=False, methods=["get", "post"], url_path="shipstation-tracking-webhook"
@@ -886,37 +992,24 @@ class ShipmentViewSet(BaseModelViewSet):
             )
 
         try:
-            shipment_data = format_shipment_for_shipstation(shipment)
-            # shipment_data["store_id"] = store_id
-
-            response = create_shipstation_shipment(shipment_data)
+            response = create_shipstation_order_for_shipment(shipment)
+            print("response ", response)
             if not response:
                 return Response(
-                    {"detail": "Failed to create shipment in ShipStation."},
+                    {
+                        "detail": "Failed to create shipment in ShipStation.",
+                    },
                     status=502,
                 )
-
-            update_fields = {"is_shipstation_order": True}
-            shipstation_shipment = None
-            if isinstance(response, dict) and response.get("shipments"):
-                shipstation_shipment = response["shipments"][0]
-
-            if shipstation_shipment and shipstation_shipment.get("shipment_id"):
-                update_fields["shipstation_shipment_id"] = shipstation_shipment[
-                    "shipment_id"
-                ]
-
-            Shipment.objects.filter(pk=shipment.pk).update(**update_fields)
-            if "shipstation_shipment_id" in update_fields:
-                shipment.shipstation_shipment_id = update_fields[
-                    "shipstation_shipment_id"
-                ]
 
             return Response(
                 {
                     "detail": "Shipment created in ShipStation.",
                     "shipment_id": shipment.pk,
                     "shipstation_shipment_id": shipment.shipstation_shipment_id,
+                    "shipstation_sales_order_id": shipment.shipstation_sales_order_id,
+                    "tracking_number": shipment.tracking_number,
+                    "shipstation_data": shipment.shipstation_data,
                     "shipstation_response": response,
                 }
             )
@@ -928,6 +1021,59 @@ class ShipmentViewSet(BaseModelViewSet):
             )
             return Response(
                 {"detail": "Error creating shipment in ShipStation."},
+                status=500,
+            )
+
+    @decorators.action(
+        detail=True, methods=["put"], url_path="update-shipment-at-shipstation"
+    )
+    def update_shipment_at_shipstation(self, request, pk=None):
+        shipment = self.get_object()
+        shipstation_shipment_id = (shipment.shipstation_shipment_id or "").strip()
+        if not shipstation_shipment_id:
+            return Response(
+                {"detail": "Shipment does not have a ShipStation shipment ID."},
+                status=400,
+            )
+
+        shipment_data = format_shipment_update_for_shipstation(shipment)
+
+        try:
+            response = update_shipstation_shipment(
+                shipstation_shipment_id,
+                shipment_data,
+            )
+            if not response:
+                return Response(
+                    {"detail": "Failed to update shipment in ShipStation."},
+                    status=502,
+                )
+
+            update_fields = ["shipstation_data", "updated_at"]
+            shipment.shipstation_data = {
+                **(shipment.shipstation_data or {}),
+                "last_update_request": shipment_data,
+                "last_update_response": response,
+            }
+
+            shipment.save(update_fields=update_fields)
+
+            return Response(
+                {
+                    "detail": "Shipment updated in ShipStation.",
+                    "shipment_id": shipment.pk,
+                    "shipstation_shipment_id": shipment.shipstation_shipment_id,
+                    "shipstation_response": response,
+                }
+            )
+        except Exception as exc:
+            logger.error(
+                "Error updating ShipStation shipment from action for shipment %s: %s",
+                shipment.pk,
+                exc,
+            )
+            return Response(
+                {"detail": "Error updating shipment in ShipStation."},
                 status=500,
             )
 

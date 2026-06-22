@@ -349,6 +349,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "social.tasks.ingest_ads_performance_metrics",
         "schedule": crontab(minute="*/30"),
     },
+    # Purchase Order: Sync unprocessed SS Activewear orders
+    "update-ssactivewear-orders": {
+        "task": "purchase_order.update_ssactivewear_orders",
+        "schedule": crontab(minute="*/15"),  # Every 15 minutes
+    }
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
@@ -510,7 +515,14 @@ CHANNEL_REDIS_HOST = env.str("CHANNEL_REDIS_HOST", "localhost")
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [(env.str("CHANNEL_REDIS_HOST", "localhost"), 6379)]},
+        "CONFIG": {
+            "hosts": [{
+                "host": env.str("CHANNEL_REDIS_HOST", "localhost"),
+                "port": env.int("CHANNEL_REDIS_PORT", 6379),
+                "socket_connect_timeout": 10,
+                "socket_timeout": 60,
+            }],
+        },
     },
 }
 

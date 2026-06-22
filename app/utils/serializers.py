@@ -16,7 +16,9 @@ RepresentorSerializerEntry = Union[
 ]
 
 
-def representor(serializer_cls: Type[Serializer], **kwargs: Any) -> RepresentorSerializerEntry:
+def representor(
+    serializer_cls: Type[Serializer], **kwargs: Any
+) -> RepresentorSerializerEntry:
     """Declare a nested representor serializer with optional constructor kwargs."""
     if not kwargs:
         return serializer_cls
@@ -33,9 +35,9 @@ class BaseModelSerializer(ModelSerializer):
         "is_active",
     )  # fields that should always be excluded
 
-    representor_serializers: dict[str, RepresentorSerializerEntry] = (
-        {}
-    )  # Serializer class, (class, kwargs), pre-built instance, or representor() helper.
+    representor_serializers: dict[
+        str, RepresentorSerializerEntry
+    ] = {}  # Serializer class, (class, kwargs), pre-built instance, or representor() helper.
 
     class Meta:
         ignore_always_exclude_fields = []  # fields that should not be always excluded
