@@ -55,6 +55,7 @@ urlpatterns = [
     *router.urls,
     path('performance/summary/', performance.client_summary, name='performance-summary'),
     path('performance/portfolio/', performance.portfolio_summary, name='performance-portfolio'),
+    path('performance/ads/', performance.ads_performance, name='performance-ads'),
 ]
 
 
@@ -106,6 +107,7 @@ urlpatterns_internal = [
     # Performance
     path('performance/summary/', performance.client_summary, name='performance-summary'),
     path('performance/portfolio/', performance.portfolio_summary, name='performance-portfolio'),
+    path('performance/ads/', performance.ads_performance, name='performance-ads'),
 ]
 
 

@@ -405,6 +405,79 @@ class PerformanceReport(models.Model):
         return f"{self.client.name} {self.period_type} {self.period_start} to {self.period_end}"
 
 
+class AdsPerformanceMetric(models.Model):
+    """Periodic snapshot of paid Meta ads performance for one ad account."""
+
+    client = models.ForeignKey(
+        "user.ClientUser",
+        on_delete=models.CASCADE,
+        related_name="ads_performance_metrics",
+    )
+    meta_account = models.ForeignKey(
+        "MetaAccount",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="ads_metrics",
+    )
+
+    ad_account_id = models.CharField(max_length=32, db_index=True)
+    ad_account_name = models.CharField(max_length=255, blank=True, default="")
+
+    captured_at = models.DateTimeField()
+    period_start = models.DateField()
+    period_end = models.DateField()
+    level = models.CharField(max_length=16, default="account")
+    platform = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Publisher platform filter; blank = all platforms.",
+    )
+
+    impressions = models.IntegerField(default=0)
+    reach = models.IntegerField(default=0)
+    spend = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    clicks = models.IntegerField(default=0)
+    cpc = models.DecimalField(max_digits=12, decimal_places=4, default=0)
+    cpm = models.DecimalField(max_digits=12, decimal_places=4, default=0)
+    ctr = models.DecimalField(max_digits=8, decimal_places=4, default=0)
+    frequency = models.DecimalField(max_digits=8, decimal_places=4, default=0)
+    inline_link_clicks = models.IntegerField(default=0)
+
+    prior_period_start = models.DateField(null=True, blank=True)
+    prior_period_end = models.DateField(null=True, blank=True)
+    prior_impressions = models.IntegerField(default=0)
+    prior_reach = models.IntegerField(default=0)
+    prior_spend = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    prior_clicks = models.IntegerField(default=0)
+
+    raw_payload = models.JSONField(default=dict)
+
+    class Meta:
+        ordering = ["-captured_at"]
+        indexes = [
+            models.Index(fields=["client", "ad_account_id", "captured_at"]),
+            models.Index(
+                fields=[
+                    "client",
+                    "ad_account_id",
+                    "level",
+                    "platform",
+                    "period_start",
+                    "period_end",
+                ]
+            ),
+        ]
+
+    def __str__(self):
+        platform = self.platform or "all"
+        return (
+            f"{self.client_id} {self.ad_account_id} ({platform}) "
+            f"{self.period_start}–{self.period_end} @ {self.captured_at}"
+        )
+
+
 class StaticDesignBrief(StatusTimestampMixin, ModelMixin):
     """Mariel's task surface."""
 

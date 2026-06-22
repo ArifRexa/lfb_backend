@@ -320,11 +320,40 @@ CELERY_BEAT_SCHEDULE = {
         "task": "purchase_order.scan_stale_vendor_pos",
         "schedule": crontab(hour=9, minute=0),  # Daily at 9:00 AM
     },
+    # Social:
+    "social-ingest-metrics-daily": {
+        "task": "social.tasks.ingest_performance_metrics",
+        "schedule": crontab(hour=6, minute=0),
+    },
+    "social-publish-due-content": {
+        "task": "social.tasks.publish_due_content_items",
+        "schedule": crontab(minute="*/5"),
+    },
+    "social-weekly-narrative": {
+        "task": "social.tasks.generate_weekly_narratives",
+        "schedule": crontab(hour=22, minute=0, day_of_week="sun"),
+    },
+    "social-monthly-insights": {
+        "task": "social.tasks.generate_monthly_insights",
+        "schedule": crontab(hour=22, minute=0, day_of_month="1"),
+    },
+    "social-monday-ready-check": {
+        "task": "social.tasks.monday_ready_check",
+        "schedule": crontab(hour=8, minute=0, day_of_week="mon"),
+    },
+    "social-shoot-prep-monitor": {
+        "task": "social.tasks.monitor_shoot_prep",
+        "schedule": 3600.0,
+    },
+    "social-ingest-ads-metrics": {
+        "task": "social.tasks.ingest_ads_performance_metrics",
+        "schedule": crontab(minute="*/30"),
+    },
     # Purchase Order: Sync unprocessed SS Activewear orders
     "update-ssactivewear-orders": {
         "task": "purchase_order.update_ssactivewear_orders",
         "schedule": crontab(minute="*/15"),  # Every 15 minutes
-    },
+    }
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")

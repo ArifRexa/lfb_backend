@@ -10,6 +10,7 @@ from social.models import (
     DateChangeRequest,
     MetaAccount,
     MetaPage,
+    AdsPerformanceMetric,
     PerformanceMetric,
     PerformanceReport,
     Shoot,
@@ -221,6 +222,27 @@ class DateChangeRequestAdmin(admin.ModelAdmin):
     autocomplete_fields = ["content_item", "requested_by"]
     list_select_related = ("content_item", "requested_by")
     readonly_fields = (*MIXIN_READONLY, "pending_at", "approved_at", "declined_at")
+
+
+@admin.register(AdsPerformanceMetric)
+class AdsPerformanceMetricAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "client",
+        "ad_account_id",
+        "platform",
+        "period_start",
+        "period_end",
+        "captured_at",
+        "spend",
+        "impressions",
+        "reach",
+    )
+    list_filter = ("platform", "level", "captured_at")
+    search_fields = ("client__name", "ad_account_id", "ad_account_name")
+    autocomplete_fields = ["client", "meta_account"]
+    list_select_related = ("client", "meta_account")
+    readonly_fields = ("captured_at",)
 
 
 @admin.register(PerformanceMetric)
