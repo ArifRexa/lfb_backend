@@ -3,6 +3,7 @@ Filters for billing app.
 """
 
 import django_filters
+from django_filters import rest_framework as filters
 from app.utils.filters import BaseModelFilterSet
 from billing.constants import BillStatusChoices
 from billing.models import Bill, InvoiceAsset, PayableBill
@@ -14,6 +15,8 @@ from django.contrib.postgres.aggregates import ArrayAgg
 
 class InvoiceFilterSet(django_filters.FilterSet):
     """FilterSet for Bill model with query parameters."""
+
+    status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
 
     class Meta:
         model = Bill
