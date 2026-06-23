@@ -34,6 +34,7 @@ from ai_agents.tools.dashboard_tools import (
     GetWeeklyRiskTool,
     GetTodayChangesTool,
     GetPersonalSummaryTool,
+    GetWeeklyAgendaTool,
 )
 from ai_agents.tools.memory_tools import RememberPreferenceTool
 
@@ -87,6 +88,7 @@ class DashboardAgent:
             GetWeeklyRiskTool(),
             GetTodayChangesTool(),
             GetPersonalSummaryTool(),
+            GetWeeklyAgendaTool(),
             RememberPreferenceTool(),
             # Badge reads
             GetBadgesTool(),
@@ -150,6 +152,7 @@ Example translations from plain English to filters:
 - get_weekly_risk: "What's at risk this week?" — upcoming deadlines, stalled projects
 - get_today_changes: "What changed today?" — new projects, completed tasks, updates
 - get_personal_summary: Personal work summary for a specific user
+- get_weekly_agenda: "What's my agenda?" / "Monday rundown" / "weekly briefing" — returns action items, tasks, emails, learning stats, project health. Scope: 'full' (Monday-style), 'lite' (daily), or 'auto' (full on Monday, lite other days). Always pass the user's ID.
 
 Badge management:
 - get_badges: List badges. Filter by owner (user_id), object_type, object_id, badge_type, rule_key, or description_contains.

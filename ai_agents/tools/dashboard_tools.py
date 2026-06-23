@@ -372,3 +372,71 @@ class GetPersonalSummaryTool(BaseTool):
         }
 
         return result
+
+
+# =============================================================================
+# WEEKLY / DAILY AGENDA
+# =============================================================================
+
+
+class GetWeeklyAgendaInput(BaseModel):
+    user_id: int = Field(description="User ID to get agenda for")
+    scope: str = Field(
+        default="auto",
+        description="'full' (Monday briefing), 'lite' (daily), or 'auto' (full on Monday, lite otherwise)",
+    )
+
+
+class GetWeeklyAgendaTool(BaseTool):
+    """Get user's weekly agenda / daily briefing. Read-only."""
+
+    name: str = "get_weekly_agenda"
+    description: str = """
+    Get a user's weekly agenda or daily briefing. Returns action items
+    (email + meetings), tasks due, unrouted emails, learning stats, and
+    project health. Use for "what's my agenda?", "Monday rundown",
+    "weekly briefing", "what should I focus on?". Read-only.
+    """
+    args_schema: Type[BaseModel] = GetWeeklyAgendaInput
+
+    def _run(self, user_id: int, scope: str = "auto") -> Dict[str, Any]:
+        return self._get_sync(user_id, scope)
+
+    async def _arun(self, user_id: int, scope: str = "auto") -> Dict[str, Any]:
+        return await sync_to_async(self._get_sync)(user_id, scope)
+
+    def _get_sync(self, user_id: int, scope: str) -> Dict[str, Any]:
+        from django.utils import timezone
+        from integration.services.agenda import WeeklyAgendaService
+        from user.models import User
+
+        user = User.objects.filter(id=user_id).first()
+        if not user:
+            return {"error": f"User {user_id} not found"}
+
+        if scope == "auto":
+            scope = "full" if timezone.now().weekday() == 0 else "lite"
+
+        if scope == "full":
+            agenda = WeeklyAgendaService.build_full_agenda(user)
+        else:
+            agenda = WeeklyAgendaService.build_lite_agenda(user)
+
+        if not WeeklyAgendaService.has_actionable_items(agenda):
+            day_str = timezone.now().strftime("%B %d")
+            title = "Weekly Agenda" if scope == "full" else "Daily Briefing"
+            return {
+                "title": f"{title} — {day_str}",
+                "summary": "No actionable items right now. All clear!",
+                "scope": scope,
+            }
+
+        text = WeeklyAgendaService.format_agenda_text(agenda, scope)
+        day_str = timezone.now().strftime("%B %d")
+        title = "Weekly Agenda" if scope == "full" else "Daily Briefing"
+
+        return {
+            "title": f"{title} — {day_str}",
+            "summary": text,
+            "scope": scope,
+        }

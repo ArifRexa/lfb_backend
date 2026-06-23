@@ -310,6 +310,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.check_badge_escalations",
         "schedule": crontab(minute=0),  # Every hour at :00
     },
+    # Email routing: hourly sweep for unrouted/digest-failed badges
+    "scan-email-badges": {
+        "task": "ai_agents.scan_email_badges",
+        "schedule": crontab(minute=30),  # Every hour at :30
+    },
     # Bravo vault: pull the lfb-vault git mirror every 5 minutes
     "vault-pull-lfb-vault": {
         "task": "ai_agents.vault.pull_vault",
@@ -319,6 +324,16 @@ CELERY_BEAT_SCHEDULE = {
     "scan-stale-vendor-pos": {
         "task": "purchase_order.scan_stale_vendor_pos",
         "schedule": crontab(hour=9, minute=0),  # Daily at 9:00 AM
+    },
+    # Phase 4.2: Weekly agenda — full Monday briefing
+    "generate-weekly-agenda": {
+        "task": "integration.generate_weekly_agenda",
+        "schedule": crontab(hour=7, minute=0, day_of_week=1),  # Monday 7 AM
+    },
+    # Phase 4.2: Daily agenda — lite Tue-Fri briefing
+    "generate-daily-agenda": {
+        "task": "integration.generate_daily_agenda",
+        "schedule": crontab(hour=8, minute=0, day_of_week="2-5"),  # Tue-Fri 8 AM
     },
 }
 
@@ -481,7 +496,18 @@ CHANNEL_REDIS_HOST = env.str("CHANNEL_REDIS_HOST", "localhost")
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
-        "CONFIG": {"hosts": [(env.str("CHANNEL_REDIS_HOST", "localhost"), 6379)]},
+        "CONFIG": {
+            "hosts": [
+                {
+                    "host": env.str("CHANNEL_REDIS_HOST", "localhost"),
+                    "port": 6379,
+                    "socket_connect_timeout": 10,
+                    "socket_timeout": 30,
+                    "retry_on_timeout": True,
+                    "socket_keepalive": True,
+                }
+            ],
+        },
     },
 }
 
