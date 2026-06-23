@@ -505,6 +505,82 @@ WORKFLOW_REGISTRY = {
         "confirm_required": True,
         "allowed_roles": _STAFF_ROLES,
     },
+    "create_standalone_proposal": {
+        "id": "create_standalone_proposal",
+        "name": "Create Standalone Proposal",
+        "type": "guided_write",
+        "agent": "proposal_management",
+        "triggers": [
+            "create a proposal",
+            "create proposal",
+            "new proposal",
+            "build a proposal",
+            "make a proposal",
+            "generate proposal",
+            "draft a proposal",
+            "help me create a proposal",
+            "help me with a proposal",
+            "start a proposal",
+        ],
+        "required_entities": ["client"],
+        "optional_entities": [
+            "title",
+            "proposal_type",
+            "est_delivery_date",
+            "scope_summary",
+            "approach_notes",
+            "objectives",
+            "phases",
+            "timeline_notes",
+            "terms_notes",
+        ],
+        "steps": [
+            {
+                "name": "collect_proposal_info",
+                "type": "llm",
+                "description": (
+                    "Gather proposal details from the user ONE QUESTION AT A TIME. "
+                    "Collect: title, proposal_type (merchandise/design/print/branding/website/photography/other), "
+                    "est_delivery_date, client name/email, scope summary (what the client needs and why), "
+                    "approach notes (how LFB will execute), objectives (list of goals), "
+                    "phases with pricing (name + fee per phase), timeline, terms/assumptions. "
+                    "Use information already provided in conversation — don't re-ask. "
+                    "For pricing: if merchandise, ask for line items; if design/dev, ask for phases with fees."
+                ),
+            },
+            {
+                "name": "resolve_client",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.resolve_client_for_standalone",
+                "description": "Search client by name or email from collected entities",
+            },
+            {
+                "name": "generate_proposal_content",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.generate_standalone_proposal_content",
+                "description": "AI-generate polished proposal sections from rough user inputs using vault rules",
+            },
+            {
+                "name": "preview_proposal",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.build_standalone_proposal_preview",
+                "description": "Build preview card with title, client, sections, and pricing summary",
+            },
+            {
+                "name": "confirm_creation",
+                "type": "hitl",
+                "description": "User reviews proposal preview (client, title, sections, pricing) and approves creation",
+            },
+            {
+                "name": "execute_create_proposal",
+                "type": "deterministic",
+                "handler": "ai_agents.workflows.handlers.proposal_handlers.execute_create_standalone_proposal",
+                "description": "Atomically create ProjectProposal (DRAFT) + first ProposalVersion with AI-generated content",
+            },
+        ],
+        "confirm_required": True,
+        "allowed_roles": _STAFF_ROLES,
+    },
     "check_proposal_readiness": {
         "id": "check_proposal_readiness",
         "name": "Check Proposal Readiness",

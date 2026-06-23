@@ -182,5 +182,5 @@ def unmatched_recent_meetings(days: int = 30, limit: int = 50) -> Iterable[Firef
     'check the third one' flow where a transcript with a generic title has
     no obvious participant match."""
     return _recent_meetings_qs(days=days, limit=limit).filter(
-        Q(linked_project__isnull=True) & Q(proposals__isnull=True)
+        Q(project__isnull=True) & Q(proposals__isnull=True)
     ).distinct()

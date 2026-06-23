@@ -8,7 +8,9 @@ import logging
 from typing import Any, Type
 
 from asgiref.sync import sync_to_async
-from django.db.models import Sum, Count, Avg, F, Q, ExpressionWrapper, DurationField
+from django.db.models import Sum, Count, Avg, F, Q, ExpressionWrapper, DurationField, Value, Subquery, IntegerField, Min, Max, OuterRef
+from django.db.models.functions import Extract, Round, Coalesce
+from django.db.models import FloatField
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
@@ -632,6 +634,103 @@ class GetProjectTimeTrackingReportTool(BaseTool):
             "period": period,
             "limit": limit,
         }, "row_count": len(result_rows), "rows": result_rows}
+
+    async def _arun(self, **kwargs) -> dict[str, Any]:
+        return await sync_to_async(self._run)(**kwargs)
+
+
+class ShipmentReportFiltersInput(BaseModel):
+    client: int | None = Field(default=None, description="Client ID to filter by")
+    order: int | None = Field(default=None, description="Order ID to filter by")
+    status: str | None = Field(default=None, description="Shipment status")
+    ship_via: str | None = Field(default=None, description="Carrier name (partial)")
+    from_date: str | None = Field(default=None, description="Start date (YYYY-MM-DD)")
+    to_date: str | None = Field(default=None, description="End date (YYYY-MM-DD)")
+    search: str | None = Field(default=None, description="Search tracking, recipient, order code, client name")
+    period: str | None = Field(default=None, description="Period (e.g. 'this month')")
+    limit: int | None = Field(default=500, description="Max results")
+
+
+class GetShipmentReportTool(BaseTool):
+    name: str = "get_shipment_report"
+    description: str = "Returns shipment report with tracking, status, amounts."
+
+    args_schema: Type[BaseModel] = ShipmentReportFiltersInput
+
+    def _run(
+        self,
+        client: int | None = None,
+        order: int | None = None,
+        status: str | None = None,
+        ship_via: str | None = None,
+        from_date: str | None = None,
+        to_date: str | None = None,
+        search: str | None = None,
+        period: str | None = None,
+        limit: int | None = 500,
+    ) -> dict[str, Any]:
+        from django.db.models import Q
+        from client.models import Shipment
+
+        qs = Shipment.objects.select_related("client", "order").filter(is_shipstation_order=False)
+
+        q = Q()
+
+        if period:
+            p_start, p_end = parse_period(period)
+            qs = qs.filter(created_at__date__range=(p_start, p_end))
+        else:
+            if from_date:
+                q &= Q(created_at__date__gte=from_date)
+            if to_date:
+                q &= Q(created_at__date__lte=to_date)
+
+        if client:
+            qs = qs.filter(client_id=client)
+        if order:
+            qs = qs.filter(order_id=order)
+        if status:
+            qs = qs.filter(status=status)
+        if ship_via:
+            qs = qs.filter(ship_via__icontains=ship_via)
+
+        if search:
+            qs = qs.filter(
+                Q(tracking_number__icontains=search)
+                | Q(shipstation_shipment_id__icontains=search)
+                | Q(recipient__icontains=search)
+                | Q(order__code__icontains=search)
+                | Q(client__name__icontains=search)
+                | Q(service__icontains=search)
+            )
+
+        qs = qs.order_by("-created_at")
+
+        rows = list(qs[:limit] if limit else qs[:500])
+
+        result_rows = []
+        for r in rows:
+            result_rows.append({
+                "ID": r.id,
+                "Tracking Number": r.tracking_number,
+                "ShipStation ID": r.shipstation_shipment_id,
+                "Status": r.status,
+                "Status Description": r.status_description,
+                "Client": r.client.name if r.client else None,
+                "Order": r.order.code if r.order else None,
+                "Recipient": r.recipient,
+                "Ship Via": r.ship_via,
+                "Service": r.service,
+                "Zone": r.zone,
+                "Subtotal": float(r.subtotal) if r.subtotal else 0,
+                "Tax Amount": float(r.tax_amount) if r.tax_amount else 0,
+                "Amount": float(r.amount) if r.amount else 0,
+                "Placed At": str(r.placed_at.date()) if r.placed_at else None,
+                "Delivered At": str(r.delivered_at.date()) if r.delivered_at else None,
+                "Created At": str(r.created_at.date()) if r.created_at else None,
+            })
+
+        return {"row_count": len(result_rows), "rows": result_rows}
 
     async def _arun(self, **kwargs) -> dict[str, Any]:
         return await sync_to_async(self._run)(**kwargs)

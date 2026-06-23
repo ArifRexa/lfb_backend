@@ -34,7 +34,10 @@ class FirefliesMeetingSerializer(serializers.ModelSerializer):
             "is_processed",
             "processing_status",
             "processing_result",
-            "linked_project",
+            "status",
+            "recorded_by",
+            "passed_to",
+            "project",
             "created_at",
             "updated_at",
         ]

@@ -816,7 +816,21 @@ def _periodic_querysets():
         "projectproposal": ProjectProposal.objects.filter(
             status__in=["sent", "re_sent", "revision_requested", "pending", "review"],
         ),
+        "gmailemail": _email_badge_queryset(),
     }
+
+
+def _email_badge_queryset():
+    from integration.models.gmail import GmailEmail
+    from django.utils import timezone
+    from datetime import timedelta
+
+    cutoff = timezone.now() - timedelta(hours=72)
+    return GmailEmail.objects.filter(
+        routing_status__in=["unrouted", "auto_routed"],
+        received_at__gte=cutoff,
+        is_outbound=False,
+    )
 
 
 @shared_task(
@@ -883,3 +897,42 @@ def scan_periodic_badges_task(self):
         "resolved": total_resolved,
         "by_type": summary,
     }
+
+
+@shared_task(
+    name="ai_agents.scan_email_badges",
+    bind=True,
+    max_retries=1,
+)
+def scan_email_badges_task(self):
+    """
+    Hourly sweep for email-specific badges (unrouted, digest failed).
+
+    Runs more frequently than the daily sweep because emails need faster
+    attention — PMs should see unrouted badges within ~1 hour.
+    """
+    from ai_agents.services.badge_rules import BadgeRulesEngine
+
+    engine = BadgeRulesEngine()
+    qs = _email_badge_queryset()
+    created_n = 0
+    resolved_n = 0
+    evaluated = 0
+
+    for email in qs.iterator():
+        try:
+            created, resolved = engine.evaluate_object(email, timing="periodic")
+        except Exception:
+            logger.exception(
+                "Email badge scan failed for GmailEmail pk=%s", email.pk,
+            )
+            continue
+        evaluated += 1
+        created_n += len(created)
+        resolved_n += len(resolved)
+
+    logger.info(
+        "Email badge sweep — evaluated=%d, created=%d, resolved=%d",
+        evaluated, created_n, resolved_n,
+    )
+    return {"evaluated": evaluated, "created": created_n, "resolved": resolved_n}

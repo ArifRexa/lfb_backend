@@ -509,7 +509,13 @@ class AgentOrchestrator:
 
                 shortcut = match_shortcut(user_message)
                 if shortcut:
-                    agent_name, _ = shortcut
+                    agent_name, workflow_id = shortcut
+                    if workflow_id:
+                        started = await self._start_workflow(
+                            workflow_id, agent_name, user_message, state
+                        )
+                        if started:
+                            return
                     logger.debug("Shortcut routing to %s", agent_name)
                     await self._route_to_agent(agent_name, user_message, state)
                     return
@@ -614,6 +620,13 @@ class AgentOrchestrator:
             return
 
         if approved:
+            # --- Workflow approval ---
+            # If this is a workflow HITL, execute the final workflow step
+            # instead of calling a regular tool.
+            if operation.tool_name.startswith("__workflow__"):
+                await self._handle_workflow_approval(operation)
+                return
+
             await self.callbacks.on_status("executing", tool=operation.tool_name)
 
             final_args = dict(operation.tool_input)
@@ -875,6 +888,395 @@ class AgentOrchestrator:
 
         return focus
 
+    # ------------------------------------------------------------------
+    # Workflow engine integration
+    # ------------------------------------------------------------------
+
+    async def _start_workflow(
+        self,
+        workflow_id: str,
+        agent_name: str,
+        user_message: str,
+        state: dict,
+    ) -> bool:
+        """
+        Start a guided workflow. Auto-runs deterministic steps, then
+        routes to the agent for LLM steps. Returns True if the workflow
+        was started and handled, False if it should fall through.
+        """
+        from ai_agents.orchestrator.workflow_integration import (
+            get_workflow_config,
+            run_deterministic_steps,
+            build_llm_step_context,
+        )
+        from ai_agents.workflows.engine import WorkflowEngine
+
+        config = get_workflow_config(workflow_id)
+        if not config:
+            logger.warning("Workflow '%s' not found in registry", workflow_id)
+            return False
+
+        session = await sync_to_async(lambda: self.session_manager.session)()
+        engine = WorkflowEngine(session=session, user=self.user)
+
+        try:
+            draft = await sync_to_async(engine.start_workflow)(config)
+        except PermissionError as exc:
+            await self.callbacks.on_response(str(exc), "system")
+            await self.callbacks.on_status("complete")
+            return True
+
+        logger.info(
+            "Workflow started: %s (draft_id=%d) for agent %s",
+            workflow_id, draft.id, agent_name,
+        )
+
+        # Store active workflow in session metadata
+        await sync_to_async(self.session_manager.update_metadata)(
+            _active_workflow={
+                "draft_id": draft.id,
+                "workflow_id": workflow_id,
+                "agent_name": agent_name,
+            },
+        )
+
+        # Run deterministic steps until we hit an LLM/HITL step
+        result = await sync_to_async(run_deterministic_steps)(engine, draft, config)
+
+        if result["status"] == "error":
+            error_msg = result.get("description") or result.get("data", {}).get("error", "Unknown error")
+            await self.callbacks.on_response(
+                f"Could not start the workflow: {error_msg}", "system"
+            )
+            await self.callbacks.on_status("complete")
+            return True
+
+        if result["status"] == "completed":
+            return await self._handle_workflow_completed(draft, agent_name)
+
+        if result["status"] == "needs_llm":
+            # Route to agent with workflow context injected
+            step_config = {"name": result["step_name"], "description": result["description"]}
+            workflow_context = build_llm_step_context(draft, step_config)
+
+            # Inject workflow context into user message
+            augmented_message = user_message + workflow_context
+            await self._route_to_agent(agent_name, augmented_message, state)
+            return True
+
+        if result["status"] == "needs_confirmation":
+            await self._handle_workflow_hitl(draft, config, agent_name)
+            return True
+
+        return False
+
+    async def _handle_workflow_completed(
+        self, draft: "WorkflowDraft", agent_name: str
+    ) -> bool:
+        """Handle a workflow that completed all steps (including final execute)."""
+        result = draft.draft_payload.get("result", {})
+        message = result.get("message", "Workflow completed successfully.")
+
+        await self.callbacks.on_response(message, agent_name)
+        await self.callbacks.on_status("complete")
+
+        # Clear active workflow from session metadata
+        await sync_to_async(self.session_manager.update_metadata)(
+            _active_workflow={},
+        )
+        return True
+
+    async def _handle_workflow_hitl(
+        self,
+        draft: "WorkflowDraft",
+        config: dict,
+        agent_name: str,
+    ):
+        """
+        Present a workflow HITL confirmation. Uses the existing HITL
+        approval system by creating a synthetic approval request.
+        """
+        from ai_agents.orchestrator.workflow_integration import (
+            build_workflow_hitl_preview,
+        )
+
+        preview_data = build_workflow_hitl_preview(draft)
+        preview = preview_data.get("preview", {})
+        entities = preview_data.get("collected_entities", {})
+
+        # Build a human-readable summary
+        summary_parts = [f"**{config.get('name', draft.workflow_type)}**"]
+        if entities.get("client_name"):
+            summary_parts.append(f"Client: {entities['client_name']}")
+        if entities.get("title"):
+            summary_parts.append(f"Title: {entities['title']}")
+        if preview.get("est_price"):
+            summary_parts.append(f"Est. Price: ${preview['est_price']:,.2f}")
+        if preview.get("total_chars"):
+            summary_parts.append(f"Content: {preview['total_chars']:,} chars generated")
+
+        section_previews = preview.get("section_previews", {})
+        if section_previews:
+            summary_parts.append("\n**Sections:**")
+            for name, snippet in section_previews.items():
+                summary_parts.append(f"  • {name}: {snippet}")
+
+        summary = "\n".join(summary_parts)
+
+        # Create a pending approval via the existing HITL system
+        session = await sync_to_async(lambda: self.session_manager.session)()
+        from ai_agents.models import BusinessOperation
+
+        operation = await sync_to_async(BusinessOperation.objects.create)(
+            session=session,
+            operation_type=BusinessOperation.OperationType.APPROVAL_REQUEST,
+            agent_name=agent_name,
+            tool_name=f"__workflow__{draft.workflow_type}",
+            tool_input={
+                "_tool_call_id": f"wf-{draft.id}",
+                "_workflow_draft_id": draft.id,
+                "_workflow_id": config["id"],
+            },
+            approval_status=BusinessOperation.ApprovalStatus.PENDING,
+        )
+
+        # Build editable fields from collected entities
+        editable_fields = []
+        read_only_fields = []
+        for key, val in entities.items():
+            if key.startswith("resolved_") or key.startswith("_"):
+                read_only_fields.append({"name": key, "value": str(val)})
+            else:
+                editable_fields.append({
+                    "name": key,
+                    "type": "text",
+                    "value": str(val) if val is not None else "",
+                    "label": key.replace("_", " ").title(),
+                })
+
+        approval_payload = {
+            "approval_id": str(operation.id),
+            "tool_name": f"__workflow__{draft.workflow_type}",
+            "tool_call_id": f"wf-{draft.id}",
+            "summary": summary,
+            "editable_fields": editable_fields,
+            "read_only_fields": read_only_fields,
+            "agent": agent_name,
+        }
+
+        # Save pending context for resumption
+        await sync_to_async(self.session_manager.update_metadata)(
+            _pending_context={
+                "read_results": [],
+                "pending_ids": [operation.id],
+                "has_pending_tools": True,
+                "agent_name": agent_name,
+                "ai_tool_calls": [],
+                "ai_content": "",
+                "_is_workflow": True,
+                "_workflow_draft_id": draft.id,
+                "_workflow_id": config["id"],
+            },
+        )
+
+        await self.callbacks.on_approval_request(approval_payload)
+        await self.callbacks.on_status("awaiting_approval")
+
+    async def _handle_workflow_tool_intercept(
+        self,
+        draft: "WorkflowDraft",
+        tool_name: str,
+        tool_args: dict,
+        tool_call_id: str,
+        agent_name: str,
+        decision: dict,
+    ) -> bool:
+        """
+        Intercept a tool call during an active workflow. Instead of
+        executing the tool directly, harvest args into draft entities,
+        advance past the LLM step, run remaining deterministic steps,
+        and present HITL if needed.
+
+        Returns True if intercepted, False to let normal tool flow proceed.
+        """
+        from ai_agents.orchestrator.workflow_integration import (
+            get_workflow_config,
+            get_workflow_target_tool,
+            populate_entities_from_tool_args,
+            advance_past_llm_step,
+        )
+        from ai_agents.workflows.engine import WorkflowEngine
+
+        config = get_workflow_config(draft.workflow_type)
+        if not config:
+            return False
+
+        target_tool = get_workflow_target_tool(config)
+        if tool_name != target_tool:
+            return False
+
+        logger.info(
+            "Workflow intercept: agent called '%s' during workflow '%s' — "
+            "harvesting args and advancing workflow steps",
+            tool_name, draft.workflow_type,
+        )
+
+        # Harvest tool args into draft entities
+        await sync_to_async(populate_entities_from_tool_args)(draft, tool_args)
+
+        # Advance past the LLM step and run remaining deterministic steps
+        session = await sync_to_async(lambda: self.session_manager.session)()
+        engine = WorkflowEngine(session=session, user=self.user)
+
+        result = await sync_to_async(advance_past_llm_step)(engine, draft, config)
+
+        if result["status"] == "error":
+            error_msg = result.get("description") or result.get("data", {}).get("error", "Unknown error")
+            # Send error as tool result so agent can react
+            tool_result = ToolMessage(
+                content=json.dumps({"error": error_msg}),
+                tool_call_id=tool_call_id,
+            )
+            state = decision.get("state", {})
+            new_decision = await sync_to_async(
+                self.active_agent.continue_with_tool_results
+            )([tool_result], state)
+            await self._tool_loop(new_decision, agent_name)
+            return True
+
+        if result["status"] == "completed":
+            # Workflow fully done — send success as tool result
+            final_result = draft.draft_payload.get("result", {"success": True})
+            tool_result = ToolMessage(
+                content=json.dumps(final_result, default=str),
+                tool_call_id=tool_call_id,
+            )
+
+            # Clear active workflow
+            await sync_to_async(self.session_manager.update_metadata)(
+                _active_workflow={},
+            )
+
+            state = decision.get("state", {})
+            new_decision = await sync_to_async(
+                self.active_agent.continue_with_tool_results
+            )([tool_result], state)
+            await self._tool_loop(new_decision, agent_name)
+            return True
+
+        if result["status"] == "needs_confirmation":
+            # Send a "processing" tool result so the agent knows something happened,
+            # then show HITL
+            tool_result = ToolMessage(
+                content=json.dumps({
+                    "status": "awaiting_confirmation",
+                    "message": "Proposal preview generated. Waiting for user approval.",
+                }),
+                tool_call_id=tool_call_id,
+            )
+            # We don't continue the tool loop — instead show HITL
+            await self._handle_workflow_hitl(draft, config, agent_name)
+            return True
+
+        return False
+
+    async def _handle_workflow_approval(self, operation):
+        """Execute the final workflow step after user approves the HITL preview."""
+        from ai_agents.orchestrator.workflow_integration import (
+            get_workflow_config,
+            run_deterministic_steps,
+        )
+        from ai_agents.workflows.engine import WorkflowEngine
+        from ai_agents.models import WorkflowDraft
+
+        tool_input = dict(operation.tool_input)
+        draft_id = tool_input.get("_workflow_draft_id")
+        workflow_id = tool_input.get("_workflow_id")
+        agent_name = operation.agent_name or "system"
+
+        await self.callbacks.on_status("executing", tool=f"workflow:{workflow_id}")
+
+        draft = await sync_to_async(
+            WorkflowDraft.objects.filter(id=draft_id).first
+        )()
+        if not draft:
+            await self.callbacks.on_response(
+                "Workflow draft not found. It may have expired.", "system"
+            )
+            await self.callbacks.on_status("complete")
+            return
+
+        config = get_workflow_config(workflow_id)
+        if not config:
+            await self.callbacks.on_response(
+                f"Workflow '{workflow_id}' not found in registry.", "system"
+            )
+            await self.callbacks.on_status("complete")
+            return
+
+        # Mark HITL step as completed and advance
+        draft.completed_steps = list(draft.completed_steps) + [draft.current_step]
+        await sync_to_async(draft.save)(update_fields=["completed_steps", "updated_at"])
+
+        session = await sync_to_async(lambda: self.session_manager.session)()
+        engine = WorkflowEngine(session=session, user=self.user)
+
+        next_step = await sync_to_async(engine.advance_step)(draft, config)
+        if next_step is None:
+            # No more steps — workflow was already completed
+            await sync_to_async(engine.complete_workflow)(draft)
+            result = draft.draft_payload.get("result", {})
+            message = result.get("message", "Workflow completed successfully.")
+
+            await sync_to_async(self.session_manager.complete_operation)(
+                operation=operation,
+                tool_output=result,
+                success=True,
+            )
+            await sync_to_async(self.session_manager.update_metadata)(
+                _pending_context={},
+                _active_workflow={},
+            )
+            await self.callbacks.on_response(message, agent_name)
+            await self.callbacks.on_status("complete")
+            return
+
+        # Run remaining deterministic steps (e.g. execute_create)
+        result = await sync_to_async(run_deterministic_steps)(engine, draft, config)
+
+        if result["status"] == "error":
+            error_msg = result.get("description") or result.get("data", {}).get("error", "Unknown error")
+            await sync_to_async(self.session_manager.complete_operation)(
+                operation=operation,
+                tool_output={"error": error_msg},
+                success=False,
+            )
+            await sync_to_async(self.session_manager.update_metadata)(
+                _pending_context={},
+                _active_workflow={},
+            )
+            await self.callbacks.on_response(
+                f"The workflow could not be completed: {error_msg}", agent_name
+            )
+            await self.callbacks.on_status("complete")
+            return
+
+        # Success — workflow completed
+        final_result = draft.draft_payload.get("result", {"success": True})
+        message = final_result.get("message", "Done!")
+
+        await sync_to_async(self.session_manager.complete_operation)(
+            operation=operation,
+            tool_output=final_result,
+            success=True,
+        )
+        await sync_to_async(self.session_manager.update_metadata)(
+            _pending_context={},
+            _active_workflow={},
+        )
+        await self.callbacks.on_response(message, agent_name)
+        await self.callbacks.on_status("complete")
+
     async def _route_to_agent(self, agent_name: str, user_message: str, state: dict):
         """Route to a domain agent and enter its tool loop."""
         # Role gate: CLIENT users can only be routed to client-allowlisted
@@ -986,6 +1388,34 @@ class AgentOrchestrator:
                         write_calls.append(tc)
                     else:
                         read_calls.append(tc)
+
+                # --- Workflow tool interception ---
+                # If a guided workflow is active and the agent called
+                # the target tool, intercept it: harvest the args into
+                # the workflow draft, run remaining deterministic steps
+                # (AI content generation, etc.), and present HITL.
+                if write_calls and getattr(settings, "USE_WORKFLOW_ENGINE", False):
+                    from ai_agents.orchestrator.workflow_integration import (
+                        get_active_workflow_draft,
+                    )
+                    session = await sync_to_async(
+                        lambda: self.session_manager.session
+                    )()
+                    active_draft = await sync_to_async(
+                        get_active_workflow_draft
+                    )(session)
+                    if active_draft:
+                        for wc in write_calls:
+                            intercepted = await self._handle_workflow_tool_intercept(
+                                draft=active_draft,
+                                tool_name=wc["name"],
+                                tool_args=wc.get("args", {}),
+                                tool_call_id=wc["id"],
+                                agent_name=agent_name,
+                                decision=decision,
+                            )
+                            if intercepted:
+                                return
 
                 # --- Handoff tool interception ---
                 # If the LLM called a handoff_to_* tool, execute it and

@@ -19,6 +19,30 @@ class ProcessingStatus(models.TextChoices):
     SUCCESS = "success", "Success"
 
 
+class RoutingStatus(models.TextChoices):
+    PENDING = "pending", "Pending Processing"
+    AUTO_ROUTED = "auto_routed", "Auto-Routed"
+    MANUALLY_ROUTED = "manually_routed", "Manually Routed"
+    UNROUTED = "unrouted", "Unrouted"
+    DISMISSED = "dismissed", "Dismissed"
+    SKIPPED = "skipped", "Skipped"
+
+
+class RoutingStrategy(models.TextChoices):
+    SENDER_MATCH = "sender_match", "Sender → Client → Project"
+    THREAD_MATCH = "thread_match", "Thread Continuation"
+    CODE_MATCH = "code_match", "Code Found in Content"
+    DOMAIN_MATCH = "domain_match", "Domain → Client (no project)"
+    MANUAL = "manual", "Manually Routed"
+    NONE = "none", "No Match"
+
+
+class MappingConfidence(models.TextChoices):
+    MANUAL = "manual", "Manually Confirmed"
+    AUTO = "auto", "Auto-Detected"
+    DOMAIN = "domain", "Domain Match Only"
+
+
 class ServiceAccountConfig(ModelMixin):
     """
     Stores Google Workspace service account configuration for domain-wide delegation.
@@ -231,6 +255,54 @@ class GmailEmail(ModelMixin):
         help_text="Whether this email is indexed in Meilisearch",
     )
 
+    # --- Email routing fields (Phase 1) ---
+    routing_status = models.CharField(
+        max_length=20,
+        choices=RoutingStatus,
+        default=RoutingStatus.PENDING,
+        db_index=True,
+    )
+    routing_strategy = models.CharField(
+        max_length=20,
+        choices=RoutingStrategy,
+        default=RoutingStrategy.NONE,
+        blank=True,
+    )
+    possible_projects = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Project IDs when routing is ambiguous",
+    )
+    is_outbound = models.BooleanField(default=False, db_index=True)
+
+    # --- Task processing fields (Phase 2 will populate these) ---
+    task_processed = models.BooleanField(default=False, db_index=True)
+    ai_summary = models.TextField(blank=True, default="")
+    action_type = models.CharField(max_length=30, blank=True, default="none")
+    task_comment_added_to = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    task_created = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    processed_at = models.DateTimeField(null=True, blank=True)
+    processed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="routed_emails",
+        help_text="User who manually routed this email",
+    )
+
     class Meta:
         db_table = "integration_gmail_emails"
         verbose_name = "Gmail Email"
@@ -246,6 +318,8 @@ class GmailEmail(ModelMixin):
             models.Index(fields=["processing_status"]),
             models.Index(fields=["received_at"]),
             models.Index(fields=["gmail_account", "sender_email"]),
+            models.Index(fields=["routing_status"]),
+            models.Index(fields=["routing_status", "is_outbound"]),
         ]
 
     def __str__(self):
@@ -486,14 +560,26 @@ class SenderClientMapping(ModelMixin):
 class SenderProjectMapping(ModelMixin):
     """
     Maps a sender email to a project for auto-linking incoming emails.
+    Learning: manual routing creates high-confidence mappings that improve future auto-routing.
     """
 
     sender_email = models.EmailField(db_index=True, help_text="Sender email address")
+    sender_domain = models.CharField(
+        max_length=255, blank=True, default="", db_index=True,
+    )
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
         related_name="sender_mappings",
         help_text="Project this sender maps to",
+    )
+    client = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="sender_project_client_mappings",
+        limit_choices_to={"role": UserRoleChoices.CLIENT},
     )
     mapped_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -503,6 +589,20 @@ class SenderProjectMapping(ModelMixin):
         related_name="created_sender_project_mappings",
         help_text="Admin who created this mapping",
     )
+    confidence = models.CharField(
+        max_length=10,
+        choices=MappingConfidence,
+        default=MappingConfidence.AUTO,
+    )
+    times_used = models.PositiveIntegerField(default=1)
+    times_accepted = models.PositiveIntegerField(
+        default=0, help_text="Badge acceptances for items routed via this mapping"
+    )
+    times_rejected = models.PositiveIntegerField(
+        default=0, help_text="Badge rejections for items routed via this mapping"
+    )
+    last_used = models.DateTimeField(auto_now=True)
+    is_active = models.BooleanField(default=True)
 
     class Meta:
         db_table = "integration_sender_project_mappings"
@@ -513,6 +613,7 @@ class SenderProjectMapping(ModelMixin):
         indexes = [
             models.Index(fields=["sender_email"]),
             models.Index(fields=["sender_email", "project"]),
+            models.Index(fields=["sender_domain"]),
         ]
 
     def __str__(self):

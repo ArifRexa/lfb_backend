@@ -458,6 +458,78 @@ def request_via_bravo(badge, args):
 
 
 # ---------------------------------------------------------------------------
+# Email routing handlers
+# ---------------------------------------------------------------------------
+
+
+def route_email_to_project(badge, args: dict) -> dict:
+    """Manually route an unrouted email to a project. Creates SenderProjectMapping for learning."""
+    from project.models import Project
+    from integration.models.gmail import (
+        GmailEmail, SenderProjectMapping, RoutingStatus, RoutingStrategy, MappingConfidence,
+    )
+
+    project_id = args.get("project_id")
+    if not project_id:
+        return {"error": "project_id is required", "_keep_badge_open": True}
+
+    try:
+        project = Project.objects.get(pk=project_id)
+    except Project.DoesNotExist:
+        return {"error": f"Project {project_id} not found", "_keep_badge_open": True}
+
+    email = badge.parent_object
+    email.project = project
+    email.routing_status = RoutingStatus.MANUALLY_ROUTED
+    email.routing_strategy = RoutingStrategy.MANUAL
+    email.processed_by = badge.owner
+    email.save(update_fields=[
+        "project", "routing_status", "routing_strategy", "processed_by",
+    ])
+
+    # Learn: create SenderProjectMapping
+    sender = (email.sender_email or "").lower()
+    if sender:
+        domain = sender.split("@")[-1] if "@" in sender else ""
+        SenderProjectMapping.objects.get_or_create(
+            sender_email=sender,
+            project=project,
+            defaults={
+                "sender_domain": domain,
+                "client": email.client,
+                "confidence": MappingConfidence.MANUAL,
+                "mapped_by": badge.owner,
+            },
+        )
+
+    # Queue AI digest
+    from integration.tasks import process_email_with_ai_task
+    process_email_with_ai_task.delay(email.pk)
+
+    return {"routed_to": project.name, "project_id": project.pk}
+
+
+def dismiss_email(badge, args: dict) -> dict:
+    """Dismiss an unrouted email — not relevant to any project."""
+    from integration.models.gmail import RoutingStatus
+
+    email = badge.parent_object
+    email.routing_status = RoutingStatus.DISMISSED
+    email.processed_by = badge.owner
+    email.save(update_fields=["routing_status", "processed_by"])
+    return {"dismissed": True}
+
+
+def retry_email_digest(badge, args: dict) -> dict:
+    """Re-queue AI processing for an email that failed digest."""
+    from integration.tasks import process_email_with_ai_task
+
+    email = badge.parent_object
+    process_email_with_ai_task.delay(email.pk)
+    return {"retried": True, "email_id": email.pk}
+
+
+# ---------------------------------------------------------------------------
 # Registry + dispatcher
 # ---------------------------------------------------------------------------
 
@@ -499,6 +571,10 @@ HANDLERS = {
     "defer_badge": defer_badge,
     "snooze_badge": snooze_badge,
     "request_via_bravo": request_via_bravo,
+    # Email routing
+    "route_email_to_project": route_email_to_project,
+    "dismiss_email": dismiss_email,
+    "retry_email_digest": retry_email_digest,
 }
 
 
