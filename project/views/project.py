@@ -201,7 +201,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         # UserRoleChoices.JR_PRODUCTION:
     }
     ordering = ["order", "id"]
-    search_fields = ["name"]
+    search_fields = ["name", "client__name", "client__email", "client__username"]
     ordering_fields = [
         "id",
         "name",
