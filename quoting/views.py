@@ -106,6 +106,15 @@ class QuoteViewSet(viewsets.ModelViewSet):
     filterset_fields = ["status", "client", "project"]
     search_fields = ["code", "title", "client__name"]
     ordering = ["-created_at"]
+    ordering_fields = [
+        "created_at",
+        "code",
+        "title",
+        "client__name",
+        "project__name",
+        "status",
+        "total",
+    ]
 
     def get_serializer_class(self):
         if self.action == "list":
@@ -425,7 +434,12 @@ class ProposalViewSet(viewsets.ModelViewSet):
     filter_backends = [DjangoFilterBackend, OrderingFilter, SearchFilter]
     filterset_fields = ["quote", "status"]
     search_fields = ["client_email", "id", "status"]
-    ordering_fields = ["created_at"]
+    ordering_fields = [
+        "id",
+        "client_email",
+        "status",
+        "expiry_date",
+    ]
     ordering = ["-created_at"]
     http_method_names = ["get", "post", "patch","head", "options"]
 

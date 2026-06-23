@@ -85,6 +85,7 @@ from billing.filters import (
     InvoiceAssetFilterSet,
     InvoiceFilterSet,
     PayableBillFilterSet,
+    InvoiceFilterSet,
 )
 from billing.integrations.quickbooks import (
     attach_invoice_assets_to_qbo,
@@ -491,6 +492,20 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         "project__code",
         "search_code",
     ]
+    filterset_class = InvoiceFilterSet
+    ordering_fields = [
+        "id",
+        "name",
+        "client",
+        "total_amount",
+        "bill_date",
+        "status",
+        "due_date",
+        "created_at",
+    ]
+    ordering_field_map = {
+        "code": "id",
+    }
     action_serializers = {
         "list": InvoiceListSerializer,
         "cross_due_date": InvoiceListSerializer,
