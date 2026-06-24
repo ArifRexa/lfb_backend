@@ -328,6 +328,10 @@ _EDITOR_ROUTES = {
     ("purchase_order", "vendor"): "/vendors/{id}",
     ("quoting", "quote"):      "/quotes/{id}",
     ("project", "projectproposal"): "/proposals/{id}",
+    ("project", "opportunity"): "/opportunities/{id}",
+    ("social", "contentitem"): "/social/content/{id}",
+    ("social", "conceptbatch"): "/social/concepts/{id}",
+    ("social", "shoot"):       "/social/shoots/{id}",
 }
 
 

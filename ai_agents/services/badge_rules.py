@@ -3497,6 +3497,7 @@ _RULE_KEY_TO_MODEL = {
     "contentitem": "social.ContentItem",
     "conceptbatch": "social.ConceptBatch",
     "shoot": "social.Shoot",
+    "gmailemail": "integration.GmailEmail",
 }
 
 
