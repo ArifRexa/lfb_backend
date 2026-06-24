@@ -9,6 +9,8 @@ Provides tools for:
 - Linking senders to clients/projects
 """
 
+import json
+from datetime import datetime, date
 from typing import Any, Dict, List, Optional, Type
 from pydantic import BaseModel, Field
 from langchain_core.tools import BaseTool
@@ -655,6 +657,313 @@ class GetEmailsByClientTool(BaseTool):
                 for e in emails_list
             ],
         }
+
+
+class SearchProjectEmailsInput(BaseModel):
+    project_id: int = Field(description="Project ID to scope the search to")
+    query: str = Field(default="", description="Full-text search query (subject, body)")
+    date_from: Optional[str] = Field(
+        default=None, description="Filter emails from this date (YYYY-MM-DD, inclusive)"
+    )
+    date_to: Optional[str] = Field(
+        default=None, description="Filter emails up to this date (YYYY-MM-DD, inclusive)"
+    )
+    direction: str = Field(
+        default="all",
+        description="Filter by direction: 'inbound', 'outbound', or 'all'",
+    )
+    action_type: Optional[str] = Field(
+        default=None,
+        description="Filter by action type: 'actionable', 'informational', 'no_action'",
+    )
+    limit: int = Field(default=10, description="Maximum results (default 10, max 20)")
+
+
+class SearchProjectEmailsTool(BaseTool):
+    """Search emails scoped to a project with Meilisearch + ORM enrichment."""
+
+    name: str = "search_project_emails"
+    description: str = (
+        "Search emails for a specific project using full-text search and optional filters.\n"
+        "Returns enriched results with AI summaries, action types, badge counts, and linked tasks.\n"
+        "Filters available: date_from/date_to (YYYY-MM-DD), direction (inbound/outbound/all),\n"
+        "action_type (actionable/informational/no_action), limit (max 20).\n"
+        "Use when user asks to search or find emails within a specific project."
+    )
+    args_schema: Type[BaseModel] = SearchProjectEmailsInput
+
+    def _run(
+        self,
+        project_id: int,
+        query: str = "",
+        date_from: Optional[str] = None,
+        date_to: Optional[str] = None,
+        direction: str = "all",
+        action_type: Optional[str] = None,
+        limit: int = 10,
+    ) -> Dict[str, Any]:
+        return self._search_sync(
+            project_id=project_id,
+            query=query,
+            date_from=date_from,
+            date_to=date_to,
+            direction=direction,
+            action_type=action_type,
+            limit=min(limit, 20),
+        )
+
+    async def _arun(self, **kwargs) -> Dict[str, Any]:
+        return await sync_to_async(self._run)(**kwargs)
+
+    # ------------------------------------------------------------------
+    # Core search
+    # ------------------------------------------------------------------
+
+    def _search_sync(
+        self,
+        project_id: int,
+        query: str,
+        date_from: Optional[str],
+        date_to: Optional[str],
+        direction: str,
+        action_type: Optional[str],
+        limit: int,
+    ) -> Dict[str, Any]:
+        from project.models import Project
+
+        # 1. Validate project
+        try:
+            project = Project.objects.get(id=project_id)
+        except Project.DoesNotExist:
+            return {"error": f"Project with ID {project_id} not found"}
+
+        # 2. Fetch hits from Meilisearch (fallback to ORM)
+        hits = self._fetch_hits(project_id=project_id, query=query, limit=limit)
+
+        # 3. Enrich from ORM
+        email_ids = [h["id"] for h in hits if h.get("id")]
+        enriched_map = self._enrich_from_orm(email_ids)
+
+        # 4. Build enriched email objects
+        emails_raw = []
+        for h in hits:
+            email_id = h.get("id")
+            if not email_id:
+                continue
+            orm_data = enriched_map.get(email_id, {})
+            received_at_str = orm_data.get("received_at") or h.get("received_at") or ""
+            if hasattr(received_at_str, "isoformat"):
+                received_at_str = received_at_str.isoformat()
+
+            # All asset IDs for this email
+            att_meta = orm_data.get("attachments_metadata") or []
+            asset_ids = [a["asset_id"] for a in att_meta if a.get("asset_id")]
+            asset_url_map = _get_asset_url_map(asset_ids)
+
+            emails_raw.append({
+                "email_id": email_id,
+                "subject": h.get("subject", ""),
+                "sender_email": h.get("sender_email", ""),
+                "sender_name": h.get("sender_name", ""),
+                "received_at": received_at_str,
+                "direction": "outbound" if orm_data.get("is_outbound") else "inbound",
+                "snippet": (h.get("body_text", "") or "")[:200],
+                "ai_summary": orm_data.get("ai_summary", ""),
+                "action_type": orm_data.get("action_type", ""),
+                "routing_status": orm_data.get("routing_status", ""),
+                "has_attachments": bool(att_meta),
+                "attachments": [_format_attachment(att, asset_url_map) for att in att_meta],
+                "badges": orm_data.get("badges", {"total": 0}),
+                "linked_task_ids": orm_data.get("linked_task_ids", []),
+            })
+
+        # 5. Post-filter in Python
+        if direction != "all":
+            want_outbound = direction == "outbound"
+            emails_raw = [e for e in emails_raw if (e["direction"] == "outbound") == want_outbound]
+
+        if action_type:
+            emails_raw = [e for e in emails_raw if e["action_type"] == action_type]
+
+        if date_from or date_to:
+            emails_raw = [
+                e for e in emails_raw
+                if self._in_date_range(e["received_at"], date_from, date_to)
+            ]
+
+        # 6. Build response
+        response = {
+            "project_id": project.id,
+            "project_name": project.name,
+            "query": query,
+            "total": len(emails_raw),
+            "emails": emails_raw,
+        }
+
+        # 7. Truncate if too large
+        if self._result_too_large(response):
+            response = self._truncate_response(response)
+
+        return response
+
+    # ------------------------------------------------------------------
+    # Meilisearch fetch with ORM fallback
+    # ------------------------------------------------------------------
+
+    def _fetch_hits(self, project_id: int, query: str, limit: int) -> List[Dict]:
+        from integration.search import search_emails
+
+        effective_query = query.strip() or " "
+        try:
+            result = search_emails(
+                query=effective_query,
+                limit=limit,
+                enable_ai_search=bool(query.strip()),
+                filter={"project_id": project_id},
+            )
+            return result.get("hits", [])
+        except Exception:
+            return self._orm_fallback(project_id=project_id, query=query, limit=limit)
+
+    def _orm_fallback(self, project_id: int, query: str, limit: int) -> List[Dict]:
+        """Query GmailEmail ORM when Meilisearch is unavailable."""
+        from integration.models import GmailEmail
+        from django.db.models import Q
+
+        qs = GmailEmail.objects.filter(project_id=project_id, is_active=True)
+        if query.strip():
+            qs = qs.filter(
+                Q(subject__icontains=query) | Q(body_text__icontains=query)
+            )
+        qs = qs.order_by("-received_at")[:limit]
+
+        hits = []
+        for e in qs:
+            hits.append({
+                "id": e.id,
+                "subject": e.subject or "",
+                "sender_email": e.sender_email or "",
+                "sender_name": e.sender_name or "",
+                "received_at": e.received_at.isoformat() if e.received_at else "",
+                "has_attachments": (e.attachments_count or 0) > 0,
+                "body_text": (e.body_text or "")[:200],
+            })
+        return hits
+
+    # ------------------------------------------------------------------
+    # ORM enrichment
+    # ------------------------------------------------------------------
+
+    def _enrich_from_orm(self, email_ids: List[int]) -> Dict[int, Dict]:
+        """Batch-fetch ORM fields + badge counts for given email IDs."""
+        if not email_ids:
+            return {}
+
+        from integration.models import GmailEmail
+        from ai_agents.models import ActionItemBadge
+        from django.db.models import Count, Q
+
+        emails = GmailEmail.objects.filter(id__in=email_ids, is_active=True).only(
+            "id",
+            "ai_summary",
+            "action_type",
+            "routing_status",
+            "is_outbound",
+            "received_at",
+            "attachments_metadata",
+            "attachments_count",
+        )
+
+        result: Dict[int, Dict] = {}
+        for e in emails:
+            result[e.id] = {
+                "ai_summary": e.ai_summary or "",
+                "action_type": e.action_type or "",
+                "routing_status": e.routing_status or "",
+                "is_outbound": e.is_outbound,
+                "received_at": e.received_at,
+                "attachments_metadata": e.attachments_metadata or [],
+                "badges": {"total": 0},
+                "linked_task_ids": [],
+            }
+
+        # Badge counts per email
+        badge_qs = (
+            ActionItemBadge.objects.filter(source_email_id__in=email_ids)
+            .values("source_email_id", "action_status")
+            .annotate(cnt=Count("id"))
+        )
+        badge_totals: Dict[int, Dict] = {}
+        for row in badge_qs:
+            eid = row["source_email_id"]
+            if eid not in badge_totals:
+                badge_totals[eid] = {"total": 0}
+            badge_totals[eid][row["action_status"]] = row["cnt"]
+            badge_totals[eid]["total"] += row["cnt"]
+
+        # Linked task IDs per email
+        task_qs = (
+            ActionItemBadge.objects.filter(
+                source_email_id__in=email_ids,
+                created_task__isnull=False,
+            )
+            .values("source_email_id", "created_task_id")
+        )
+        task_ids_by_email: Dict[int, List[int]] = {}
+        for row in task_qs:
+            eid = row["source_email_id"]
+            task_ids_by_email.setdefault(eid, []).append(row["created_task_id"])
+
+        for eid in result:
+            if eid in badge_totals:
+                result[eid]["badges"] = badge_totals[eid]
+            if eid in task_ids_by_email:
+                result[eid]["linked_task_ids"] = task_ids_by_email[eid]
+
+        return result
+
+    # ------------------------------------------------------------------
+    # Helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _in_date_range(received_at_str: str, date_from: Optional[str], date_to: Optional[str]) -> bool:
+        """Return True if received_at falls within [date_from, date_to]."""
+        if not received_at_str:
+            return True
+        try:
+            # Parse ISO datetime (with or without timezone)
+            dt_str = received_at_str[:10]  # "YYYY-MM-DD"
+            dt = datetime.strptime(dt_str, "%Y-%m-%d").date()
+            if date_from:
+                df = datetime.strptime(date_from, "%Y-%m-%d").date()
+                if dt < df:
+                    return False
+            if date_to:
+                dt_end = datetime.strptime(date_to, "%Y-%m-%d").date()
+                if dt > dt_end:
+                    return False
+            return True
+        except (ValueError, TypeError):
+            return True
+
+    @staticmethod
+    def _result_too_large(response: Dict) -> bool:
+        return len(json.dumps(response)) > 2000
+
+    @staticmethod
+    def _truncate_response(response: Dict) -> Dict:
+        """Truncate large responses: shorten snippets, drop attachment details, drop ai_summary."""
+        emails = response.get("emails", [])
+        for e in emails:
+            e["snippet"] = (e.get("snippet") or "")[:80]
+            e["ai_summary"] = ""
+            if e.get("attachments"):
+                count = len(e["attachments"])
+                e["attachments"] = []
+                e["has_attachments"] = count > 0
+        response["truncated"] = True
+        return response
 
 
 class GetAttachmentContentInput(BaseModel):

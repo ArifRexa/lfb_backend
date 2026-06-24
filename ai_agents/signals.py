@@ -184,6 +184,11 @@ def evaluate_clientprofile_badges(sender, instance, **kwargs):
     _safe_signal_handler(instance)
 
 
+@receiver(post_save, sender="integration.GmailEmail")
+def evaluate_gmailemail_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
 # ---------------------------------------------------------------------------
 # Schema embedding auto-sync on migration
 # ---------------------------------------------------------------------------

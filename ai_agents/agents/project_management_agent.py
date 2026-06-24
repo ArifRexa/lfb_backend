@@ -84,6 +84,8 @@ from ai_agents.tools import (
     ExportProjectSummaryTool,
     # LFB portfolio browsing (shallow, no sensitive data, available to clients)
     BrowseLFBPortfolioTool,
+    # Email intelligence (project-scoped search)
+    SearchProjectEmailsTool,
 )
 from ai_agents.tools.catalog_tools import (
     GetWorkTypesTool,
@@ -195,6 +197,8 @@ class ProjectManagementAgent:
             BrowseLFBPortfolioTool(),
             # Client portal write (HITL-gated)
             RequestRevisionTool(),
+            # Email intelligence (project-scoped search)
+            SearchProjectEmailsTool(),
         ] + get_handoff_tools_for_agent(self.agent_name)
 
     def _get_system_prompt(self, state: dict) -> str:

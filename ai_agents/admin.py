@@ -6,6 +6,7 @@ Admin interface for viewing and managing chat sessions.
 
 from django.contrib import admin
 from ai_agents.models import (
+    ActionItemBadge,
     Badge,
     BravoCorrection,
     ChatSession,
@@ -276,6 +277,32 @@ class BadgeAdmin(admin.ModelAdmin):
     def description_short(self, obj):
         return obj.description[:60] + "..." if len(obj.description) > 60 else obj.description
     description_short.short_description = "Description"
+
+
+@admin.register(ActionItemBadge)
+class ActionItemBadgeAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "title",
+        "source",
+        "action_status",
+        "owner",
+        "suggested_assignee",
+        "priority",
+        "confidence",
+        "source_meeting",
+        "created_task",
+        "resolved_at",
+        "created_at",
+    ]
+    list_filter = ["source", "action_status", "priority", "resolved_at", "created_at"]
+    search_fields = ["title", "description", "suggested_assignee", "owner__name"]
+    readonly_fields = ["created_at", "updated_at"]
+    raw_id_fields = [
+        "owner", "source_meeting", "source_email",
+        "created_task", "linked_task", "delegated_to",
+        "escalated_to",
+    ]
 
 
 @admin.register(SystemPromptTemplate)

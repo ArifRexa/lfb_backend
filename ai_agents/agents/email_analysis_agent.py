@@ -40,6 +40,7 @@ from ai_agents.tools.email_tools import (
     GetEmailsByClientTool,
     GetEmailsByProjectTool,
     SearchEmailAttachmentsTool,
+    SearchProjectEmailsTool,
 )
 from ai_agents.tools.memory_tools import GetRecentEmailsTool, RememberPreferenceTool
 
@@ -93,6 +94,7 @@ class EmailAnalysisAgent:
             GetEmailThreadTool(),
             GetEmailsByClientTool(),
             GetEmailsByProjectTool(),
+            SearchProjectEmailsTool(),
             GetRecentEmailsTool(),
             SearchEmailAttachmentsTool(),
             RememberPreferenceTool(),
