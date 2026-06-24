@@ -821,6 +821,173 @@ def _get_escalation_role() -> str:
 
 
 # ---------------------------------------------------------------------------
+# F4 helpers — task completed but no shipment/billing data
+# ---------------------------------------------------------------------------
+
+
+def _task_completed_no_billing(task) -> bool:
+    """F4: task completed + billable but no billing record attached."""
+    if task.status not in ("completed", "submitted", "billable"):
+        return False
+    if not task.is_billable:
+        return False
+    return task.billing_id is None
+
+
+# ---------------------------------------------------------------------------
+# P1 helpers — stale opportunity (14 / 30 / 45 days)
+# ---------------------------------------------------------------------------
+
+_OPPORTUNITY_OPEN_STATUSES = {"new", "qualified", "proposal_requested"}
+
+
+def _opportunity_age_days(opp) -> int:
+    if opp.status not in _OPPORTUNITY_OPEN_STATUSES:
+        return 0
+    return _days_since(opp.created_at)
+
+
+def _opportunity_stale_14d(opp) -> bool:
+    return _opportunity_age_days(opp) >= 14
+
+
+def _opportunity_stale_30d(opp) -> bool:
+    return _opportunity_age_days(opp) >= 30
+
+
+def _opportunity_stale_45d(opp) -> bool:
+    return _opportunity_age_days(opp) >= 45
+
+
+# ---------------------------------------------------------------------------
+# P3 helpers — vague task/project name heuristic
+# ---------------------------------------------------------------------------
+
+import re as _re
+
+_DELIVERABLE_KEYWORDS = {
+    "reel", "reels", "shoot", "campaign", "rebrand", "logo", "flyer",
+    "poster", "banner", "social", "email", "newsletter", "video", "photo",
+    "design", "brochure", "package", "label", "website", "landing",
+    "graphic", "illustration", "animation", "deck", "presentation",
+    "production", "content", "strategy", "audit",
+}
+
+_TIME_PATTERN = _re.compile(
+    r"\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec"
+    r"|january|february|march|april|june|july|august|september|october|november|december"
+    r"|q1|q2|q3|q4|spring|summer|fall|autumn|winter"
+    r"|2024|2025|2026|2027|weekly|monthly|annual|yearly)\b",
+    _re.IGNORECASE,
+)
+
+
+def _is_vague_name(name: str) -> bool:
+    """True if the name has no time reference AND no deliverable type keyword."""
+    if not name or len(name.strip()) < 3:
+        return False
+    words = set(_re.findall(r"\w+", name.lower()))
+    has_time = bool(_TIME_PATTERN.search(name))
+    has_deliverable = bool(words & _DELIVERABLE_KEYWORDS)
+    return not has_time and not has_deliverable
+
+
+# ---------------------------------------------------------------------------
+# S1 helpers — content item overdue
+# ---------------------------------------------------------------------------
+
+
+def _content_item_overdue(item) -> bool:
+    """S1: past scheduled_at and not deployed/cancelled."""
+    if item.status in ("deployed", "cancelled"):
+        return False
+    if item.scheduled_at is None:
+        return False
+    return timezone.now() > item.scheduled_at
+
+
+# ---------------------------------------------------------------------------
+# S2 helpers — client no response to ideation (ConceptBatch)
+# ---------------------------------------------------------------------------
+
+
+def _concept_batch_no_response(batch) -> bool:
+    """S2: ConceptBatch sent 3+ days with no client response."""
+    if batch.status != "sent":
+        return False
+    if batch.sent_at is None:
+        return False
+    return _days_since(batch.sent_at) >= 3
+
+
+# ---------------------------------------------------------------------------
+# S3 helpers — shoot checklist incomplete (48hr / 24hr warnings)
+# ---------------------------------------------------------------------------
+
+
+def _shoot_checklist_ratio(shoot) -> tuple:
+    """Return (complete_count, total_count) for a shoot's checklist items."""
+    try:
+        items = list(shoot.checklist_items.all())
+        total = len(items)
+        complete = sum(1 for i in items if i.status in ("completed", "skipped"))
+        return complete, total
+    except Exception:
+        return 0, 0
+
+
+def _shoot_checklist_incomplete_48h(shoot) -> bool:
+    """S3 (48hr): shoot date within next 2 days, checklist not 100%."""
+    if shoot.status in ("completed", "cancelled"):
+        return False
+    from datetime import date as _date, timedelta
+    today = _date.today()
+    days_until = (shoot.date - today).days
+    if days_until < 0 or days_until > 2:
+        return False
+    complete, total = _shoot_checklist_ratio(shoot)
+    if total == 0:
+        return False
+    return complete < total
+
+
+def _shoot_checklist_incomplete_24h(shoot) -> bool:
+    """S3 (24hr): shoot date is tomorrow, checklist not 100%."""
+    if shoot.status in ("completed", "cancelled"):
+        return False
+    from datetime import date as _date
+    today = _date.today()
+    days_until = (shoot.date - today).days
+    if days_until != 1:
+        return False
+    complete, total = _shoot_checklist_ratio(shoot)
+    if total == 0:
+        return False
+    return complete < total
+
+
+# ---------------------------------------------------------------------------
+# CT1 helpers — handoff stall (phase complete, billing/next phase not started)
+# ---------------------------------------------------------------------------
+
+
+def _project_handoff_stall(project) -> bool:
+    """CT1: project in_progress, all tasks complete, but not yet billed/closed."""
+    if project.status not in ("in_progress", "review"):
+        return False
+    tasks = project.tasks.all()
+    if not tasks.exists():
+        return False
+    all_done = not tasks.exclude(
+        status__in=["completed", "cancelled", "archived"]
+    ).exists()
+    if not all_done:
+        return False
+    # Not already billed or in a terminal state
+    return project.status not in ("completed", "cancelled", "archived", "billed", "paid")
+
+
+# ---------------------------------------------------------------------------
 # BADGE_RULES — full rule registry
 #
 # Keys are Django model_name lowercased. Multiple rules can target the same
@@ -971,6 +1138,58 @@ BADGE_RULES = {
             "owner_role": "project_manager",
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+        {
+            "rule_key": "p3_vague_project_name",
+            "spec_id": "P3",
+            "badge_type": "info",
+            "description": "Project name is too generic — add a time period or specific scope (e.g. 'Hattie B's June Social Reels' not 'Hattie B's Social')",
+            "check": lambda obj: _is_vague_name(obj.name or ""),
+            "owner_role": "project_manager",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "rename_project",
+                    "label": "Rename project",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+                {
+                    "key": "keep_name",
+                    "label": "Keep current name",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+            ],
+        },
+        {
+            "rule_key": "ct1_handoff_stall",
+            "spec_id": "CT1",
+            "badge_type": "warning",
+            "description": "All tasks complete — is this a billing milestone? Should production move to the next phase?",
+            "check": _project_handoff_stall,
+            "owner_role": ["admin", "owner"],
+            "timing": "periodic",
+            "options": [
+                {
+                    "key": "bill_for_phase",
+                    "label": "Yes — bill for this phase",
+                    "handler": "request_via_bravo",
+                    "args_schema": [],
+                },
+                {
+                    "key": "start_next_phase",
+                    "label": "Yes — start next phase",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+                {
+                    "key": "waiting_on_client",
+                    "label": "Not yet — waiting on client",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+            ],
         },
     ],
 
@@ -1162,6 +1381,52 @@ BADGE_RULES = {
             "owner_role": ["production_manager", "owner"],
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+        {
+            "rule_key": "f4_task_no_shipment_billing",
+            "spec_id": "F4",
+            "badge_type": "warning",
+            "description": "Task completed but has no shipment or billing data attached",
+            "check": _task_completed_no_billing,
+            "owner_role": "admin",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "open_and_attach",
+                    "label": "Open task and attach billing/shipment data",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+                {
+                    "key": "not_applicable",
+                    "label": "Not applicable — dismiss",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+            ],
+        },
+        {
+            "rule_key": "p3_vague_task_name",
+            "spec_id": "P3",
+            "badge_type": "info",
+            "description": "Task name is too generic — add a time period or specific deliverable type",
+            "check": lambda obj: _is_vague_name(obj.name or ""),
+            "owner_role": "project_manager",
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "rename_task",
+                    "label": "Rename task",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+                {
+                    "key": "keep_name",
+                    "label": "Keep current name",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+            ],
         },
     ],
 
@@ -2110,6 +2375,249 @@ BADGE_RULES = {
             ],
         },
     ],
+
+    # ===========================================================
+    # project.Opportunity — P1: Stale Opportunity (tiered 14 / 30 / 45 days)
+    # ===========================================================
+    "opportunity": [
+        {
+            "rule_key": "p1_stale_opp_14d",
+            "spec_id": "P1 (nudge)",
+            "badge_type": "info",
+            "description_fn": lambda obj: (
+                f"Opportunity '{obj.title}' has been open for {_opportunity_age_days(obj)} days. Still pursuing?"
+            ),
+            "description": "Opportunity open 14+ days — still pursuing?",
+            "check": _opportunity_stale_14d,
+            "owner_role": "owner",
+            "timing": "periodic",
+            "options": [
+                {
+                    "key": "still_pursuing",
+                    "label": "Still pursuing",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+                {
+                    "key": "convert_to_project",
+                    "label": "Approve — convert to project",
+                    "handler": "request_via_bravo",
+                    "args_schema": [],
+                },
+                {
+                    "key": "declare_dead",
+                    "label": "Declare dead",
+                    "handler": "request_via_bravo",
+                    "args_schema": [
+                        {"name": "reason", "type": "string", "required": False, "label": "Reason"},
+                    ],
+                },
+            ],
+        },
+        {
+            "rule_key": "p1_stale_opp_30d",
+            "spec_id": "P1 (warning)",
+            "badge_type": "warning",
+            "description_fn": lambda obj: (
+                f"Opportunity '{obj.title}' — {_opportunity_age_days(obj)} days, no decision. Follow up or close?"
+            ),
+            "description": "Opportunity open 30+ days — follow up or close",
+            "check": _opportunity_stale_30d,
+            "owner_role": "owner",
+            "timing": "periodic",
+            "options": [
+                {
+                    "key": "still_pursuing",
+                    "label": "Still pursuing",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+                {
+                    "key": "convert_to_project",
+                    "label": "Approve — convert to project",
+                    "handler": "request_via_bravo",
+                    "args_schema": [],
+                },
+                {
+                    "key": "declare_dead",
+                    "label": "Declare dead",
+                    "handler": "request_via_bravo",
+                    "args_schema": [
+                        {"name": "reason", "type": "string", "required": False, "label": "Reason"},
+                    ],
+                },
+            ],
+        },
+        {
+            "rule_key": "p1_stale_opp_45d",
+            "spec_id": "P1 (critical)",
+            "badge_type": "blocking",
+            "description_fn": lambda obj: (
+                f"Opportunity '{obj.title}' — {_opportunity_age_days(obj)} days. Approve, close, or declare dead."
+            ),
+            "description": "Opportunity open 45+ days — approve, close, or declare dead",
+            "check": _opportunity_stale_45d,
+            "owner_role": "owner",
+            "timing": "periodic",
+            "options": [
+                {
+                    "key": "convert_to_project",
+                    "label": "Approve — convert to project",
+                    "handler": "request_via_bravo",
+                    "args_schema": [],
+                },
+                {
+                    "key": "declare_dead",
+                    "label": "Declare dead",
+                    "handler": "request_via_bravo",
+                    "args_schema": [
+                        {"name": "reason", "type": "string", "required": False, "label": "Reason"},
+                    ],
+                },
+                DEFER_OPTION,
+            ],
+        },
+    ],
+
+    # ===========================================================
+    # social.ContentItem — S1: Content Overdue
+    # ===========================================================
+    "contentitem": [
+        {
+            "rule_key": "s1_content_overdue",
+            "spec_id": "S1",
+            "badge_type": "warning",
+            "description_fn": lambda obj: (
+                f"Content '{obj.title}' for {obj.client.name if obj.client_id else 'unknown client'} "
+                f"was scheduled for {obj.scheduled_at.strftime('%b %d') if obj.scheduled_at else '?'} and hasn't been posted."
+            ),
+            "description": "Content item past its scheduled post date and not deployed",
+            "check": _content_item_overdue,
+            "owner_role": ["project_manager", "design_lead"],
+            "timing": "periodic",
+            "options": [
+                {
+                    "key": "mark_as_posted",
+                    "label": "Mark as posted",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+                {
+                    "key": "reschedule",
+                    "label": "Reschedule",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+                {
+                    "key": "cancel_post",
+                    "label": "Cancel post",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+            ],
+        },
+    ],
+
+    # ===========================================================
+    # social.ConceptBatch — S2: Client No Response to Ideation
+    # ===========================================================
+    "conceptbatch": [
+        {
+            "rule_key": "s2_concept_no_response",
+            "spec_id": "S2",
+            "badge_type": "warning",
+            "description_fn": lambda obj: (
+                f"{obj.concepts.count() if hasattr(obj, 'concepts') else '?'} concepts sent to "
+                f"{obj.client.name if obj.client_id else 'client'} on "
+                f"{obj.sent_at.strftime('%b %d') if obj.sent_at else '?'} — "
+                f"no response after {_days_since(obj.sent_at)} days. Follow up?"
+            ),
+            "description": "Concepts sent to client 3+ days ago with no response",
+            "check": _concept_batch_no_response,
+            "owner_role": "project_manager",
+            "timing": "periodic",
+            "options": [
+                {
+                    "key": "send_reminder",
+                    "label": "Send reminder",
+                    "handler": "request_via_bravo",
+                    "args_schema": [],
+                },
+                {
+                    "key": "follow_up_manually",
+                    "label": "Follow up manually",
+                    "handler": "defer_badge",
+                    "args_schema": [],
+                },
+                {
+                    "key": "extend_deadline",
+                    "label": "Extend deadline",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+            ],
+        },
+    ],
+
+    # ===========================================================
+    # social.Shoot — S3: Shoot Checklist Incomplete (48hr + 24hr)
+    # ===========================================================
+    "shoot": [
+        {
+            "rule_key": "s3_checklist_48h",
+            "spec_id": "S3 (48hr)",
+            "badge_type": "warning",
+            "description_fn": lambda obj: (
+                f"Shoot '{obj.location}' in 2 days — "
+                f"checklist {_shoot_checklist_ratio(obj)[0]}/{_shoot_checklist_ratio(obj)[1]} complete. Review and finish prep."
+            ),
+            "description": "Shoot in 2 days — checklist incomplete",
+            "check": _shoot_checklist_incomplete_48h,
+            "owner_role": ["design_lead", "project_manager"],
+            "timing": "periodic",
+            "options": [
+                {
+                    "key": "open_checklist",
+                    "label": "Open checklist",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+                {
+                    "key": "postpone_shoot",
+                    "label": "Postpone shoot",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+            ],
+        },
+        {
+            "rule_key": "s3_checklist_24h",
+            "spec_id": "S3 (24hr)",
+            "badge_type": "blocking",
+            "description_fn": lambda obj: (
+                f"Shoot '{obj.location}' TOMORROW — "
+                f"checklist {_shoot_checklist_ratio(obj)[0]}/{_shoot_checklist_ratio(obj)[1]} complete. Final readiness check."
+            ),
+            "description": "Shoot TOMORROW — checklist still incomplete",
+            "check": _shoot_checklist_incomplete_24h,
+            "owner_role": "project_manager",
+            "timing": "periodic",
+            "options": [
+                {
+                    "key": "open_checklist",
+                    "label": "Open checklist",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+                {
+                    "key": "postpone_shoot",
+                    "label": "Postpone shoot",
+                    "handler": "open_in_editor",
+                    "args_schema": [],
+                },
+            ],
+        },
+    ],
 }
 
 
@@ -2545,12 +3053,72 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
 
     # ---- Email routing badges ----
     "email_unrouted": (
-        None,
+        "email_management",
         "Route this email to the correct project or dismiss it.",
     ),
     "email_digest_failed": (
-        None,
+        "email_management",
         "Retry AI processing for this email or review manually.",
+    ),
+
+    # ---- Housekeeping spec new badges ----
+
+    # F4
+    "f4_task_no_shipment_billing": (
+        "billing_management",
+        "Attach the billing record or note that this task is non-billable so accounting can close the loop.",
+    ),
+
+    # P1 — Stale Opportunity
+    "p1_stale_opp_14d": (
+        "project_management",
+        "Opportunity open 14 days — confirm it's still active or move it forward.",
+    ),
+    "p1_stale_opp_30d": (
+        "project_management",
+        "30 days with no decision — send a follow-up or close the opportunity with a reason.",
+    ),
+    "p1_stale_opp_45d": (
+        "project_management",
+        "45 days — convert to project, declare dead, or archive to keep the pipeline clean.",
+    ),
+
+    # P3 — Vague name
+    "p3_vague_project_name": (
+        "project_management",
+        "Rename with a time period or deliverable type so the team can identify it at a glance.",
+    ),
+    "p3_vague_task_name": (
+        "task_management",
+        "Rename with enough specificity that the assignee can pick it up cold without asking.",
+    ),
+
+    # S1 — Content Overdue
+    "s1_content_overdue": (
+        "project_management",
+        "Post the content or reschedule; cancel only if it's no longer relevant.",
+    ),
+
+    # S2 — Client no response to ideation
+    "s2_concept_no_response": (
+        "project_management",
+        "Send a gentle follow-up to the client or extend the review deadline.",
+    ),
+
+    # S3 — Shoot checklist incomplete
+    "s3_checklist_48h": (
+        "task_management",
+        "Review checklist and complete outstanding items before the shoot.",
+    ),
+    "s3_checklist_24h": (
+        "task_management",
+        "Final check — complete all remaining checklist items or postpone the shoot.",
+    ),
+
+    # CT1 — Handoff Stall
+    "ct1_handoff_stall": (
+        "billing_management",
+        "Confirm with the team whether this is a billing milestone and whether the next phase should kick off.",
     ),
 }
 
@@ -2924,6 +3492,11 @@ _RULE_KEY_TO_MODEL = {
     "clientprofile": "client.ClientProfile",
     "projectproposal": "project.ProjectProposal",
     "onboardingchecklist": "client.OnboardingChecklist",
+    # Housekeeping spec additions
+    "opportunity": "project.Opportunity",
+    "contentitem": "social.ContentItem",
+    "conceptbatch": "social.ConceptBatch",
+    "shoot": "social.Shoot",
 }
 
 

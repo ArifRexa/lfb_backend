@@ -778,9 +778,11 @@ def _periodic_querysets():
     from client.models import ClientProfile, Order as ClientOrder, Shipment
     from inventory.models import Product
     from project.models import Project, ProjectProposal
+    from project.models.opportunity import Opportunity
     from project.models.task import Task
     from purchase_order.models import Order as PO, Vendor
     from quoting.models import Quote
+    from social.models import ConceptBatch, ContentItem, Shoot
 
     return {
         "project": Project.objects.exclude(
@@ -817,6 +819,15 @@ def _periodic_querysets():
             status__in=["sent", "re_sent", "revision_requested", "pending", "review"],
         ),
         "gmailemail": _email_badge_queryset(),
+        # Housekeeping spec additions
+        "opportunity": Opportunity.objects.filter(
+            status__in=["new", "qualified", "proposal_requested"],
+        ),
+        "contentitem": ContentItem.objects.exclude(
+            status__in=["deployed", "cancelled"],
+        ),
+        "conceptbatch": ConceptBatch.objects.filter(status="sent"),
+        "shoot": Shoot.objects.exclude(status__in=["completed", "cancelled"]),
     }
 
 
