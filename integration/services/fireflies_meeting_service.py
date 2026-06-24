@@ -158,11 +158,11 @@ class FirefliesMeetingService:
                 "is_processed": meeting.is_processed,
                 "processing_status": meeting.processing_status,
                 "processing_result": meeting.processing_result,
-                "linked_project_id": meeting.linked_project.id
-                if meeting.linked_project
+                "project_id": meeting.project.id
+                if meeting.project
                 else None,
-                "linked_project_name": meeting.linked_project.name
-                if meeting.linked_project
+                "project_name": meeting.project.name
+                if meeting.project
                 else None,
                 "created_at": str(meeting.created_at),
                 "updated_at": str(meeting.updated_at),

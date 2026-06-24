@@ -203,3 +203,103 @@ class FirefliesViewSet(viewsets.GenericViewSet):
                     {"status": "error", "message": "Meeting not found"},
                     status=status.HTTP_404_NOT_FOUND,
                 )
+
+    @extend_schema(
+        methods=["post"],
+        summary="Resolve Intake Badge",
+        description="Resolve a meeting intake badge: select client, pass to others, or disregard.",
+        request={
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["select_client", "pass", "disregard"]},
+                "project_id": {"type": "integer", "description": "Required for select_client"},
+                "user_ids": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "User IDs for pass action",
+                },
+            },
+            "required": ["action"],
+        },
+        responses={200: {"type": "object"}},
+    )
+    @action(detail=False, methods=["post"], url_path="meetings/(?P<meeting_id>[^/.]+)/resolve-intake")
+    def resolve_intake(self, request, meeting_id=None):
+        """
+        Resolve meeting intake: select client, pass, or disregard.
+        """
+        from integration.services.intake_service import IntakeService
+
+        try:
+            meeting = FirefliesMeeting.objects.get(id=int(meeting_id))
+        except (FirefliesMeeting.DoesNotExist, ValueError):
+            try:
+                meeting = FirefliesMeeting.objects.get(fireflies_id=meeting_id)
+            except FirefliesMeeting.DoesNotExist:
+                return Response(
+                    {"status": "error", "message": "Meeting not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+        action = request.data.get("action")
+        if action not in ("select_client", "pass", "disregard"):
+            return Response(
+                {"status": "error", "message": "Invalid action. Use: select_client, pass, disregard"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if action == "select_client":
+            project_id = request.data.get("project_id")
+            if not project_id:
+                return Response(
+                    {"status": "error", "message": "project_id is required for select_client"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            result = IntakeService.select_client(meeting.id, project_id)
+        elif action == "pass":
+            user_ids = request.data.get("user_ids", [])
+            result = IntakeService.pass_intake(meeting.id, user_ids)
+        else:
+            result = IntakeService.disregard(meeting.id)
+
+        return Response(result)
+
+    @extend_schema(
+        methods=["post"],
+        summary="Reprocess Meeting",
+        description="Re-trigger the intake and extraction pipeline for a meeting. Reversible at any time.",
+        responses={200: {"type": "object"}},
+    )
+    @action(detail=False, methods=["post"], url_path="meetings/(?P<meeting_id>[^/.]+)/reprocess")
+    def reprocess_meeting(self, request, meeting_id=None):
+        """
+        Reprocess a meeting: reset status and re-run the intake pipeline.
+        """
+        from ai_agents.models import ActionItemBadge
+
+        try:
+            meeting = FirefliesMeeting.objects.get(id=int(meeting_id))
+        except (FirefliesMeeting.DoesNotExist, ValueError):
+            return Response(
+                {"status": "error", "message": "Meeting not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        ActionItemBadge.objects.filter(
+            source_meeting=meeting,
+            resolved_at__isnull=True,
+        ).delete()
+
+        meeting.status = "intake_pending"
+        meeting.is_processed = False
+        meeting.processing_status = "pending"
+        meeting.processing_result = {}
+        meeting.save(update_fields=["status", "is_processed", "processing_status", "processing_result"])
+
+        process_fireflies_webhook_task.delay(meeting_id=meeting.fireflies_id)
+
+        return Response({
+            "status": "success",
+            "message": f"Meeting {meeting_id} queued for reprocessing",
+            "meeting_id": meeting.id,
+        })

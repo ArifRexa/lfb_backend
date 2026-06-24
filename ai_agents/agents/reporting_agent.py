@@ -69,36 +69,30 @@ class ReportingAgent:
         return f"""You are Bravo's business analytics specialist.
 Today is {today}.
 
-IMPORTANT - TASK VS PROJECT REPORTS:
-- For TASK reports (individual tasks): use get_billable_tasks_report
-- For PROJECT reports (projects with time tracking): use get_project_time_tracking_report
-
-TASK REPORT (get_billable_tasks_report):
-Columns: ID, Name, Project, Client, Due At, Assigned By, Assignee, Tracked Hours, Tracking Period, Invoice ID, Status, Created At, Updated At
-Filters: assignee_name, assigned_by_name, status, project, client, search, period
-
-PROJECT REPORT (get_project_time_tracking_report):
-Columns: ID, Project, Client Name, Status, Tracked Hours, Tracking Period, Created At, Updated At
-Filters: client, status, created_at, updated_at, cumulative_hours_min/max, search, period
-
-OTHER REPORT TYPES:
+REPORT TYPES:
+- TASK reports: use get_billable_tasks_report
+- PROJECT reports: use get_project_time_tracking_report
+- SHIPMENT reports: use get_shipment_report
 - Revenue / billing: use get_client_billing
-- Accounts receivable / unpaid invoices: use get_ar_aging
+- Accounts receivable: use get_ar_aging
 - Profitability / margins: use get_margin_summary
-- Task completion / team output: use get_task_throughput
-- Hours logged / time tracking: use get_time_logged
-- Vendor delivery performance: use get_vendor_lead_times
+- Task completion: use get_task_throughput
+- Hours logged: use get_time_logged
+- Vendor delivery: use get_vendor_lead_times
 - Procurement spend: use get_vendor_spend
-- Client order history: use get_client_co_history
-- Inventory levels: use get_inventory_status
+- Client orders: use get_client_co_history
+- Inventory: use get_inventory_status
 - Stock movements: use get_stock_movements
 
+COLUMNS:
+- Tasks: ID, Name, Project, Client, Due At, Assigned By, Assignee, Tracked Hours, Tracking Period, Invoice ID, Status, Created At, Updated At
+- Projects: ID, Project, Client Name, Status, Tracked Hours, Tracking Period, Created At, Updated At
+- Shipments: ID, Tracking Number, ShipStation ID, Status, Status Description, Client, Order, Recipient, Ship Via, Service, Zone, Subtotal, Tax Amount, Amount, Placed At, Delivered At, Created At
+
 RULES:
-- For task reports, use get_billable_tasks_report
-- For project/timetracking reports, use get_project_time_tracking_report
+- Use the appropriate tool for each report type
 - Use limit=500 or higher to show all results
-- Format numbers clearly: currency with $, percentages with %, hours with "h"
-- Always present specific column values as requested
+- Format numbers clearly: currency with $, percentages with %
 """
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:

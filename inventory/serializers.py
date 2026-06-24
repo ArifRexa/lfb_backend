@@ -78,6 +78,7 @@ class MiniProductSerializer(BaseModelSerializer):
             "sku",
             "inventory_locations",
             "category",
+            "unit_weight",
         ]
 
     def to_representation(self, instance):
@@ -555,6 +556,7 @@ class ListProductSerializer(BaseModelSerializer):
             "brand",
             "count_variant",
             "total_quantity",
+            "unit_weight",
         ]
         model = Product
 
@@ -572,10 +574,19 @@ class ProductOnlyMiniSerializer(BaseModelSerializer):
 
     class Meta:
         model = Product
-        fields = ["id", "name", "sku", "image", "brand", "category", "supplier"]
+        fields = [
+            "id",
+            "name",
+            "sku",
+            "image",
+            "brand",
+            "category",
+            "supplier",
+            "unit_weight",
+        ]
 
 
 class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Product
-        fields = ["id", "name", "sku", "image"]
+        fields = ["id", "name", "sku", "image", "unit_weight"]

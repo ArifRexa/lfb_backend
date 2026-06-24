@@ -393,6 +393,7 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
         "zone": getattr(shipment, "zone", 0),
         "display_scheme": getattr(shipment, "display_scheme", "paperless"),
         "assigned_user": getattr(shipment, "assigned_user", ""),
+        "order_date": _shipstation_date(shipment.order_date),
         "items": [],
     }
 

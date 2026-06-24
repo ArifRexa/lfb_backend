@@ -33,7 +33,7 @@ from purchase_order.serializers.order import (
 from purchase_order.services.invoice_matching import InvoiceMatchingService
 
 
-class OrderViewSet(BaseModelViewSet):
+class OrderViewSet(BaseModelViewSet, ExportMixin):
     queryset = (
         Order.objects.select_related(
             "vendor",
@@ -91,12 +91,7 @@ class OrderViewSet(BaseModelViewSet):
         "due_date",
         "created_at",
         "updated_at",
-        "order_date",
-        "due_date",
-        "total",
-        "code",
-        "status",
-    ]  
+    ]
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):

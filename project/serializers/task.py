@@ -523,3 +523,16 @@ class ActiveTaskTimeTrackerSerializer(serializers.Serializer):
 class TaskOrderRowSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
     order = serializers.IntegerField(min_value=0)
+
+
+class ProductionTimelineSerializer(serializers.Serializer):
+    """READ ONLY Serializer for production timeline data."""
+
+    id = serializers.IntegerField()
+    code = serializers.CharField()
+    task = serializers.DictField(source="_task")
+    purchase_orders = serializers.ListField(source="_purchase_orders")
+    shipments = serializers.ListField(source="_shipments")
+    order_date = serializers.DateField()
+    due_date = serializers.DateField()
+    delivery_date = serializers.DateField()

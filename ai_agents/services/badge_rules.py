@@ -797,6 +797,30 @@ SNOOZE_7D = {
 
 
 # ---------------------------------------------------------------------------
+# Email badge helpers — used by gmailemail rule lambdas
+# ---------------------------------------------------------------------------
+
+def _is_internal_sender(email) -> bool:
+    domain = (email.sender_email or "").split("@")[-1].lower() if "@" in (email.sender_email or "") else ""
+    return domain in {"wearelfb.com", "lfbdesign.com"}
+
+
+def _is_old_enough(email, minutes: int = 30) -> bool:
+    from django.utils import timezone
+    if not email.received_at:
+        return True
+    return (timezone.now() - email.received_at).total_seconds() > minutes * 60
+
+
+def _get_escalation_role() -> str:
+    import os
+    email = os.environ.get("ESCALATION_USER_EMAIL", "")
+    if email:
+        return ["owner", "super_admin"]
+    return "super_admin"
+
+
+# ---------------------------------------------------------------------------
 # BADGE_RULES — full rule registry
 #
 # Keys are Django model_name lowercased. Multiple rules can target the same
@@ -2002,6 +2026,90 @@ BADGE_RULES = {
             "options": [DEFER_OPTION],
         },
     ],
+    # ===========================================================
+    # integration.GmailEmail — EMAIL-001 to EMAIL-002
+    # ===========================================================
+    "gmailemail": [
+        {
+            "rule_key": "email_unrouted",
+            "spec_id": "EMAIL-001",
+            "badge_type": "warning",
+            "description": "Unrouted email needs manual routing to a project.",
+            "description_fn": lambda email: (
+                f"Email from {email.sender_name or email.sender_email} "
+                f"({email.sender_email}) about '{(email.subject or 'No subject')[:80]}' — "
+                f"received {email.received_at.strftime('%b %d %H:%M') if email.received_at else 'unknown'}. "
+                + (
+                    f"Could not determine which project. Possible projects: {email.possible_projects}"
+                    if email.possible_projects
+                    else "Sender not recognized as a client contact."
+                )
+            ),
+            "check": lambda email: (
+                email.routing_status == "unrouted"
+                and not email.is_outbound
+                and not _is_internal_sender(email)
+                and _is_old_enough(email, minutes=30)
+            ),
+            "owner_role": _get_escalation_role(),
+            "timing": "periodic",
+            "auto_resolve": lambda email: email.routing_status in (
+                "auto_routed", "manually_routed", "dismissed",
+            ),
+            "options": [
+                {
+                    "key": "route_to_project",
+                    "label": "Route to project",
+                    "handler": "route_email_to_project",
+                    "args_schema": [
+                        {"name": "project_id", "type": "integer", "required": True, "label": "Project"},
+                    ],
+                },
+                {
+                    "key": "dismiss_email",
+                    "label": "Dismiss",
+                    "handler": "dismiss_email",
+                    "args_schema": [],
+                },
+                {
+                    "key": "snooze_24h",
+                    "label": "Snooze 24 hours",
+                    "handler": "snooze_badge",
+                    "args_schema": [
+                        {"name": "days", "type": "integer", "required": False, "label": "Days", "default": 1},
+                    ],
+                },
+            ],
+        },
+        {
+            "rule_key": "email_digest_failed",
+            "spec_id": "EMAIL-002",
+            "badge_type": "info",
+            "description": "Email was routed but AI digest hasn't run yet.",
+            "description_fn": lambda email: (
+                f"Email from {email.sender_name or email.sender_email} was routed to "
+                f"{email.project.name if email.project else 'unknown project'} but hasn't been "
+                f"digested into tasks yet."
+            ),
+            "check": lambda email: (
+                email.routing_status == "auto_routed"
+                and not email.task_processed
+                and _is_old_enough(email, minutes=60)
+            ),
+            "owner_role": "project_manager",
+            "timing": "periodic",
+            "auto_resolve": lambda email: email.task_processed,
+            "options": [
+                {
+                    "key": "retry_digest",
+                    "label": "Retry AI processing",
+                    "handler": "retry_email_digest",
+                    "args_schema": [],
+                },
+                DEFER_OPTION,
+            ],
+        },
+    ],
 }
 
 
@@ -2434,6 +2542,16 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
         "client_team_onboarding",
         "Walk the client (or PM) through the open onboarding steps so the account is fully set up.",
     ),
+
+    # ---- Email routing badges ----
+    "email_unrouted": (
+        None,
+        "Route this email to the correct project or dismiss it.",
+    ),
+    "email_digest_failed": (
+        None,
+        "Retry AI processing for this email or review manually.",
+    ),
 }
 
 
@@ -2553,7 +2671,7 @@ class BadgeRulesEngine:
                         badge_type=rule["badge_type"],
                         content_type=ct,
                         object_id=obj.pk,
-                        description=rule["description"],
+                        description=rule["description_fn"](obj) if callable(rule.get("description_fn")) else rule["description"],
                         rule_key=rule_key,
                         owner=owner,
                     )
