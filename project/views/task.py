@@ -1524,6 +1524,16 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                     due_date=F("due_date"),
                     delivery_date=F("delivered_at__date"),
                     status=F("status"),
+                    task=Case(
+                        When(
+                            task__isnull=False,
+                            then=JSONObject(
+                                id=F("task__id"),
+                                name=F("task__name"),
+                            ),
+                        ),
+                        default=None,
+                    ),
                 )
             )
             .values("data")
@@ -1539,6 +1549,16 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                     due_date=F("due_date"),
                     delivery_date=F("delivered_at__date"),
                     status=F("status"),
+                    task=Case(
+                        When(
+                            task__isnull=False,
+                            then=JSONObject(
+                                id=F("task__id"),
+                                name=F("task__name"),
+                            ),
+                        ),
+                        default=None,
+                    ),
                 )
             )
             .values("data")
