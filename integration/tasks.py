@@ -3,12 +3,14 @@ Celery tasks for integration app.
 Handles periodic message fetching and other background tasks.
 """
 
-from celery import shared_task
 import asyncio
 import logging
 from typing import Optional
 
-from project.constants import TaskStatusChoices
+from celery import shared_task
+from django.utils import timezone
+
+from integration.models.fireflies import FirefliesMeeting
 
 logger = logging.getLogger(__name__)
 
@@ -105,11 +107,112 @@ def fetch_channel_messages_task(channel_id: int):
             "messages_fetched": messages_count,
         }
 
-    except SlackChannel.DoesNotExist:
+    except SlackChannel.DoesNotExist as e:
         logger.error(f"Channel with id={channel_id} not found")
         return {
+                    "status": "error",
+                    "error": str(e),
+                }
+
+
+# ============================================================================
+# Toast Daily Sales Summary Tasks
+# ============================================================================
+
+
+@shared_task(name="integration.process_toast_email")
+def process_toast_email_task(email_id: int):
+    """
+    Process a Gmail email as a Toast Daily Sales Summary.
+
+    Detects if the email is a Toast sales summary email and processes it
+    to create DemandSignal records for the replenishment system.
+
+    Args:
+        email_id: Database ID of the GmailEmail to process
+    """
+    from integration.models import GmailEmail
+    from integration.services import ToastEmailParser
+
+    logger.info(f"Starting Celery task: process_toast_email for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.select_related(
+            "gmail_account",
+            "client",
+            "project",
+        ).get(id=email_id, is_active=True)
+
+        parser = ToastEmailParser()
+
+        if not parser.can_parse(email):
+            logger.info(f"Email {email_id} is not a Toast sales summary email. Skipping.")
+            return {
+                "status": "skipped",
+                "reason": "not_toast_email",
+            }
+
+        result = parser.parse(email)
+
+        logger.info(
+            f"Toast email {email_id} processed: status={result.get('status')}, "
+            f"demands_created={result.get('demands_created', 0)}"
+        )
+
+        return result
+
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email with id={email_id} not found")
+        return {
             "status": "error",
-            "error": f"Channel with id={channel_id} not found",
+            "error": f"Email with id={email_id} not found",
+        }
+    except Exception as e:
+        logger.error(f"Toast email processing failed for {email_id}: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
+        }
+
+
+@shared_task(name="integration.process_pending_toast_emails")
+def process_pending_toast_emails_task():
+    """
+    Find Toast emails that need review and queue them for processing.
+
+    Configure in CELERY_BEAT_SCHEDULE:
+    'process-pending-toast-emails': {
+        'task': 'integration.process_pending_toast_emails',
+        'schedule': crontab(hour='*', minute=30),  # Every hour at :30
+    },
+    """
+    from integration.models import ToastSalesEmail
+
+    logger.info("Starting Celery task: process_pending_toast_emails")
+
+    try:
+        pending_emails = ToastSalesEmail.objects.filter(
+            processing_status=ToastSalesEmail.ProcessingStatus.PENDING,
+            requires_review=True,
+        ).select_related("gmail_email")[:50]
+
+        queued = 0
+        for toast_record in pending_emails:
+            process_toast_email_task.delay(toast_record.gmail_email_id)
+            queued += 1
+
+        logger.info(f"Queued {queued} Toast emails for review processing")
+
+        return {
+            "status": "success",
+            "emails_queued": queued,
+        }
+
+    except Exception as e:
+        logger.error(f"Pending Toast emails task failed: {e}", exc_info=True)
+        return {
+            "status": "error",
+            "error": str(e),
         }
     except Exception as e:
         logger.error(f"Celery task failed: {e}", exc_info=True)
@@ -344,112 +447,111 @@ def fetch_emails_for_sender_task(
 @shared_task(name="integration.process_email_with_ai")
 def process_email_with_ai_task(email_id: int):
     """
-    Process a Gmail email with AI agents:
-    1. Task agent - creates/updates tasks
-    2. Sales order agent - creates sales orders
-
-    Args:
-        email_id: Database ID of the GmailEmail to process
+    Process a Gmail email with AI:
+    1. Digest — classify, summarize, extract action items (gpt-4o-mini)
+    2. Gate — skip non-actionable emails
+    3. Create ActionItemBadges from extracted action items
+    4. Sales order agent — create orders (if actionable + client linked)
     """
-    from integration.models import GmailEmail, ProcessingStatus
-    from ai_agents.agents.gmail_project_task_agent import run_gmail_task_agent
     from ai_agents.agents.gmail_sales_order_agent import run_gmail_sales_order_agent
-    from project.models import Task
+    from integration.models import GmailEmail, ProcessingStatus
+    from integration.services.email_digest import EmailDigestService
 
-    logger.info(f"Starting Celery task: process_email_with_ai for email_id={email_id}")
+    logger.info(f"Starting process_email_with_ai for email_id={email_id}")
 
     try:
         email = GmailEmail.objects.select_related(
-            "gmail_account",
-            "client",
-            "project",
+            "gmail_account", "client", "project",
         ).get(id=email_id, is_active=True)
 
-        # Resolve project from direct link
         project = email.project
-
         if not project:
-            logger.warning(
-                f"Email {email_id} is not linked to a project. Skipping AI processing."
-            )
-            return {
-                "status": "skipped",
-                "reason": "Email not linked to project",
-            }
+            logger.warning(f"Email {email_id} not linked to project. Skipping.")
+            return {"status": "skipped", "reason": "Email not linked to project"}
 
-        # Resolve client: direct link or via project
         client = email.client or getattr(project, "client", None)
 
-        # Mark email as processing
         email.processing_status = ProcessingStatus.PROCESSING
         email.save(update_fields=["processing_status"])
 
-        # Get existing tasks for the project (with dependency information)
-        existing_tasks = Task.objects.filter(
-            project=project,
-        ).order_by("-created_at")
+        # ----- Build existing tasks list for digest context -----
+        from project.models import Task
+        existing_tasks_qs = Task.objects.filter(project=project).order_by("-created_at")
+        existing_tasks_simple = [
+            {"id": t.id, "name": t.name, "status": t.status}
+            for t in existing_tasks_qs
+        ]
 
-        # Format tasks with dependency information
-        formatted_tasks = []
-        for task in existing_tasks:
-            task_data = {
-                "id": task.id,
-                "name": task.name,
-                "description": task.description,
-                "status": task.status,
-                "priority": task.priority,
-                "is_ai_generated": task.is_ai_generated,
-                "depends_on_task_id": task.depends_on.id if task.depends_on else None,
-                "dependent_status": task.dependent_status if task.depends_on else None,
-            }
-
-            # Add dependency task details
-            if task.depends_on:
-                task_data["depends_on_task"] = {
-                    "id": task.depends_on.id,
-                    "name": task.depends_on.name,
-                    "status": task.depends_on.status,
-                }
-
-            # Add parent task details (for subtasks)
-            if task.parent:
-                task_data["parent_task"] = {
-                    "id": task.parent.id,
-                    "name": task.parent.name,
-                    "status": task.parent.status,
-                }
-
-            formatted_tasks.append(task_data)
-
-        # Prepare email data for agents
-        email_data = {
-            "user": email.sender_name or email.sender_email,
-            "email": email.sender_email,
-            "subject": email.subject,
-            "body": email.body_text or email.body_html or "",
-            "received_at": email.received_at.isoformat() if email.received_at else None,
-        }
-
-        # ==================================================
-        # AGENT 1: Task Agent (existing functionality)
-        # ==================================================
-        logger.info(f"Running GmailProjectTaskAgent for email {email_id}...")
-        task_agent_result = run_gmail_task_agent(
-            project_id=project.id,
+        # =====================================================================
+        # STEP 1: AI Digest — classify + summarize + extract action items
+        # =====================================================================
+        digest = EmailDigestService.digest(
+            subject=email.subject or "",
+            body=email.body_text or email.body_html or "",
+            sender=email.sender_name or email.sender_email or "",
             project_name=project.name,
-            email=email_data,
-            existing_tasks=formatted_tasks,
+            project_type=getattr(project, "work_type_category", "") or "",
+            existing_tasks=existing_tasks_simple,
         )
 
-        # ==================================================
-        # AGENT 2: Sales Order Agent (requires client)
-        # ==================================================
-        sales_order_result = {
-            "success": False,
-            "skipped": True,
-            "reason": "No client linked",
-        }
+        email.ai_summary = digest.ai_summary
+        email.action_type = digest.action_type
+        email.save(update_fields=["ai_summary", "action_type"])
+
+        logger.info(
+            f"Email {email_id} digest: action_type={digest.action_type}, "
+            f"action_items={len(digest.action_items)}, "
+            f"related_tasks={digest.related_task_ids}"
+        )
+
+        # =====================================================================
+        # STEP 2: Gate — skip for non-actionable emails
+        # =====================================================================
+        if digest.action_type in ("informational", "no_action"):
+            email.processing_status = ProcessingStatus.COMPLETED
+            email.is_processed_by_ai = True
+            email.task_processed = True
+            email.processed_at = timezone.now()
+            email.ai_processing_result = {
+                "digest": {
+                    "ai_summary": digest.ai_summary,
+                    "action_type": digest.action_type,
+                    "related_task_ids": digest.related_task_ids,
+                    "action_items_count": 0,
+                },
+                "badges": {"skipped": True, "reason": digest.action_type},
+                "sales_order_agent": {"skipped": True, "reason": digest.action_type},
+            }
+            email.save(update_fields=[
+                "processing_status", "is_processed_by_ai",
+                "task_processed", "processed_at", "ai_processing_result",
+            ])
+            logger.info(f"Email {email_id} classified as {digest.action_type} — agents skipped.")
+            return {
+                "status": "success",
+                "email_id": email_id,
+                "action_type": digest.action_type,
+                "agents_skipped": True,
+            }
+
+        # =====================================================================
+        # STEP 3: Create ActionItemBadges from extracted action items
+        # =====================================================================
+        badge_result = _create_email_action_badges(email, digest)
+
+        # =====================================================================
+        # STEP 4: Sales order agent (if client linked)
+        # =====================================================================
+        sales_order_result = {"success": False, "skipped": True, "reason": "No client linked"}
         if client:
+            email_data = {
+                "user": email.sender_name or email.sender_email,
+                "email": email.sender_email,
+                "subject": email.subject,
+                "body": email.body_text or email.body_html or "",
+                "received_at": email.received_at.isoformat() if email.received_at else None,
+                "ai_summary": digest.ai_summary,
+            }
             logger.info(f"Running GmailSalesOrderAgent for email {email_id}...")
             sales_order_result = run_gmail_sales_order_agent(
                 email=email_data,
@@ -458,57 +560,51 @@ def process_email_with_ai_task(email_id: int):
                 project_name=project.name,
                 email_id=email.id,
             )
-        else:
-            logger.info(
-                f"Skipping sales order agent for email {email_id} (no client linked)"
-            )
 
-        # ==================================================
-        # Combine Results
-        # ==================================================
+        # =====================================================================
+        # STEP 5: Finalize
+        # =====================================================================
         combined_result = {
-            "task_agent": task_agent_result,
+            "digest": {
+                "ai_summary": digest.ai_summary,
+                "action_type": digest.action_type,
+                "related_task_ids": digest.related_task_ids,
+                "action_items_count": len(digest.action_items),
+            },
+            "badges": badge_result,
             "sales_order_agent": sales_order_result,
         }
-
-        # Mark email as completed and store result
         email.processing_status = ProcessingStatus.COMPLETED
         email.is_processed_by_ai = True
+        email.task_processed = True
+        email.processed_at = timezone.now()
         email.ai_processing_result = combined_result
-        email.save(
-            update_fields=[
-                "processing_status",
-                "is_processed_by_ai",
-                "ai_processing_result",
-            ]
-        )
+        email.save(update_fields=[
+            "processing_status", "is_processed_by_ai",
+            "task_processed", "processed_at", "ai_processing_result",
+        ])
 
         logger.info(
             f"AI processing completed for email {email_id}: "
-            f"Tasks={task_agent_result.get('success', False)}, "
-            f"Orders={sales_order_result.get('success', False)}"
+            f"action_type={digest.action_type}, "
+            f"badges={badge_result}"
         )
 
         return {
             "status": "success",
             "email_id": email_id,
             "project_id": project.id,
-            "project_name": project.name,
-            "task_agent_success": task_agent_result.get("success", False),
+            "action_type": digest.action_type,
+            "badges_created": badge_result["action_badges_created"],
+            "clarifications_created": badge_result["clarification_badges_created"],
             "sales_order_agent_success": sales_order_result.get("success", False),
-            "result": combined_result,
         }
 
     except GmailEmail.DoesNotExist:
         logger.error(f"Email with id={email_id} not found")
-        return {
-            "status": "error",
-            "error": f"Email with id={email_id} not found",
-        }
+        return {"status": "error", "error": f"Email with id={email_id} not found"}
     except Exception as e:
         logger.error(f"AI processing failed for email {email_id}: {e}", exc_info=True)
-
-        # Mark email as failed
         try:
             email = GmailEmail.objects.get(id=email_id)
             email.processing_status = ProcessingStatus.FAILED
@@ -519,11 +615,177 @@ def process_email_with_ai_task(email_id: int):
             email.save(update_fields=["processing_status", "ai_processing_result"])
         except Exception as save_err:
             logger.error("Failed to mark email %d as failed: %s", email_id, save_err)
+        return {"status": "error", "error": str(e)}
 
-        return {
-            "status": "error",
-            "error": str(e),
+
+def _build_formatted_tasks(tasks_qs):
+    """Format task queryset for the task agent prompt."""
+    formatted = []
+    for task in tasks_qs:
+        task_data = {
+            "id": task.id,
+            "name": task.name,
+            "description": task.description,
+            "status": task.status,
+            "priority": task.priority,
+            "is_ai_generated": task.is_ai_generated,
+            "depends_on_task_id": task.depends_on.id if task.depends_on else None,
+            "dependent_status": task.dependent_status if task.depends_on else None,
         }
+        if task.depends_on:
+            task_data["depends_on_task"] = {
+                "id": task.depends_on.id,
+                "name": task.depends_on.name,
+                "status": task.depends_on.status,
+            }
+        if task.parent:
+            task_data["parent_task"] = {
+                "id": task.parent.id,
+                "name": task.parent.name,
+                "status": task.parent.status,
+            }
+        formatted.append(task_data)
+    return formatted
+
+
+def _post_process_agent_results(*, email, digest, task_agent_result):
+    """Create TaskComments and populate tracking FKs after agents run."""
+    from project.models import Task, TaskComment
+
+    metrics = task_agent_result.get("metrics", {})
+    created_ids = metrics.get("tasks_created_ids", [])
+    updated_ids = metrics.get("tasks_updated_ids", [])
+
+    subject = email.subject or "(no subject)"
+    summary = digest.ai_summary or ""
+    comment_body_create = f"\U0001f4e7 Created from email: {subject}\n\n{summary}"
+    comment_body_update = f"\U0001f4e7 Email update: {subject}\n\n{summary}"
+
+    for task_id in created_ids:
+        try:
+            task = Task.objects.get(id=task_id)
+            TaskComment.objects.create(task=task, comment=comment_body_create)
+        except Task.DoesNotExist:
+            logger.warning(f"Task {task_id} from agent result not found, skipping comment")
+
+    for task_id in updated_ids:
+        try:
+            task = Task.objects.get(id=task_id)
+            TaskComment.objects.create(task=task, comment=comment_body_update)
+        except Task.DoesNotExist:
+            logger.warning(f"Task {task_id} from agent result not found, skipping comment")
+
+    if created_ids:
+        try:
+            email.task_created = Task.objects.get(id=created_ids[0])
+        except Task.DoesNotExist:
+            pass
+
+    if updated_ids:
+        try:
+            email.task_comment_added_to = Task.objects.get(id=updated_ids[0])
+        except Task.DoesNotExist:
+            pass
+
+
+def _create_email_action_badges(email, digest):
+    """
+    Create ActionItemBadges from email digest action items.
+    Mirrors Fireflies badge creation pattern with confidence thresholds
+    adjusted by the learning loop.
+    """
+    from ai_agents.models import ActionItemBadge
+    from django.contrib.contenttypes.models import ContentType
+    from django.utils import timezone as tz
+    from datetime import timedelta
+    from integration.services.learning import RoutingLearningService
+
+    action_items = digest.action_items
+    if not action_items:
+        return {"action_badges_created": 0, "clarification_badges_created": 0, "items_dropped": 0}
+
+    owner = _resolve_badge_owner(email)
+    if not owner:
+        logger.warning("No badge owner for email %s, skipping badge creation", email.id)
+        return {"action_badges_created": 0, "clarification_badges_created": 0, "items_dropped": 0}
+
+    email_ct = ContentType.objects.get_for_model(email)
+    expires_default = tz.now() + timedelta(days=5)
+
+    sender = (email.sender_email or "").lower()
+    sender_domain = sender.split("@")[-1] if "@" in sender else ""
+    action_threshold = RoutingLearningService.get_confidence_threshold(sender_domain)
+    drop_threshold = action_threshold - 0.2
+
+    action_count = 0
+    clarification_count = 0
+    dropped_count = 0
+
+    for item in action_items:
+        confidence = float(item.get("confidence", 0.8))
+
+        if confidence < drop_threshold:
+            dropped_count += 1
+            continue
+
+        if confidence >= action_threshold:
+            ActionItemBadge.objects.create(
+                badge_type="warning",
+                description=item.get("description", ""),
+                rule_key="email_action_item",
+                content_type=email_ct,
+                object_id=email.pk,
+                owner=owner,
+                source="email",
+                source_email=email,
+                title=item.get("title", "Untitled Action Item")[:255],
+                suggested_assignee=item.get("suggested_assignee_email") or "",
+                priority=item.get("priority", "medium") if item.get("priority") in ("high", "medium", "low") else "medium",
+                confidence=confidence,
+                action_status="pending",
+                expires_at=expires_default,
+            )
+            action_count += 1
+        else:
+            ActionItemBadge.objects.create(
+                badge_type="bravo",
+                description=item.get("description", ""),
+                rule_key="email_clarification",
+                content_type=email_ct,
+                object_id=email.pk,
+                owner=owner,
+                source="bravo",
+                source_email=email,
+                title=f"Bravo needs help: {item.get('title', '')[:120]}",
+                suggested_assignee=item.get("suggested_assignee_email") or "",
+                confidence=confidence,
+                action_status="pending",
+                expires_at=expires_default,
+            )
+            clarification_count += 1
+
+    logger.info(
+        "Email %s badge creation: %d action, %d clarification, %d dropped (threshold=%.2f)",
+        email.id, action_count, clarification_count, dropped_count, action_threshold,
+    )
+
+    return {
+        "action_badges_created": action_count,
+        "clarification_badges_created": clarification_count,
+        "items_dropped": dropped_count,
+    }
+
+
+def _resolve_badge_owner(email):
+    """Resolve badge owner: first project assignee → email account owner."""
+    project = email.project
+    if project:
+        first_assignee = project.assignees.first()
+        if first_assignee:
+            return first_assignee
+    if email.gmail_account and email.gmail_account.user:
+        return email.gmail_account.user
+    return None
 
 
 @shared_task(name="integration.process_gmail_pubsub_notification")
@@ -607,8 +869,8 @@ def process_billing_for_email_task(email_id: int):
     Args:
         email_id: Database ID of the GmailEmail to process
     """
-    from integration.models import GmailEmail
     from billing.services.billing_email_processor import BillingEmailProcessorService
+    from integration.models import GmailEmail
 
     logger.info(
         f"Starting Celery task: process_billing_for_email for email_id={email_id}"
@@ -657,6 +919,7 @@ def process_pending_billing_emails_task():
     },
     """
     from django.db.models import Q
+
     from integration.models import GmailEmail
 
     logger.info("Starting Celery task: process_pending_billing_emails")
@@ -703,9 +966,9 @@ def process_new_email_pipeline_task(email_id: int):
     3. Run existing AI processing if project-linked
     """
     from integration.models import GmailEmail
-    from integration.services import GmailAttachmentService
     from integration.search import add_or_update_email_document
     from integration.search.types import EmailDocument
+    from integration.services import GmailAttachmentService
 
     logger.info(f"Starting email pipeline for email_id={email_id}")
 
@@ -805,24 +1068,66 @@ def process_new_email_pipeline_task(email_id: int):
         #         for a in meta
         #         if a.get("asset_id")
         #     )
-        #     if has_pdf:
+#         if has_pdf:
         #         process_billing_for_email_task.delay(email_id)
         #         logger.info(
         #             f"Queued billing processing for email {email_id} (has PDFs)"
         #         )
 
-        # Step 4: Queue AI processing if project-linked
-        project = email.project
-        if project:
+        # Step 3.5: Check if this is a Toast sales summary email
+        from integration.services.toast_email_parser import ToastEmailParser
+
+        toast_result = None
+        parser = ToastEmailParser()
+        if parser.can_parse(email):
+            logger.info(f"Detected Toast sales summary for email {email_id}")
+            toast_result = parser.parse(email)
+            logger.info(
+                f"Toast email {email_id} processed: status={toast_result.get('status')}, "
+                f"demands_created={toast_result.get('demands_created', 0)}, "
+                f"requires_review={toast_result.get('requires_review', False)}"
+            )
+            if toast_result.get("status") == "success" and not toast_result.get("requires_review"):
+                return {
+                    "status": "success",
+                    "email_id": email_id,
+                    "toast_processed": True,
+                    "demands_created": toast_result.get("demands_created", 0),
+                }
+
+        # Step 4: Enhanced routing
+        from integration.services.email_router import EmailRoutingService
+
+        routing_result = EmailRoutingService.route_email(email)
+        email.refresh_from_db()
+
+        if routing_result.skipped:
+            return {
+                "status": "success",
+                "email_id": email_id,
+                "attachments_saved": len(email.attachments_metadata or []),
+                "indexed": email.is_indexed,
+                "routing": "skipped",
+                "skip_reason": routing_result.skip_reason,
+            }
+
+        # Step 5: Queue AI processing if routed to a project
+        ai_queued = False
+        if email.routing_status == "auto_routed" and email.project_id:
             process_email_with_ai_task.delay(email_id)
-            logger.info(f"Queued AI processing for email {email_id}")
+            logger.info(f"Queued AI processing for routed email {email_id}")
+            ai_queued = True
 
         return {
             "status": "success",
             "email_id": email_id,
             "attachments_saved": len(email.attachments_metadata or []),
             "indexed": email.is_indexed,
-            "ai_queued": project is not None,
+            "ai_queued": ai_queued,
+            "routing_status": email.routing_status,
+            "routing_strategy": email.routing_strategy,
+            "toast_processed": toast_result is not None and toast_result.get("status") == "success",
+            "toast_demands_created": toast_result.get("demands_created", 0) if toast_result else 0,
         }
 
     except GmailEmail.DoesNotExist:
@@ -892,9 +1197,9 @@ def retry_failed_attachments_task(email_id: int):
     Updates attachments_metadata and re-indexes in Meilisearch on success.
     """
     from integration.models import GmailEmail
-    from integration.services import GmailAttachmentService
     from integration.search import add_or_update_email_document
     from integration.search.types import EmailDocument
+    from integration.services import GmailAttachmentService
 
     logger.info(f"Retrying attachments for email_id={email_id}")
 
@@ -1118,8 +1423,8 @@ def process_order_intake_task(fireflies_meeting_id: int):
     Args:
         fireflies_meeting_id: Database ID of the FirefliesMeeting to process
     """
-    from integration.models import FirefliesMeeting
     from ai_agents.agents.order_intake_agent import OrderIntakeAgent
+    from integration.models import FirefliesMeeting
 
     logger.info(
         f"Starting Celery task: process_order_intake for meeting_id={fireflies_meeting_id}"
@@ -1181,14 +1486,15 @@ def process_fireflies_webhook_task(
 ):
     """
     Process Fireflies webhook and fetch meeting transcript.
-    This task is triggered when Fireflies sends a webhook notification.
+    Routes meeting through intake or directly to extraction based on user config.
 
     Args:
         meeting_id: Fireflies meeting/transcript ID
         client_reference_id: Optional custom reference ID from upload
     """
-    from integration.models import FirefliesMeeting
+    from integration.models import FirefliesMeeting, FirefliesUserConfig
     from integration.services import FirefliesService
+    from user.models import User
 
     logger.info(
         f"Starting Celery task: process_fireflies_webhook for meeting_id={meeting_id}"
@@ -1221,7 +1527,8 @@ def process_fireflies_webhook_task(
                 }
 
         meeting.processing_status = "processing"
-        meeting.save(update_fields=["processing_status"])
+        meeting.status = "intake_pending"
+        meeting.save(update_fields=["processing_status", "status"])
 
         logger.info(
             f"Fetching transcript from Fireflies API for meeting_id={meeting_id}"
@@ -1258,22 +1565,53 @@ def process_fireflies_webhook_task(
         meeting.organizer_email = parsed.get("organizer_email")
         meeting.recording_url = parsed.get("recording_url")
 
+        organizer_email = meeting.organizer_email
+        recorded_by = None
+        if organizer_email:
+            recorded_by = User.objects.filter(
+                email__iexact=organizer_email, is_active=True
+            ).first()
+            if recorded_by:
+                meeting.recorded_by = recorded_by
+
         meeting.save()
 
         logger.info(
             f"Meeting {meeting_id} saved to DB: title={meeting.title}, "
             f"transcript_length={len(meeting.transcript_text or '')}, "
-            f"summary_length={len(meeting.summary or '')}"
+            f"summary_length={len(meeting.summary or '')}, "
+            f"recorded_by={recorded_by.id if recorded_by else 'None'}"
         )
 
-        process_fireflies_transcript_task.delay(meeting.id)
+        config = None
+        if recorded_by:
+            try:
+                config = FirefliesUserConfig.objects.filter(user=recorded_by).first()
+            except Exception:
+                pass
 
-        logger.info(f"Meeting {meeting_id} saved and queued for transcript processing")
+        if config and not config.needs_intake and config.default_project:
+            meeting.project = config.default_project
+            meeting.status = "processing"
+            meeting.save(update_fields=["project", "status"])
+            logger.info(
+                f"Meeting {meeting_id} auto-assigned to project "
+                f"{config.default_project_id} (skipped intake for user {recorded_by.id})"
+            )
+            extract_meeting_action_items_task.delay(meeting.id)
+        else:
+            meeting.status = "intake_pending"
+            meeting.save(update_fields=["status"])
+            _create_intake_badges_for_meeting(meeting, recorded_by)
+            logger.info(
+                f"Meeting {meeting_id} set to intake_pending, "
+                f"intake badges created for {recorded_by.id if recorded_by else 'organizer'}"
+            )
 
         return {
             "status": "success",
             "meeting_id": meeting.id,
-            "message": "Meeting saved and queued for processing",
+            "message": "Meeting saved and routed",
         }
 
     except Exception as e:
@@ -1284,52 +1622,440 @@ def process_fireflies_webhook_task(
         }
 
 
-@shared_task(name="integration.process_fireflies_transcript")
-def process_fireflies_transcript_task(meeting_id: int):
+def _create_intake_badges_for_meeting(meeting, recorded_by):
+    """Create intake ActionItemBadges for the meeting's recorded-by user."""
+    from django.contrib.contenttypes.models import ContentType
+
+    from ai_agents.models import ActionItemBadge
+
+    ct = ContentType.objects.get_for_model(meeting)
+    owner = recorded_by
+
+    title = meeting.title or "Untitled Meeting"
+    badge = ActionItemBadge.objects.create(
+        badge_type="warning",
+        description=f"New Fireflies meeting needs client assignment: {title}",
+        rule_key="fireflies_intake",
+        content_type=ct,
+        object_id=meeting.pk,
+        owner=owner,
+        source="fireflies",
+        source_meeting=meeting,
+        title=f"Intake: {title}",
+        action_status="pending",
+        priority="medium",
+        confidence=1.0,
+    )
+    logger.info(
+        "Created intake badge %s for user %s, meeting %s",
+        badge.id, owner.id if owner else "unknown", meeting.id,
+    )
+    return badge
+
+
+@shared_task(name="integration.extract_meeting_action_items")
+def extract_meeting_action_items_task(meeting_id: int):
     """
-    Process Fireflies transcript with AI for order intake.
-    This task triggers the Order Intake Agent to analyze the transcript and create orders.
+    Extract action items from a Fireflies meeting transcript using LLM.
+
+    Runs after intake is resolved (project assigned). Uses the extraction
+    service to get structured action items, matches participants, routes
+    by confidence, and creates ActionItemBadges.
 
     Args:
-        meeting_id: Database ID of the FirefliesMeeting to process
+        meeting_id: Database ID of the FirefliesMeeting
     """
+    from datetime import timedelta
+
+    from django.contrib.contenttypes.models import ContentType
+
+    from ai_agents.models import ActionItemBadge
+    from integration.models import FirefliesMeeting
+    from integration.services import (
+        FirefliesExtractionService,
+        FirefliesParticipantMatcher,
+    )
+
     logger.info(
-        f"Starting Celery task: process_fireflies_transcript for meeting_id={meeting_id}"
+        f"Starting Celery task: extract_meeting_action_items for meeting_id={meeting_id}"
     )
 
     try:
-        # Trigger the order intake processing
-        order_intake_result = process_order_intake_task.delay(meeting_id)
+        meeting = FirefliesMeeting.objects.select_related(
+            "project", "recorded_by"
+        ).get(id=meeting_id)
+
+        if meeting.status == "disregarded":
+            logger.info(f"Meeting {meeting_id} is disregarded, skipping extraction")
+            return {"status": "skipped", "reason": "meeting_disregarded"}
+
+        meeting.status = "processing"
+        meeting.save(update_fields=["status"])
+
+        from django.contrib.contenttypes.models import ContentType
+        meeting_ct = ContentType.objects.get_for_model(meeting)
+
+        items = FirefliesExtractionService.extract_action_items(meeting_id)
+        action_items, clarification_items = (
+            FirefliesExtractionService.route_by_confidence(items)
+        )
+
+        now = timezone.now()
+        expires_default = now + timedelta(days=5)
+
+        created_count = 0
+        external_count = 0
+        clarification_count = 0
+
+        for item in action_items:
+            assignee_name = item.get("assignee", "")
+            matched_user = FirefliesParticipantMatcher.match_participant(
+                assignee_name
+            ) if assignee_name else None
+
+            if item.get("is_external"):
+                owner = meeting.recorded_by
+                priority = "medium"
+            else:
+                owner = matched_user or meeting.recorded_by
+                priority = item.get("priority", "medium")
+
+            if not owner:
+                logger.warning(
+                    "No owner for action item '%s' in meeting %s, skipping",
+                    item.get("title", "")[:50], meeting_id,
+                )
+                continue
+
+            badge = ActionItemBadge.objects.create(
+                badge_type="warning",
+                description=item.get("description", ""),
+                rule_key="fireflies_action_item",
+                content_type=meeting_ct,
+                object_id=meeting.pk,
+                owner=owner,
+                source="fireflies",
+                source_meeting=meeting,
+                title=item.get("title", "Untitled Action Item"),
+                suggested_assignee=assignee_name,
+                is_external=item.get("is_external", False),
+                priority=priority,
+                confidence=item.get("confidence", 0.8),
+                action_status="pending",
+                expires_at=expires_default,
+            )
+            created_count += 1
+            if item.get("is_external"):
+                external_count += 1
+
+            owner_name = owner.name if owner else "unknown"
+            logger.debug(
+                "Created action badge %s: '%s' -> %s (conf=%.2f)",
+                badge.id, badge.title[:50], owner_name, badge.confidence,
+            )
+
+        for item in clarification_items:
+            owner = meeting.recorded_by or None
+            if not owner:
+                continue
+
+            options_text = item.get("description", "")
+            clarification_count += 1
+
+            badge = ActionItemBadge.objects.create(
+                badge_type="bravo",
+                description=options_text,
+                rule_key="fireflies_clarification",
+                content_type=meeting_ct,
+                object_id=meeting.pk,
+                owner=owner,
+                source="bravo",
+                source_meeting=meeting,
+                title=f"Bravo needs help: {item.get('title', '')[:120]}",
+                suggested_assignee=item.get("assignee", ""),
+                confidence=item.get("confidence", 0.6),
+                action_status="pending",
+                expires_at=expires_default,
+            )
+            logger.debug("Created clarification badge %s", badge.id)
+
+        meeting.status = "processed"
+        meeting.is_processed = True
+        meeting.save(update_fields=["status", "is_processed"])
 
         logger.info(
-            f"Order intake processing triggered for meeting {meeting_id}, "
-            f"task_id={order_intake_result.id}"
+            f"Extraction complete for meeting {meeting_id}: "
+            f"{created_count} action badges ({external_count} external), "
+            f"{clarification_count} clarification badges"
         )
 
         return {
             "status": "success",
             "meeting_id": meeting_id,
-            "order_intake_task_id": order_intake_result.id,
-            "message": "Order intake processing queued",
+            "action_items_created": created_count,
+            "external_items": external_count,
+            "clarifications": clarification_count,
         }
 
     except FirefliesMeeting.DoesNotExist:
         logger.error(f"Meeting {meeting_id} not found")
-        return {
-            "status": "error",
-            "error": "Meeting not found",
-        }
+        return {"status": "error", "error": "Meeting not found"}
     except Exception as e:
-        logger.error(f"Failed to process Fireflies transcript: {e}", exc_info=True)
+        logger.error(
+            f"Failed to extract action items for meeting {meeting_id}: {e}",
+            exc_info=True,
+        )
+        return {"status": "error", "error": str(e)}
 
-        try:
-            meeting = FirefliesMeeting.objects.get(id=meeting_id)
-            meeting.processing_status = "failed"
-            meeting.save(update_fields=["processing_status"])
-        except Exception:
-            pass
 
-        return {
-            "status": "error",
-            "error": str(e),
-        }
+# ============================================================================
+# Phase 4: Badge Lifecycle Tasks
+# ============================================================================
+
+
+@shared_task(name="integration.generate_daily_digest")
+def generate_daily_digest_task():
+    """
+    Generate daily digest badges for all users with unresolved action items.
+
+    Runs at 5 PM via Celery beat. Creates one summary ActionItemBadge per user
+    listing all unresolved items grouped by meeting.
+    """
+    from collections import defaultdict
+    from django.contrib.contenttypes.models import ContentType
+
+    from ai_agents.models import ActionItemBadge
+    from user.models import User
+
+    logger.info("Starting daily digest generation")
+
+    pending = ActionItemBadge.objects.filter(
+        action_status__in=("pending", "snoozed"),
+        resolved_at__isnull=True,
+        source="fireflies",
+    ).select_related("owner", "source_meeting")
+
+    user_meetings = defaultdict(lambda: defaultdict(list))
+    for badge in pending:
+        if badge.owner:
+            meeting_id = badge.source_meeting_id
+            user_meetings[badge.owner_id][meeting_id].append(badge)
+
+    created = 0
+    for user_id, meetings in user_meetings.items():
+        user = User.objects.filter(id=user_id).first()
+        if not user:
+            continue
+
+        total_items = sum(len(badges) for badges in meetings.values())
+        meeting_count = len(meetings)
+
+        meeting_lines = []
+        for meeting_id, badges in meetings.items():
+            first_badge = badges[0]
+            meeting_title = (
+                first_badge.source_meeting.title
+                if first_badge.source_meeting
+                else "Unknown Meeting"
+            )
+            meeting_lines.append(
+                f"  {meeting_title} \u2014 {len(badges)} items"
+            )
+
+        description = (
+            f"You have {total_items} unresolved action items from "
+            f"{meeting_count} meetings.\n"
+        ) + "\n".join(meeting_lines)
+
+        day = timezone.now().strftime("%B %d")
+        user_ct = ContentType.objects.get_for_model(User)
+        badge = ActionItemBadge.objects.create(
+            badge_type="info",
+            description=description,
+            rule_key="daily_digest",
+            content_type=user_ct,
+            object_id=user.pk,
+            owner=user,
+            source="fireflies",
+            title=f"Daily Digest \u2014 {day}",
+            action_status="pending",
+            priority="low",
+            confidence=1.0,
+        )
+        created += 1
+
+    logger.info(f"Generated {created} daily digest badges")
+    return {"status": "success", "digests_created": created}
+
+
+@shared_task(name="integration.expire_old_badges")
+def expire_old_badges_task():
+    """
+    Auto-dismiss ActionItemBadges older than 5 days.
+
+    Runs daily via Celery beat.
+    """
+    from datetime import timedelta
+
+    from ai_agents.models import ActionItemBadge
+    from django.utils import timezone as _tz
+
+    logger.info("Starting badge expiration check")
+
+    cutoff = _tz.now() - timedelta(days=5)
+    expired = ActionItemBadge.objects.filter(
+        action_status__in=("pending", "snoozed"),
+        resolved_at__isnull=True,
+        created_at__lt=cutoff,
+    )
+
+    count = 0
+    for badge in expired:
+        badge.action_status = "expired"
+        badge.resolve(method="auto", note="Auto-dismissed after 5 days")
+        badge.save(update_fields=["action_status", "resolved_at", "resolution_method", "resolution_note", "updated_at"])
+        count += 1
+
+    logger.info(f"Expired {count} old badges")
+    return {"status": "success", "expired_count": count}
+
+
+@shared_task(name="integration.escalate_stale_badges")
+def escalate_stale_badges_task():
+    """
+    Escalate unresolved high/low-priority ActionItemBadges that exceed thresholds.
+
+    - High priority / critical badges unresolved > 2 days -> escalate
+    - Medium/low priority badges unresolved > 5 days -> escalate
+
+    Runs every 30 minutes via Celery beat.
+    """
+    from datetime import timedelta
+
+    from ai_agents.models import ActionItemBadge
+    from user.models import User
+
+    logger.info("Starting badge escalation check")
+
+    now = timezone.now()
+    critical_cutoff = now - timedelta(days=2)
+    warning_cutoff = now - timedelta(days=5)
+
+    critical = ActionItemBadge.objects.filter(
+        action_status="pending",
+        resolved_at__isnull=True,
+        escalated=False,
+        priority="high",
+        created_at__lt=critical_cutoff,
+    ).select_related("owner")
+
+    warning = ActionItemBadge.objects.filter(
+        action_status="pending",
+        resolved_at__isnull=True,
+        escalated=False,
+        priority__in=("medium", "low"),
+        created_at__lt=warning_cutoff,
+    ).select_related("owner")
+
+    escalated_count = 0
+
+    for badge_set in (critical, warning):
+        for badge in badge_set:
+            from django.conf import settings
+            manager_id = getattr(settings, "BADGE_ESCALATION_MANAGER_ID", None)
+            manager = None
+            if manager_id:
+                manager = User.objects.filter(id=manager_id, is_active=True).first()
+
+            if not manager:
+                logger.debug(
+                    "No escalation manager configured for badge %s", badge.id
+                )
+                continue
+
+            badge.escalate(manager)
+            escalated_count += 1
+            logger.info(
+                "Escalated badge %s to user %s (priority=%s, age=%s)",
+                badge.id, manager.name, badge.priority, badge.hours_open,
+            )
+
+    logger.info(f"Escalated {escalated_count} stale badges")
+    return {"status": "success", "escalated_count": escalated_count}
+
+
+# ============================================================================
+# Phase 4.2: Weekly/Daily Agenda Tasks
+# ============================================================================
+
+
+@shared_task(name="integration.generate_weekly_agenda")
+def generate_weekly_agenda_task():
+    """
+    Generate full weekly agenda badges for all active users.
+
+    Runs Monday 7 AM via Celery beat.
+    """
+    return _generate_agenda("full", "weekly_agenda")
+
+
+@shared_task(name="integration.generate_daily_agenda")
+def generate_daily_agenda_task():
+    """
+    Generate lite daily agenda badges for all active users.
+
+    Runs Tue-Fri 8 AM via Celery beat.
+    """
+    return _generate_agenda("lite", "daily_agenda")
+
+
+def _generate_agenda(scope, rule_key):
+    from django.contrib.contenttypes.models import ContentType
+
+    from ai_agents.models import ActionItemBadge
+    from integration.services.agenda import WeeklyAgendaService
+    from user.models import User
+
+    logger.info("Starting %s agenda generation", scope)
+    today = timezone.now().date()
+
+    users = User.objects.filter(is_active=True)
+    created = 0
+
+    for user in users:
+        already_exists = ActionItemBadge.objects.filter(
+            owner=user, rule_key=rule_key, created_at__date=today,
+        ).exists()
+        if already_exists:
+            continue
+
+        if scope == "full":
+            agenda = WeeklyAgendaService.build_full_agenda(user)
+        else:
+            agenda = WeeklyAgendaService.build_lite_agenda(user)
+
+        if not WeeklyAgendaService.has_actionable_items(agenda):
+            continue
+
+        text = WeeklyAgendaService.format_agenda_text(agenda, scope)
+        title_prefix = "Weekly Agenda" if scope == "full" else "Daily Briefing"
+        day_str = timezone.now().strftime("%B %d")
+
+        user_ct = ContentType.objects.get_for_model(User)
+        ActionItemBadge.objects.create(
+            badge_type="info",
+            description=text,
+            rule_key=rule_key,
+            content_type=user_ct,
+            object_id=user.pk,
+            owner=user,
+            source="bravo",
+            title=f"{title_prefix} — {day_str}",
+            action_status="pending",
+            priority="low",
+            confidence=1.0,
+        )
+        created += 1
+
+    logger.info("Generated %d %s agenda badges", created, scope)
+    return {"status": "success", "agendas_created": created}

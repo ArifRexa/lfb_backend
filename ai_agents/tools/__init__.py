@@ -133,6 +133,7 @@ from .email_tools import (
     PrepareProjectFromEmailTool,
     LinkSenderToClientTool,
     LinkSenderToProjectTool,
+    SearchProjectEmailsTool,
 )
 from .memory_tools import (
     RememberPreferenceTool,
@@ -385,6 +386,7 @@ __all__ = [
     "PrepareProjectFromEmailTool",
     "LinkSenderToClientTool",
     "LinkSenderToProjectTool",
+    "SearchProjectEmailsTool",
     # Memory tools
     "RememberPreferenceTool",
     "GetRecentEmailsTool",

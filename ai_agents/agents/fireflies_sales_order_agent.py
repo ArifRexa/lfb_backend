@@ -128,8 +128,8 @@ class FirefliesSalesOrderAgent(BaseAgent):
                 summary = meeting.summary or summary
                 action_items = meeting.action_items or action_items
                 participants = meeting.participants or participants
-                if meeting.linked_project_id:
-                    project_id = project_id or meeting.linked_project_id
+                if meeting.project_id:
+                    project_id = project_id or meeting.project_id
             except Exception:
                 pass
 

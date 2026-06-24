@@ -11,16 +11,22 @@ from project.constants import ProjectStatusChoices
 from project.models import Project, Task
 from django.db.models import Exists, OuterRef, Q, Sum, Case, When, F
 from django.contrib.postgres.aggregates import ArrayAgg
+from django.db import models
 
 
-class InvoiceFilterSet(django_filters.FilterSet):
+class InvoiceFilterSet(BaseModelFilterSet):
     """FilterSet for Bill model with query parameters."""
 
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
 
     class Meta:
         model = Bill
-        fields = ["client", "project", "order", "status", "is_mailed"]
+        fields = ["client", "project", "order", "status", "is_mailed","bill_date", "due_date", "created_at"]
+        filter_overrides = {
+            models.DateField: {
+                'filter_class': django_filters.DateFromToRangeFilter,
+            },
+        }
 
 
 class PayableBillFilterSet(django_filters.FilterSet):
