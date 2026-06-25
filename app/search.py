@@ -66,7 +66,6 @@ class GlobalSearchView(APIView):
                     "type": row["content_type"],
                     "label": row["label"],
                     "subtitle": row["subtitle"],
-                    "url": row["url"],
                 }
             )
             total += 1
@@ -155,7 +154,6 @@ class GlobalSearchView(APIView):
             object_id="id",
             label="name",
             subtitle="client__name",
-            url_prefix="/api/v1/project/projects/",
         )
 
     def task_queryset(self, query, user):
@@ -174,7 +172,6 @@ class GlobalSearchView(APIView):
             object_id="id",
             label="name",
             subtitle="project__name",
-            url_prefix="/api/v1/project/tasks/",
         )
 
     def client_queryset(self, query, user):
@@ -194,7 +191,6 @@ class GlobalSearchView(APIView):
             object_id="id",
             label="name",
             subtitle="email",
-            url_prefix="/api/v1/client/clients/",
         )
 
     def invoice_queryset(self, query, user):
@@ -221,7 +217,6 @@ class GlobalSearchView(APIView):
             object_id="id",
             label="search_code",
             subtitle="client__name",
-            url_prefix="/api/v1/billing/invoices/",
         )
 
     def purchase_order_queryset(self, query, user):
@@ -260,7 +255,6 @@ class GlobalSearchView(APIView):
             object_id="id",
             label="po_label",
             subtitle="vendor__name",
-            url_prefix="/api/v1/purchase-order/orders/",
             extra_annotations={
                 "po_label": Concat(
                     Value("PO-"),
@@ -282,7 +276,6 @@ class GlobalSearchView(APIView):
         object_id,
         label,
         subtitle,
-        url_prefix,
         extra_annotations=None,
     ):
         annotations = {
@@ -298,12 +291,6 @@ class GlobalSearchView(APIView):
                 Value(""),
                 output_field=CharField(),
             ),
-            "url": Concat(
-                Value(url_prefix),
-                Cast("id", CharField()),
-                Value("/"),
-                output_field=CharField(),
-            ),
         }
         if extra_annotations:
             queryset = queryset.annotate(**extra_annotations)
@@ -316,7 +303,6 @@ class GlobalSearchView(APIView):
                 "object_id",
                 "label",
                 "subtitle",
-                "url",
                 "created_at",
             )
         )
