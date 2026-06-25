@@ -105,6 +105,18 @@ class SSActiveWearIntegration(VendorIntegration):
     base_url = "https://api.ssactivewear.com"
     integration_code = "ssactivewear"
 
+    _sync_update_fields = [
+        "status",
+        "tracking_number",
+        "ship_via",
+        "integration_data",
+        "order_date",
+        "placed_at",
+        "in_transit_at",
+        "delivered_at",
+        "integration_order_id",
+    ]
+
     @property
     def auth(self) -> httpx.Auth | tuple[str, str] | None:
         assert os.getenv("S_AND_S_ACCOUNT_ID") and os.getenv("S_AND_S_API_KEY"), (
@@ -156,18 +168,6 @@ class SSActiveWearIntegration(VendorIntegration):
 
         orders = parse_ssactivewear_order_response(response)
         return orders[0]
-
-    _sync_update_fields = [
-        "status",
-        "tracking_number",
-        "ship_via",
-        "integration_data",
-        "order_date",
-        "placed_at",
-        "in_transit_at",
-        "delivered_at",
-        "integration_order_id",
-    ]
 
     def _set_purchase_order_fields(
         self,
@@ -299,6 +299,48 @@ class SSActiveWearIntegration(VendorIntegration):
         )
         return to_update_orders
 
+    @staticmethod
+    def _build_order_error(exc: ValidationError) -> ValidationError:
+        """
+        Convert a raw S&S Activewear error response into a readable ValidationError.
+
+        The first element is a human-readable summary (surfaced as the response
+        `error` message) and the remaining elements are the individual line
+        errors (surfaced as the response `error_list` so the frontend can render
+        them as a list).
+
+        S&S returns errors shaped like:
+            {
+                "code": "400",
+                "message": "Bad Request.",
+                "errors": [
+                    {"field": "Lines-Line1-Identifier", "message": "Item Identifier ..."},
+                    {"field": "Lines", "message": "No lines in stock."},
+                ],
+            }
+        """
+        detail = exc.detail
+        summary = "Failed to place order with S&S Activewear"
+        line_errors: list[str] = []
+
+        if isinstance(detail, dict):
+            code = str(detail.get("code", "")).strip()
+            message = str(detail.get("message", "")).strip()
+            if code or message:
+                summary += f" ({' '.join(p for p in (code, message) if p)})"
+
+            for err in detail.get("errors", []) or []:
+                if isinstance(err, dict) and err.get("message"):
+                    field = str(err.get("field", "")).strip()
+                    err_message = str(err.get("message", "")).strip()
+                    line_errors.append(
+                        f"{field}: {err_message}" if field else err_message
+                    )
+        else:
+            summary = f"{summary}: {detail}"
+
+        return ValidationError([summary, *line_errors])
+
     def place_order(self, order: PurchaseOrder):
 
         address: Address = order.ship_to_address
@@ -333,7 +375,10 @@ class SSActiveWearIntegration(VendorIntegration):
                 for i in order.items.all()
             ],
         }
-        response = self.invoke(method="post", endpoint="/v2/orders/", json=data)
+        try:
+            response = self.invoke(method="post", endpoint="/v2/orders/", json=data)
+        except ValidationError as exc:
+            raise self._build_order_error(exc) from exc
 
         integration_order = response.get("orders")[0]
 
