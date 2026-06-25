@@ -27,6 +27,91 @@ from purchase_order.schemas.invoice_matching import (
 )
 
 
+def extract_po_code_from_text(value: Optional[str]) -> Optional[int]:
+    """
+    Extract numeric PO code from various text formats.
+
+    Handles formats like:
+    - "12345" (plain number)
+    - "PO#12345", "PO# 12345", "PO #12345"
+    - "PO: 12345", "PO:12345", "PO 12345"
+    - "Purchase Order: 12345", "Purchase Order #12345"
+    - "Order #12345", "Order: 12345"
+    - "Tracking #12345"
+    - "Ref: 12345", "Reference: 12345"
+
+    This is a pure utility function, stateless and reusable across services.
+    """
+    if not value:
+        return None
+
+    value = value.strip()
+
+    patterns = [
+        r"^\d+$",
+        r"(?:PO|P\.O\.|Purchase\s*Order|Order|Tracking|Ref(?:erence)?)\s*[#:\-\s]*(\d+)(?![A-Za-z])",
+        r"#\s*(\d{3,})",
+        r":\s*(?P<digits>\d{3,})(?![A-Za-z])",
+    ]
+
+    for pattern in patterns:
+        match = re.search(pattern, value, re.IGNORECASE)
+        if match:
+            try:
+                num_str = match.group("digits") if "digits" in match.groupdict() else match.group(1)
+            except IndexError:
+                num_str = match.group(0)
+            try:
+                return int(num_str)
+            except (ValueError, TypeError):
+                continue
+
+    return None
+
+
+def extract_tracking_number_from_text(value: Optional[str]) -> Optional[str]:
+    """
+    Extract a carrier tracking number from text.
+
+    Patterns:
+    - FedEx: 12-22 digits
+    - UPS: 1Z followed by 16 alphanumeric characters
+    - USPS: 20-22 digits
+
+    Returns the full tracking number string, or None if no match found.
+    """
+    if not value:
+        return None
+
+    tracking_patterns = [
+        r"\b1Z[A-Z0-9]{16}\b",
+        r"\b\d{22}\b",
+        r"\b\d{21}\b",
+        r"\b\d{20}\b",
+        r"\b\d{19}\b",
+        r"\b\d{18}\b",
+        r"\b\d{17}\b",
+        r"\b\d{16}\b",
+        r"\b\d{15}\b",
+        r"\b\d{14}\b",
+        r"\b\d{13}\b",
+        r"\b\d{12}\b",
+    ]
+
+    for pattern in tracking_patterns:
+        match = re.search(pattern, value)
+        if match:
+            candidate = match.group(0)
+            if candidate.isdigit() and len(candidate) >= 20:
+                return candidate
+            if candidate.startswith("1Z"):
+                return candidate
+            if len(candidate) >= 12:
+                return candidate
+
+    return None
+
+
 class InvoiceMatchingService:
     """
     Service for matching extracted invoice data to Purchase Orders.
@@ -271,42 +356,9 @@ class InvoiceMatchingService:
     def _extract_po_code(self, value: Optional[str]) -> Optional[int]:
         """
         Extract numeric PO code from various formats.
-
-        Handles formats like:
-        - "12345" (plain number)
-        - "PO#12345", "PO# 12345", "PO #12345"
-        - "PO: 12345", "PO:12345", "PO 12345"
-        - "Purchase Order: 12345", "Purchase Order #12345"
-        - "Order #12345", "Order: 12345"
-        - "Tracking #12345"
-        - "Ref: 12345", "Reference: 12345"
+        Delegates to module-level extract_po_code_from_text utility.
         """
-        if not value:
-            return None
-
-        value = value.strip()
-
-        # Pattern to extract number from various PO formats
-        # This matches optional prefixes like "PO", "Purchase Order", "Order", "Tracking", "Ref"
-        # followed by optional separators like "#", ":", " " and then the number
-        patterns = [
-            r"^\d+$",  # Plain number
-            r"(?:PO|P\.O\.|Purchase\s*Order|Order|Tracking|Ref(?:erence)?)\s*[#:\s]*(\d+)",  # With prefix
-            r"#\s*(\d+)",  # Just # followed by number
-            r":\s*(\d+)",  # Just : followed by number
-        ]
-
-        for pattern in patterns:
-            match = re.search(pattern, value, re.IGNORECASE)
-            if match:
-                # If there's a group, use it; otherwise use the full match
-                num_str = match.group(1) if match.lastindex else match.group(0)
-                try:
-                    return int(num_str)
-                except (ValueError, TypeError):
-                    continue
-
-        return None
+        return extract_po_code_from_text(value)
 
     def _find_purchase_order(
         self, extracted_data: ExtractedInvoiceData
