@@ -12,6 +12,7 @@ from project.models import Task
 
 def _get_user_to_process_shipment() -> User | None:
     return User.objects.filter(
+        is_active=True,
         additional_roles__warehouse_process_shipment=True,
     ).first()
 
