@@ -1194,3 +1194,49 @@ class AddVendorServiceToPOTool(BaseTool):
             }
         except Exception as e:
             return {"error": f"Failed to add vendor service: {str(e)}"}
+
+
+# =============================================================================
+# PROCESS PO EMAIL FOR TRACKING
+# =============================================================================
+
+
+class ProcessPOEmailForTrackingInput(BaseModel):
+    email_id: int = Field(description="GmailEmail ID to check for PO status updates")
+
+
+class ProcessPOEmailForTrackingTool(BaseTool):
+    """
+    Check if an email contains a vendor PO status update and apply it.
+    Runs the full PO tracking pipeline: vendor verification, PO extraction,
+    PO matching, and automatic status update.
+    """
+
+    name: str = "process_po_email_for_tracking"
+    description: str = """
+    Check if an email from a vendor contains a PO status update (e.g. 'your order has shipped',
+    'order delivered', 'order accepted'). Auto-updates the PO status if a valid update is detected.
+    Use when user asks to check if a specific email updates any purchase order statuses.
+    """
+    args_schema: Type[BaseModel] = ProcessPOEmailForTrackingInput
+
+    def _run(self, email_id: int) -> Dict[str, Any]:
+        return self._process_sync(email_id)
+
+    async def _arun(self, email_id: int) -> Dict[str, Any]:
+        return await sync_to_async(self._process_sync)(email_id)
+
+    def _process_sync(self, email_id: int) -> Dict[str, Any]:
+        from integration.models import GmailEmail
+        from purchase_order.services.po_tracking import POTrackingService
+
+        try:
+            email = GmailEmail.objects.get(id=email_id, is_active=True)
+        except GmailEmail.DoesNotExist:
+            return {"error": f"Email with ID {email_id} not found"}
+
+        try:
+            result = POTrackingService().process_email(email)
+            return result
+        except Exception as e:
+            return {"error": f"PO tracking failed: {str(e)}"}
