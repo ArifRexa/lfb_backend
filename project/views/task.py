@@ -17,7 +17,7 @@ from django.db.models import (
     Sum,
     Value,
 )
-from django.db.models.functions import JSONObject, Extract, Round, Coalesce, Cast
+from django.db.models.functions import JSONObject, Extract, Round, Coalesce, Cast, TruncDate
 
 from django.utils.dateparse import parse_date, parse_duration
 from django.utils import timezone
@@ -514,7 +514,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             ),
             customer_order_date=F("customer_order__order_date"),
             desired_delivery_date=F("customer_order__desired_delivery_date"),
-            in_hands_date=F("customer_order__delivered_at"),
+            in_hands_date=TruncDate("customer_order__delivered_at"),
         )
     )
     serializer_class = TaskSerializer
