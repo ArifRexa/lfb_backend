@@ -316,3 +316,49 @@ class SSActiveWearIntegration(VendorIntegration):
             to_update_orders, fields=self._sync_update_fields
         )
         return to_update_orders
+
+    def place_order(self, order: PurchaseOrder):
+
+        address: Address = order.ship_to_address
+
+        data = {
+            "shippingAddress": {
+                "customer": address.name,
+                "attn": order.attn_to or f"LFB PO {order.code}",
+                "address": address.address_line1
+                + (f" {address.address_line2}" if address.address_line2 else ""),
+                "city": address.city,
+                "state": address.state,
+                "zip": address.postal_code,
+                "residential": address.is_residential,
+            },
+            "shippingMethod": "1",
+            "shipBlind": order.is_blind_shipping,
+            "poNumber": order.code,
+            "emailConfirmation": "scout@wearelfb.com",
+            "testOrder": True,  # TODO: REMOVE or set False
+            "autoselectWarehouse": True,
+            "terms": "Net 30",
+            "shipByDate": order.due_date.isoformat()
+            if order.due_date
+            else None,  # desired delivery date
+            "rejectLineErrors": False,
+            "lines": [
+                {
+                    "identifier": i.product.sku,
+                    "qty": i.quantity,
+                }
+                for i in order.items.all()
+            ],
+        }
+        response = self.invoke(method="post", endpoint="/v2/orders/", json=data)
+
+        integration_order = response.get("orders")[0]
+
+        if integration_order:
+            order.integration_order_id = integration_order.get("orderNumber")
+            order.save()
+        return response
+
+    def check_stock_availability(self, order: PurchaseOrder):
+        pass

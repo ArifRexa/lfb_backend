@@ -47,6 +47,7 @@ class Order(ModelMixin):
     due_date = models.DateField(
         null=True,
         blank=True,
+        help_text="Desired delivery date",
     )
     code = models.BigIntegerField(
         unique=True, editable=True, null=True, blank=True, help_text="PO ID"
@@ -201,12 +202,6 @@ class Order(ModelMixin):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
             setattr(self, f"{value}_at", timezone.now())
         return value
-
-    def on_status_placed(self, *args, **kwargs):
-        vendor: Vendor = self.vendor
-        if place_order_func := vendor.path_place_order:
-            func = resolve_name(place_order_func)
-            func(self)
 
     def save(self, *args, **kwargs) -> None:
         status_at_was_set = getattr(self, f"{self.status}_at") is not None
