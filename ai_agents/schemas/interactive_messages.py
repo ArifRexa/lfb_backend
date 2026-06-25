@@ -102,6 +102,47 @@ InteractiveMessage = (
 )
 
 
+# Map of `type` -> validating model. Only these LLM-authored interactive types
+# are schema-validated; others (email_list, data_table) are produced by tools,
+# not hand-written JSON, so they pass through unvalidated.
+_VALIDATED_TYPES: dict[str, type[BaseModel]] = {
+    "choice": ChoiceMessage,
+    "multi_select": MultiSelectMessage,
+    "form": FormMessage,
+    "confirmation": ConfirmationMessage,
+}
+
+# Interactive types the orchestrator will emit from a parsed ```json block,
+# even when there's no Pydantic model to validate them against.
+PASSTHROUGH_TYPES: frozenset[str] = frozenset({"email_list", "data_table"})
+
+# All interactive types the parser recognises.
+RECOGNISED_TYPES: frozenset[str] = frozenset(_VALIDATED_TYPES) | PASSTHROUGH_TYPES
+
+
+def validate_interactive(data: dict) -> dict | None:
+    """Validate + normalise a parsed interactive-UI dict.
+
+    Returns a clean dict ready to emit to the frontend, or ``None`` if the
+    payload isn't a recognised/valid interactive message. For the four
+    LLM-authored types this runs the Pydantic model (dropping malformed
+    payloads instead of shipping broken UI); pass-through types are returned
+    as-is. Never raises.
+    """
+    if not isinstance(data, dict):
+        return None
+    msg_type = data.get("type")
+    if msg_type in _VALIDATED_TYPES:
+        try:
+            model = _VALIDATED_TYPES[msg_type]
+            return model.model_validate(data).model_dump()
+        except Exception:
+            return None
+    if msg_type in PASSTHROUGH_TYPES:
+        return data
+    return None
+
+
 def create_choice_message(
     message: str,
     options: list[dict[str, Any]],

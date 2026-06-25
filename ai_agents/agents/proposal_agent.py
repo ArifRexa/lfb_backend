@@ -77,9 +77,28 @@ from ai_agents.tools.memory_tools import RememberPreferenceTool
 from ai_agents.tools.client_write_tools import ClientApproveProposalTool
 
 from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.agents.flow_completion import CompletionSpec, detect_completion
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.agents.base import get_llm
 logger = logging.getLogger(__name__)
+
+# Creating a proposal (from a quote or standalone) completes the proposal flow.
+_PROPOSAL_COMPLETION = [
+    CompletionSpec(
+        tool_name="create_proposal_from_quote",
+        done_reason="proposal_created",
+        data_keys={
+            "proposal_id": "proposal_id", "proposal_number": "proposal_id",
+            "quote_number": "quote_code", "proposal_status": "status",
+            "edit_url": "edit_url",
+        },
+    ),
+    CompletionSpec(
+        tool_name="create_standalone_proposal",
+        done_reason="proposal_created",
+        data_keys={"proposal_id": "proposal_id", "proposal_number": "proposal_id"},
+    ),
+]
 
 
 class ProposalAgent:
@@ -366,7 +385,10 @@ Always run check_proposal_readiness before approving — verify it passes first.
 
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}
-        return self._classify_response(ai_message, updated_state)
+        decision = self._classify_response(ai_message, updated_state)
+        # Mark done once a proposal is created so the brain can hand back / the
+        # standalone flow cleanly ends.
+        return detect_completion(tool_results, _PROPOSAL_COMPLETION, decision)
 
     def get_tool_by_name(self, name: str) -> BaseTool | None:
         for tool in self.tools:

@@ -159,8 +159,11 @@ class BravoReply(BaseModel):
 # plain-text frame — never raise.
 
 
+# The closing ``` is OPTIONAL: LLMs frequently emit the opening fence + JSON
+# but drop the closing fence. We must still strip/parse it, so the body runs
+# to a closing fence OR end-of-string (whichever comes first).
 _FENCE_RE = re.compile(
-    r"```bravo_reply\s*\n(?P<body>.*?)\n```",
+    r"```bravo_reply[ \t]*\n(?P<body>.*?)(?:\n[ \t]*```|\s*\Z)",
     re.DOTALL | re.IGNORECASE,
 )
 

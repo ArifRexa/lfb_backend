@@ -39,6 +39,27 @@ _AFFIRMATIVE = {
 }
 _NEGATIVE = {"no", "n", "nope", "cancel", "stop", "abort", "don't", "dont"}
 
+# Agents that own a genuine MULTI-TURN flow — they collect inputs across several
+# turns before a write (wizards) or run a guided create. While one of these is
+# active the brain must stay OUT (re-perceiving "blue, size L" mid-collection
+# would derail the flow). It hands back via the `done` signal on completion.
+# Every OTHER sticky agent is a stateless read/Q&A specialist: the brain
+# re-engages each turn so chips stay consistent and complex/cross-domain
+# follow-ups get orchestrated instead of being answered by whoever is sticky.
+_FLOW_AGENTS = frozenset({
+    "project_creation",
+    "project_intake",
+    "task_planner",
+    "client_team_onboarding",
+    "quote_management",
+    "proposal_management",
+    "opportunity_management",
+    "order_management",
+    # CLIENT-facing conversational agent — owns the whole client portal chat;
+    # the brain must not re-engage over it.
+    "client_portal",
+})
+
 
 class BravoBrain:
     def __init__(self, orchestrator) -> None:
@@ -62,11 +83,17 @@ class BravoBrain:
                 return False
             return await self._resume(user_message, pause, state)
 
-        # Don't hijack an in-progress multi-turn agent conversation (wizards
-        # like project_intake / task_planner). Let the existing sticky-agent
-        # flow continue it; the brain only owns fresh turns.
+        # Stay out of a genuine multi-turn flow that's mid-collection, so we
+        # don't derail it: a wizard/guided-create agent, or ANY agent waiting on
+        # a HITL approval (the approve→resume path owns that turn). For every
+        # other sticky agent — the stateless read/Q&A specialists — the brain
+        # RE-ENGAGES each turn instead of leaving the user trapped in one agent:
+        # simple follow-ups fast-lane back to the right agent, complex ones get
+        # planned, and chips stay consistent.
         if active and active != "supervisor":
-            return False
+            if active in _FLOW_AGENTS or await self._has_pending_approval():
+                return False
+            logger.info("[brain] re-engaging over sticky read agent '%s'", active)
 
         registry = await sync_to_async(get_registry_for_user)(self.orch.user)
 
@@ -350,6 +377,14 @@ class BravoBrain:
                     remaining = [s for s in remaining if s.n not in pruned]
                 continue
 
+            if step.kind == "synthesize":
+                # Terminal step — composing the final answer is handled once by
+                # _finish() after the loop. Never run it as an executable step
+                # (doing so recorded a spurious failed result that flipped the
+                # plan's overall "ok" to false even when every real step passed).
+                remaining = [s for s in remaining if s.n != step.n]
+                continue
+
             if step.kind == "execute" and needs_preview and not preview_ok:
                 await self._pause_preview(query, frame, plan, results)
                 return
@@ -506,11 +541,6 @@ class BravoBrain:
 
         query = pause.get("query", "")
         n = pause.get("awaiting_step")
-        summary = self._summarize_done(completed_agent, done_data)
-        results.append(StepResult(
-            n=n, kind="delegate", agent=completed_agent,
-            success=True, output=summary, summary=summary,
-        ))
         await self._clear_pause()
 
         # The completed flow left itself sticky; reset to supervisor so that if
@@ -519,6 +549,27 @@ class BravoBrain:
         await sync_to_async(self.orch.session_manager.update_current_agent)("supervisor")
         self.orch.active_agent = None
 
+        # If the delegated flow actually FAILED (e.g. project save error), do NOT
+        # march the chain forward onto a missing dependency. Record the failure
+        # and synthesize an honest partial summary instead.
+        if self._delegation_failed(done_data):
+            reason = self._failure_reason(completed_agent, done_data)
+            results.append(StepResult(
+                n=n, kind="delegate", agent=completed_agent,
+                success=False, output=reason, summary=reason,
+            ))
+            logger.warning(
+                "[brain] delegated %s FAILED — stopping chain at step %s: %s",
+                completed_agent, n, reason,
+            )
+            await self._finish(query, plan, results)
+            return True
+
+        summary = self._summarize_done(completed_agent, done_data)
+        results.append(StepResult(
+            n=n, kind="delegate", agent=completed_agent,
+            success=True, output=summary, summary=summary,
+        ))
         logger.info(
             "[brain] resuming plan after %s completed (step %s done)",
             completed_agent, n,
@@ -527,13 +578,33 @@ class BravoBrain:
         return True
 
     @staticmethod
+    def _delegation_failed(done_data: Optional[dict]) -> bool:
+        """True if a completed flow's result signals it did NOT succeed."""
+        if not done_data:
+            return False
+        if done_data.get("project_created") is False:
+            return True
+        if done_data.get("success") is False:
+            return True
+        if done_data.get("error") or done_data.get("project_save_error"):
+            return True
+        return False
+
+    @staticmethod
+    def _failure_reason(agent: str, done_data: Optional[dict]) -> str:
+        err = (done_data or {}).get("project_save_error") or (done_data or {}).get("error")
+        base = f"The {agent.replace('_', ' ')} flow did not complete"
+        return f"{base}: {err}" if err else f"{base}."
+
+    @staticmethod
     def _summarize_done(agent: str, done_data: Optional[dict]) -> str:
         """One-line result of a completed flow for the next step + synthesis."""
         if not done_data:
             return f"The {agent.replace('_', ' ')} flow completed."
         bits = []
-        for key in ("project_code", "quote_number", "proposal_number",
-                    "opportunity_code", "invoice_number", "order_code",
+        for key in ("project_code", "quote_number", "quote_total",
+                    "proposal_number", "proposal_id", "opportunity_code",
+                    "opportunity_id", "invoice_number", "order_code", "order_id",
                     "project_name", "client_name"):
             val = done_data.get(key)
             if val:

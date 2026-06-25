@@ -143,6 +143,24 @@ def _strip_internal_markers(text: str) -> str:
     return "\n".join(lines).strip() if lines else cleaned.strip()
 
 
+def _loads_lenient(body: str) -> dict:
+    """json.loads that tolerates trailing text after the JSON object.
+
+    When an agent drops the closing ``` fence, the regex body can capture
+    extra prose after the object. Try a clean parse first; on failure, fall
+    back to the outermost ``{ … }`` slice so a valid object still parses.
+    """
+    body = (body or "").strip()
+    try:
+        return json.loads(body)
+    except Exception:
+        start = body.find("{")
+        end = body.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(body[start : end + 1])
+        raise
+
+
 USER_CONTEXT_TOOLS = {"remember_preference"}
 
 # Tools where user_id should DEFAULT to the current user if the LLM didn't
@@ -361,6 +379,10 @@ class AgentOrchestrator:
         # Additive: holds a data_table interactive payload to emit at finalize
         # time. If None, the legacy markdown response flows through unchanged.
         self._pending_table: dict | None = None
+        # Additive: holds an interactive payload produced by the
+        # `present_interactive` tool (choice/confirmation/form), emitted at
+        # finalize time. Replaces fragile JSON-in-prose for agents that adopt it.
+        self._pending_interactive: dict | None = None
         # Idempotency guard: recent (parent, child, reason_hash) handoffs
         # completed in this session turn — blocks re-delegation loops.
         self._recent_handoffs: set[tuple[str, str, str]] = set()
@@ -1212,6 +1234,13 @@ class AgentOrchestrator:
                             result, tc["name"]
                         )
 
+                    # Capture an interactive card produced by present_interactive.
+                    if (
+                        isinstance(result, dict)
+                        and result.get("_interactive_ui")
+                    ):
+                        self._pending_interactive = result["_interactive_ui"]
+
                     # Capture data-table-friendly tool results. Any failure in
                     # the builder falls back silently to the markdown reply.
                     if (
@@ -1990,8 +2019,14 @@ class AgentOrchestrator:
                 else:
                     content = json.dumps({"rejected": True, "reason": op.error_message})
 
+                # Carry the tool name so agents can detect flow completion by
+                # tool (see ai_agents/agents/flow_completion.py).
                 all_tool_results.append(
-                    ToolMessage(content=content, tool_call_id=tool_call_id)
+                    ToolMessage(
+                        content=content,
+                        tool_call_id=tool_call_id,
+                        name=op.tool_name,
+                    )
                 )
 
             if all_tool_results:
@@ -2325,6 +2360,18 @@ class AgentOrchestrator:
             await self.callbacks.on_status("complete")
             return
 
+        # Interactive card produced by the present_interactive tool. Emit it
+        # directly (no text-parsing) with the agent's prose as the lead-in.
+        if self._pending_interactive:
+            interactive_payload = self._pending_interactive
+            self._pending_interactive = None
+            if content:
+                interactive_payload["text_before"] = content
+            await self.callbacks.on_interactive(interactive_payload)
+            await _emit_chips_if_any()
+            await self.callbacks.on_status("complete")
+            return
+
         # Consumer-side data-table rendering (additive; wrapped so any failure
         # falls back to the legacy markdown response below).
         if self._pending_table:
@@ -2486,34 +2533,66 @@ class AgentOrchestrator:
         """Parse agent response for interactive UI structures."""
         import re
 
-        json_block_pattern = r"```json\s*\n(.*?)\n\s*```"
-        matches = re.findall(json_block_pattern, content, re.DOTALL)
+        from ai_agents.schemas.interactive_messages import (
+            RECOGNISED_TYPES,
+            validate_interactive,
+        )
 
-        if matches:
+        # The closing ``` is OPTIONAL — agents (esp. the creation wizard) often
+        # emit the opening ```json fence + payload but drop the closing fence,
+        # which used to leak the raw JSON into the chat. Match the body up to a
+        # closing fence OR end-of-string.
+        json_block_pattern = r"```json[ \t]*\n(.*?)(?:\n[ \t]*```|\s*\Z)"
+
+        def _finalize(text: str, interactive: dict | None) -> tuple[str, dict | None]:
+            text = re.sub(
+                r"\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$",
+                "",
+                text,
+                flags=re.IGNORECASE,
+            )
+            return text.strip(), interactive
+
+        # Scan ALL json blocks (not just the first) and use the first one that
+        # is a recognised, valid interactive payload. A non-interactive code
+        # sample earlier in the message no longer hides a real choice block.
+        # Blocks that LOOK interactive (recognised `type`) but fail validation
+        # are stripped anyway so malformed JSON never leaks to the user.
+        stale_blocks: list[str] = []
+        for match in re.finditer(json_block_pattern, content, re.DOTALL):
+            block = match.group(0)
             try:
-                interactive_data = json.loads(matches[0])
-
-                if interactive_data.get("type") in [
-                    "choice",
-                    "multi_select",
-                    "form",
-                    "confirmation",
-                    "email_list",
-                ]:
-                    cleaned_content = re.sub(
-                        json_block_pattern, "", content, count=1, flags=re.DOTALL
-                    )
-                    cleaned_content = re.sub(
-                        r"\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$",
-                        "",
-                        cleaned_content,
-                        flags=re.IGNORECASE,
-                    )
-                    cleaned_content = cleaned_content.strip()
-                    return cleaned_content, interactive_data
-
+                parsed = _loads_lenient(match.group(1))
             except Exception as e:
                 logger.debug("Failed to parse interactive message JSON: %s", e)
+                continue
+
+            if not isinstance(parsed, dict) or parsed.get("type") not in RECOGNISED_TYPES:
+                continue  # plain code sample — leave it for markdown rendering
+
+            interactive_data = validate_interactive(parsed)
+            if interactive_data is None:
+                # Recognised interactive type but malformed — strip it so the
+                # user never sees raw broken JSON, and keep looking.
+                logger.warning(
+                    "[interactive] dropping malformed '%s' payload",
+                    parsed.get("type"),
+                )
+                stale_blocks.append(block)
+                continue
+
+            cleaned_content = content.replace(block, "", 1)
+            for stale in stale_blocks:
+                cleaned_content = cleaned_content.replace(stale, "", 1)
+            return _finalize(cleaned_content, interactive_data)
+
+        # No valid interactive block — but strip any malformed interactive
+        # blocks we found so their raw JSON doesn't reach the user.
+        if stale_blocks:
+            cleaned_content = content
+            for stale in stale_blocks:
+                cleaned_content = cleaned_content.replace(stale, "", 1)
+            return _finalize(cleaned_content, None)
 
         return content, None
 
