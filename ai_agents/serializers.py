@@ -391,6 +391,42 @@ def _enrich_parent_object(app_label: str, model: str, obj) -> dict:
                 "sent_at": obj.sent_at.isoformat() if getattr(obj, "sent_at", None) else None,
             }
 
+        if app_label == "project" and model == "opportunity":
+            client = getattr(obj, "client", None)
+            return {
+                "title": getattr(obj, "title", None),
+                "status": obj.status,
+                "client": _user_mini(client),
+                "created_at": obj.created_at.isoformat() if getattr(obj, "created_at", None) else None,
+            }
+
+        if app_label == "social" and model == "contentitem":
+            client = getattr(obj, "client", None)
+            return {
+                "title": getattr(obj, "title", None),
+                "status": obj.status,
+                "scheduled_at": obj.scheduled_at.isoformat() if getattr(obj, "scheduled_at", None) else None,
+                "client": _user_mini(client),
+            }
+
+        if app_label == "social" and model == "conceptbatch":
+            client = getattr(obj, "client", None)
+            return {
+                "status": obj.status,
+                "week_of": str(getattr(obj, "week_of", None)) if getattr(obj, "week_of", None) else None,
+                "sent_at": obj.sent_at.isoformat() if getattr(obj, "sent_at", None) else None,
+                "client": _user_mini(client),
+            }
+
+        if app_label == "social" and model == "shoot":
+            client = getattr(obj, "client", None)
+            return {
+                "date": str(obj.date) if getattr(obj, "date", None) else None,
+                "status": obj.status,
+                "location": getattr(obj, "location", None),
+                "client": _user_mini(client),
+            }
+
     except Exception:
         pass  # never let enrichment errors break badge serialization
 
@@ -413,12 +449,14 @@ class BadgeListSerializer(BaseModelSerializer):
     remediation_hint = serializers.SerializerMethodField()
     routed_to = serializers.SerializerMethodField()
     is_snoozed = serializers.SerializerMethodField()
+    badge_type_display = serializers.SerializerMethodField()
 
     class Meta:
         model = Badge
         fields = [
             "id",
             "badge_type",
+            "badge_type_display",
             "description",
             "rule_key",
             "owner",
@@ -435,10 +473,14 @@ class BadgeListSerializer(BaseModelSerializer):
             "recommended_agent",
             "remediation_hint",
             "snoozed_until",
+            "snooze_count",
             "is_snoozed",
+            "created_at",
         ]
         read_only_fields = fields
-        ignore_always_exclude_fields = ["created_at"]
+
+    def get_badge_type_display(self, obj) -> str:
+        return obj.get_badge_type_display() if hasattr(obj, "get_badge_type_display") else obj.badge_type.capitalize()
 
     def get_is_snoozed(self, obj) -> bool:
         if not obj.snoozed_until:

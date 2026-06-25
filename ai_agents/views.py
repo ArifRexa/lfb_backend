@@ -774,6 +774,34 @@ class BadgeViewSet(BaseModelViewSet):
 
         return response.Response(BadgeListSerializer(badges, many=True).data)
 
+    @extend_schema(
+        description=(
+            "Snooze a badge for 24 hours. The badge stays open in the DB but is "
+            "hidden from the queue until snoozed_until expires. Max 2 snoozes per spec."
+        ),
+        responses={200: BadgeListSerializer, 400: OpenApiResponse(description="Already snoozed max times or resolved")},
+    )
+    @decorators.action(detail=True, methods=["post"], url_path="snooze")
+    def snooze(self, request, pk=None):
+        """Snooze this badge for 24 hours. Enforces max 2 snoozes per spec."""
+        from datetime import timedelta
+        badge = self.get_object()
+        if badge.is_resolved:
+            return response.Response(
+                {"error": "Cannot snooze a resolved badge."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if badge.snooze_count >= 2:
+            return response.Response(
+                {"error": "This badge has been snoozed the maximum number of times (2)."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        badge.snoozed_until = timezone.now() + timedelta(hours=24)
+        badge.snooze_count = badge.snooze_count + 1
+        badge.save(update_fields=["snoozed_until", "snooze_count", "updated_at"])
+        badge.refresh_from_db()
+        return response.Response(BadgeListSerializer(badge).data)
+
     # -----------------------------------------------------------------------
     # Action Item Badge endpoints (Fireflies + email action items)
     # -----------------------------------------------------------------------
