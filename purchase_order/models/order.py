@@ -82,6 +82,7 @@ class Order(ModelMixin):
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
     processed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    canceled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     original_send_message_id = models.CharField(
         max_length=255,
@@ -204,7 +205,9 @@ class Order(ModelMixin):
         return value
 
     def save(self, *args, **kwargs) -> None:
-        status_at_was_set = getattr(self, f"{self.status}_at") is not None
+        status_at_was_set = (
+            self.status and getattr(self, f"{self.status}_at") is not None
+        )
         super().save(*args, **kwargs)
         if (
             self.status != self._old_status

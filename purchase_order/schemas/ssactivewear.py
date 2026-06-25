@@ -5,25 +5,42 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from purchase_order.constants import OrderStatusChoices
 
-SS_ACTIVEWEAR_DELIVERY_STATUS_MAP: dict[str, str] = {
-    "Picked Up": OrderStatusChoices.ACCEPTED,
+# SS_ACTIVEWEAR_DELIVERY_STATUS_MAP: dict[str, str] = {
+#     "Picked Up": OrderStatusChoices.ACCEPTED,
+#     "Shipped": OrderStatusChoices.IN_TRANSIT,
+#     "Shipped - Delivered": OrderStatusChoices.DELIVERED,
+#     "Shipped - Exception": OrderStatusChoices.IN_TRANSIT,
+#     "Shipped - Expired": OrderStatusChoices.RETURNED,
+#     "Shipped - In Transit": OrderStatusChoices.IN_TRANSIT,
+#     "Shipped - Out For Delivery": OrderStatusChoices.OUT_FOR_DELIVERY,
+#     "Shipped - Pending": OrderStatusChoices.PLACED,
+#     "Shipped - Unknown": OrderStatusChoices.PLACED,
+# }
+
+SS_ACTIVEWEAR_ORDER_STATUS_MAP: dict[str, str] = {
+    "In Progress": OrderStatusChoices.PLACED,
+    "InProgress": OrderStatusChoices.PLACED,
     "Shipped": OrderStatusChoices.IN_TRANSIT,
-    "Shipped - Delivered": OrderStatusChoices.DELIVERED,
-    "Shipped - Exception": OrderStatusChoices.IN_TRANSIT,
-    "Shipped - Expired": OrderStatusChoices.RETURNED,
-    "Shipped - In Transit": OrderStatusChoices.IN_TRANSIT,
-    "Shipped - Out For Delivery": OrderStatusChoices.OUT_FOR_DELIVERY,
-    "Shipped - Pending": OrderStatusChoices.PLACED,
-    "Shipped - Unknown": OrderStatusChoices.PLACED,
+    "Completed": OrderStatusChoices.DELIVERED,
+    "Canceled": OrderStatusChoices.CANCELED,
+    "Cancelled": OrderStatusChoices.CANCELED,
 }
 
 
-def map_ssactivewear_delivery_status(
-    delivery_status: str | None,
+# def map_ssactivewear_delivery_status(
+#     delivery_status: str | None,
+# ) -> str | None:
+#     if not delivery_status:
+#         return None
+#     return SS_ACTIVEWEAR_DELIVERY_STATUS_MAP.get(delivery_status.strip())
+
+
+def map_ssactivewear_order_status(
+    order_status: str | None,
 ) -> str | None:
-    if not delivery_status:
+    if not order_status:
         return None
-    return SS_ACTIVEWEAR_DELIVERY_STATUS_MAP.get(delivery_status.strip())
+    return SS_ACTIVEWEAR_ORDER_STATUS_MAP.get(order_status.strip())
 
 
 class SSActivewearShippingAddress(BaseModel):
@@ -94,7 +111,7 @@ class SSActiveWearOrder(BaseModel):
 
     @property
     def mapped_po_status(self) -> str | None:
-        return map_ssactivewear_delivery_status(self.delivery_status)
+        return map_ssactivewear_order_status(self.order_status)
 
 
 class SSActivewearTrackingCheckpoint(BaseModel):

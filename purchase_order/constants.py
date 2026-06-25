@@ -20,3 +20,5 @@ class OrderStatusChoices(TextChoices):
     )  # PO received at warehouse. Create task to process the PO.
     PROCESSED = "processed", "Processed"  # PO processed at warehouse.
     RETURNED = "returned", "Returned"
+
+    CANCELED = "canceled", "Canceled"

@@ -104,6 +104,7 @@ class OrderSerializer(BaseModelSerializer):
         "out_for_delivery_at",
         "delivered_at",
         "returned_at",
+        "canceled_at",
     ]
 
     class Meta:

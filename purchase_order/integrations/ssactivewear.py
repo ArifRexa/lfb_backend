@@ -1,3 +1,4 @@
+from purchase_order.constants import OrderStatusChoices
 import logging
 from typing import Literal, Iterable
 import os
@@ -38,37 +39,6 @@ def __execute(method, path, params={}, json={}):
         )
         raise ValidationError(error)
     return response.json()
-
-
-def place_order(po: PurchaseOrder, customer_name: str = "", attn: str = ""):
-    address: Address = po.ship_to_address
-    data = {
-        "shippingAddress": {
-            "customer": customer_name or address.name,
-            "attn": attn or f"LFB PO {po.code}",
-            "address": address.address_line1
-            + (f" {address.address_line2}" if address.address_line2 else ""),
-            "city": address.city,
-            "state": address.state,
-            "zip": address.postal_code,
-            "residential": address.is_residential,
-        },
-        "shippingMethod": "1",
-        "shipBlind": po.is_blind_shipping,
-        "poNumber": po.code,
-        "emailConfirmation": "scout@wearelfb.com",
-        "testOrder": True,  # TODO: REMOVE or set False
-        "autoselectWarehouse": True,
-        "terms": "Net 30",
-        "lines": [
-            {
-                "identifier": f"{i.product.additional_info.get('sku_prepend')}{i.product.sku}",
-                "qty": i.quantity,
-            }
-            for i in po.items.all()
-        ],
-    }
-    return __execute(method="post", path="/v2/orders/", json=data)
 
 
 def get_styles(style_id=""):
@@ -196,6 +166,7 @@ class SSActiveWearIntegration(VendorIntegration):
         "placed_at",
         "in_transit_at",
         "delivered_at",
+        "integration_order_id",
     ]
 
     def _set_purchase_order_fields(
@@ -225,7 +196,9 @@ class SSActiveWearIntegration(VendorIntegration):
             else self.get_order_details(integration_order_id)
         )
 
-        purchase_order.status = integration_order.mapped_po_status
+        if integration_order.mapped_po_status:
+            # only update the status if it has value
+            purchase_order.status = integration_order.mapped_po_status
 
         # # map concrete dates from the integration to the PO's date fields
         # if integration_order.order_date:
@@ -236,12 +209,20 @@ class SSActiveWearIntegration(VendorIntegration):
         # if not purchase_order.delivered_at and integration_order.actual_delivery_date:
         #     purchase_order.delivered_at = integration_order.actual_delivery_date
 
-        if not getattr(purchase_order, f"{purchase_order.status}_at"):
+        purchase_order.integration_order_id = integration_order.order_number
+
+        if purchase_order.status and not getattr(
+            purchase_order, f"{purchase_order.status}_at"
+        ):
             happening_time = timezone.now()
             setattr(purchase_order, f"{purchase_order.status}_at", happening_time)
 
-        purchase_order.tracking_number = integration_order.tracking_number
-        purchase_order.ship_via = integration_order.shipping_carrier
+        purchase_order.tracking_number = (
+            integration_order.tracking_number or purchase_order.tracking_number
+        )
+        purchase_order.ship_via = (
+            integration_order.shipping_carrier or purchase_order.ship_via
+        )
         purchase_order.integration_data = {
             "guid": integration_order.guid,
             "invoice_number": integration_order.invoice_number,
@@ -276,15 +257,16 @@ class SSActiveWearIntegration(VendorIntegration):
             purchase_order=purchase_order,
             integration_order_id=integration_order_id,
         )
-        purchase_order.save(
-            update_fields=self._sync_update_fields + [f"{purchase_order.status}_at"]
-        )
+        to_update_fields = self._sync_update_fields
+        if purchase_order.status:
+            to_update_fields += [f"{purchase_order.status}_at"]
+        purchase_order.save(update_fields=to_update_fields)
         return purchase_order
 
     def update_unprocessed_orders(self):
         to_update_orders = []
         unprocessed_orders = PurchaseOrder.objects.filter(
-            vendor__integration_code="ssactivewear", processed_at__isnull=True
+            vendor__integration_code=self.integration_code, processed_at__isnull=True
         ).exclude(
             integration_order_id=""
         )  # filter out orders that have already been processed
@@ -356,13 +338,15 @@ class SSActiveWearIntegration(VendorIntegration):
         integration_order = response.get("orders")[0]
 
         if integration_order:
-            order.integration_order_id = integration_order.get("orderNumber")
-            order.integration_data.update(
-                {
-                    "guid": integration_order.get("guid"),
-                }
+            self._set_purchase_order_fields(
+                purchase_order=order,
+                integration_order=SSActiveWearOrder.model_validate(integration_order),
             )
-            order.save()
+            # if not order.placed_at:
+            #     if order.status == OrderStatusChoices.PENDING:
+            #         order.status = OrderStatusChoices.PLACED
+            #     order.placed_at = timezone.now()
+            order.save(update_fields=self._sync_update_fields + [f"{order.status}_at"])
         return response
 
     def check_stock_availability(self, order: PurchaseOrder):
