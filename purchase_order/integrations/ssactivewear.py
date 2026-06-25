@@ -357,6 +357,11 @@ class SSActiveWearIntegration(VendorIntegration):
 
         if integration_order:
             order.integration_order_id = integration_order.get("orderNumber")
+            order.integration_data.update(
+                {
+                    "guid": integration_order.get("guid"),
+                }
+            )
             order.save()
         return response
 
