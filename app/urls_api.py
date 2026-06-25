@@ -1,6 +1,9 @@
 from django.urls import re_path, include
 
+from app.search import GlobalSearchView
+
 urlpatterns = [
+    re_path(r"^v1/search/$", GlobalSearchView.as_view(), name="global-search"),
     re_path(r"^v1/user/", include("user.urls", namespace="v1:users")),
     re_path(r"^v1/library/", include("library.urls", namespace="v1:library")),
     re_path(r"^v1/learning/", include("learning.urls", namespace="v1:learning")),
