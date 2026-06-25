@@ -1,4 +1,4 @@
-from django.core.exceptions import ValidationError
+from django.core.exceptions import ValidationError, ObjectDoesNotExist
 from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
 from library.serializers import AssetSerializer
@@ -151,6 +151,7 @@ class TaskSerializer(BaseModelSerializer):
         from purchase_order.serializers.order import (
             OrderMiniSerializer as POMiniSerializer,
         )
+        from billing.serializers import InvoiceTaskLineMiniSerializer
 
         return {
             "assignee": UserBasicInfoSerializer,
@@ -164,6 +165,7 @@ class TaskSerializer(BaseModelSerializer):
             "customer_order": COMiniSerializer,
             "billing": BillMiniSerializer,
             "shipment": ShipmentMiniSerializer,
+            "invoice_task_line": InvoiceTaskLineMiniSerializer,
         }
 
     count_subtasks = serializers.IntegerField(read_only=True)
@@ -182,6 +184,7 @@ class TaskSerializer(BaseModelSerializer):
     customer_order_date = serializers.DateField(required=False, allow_null=True)
     desired_delivery_date = serializers.DateField(required=False, allow_null=True)
     in_hands_date = serializers.DateField(required=False, allow_null=True)
+    invoice_task_line = serializers.SerializerMethodField()
 
     class Meta:
         model = Task
@@ -208,7 +211,17 @@ class TaskSerializer(BaseModelSerializer):
             "customer_order_date",
             "desired_delivery_date",
             "in_hands_date",
+            "invoice_task_line",
         ]
+
+    def get_invoice_task_line(self, obj):
+        try:
+            line = obj.invoice_task_line
+        except ObjectDoesNotExist:
+            return None
+        from billing.serializers import InvoiceTaskLineMiniSerializer
+
+        return InvoiceTaskLineMiniSerializer(line, context=self.context).data
 
     def get_latest_revision(self, obj):
         prefetched_revisions = getattr(obj, "prefetched_revisions", None)
@@ -510,3 +523,16 @@ class ActiveTaskTimeTrackerSerializer(serializers.Serializer):
 class TaskOrderRowSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
     order = serializers.IntegerField(min_value=0)
+
+
+class ProductionTimelineSerializer(serializers.Serializer):
+    """READ ONLY Serializer for production timeline data."""
+
+    id = serializers.IntegerField()
+    code = serializers.CharField()
+    task = serializers.DictField(source="_task")
+    purchase_orders = serializers.ListField(source="_purchase_orders")
+    shipments = serializers.ListField(source="_shipments")
+    order_date = serializers.DateField()
+    due_date = serializers.DateField()
+    delivery_date = serializers.DateField()

@@ -254,6 +254,14 @@ class Product(ModelMixin):
         db_index=True,
     )
 
+    unit_weight = models.DecimalField(
+        blank=True,
+        null=True,
+        decimal_places=2,
+        max_digits=16,
+        help_text="Weight per unit of the product",
+    )
+
     additional_info = models.JSONField(
         default=dict,
         help_text="additional product information",

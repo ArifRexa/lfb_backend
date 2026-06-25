@@ -42,7 +42,12 @@ from app.utils.filters import (
 from app.utils.views import AudienceFilterFn, BaseModelViewSet, ExportMixin
 from library.serializers import AssetSerializer
 from ai_agents.agents import generate_tasks_for_project
-from project.constants import ProjectStatusChoices, TaskStatusChoices
+from client.constants import OrderStatusChoices
+from project.constants import (
+    ProductionStageChoices,
+    ProjectStatusChoices,
+    TaskStatusChoices,
+)
 from project.filters import (
     AdditionalFeeFilterSet,
     ProjectFilterSet,
@@ -73,9 +78,13 @@ from project.serializers import (
     ProjectOrderRowSerializer,
 )
 from project.serializers.project import (
+    ProjectClientAttentionQuoteSerializer,
+    ProjectClientAttentionTaskSerializer,
     ProjectMerchItemSerializer,
+    ProjectNeedAttentionOfClientSerializer,
     UploadAsanaProjectSerializer,
 )
+from quoting.models import Quote, QuoteStatusChoices
 from user.constants import UserRoleChoices
 from project.views.task import role_audience_lookups as tasks_role_audience_lookups
 from project.services.calendar_service import ProjectCalendarService
@@ -102,6 +111,56 @@ def tasks_filtered_for_user(user):
     return role_audience_lookups.get(user.role, Q())
 
 
+INCOMPLETE_MILESTONE_STATUSES = [
+    TaskStatusChoices.AWAITING_APPROVAL,
+    TaskStatusChoices.PENDING,
+    TaskStatusChoices.IN_PROGRESS,
+    TaskStatusChoices.BLOCKED,
+    TaskStatusChoices.PAUSED,
+    TaskStatusChoices.SUBMITTED,
+    TaskStatusChoices.REVIEW,
+]
+
+CLIENT_FACING_STAGES = [
+    {"key": "discovery", "label": "Discovery"},
+    {"key": "in_design", "label": "In Design"},
+    {"key": "in_production", "label": "In Production"},
+    {"key": "shipped", "label": "Shipped"},
+    {"key": "completed", "label": "Completed"},
+]
+
+
+def get_client_facing_stage(project):
+    latest_order = project.customer_orders.order_by("-created_at").first()
+
+    if project.status == ProjectStatusChoices.COMPLETED:
+        return "completed"
+
+    if latest_order and latest_order.status == OrderStatusChoices.DELIVERED:
+        return "completed"
+
+    if latest_order and latest_order.status == OrderStatusChoices.IN_DELIVERY:
+        return "shipped"
+
+    prod_task = (
+        project.tasks.exclude(production_stage__isnull=True)
+        .exclude(production_stage="")
+        .order_by("-updated_at")
+        .first()
+    )
+
+    if prod_task:
+        if prod_task.production_stage == ProductionStageChoices.IN_PRODUCTION:
+            return "in_production"
+        if prod_task.production_stage == ProductionStageChoices.IN_DESIGN:
+            return "in_design"
+
+    if project.status == ProjectStatusChoices.IN_PROGRESS:
+        return "in_design"
+
+    return "discovery"
+
+
 # Create your views here.
 class ProjectViewSet(BaseModelViewSet, ExportMixin):
     queryset = (
@@ -122,6 +181,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         "calendar": ProjectCalendarSerializer,
         "merch_items": ProjectMerchItemSerializer,
         "list_mini": ProjectMiniSerializer,
+        "need_attention_of_client": ProjectNeedAttentionOfClientSerializer,
         "upload_asana_project": UploadAsanaProjectSerializer,
     }
     filter_backends = [
@@ -141,7 +201,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         # UserRoleChoices.JR_PRODUCTION:
     }
     ordering = ["order", "id"]
-    search_fields = ["name"]
+    search_fields = ["name", "client__name", "client__email", "client__username"]
     ordering_fields = [
         "id",
         "name",
@@ -229,6 +289,60 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         )
 
         return Response(summary)
+
+    @decorators.action(
+        detail=True,
+        methods=["get"],
+        url_path="need-attention-of-client",
+        url_name="need-attention-of-client",
+    )
+    def need_attention_of_client(self, request, pk=None):
+        project = self.get_object()
+        today = timezone.localdate()
+
+        review_tasks = (
+            Task.objects.filter(
+                project=project,
+                parent__isnull=True,
+                status=TaskStatusChoices.REVIEW,
+            )
+            .select_related("project")
+            .order_by("created_at")
+        )
+
+        sent_quotes = (
+            Quote.objects.filter(project=project, status=QuoteStatusChoices.SENT)
+            .select_related("project")
+            .order_by("created_at")
+        )
+
+        serializer_context = {**self.get_serializer_context(), "today": today}
+        items = list(
+            ProjectClientAttentionTaskSerializer(
+                review_tasks, many=True, context=serializer_context
+            ).data
+        ) + list(
+            ProjectClientAttentionQuoteSerializer(
+                sent_quotes, many=True, context=serializer_context
+            ).data
+        )
+
+        items.sort(
+            key=lambda item: (
+                not item["has_passed_due_date"],
+                item["created_date"] or timezone.now(),
+            )
+        )
+
+        serializer = self.get_serializer(
+            {
+                "project_id": project.id,
+                "project_name": project.name,
+                "count": len(items),
+                "items": items,
+            }
+        )
+        return Response(serializer.data)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -676,18 +790,61 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
 
     @decorators.action(detail=True, methods=["get"], url_path="next-milestone-banner-task")
     def nextMilestoneBannerTask(self, request, pk=None):
-        upcoming_task = (
-            Task.objects
-            .filter(project_id=pk, due_at__isnull=False)
-            .exclude(status=TaskStatusChoices.COMPLETED)
-            .order_by("due_at", "?")
+        project = self.get_object()
+        next_milestone = (
+            Task.objects.filter(
+                project=project,
+                status__in=INCOMPLETE_MILESTONE_STATUSES,
+                due_at__isnull=False,
+            )
+            .order_by("due_at")
             .first()
         )
-        if upcoming_task is None:
-            return Response({})
 
-        serializer = TaskSerializer(upcoming_task)
-        return Response(serializer.data)
+        if next_milestone is None:
+            return Response({"next_milestone": None})
+
+        return Response(
+            {
+                "next_milestone": {
+                    "task_id": next_milestone.id,
+                    "name": next_milestone.name,
+                    "estimated_date": next_milestone.due_at.date().isoformat(),
+                    "status": next_milestone.status,
+                }
+            }
+        )
+
+    @decorators.action(
+        detail=True,
+        methods=["get"],
+        url_path="client-facing-stage",
+        url_name="client-facing-stage",
+    )
+    def client_facing_stage(self, request, pk=None):
+        project = self.get_object()
+        current_stage = get_client_facing_stage(project)
+        current_index = next(
+            index
+            for index, stage in enumerate(CLIENT_FACING_STAGES)
+            if stage["key"] == current_stage
+        )
+
+        stages = [
+            {
+                **stage,
+                "is_current": index == current_index,
+                "is_completed": index < current_index,
+            }
+            for index, stage in enumerate(CLIENT_FACING_STAGES)
+        ]
+
+        return Response(
+            {
+                "client_facing_stage": current_stage,
+                "stages": stages,
+            }
+        )
 
 
 class ProjectProposalViewSet(BaseModelViewSet):

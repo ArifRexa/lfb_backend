@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views import View
 from django.views.decorators.cache import cache_page
+from environs import Env
 from rest_framework.exceptions import ValidationError
 
 from datetime import date, timedelta
@@ -66,6 +67,7 @@ from client.constants import ShipmentStatusChoices
 from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
     create_shipstation_order_for_shipment,
+    format_shipment_update_for_shipstation,
     get_shipstation_carriers,
     update_shipstation_shipment,
 )
@@ -87,7 +89,7 @@ from project.pdf_branding import (
 )
 from project.serializers import TaskSerializer
 from user.constants import UserRoleChoices
-from user.models import User
+from user.models import Address, User
 from user.serializers import UserBasicInfoSerializer
 from project.models.task import TimeTracker
 from django.utils.timezone import now
@@ -97,6 +99,25 @@ from purchase_order.models import Order as POrder, OrderVendorService as POServi
 User = get_user_model()
 
 logger = logging.getLogger(__name__)
+env = Env()
+env.read_env()
+
+
+def get_shipstation_env(name: str, default: str = "") -> str:
+    value = os.getenv(name)
+    if not value:
+        value = env.str(name, default)
+    return value.strip() if isinstance(value, str) else value
+
+
+def get_shipstation_address_validation_url() -> str:
+    base_url = get_shipstation_env("SHIPSTATION_API_URL", "https://api.shipstation.com")
+    base_url = base_url.rstrip("/")
+    for suffix in ("/v2/shipments", "/v2"):
+        if base_url.endswith(suffix):
+            base_url = base_url[: -len(suffix)]
+            break
+    return f"{base_url}/v2/addresses/validate"
 
 
 class BrandKitViewSet(BaseModelViewSet):
@@ -838,6 +859,7 @@ class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
 
 class ShipmentViewSet(BaseModelViewSet):
     serializer_class = ShipmentSerializer
+    ordering = ["-created_at"]
     queryset = (
         Shipment.objects.select_related(
             "ship_from_address", "ship_to_address", "return_to_address"
@@ -870,6 +892,72 @@ class ShipmentViewSet(BaseModelViewSet):
         carriers = response_data.get("carriers") or []
         page = self.paginate_queryset(carriers)
         return self.get_paginated_response(page)
+
+    @decorators.action(
+        detail=False, methods=["post"], url_path="validate-shipstation-addresses"
+    )
+    def validate_shipstation_addresses(self, request, *args, **kwargs):
+        address_id = request.data.get("address_id") or request.query_params.get(
+            "address_id"
+        )
+        if not address_id:
+            return Response(
+                {"detail": "address_id is required."},
+                status=400,
+            )
+
+        try:
+            address = Address.objects.get(id=address_id)
+        except (Address.DoesNotExist, ValueError, TypeError):
+            return Response(
+                {"detail": f"Address {address_id} not found."},
+                status=404,
+            )
+
+        data = {
+            "name": address.name or "",
+            "phone": address.phone or "",
+            "address_line1": address.address_line1,
+            "city_locality": address.city,
+            "state_province": address.state,
+            "postal_code": address.postal_code,
+            "country_code": "US",
+        }
+        if address.email:
+            data["email"] = address.email
+        if address.address_line2:
+            data["address_line2"] = address.address_line2
+        if address.is_residential is not None:
+            data["address_residential_indicator"] = (
+                "yes" if address.is_residential else "no"
+            )
+
+        api_key = get_shipstation_env("SHIPSTATION_API_KEY")
+        if not api_key:
+            return Response(
+                {"detail": "SHIPSTATION_API_KEY is not configured."},
+                status=400,
+            )
+
+        try:
+            response = requests.post(
+                get_shipstation_address_validation_url(),
+                headers={
+                    "Content-Type": "application/json",
+                    "API-Key": api_key,
+                },
+                json=data,
+                timeout=30,
+            )
+        except requests.RequestException as exc:
+            return Response({"detail": str(exc)}, status=502)
+
+        try:
+            response_data = response.json()
+        except ValueError:
+            response_data = response.text
+
+        return Response(response_data, status=response.status_code)
 
     @decorators.action(
         detail=False, methods=["get", "post"], url_path="shipstation-tracking-webhook"
@@ -948,12 +1036,7 @@ class ShipmentViewSet(BaseModelViewSet):
                 status=400,
             )
 
-        shipment_data = dict(request.data)
-        if not shipment_data:
-            return Response(
-                {"detail": "Request body is required."},
-                status=400,
-            )
+        shipment_data = format_shipment_update_for_shipstation(shipment)
 
         try:
             response = update_shipstation_shipment(
@@ -972,10 +1055,6 @@ class ShipmentViewSet(BaseModelViewSet):
                 "last_update_request": shipment_data,
                 "last_update_response": response,
             }
-
-            if "packages" in shipment_data:
-                shipment.packages = shipment_data["packages"]
-                update_fields.append("packages")
 
             shipment.save(update_fields=update_fields)
 

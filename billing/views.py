@@ -83,7 +83,9 @@ from billing.filters import (
     BillableProjectFilterSet,
     BillableTaskFilterSet,
     InvoiceAssetFilterSet,
+    InvoiceFilterSet,
     PayableBillFilterSet,
+    InvoiceFilterSet,
 )
 from billing.integrations.quickbooks import (
     attach_invoice_assets_to_qbo,
@@ -490,6 +492,20 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         "project__code",
         "search_code",
     ]
+    filterset_class = InvoiceFilterSet
+    ordering_fields = [
+        "id",
+        "name",
+        "client",
+        "total_amount",
+        "bill_date",
+        "status",
+        "due_date",
+        "created_at",
+    ]
+    ordering_field_map = {
+        "code": "id",
+    }
     action_serializers = {
         "list": InvoiceListSerializer,
         "cross_due_date": InvoiceListSerializer,
@@ -528,8 +544,12 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     )
     def cross_due_date(self, request, *args, **kwargs):
         today = timezone.localdate()
+        base_queryset = InvoiceFilterSet(
+            request.query_params,
+            queryset=self.get_queryset(),
+        ).qs
         recent_paid_invoice_ids = (
-            self.get_queryset()
+            base_queryset
             .filter(paid_at__isnull=False)
             .order_by("-paid_at", "-id")
             .values("id")[:4]
@@ -548,7 +568,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             "updated_at",
         ]
         queryset = (
-            self.get_queryset()
+            base_queryset
             .filter(
                 Q(paid_at__isnull=True) | Q(id__in=Subquery(recent_paid_invoice_ids))
             )

@@ -772,6 +772,15 @@ class Shipment(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
+    task = models.ForeignKey(
+        "project.Task",
+        on_delete=models.SET_NULL,
+        related_name="+",
+        null=True,
+        blank=True,
+        help_text="Task this shipment is associated with. sets the shipment field for task",
+    )
+
     tracking_number = models.CharField(
         max_length=255,
         unique=True,
@@ -782,6 +791,7 @@ class Shipment(ModelMixin):
     order = models.ForeignKey(
         Order, on_delete=models.CASCADE, related_name="shipments", null=True, blank=True
     )
+    order_date = models.DateField(null=True, blank=True, default=timezone.now)
     status = models.CharField(
         max_length=32,
         choices=ShipmentStatusChoices.choices,

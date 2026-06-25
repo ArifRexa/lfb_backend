@@ -811,6 +811,10 @@ class Badge(ModelMixin):
         blank=True,
         help_text="Hide this badge from the active queue until this time",
     )
+    snooze_count = models.PositiveSmallIntegerField(
+        default=0,
+        help_text="Number of times this badge has been snoozed (max 2 per spec)",
+    )
 
     class Meta:
         ordering = ["-created_at"]

@@ -94,6 +94,7 @@ from project.serializers.task import (
     TimeTrackerSerializer,
     UserWiseTimerElapsedTotalBreakdownSerializer,
     TaskOrderRowSerializer,
+    ProductionTimelineSerializer,
 )
 from user.models import User
 from user.constants import UserRoleChoices
@@ -102,6 +103,7 @@ from user.constants import UserRoleChoices
 from django.db.models import (
     Case,
     Count,
+    Exists,
     ExpressionWrapper,
     F,
     FloatField,
@@ -121,8 +123,6 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
-from django.contrib.postgres.fields import ArrayField
-from django.db.models import JSONField, Func, Q
 
 
 def filter_leads_task(user):
@@ -540,6 +540,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         "list_mini": TaskProjectUsersSerializer,
         "user_wise_timer_elapsed_total_breakdown": UserWiseTimerElapsedTotalBreakdownSerializer,
         "active_timetracker_users": ActiveTaskTimeTrackerSerializer,
+        "production_timeline": ProductionTimelineSerializer,
     }
     ordering = ["order", "id"]
     ordering_fields = [
@@ -1444,8 +1445,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
     )
     @decorators.action(methods=["get"], detail=False, url_path="production-timeline")
     def production_timeline(self, request, *args, **kwargs):
-        """Tasks whose customer order date, desired delivery date or in-hands
-        (delivered) date intersects the requested date range.
+        """Customer orders whose own dates or any linked PO/shipment date
+        intersects the requested date range.
 
         When pagination is disabled (``?paginate=false``) the date range is
         required and may span at most one month, to bound the response size.
@@ -1499,98 +1500,131 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 qs = qs.filter(q)
             return qs
 
-        class PGArrayJSON(Func):
-            template = "ARRAY[%(expressions)s]"
-            output_field = ArrayField(JSONField())
+        linked_po_q = (
+            Q(sale_order_id=OuterRef("pk"))
+            | Q(tasks__customer_order_id=OuterRef("pk"))
+            | Q(tasks__id=OuterRef("task_id"))
+            | Q(items__client_order_item__order_id=OuterRef("pk"))
+            | Q(vendor_services__customer_order_id=OuterRef("pk"))
+        )
+        linked_shipment_q = (
+            Q(order_id=OuterRef("pk"))
+            | Q(tasks__customer_order_id=OuterRef("pk"))
+            | Q(tasks__id=OuterRef("task_id"))
+        )
 
-        def any_date_in_range(qs, date_specs, start, end):
-            """Keep rows where at least one listed date falls within [start, end]."""
-            q = Q()
-            for field_name, _ in date_specs:
-                q |= Q(**{f"{field_name}__range": (start, end)})
-            return qs.filter(q)
+        po_subq = (
+            POrder.objects.filter(linked_po_q)
+            .distinct()
+            .annotate(
+                data=JSONObject(
+                    id=F("id"),
+                    code=F("code"),
+                    order_date=F("order_date"),
+                    due_date=F("due_date"),
+                    delivery_date=F("delivered_at__date"),
+                    status=F("status"),
+                    task=Case(
+                        When(
+                            task__isnull=False,
+                            then=JSONObject(
+                                id=F("task__id"),
+                                name=F("task__name"),
+                            ),
+                        ),
+                        default=None,
+                    ),
+                )
+            )
+            .values("data")
+        )
 
-        def annotate_dates(qs, content_type, date_specs):
-            return qs.annotate(
-                content_type=Value(content_type),
-                dates=PGArrayJSON(
-                    *(
-                        JSONObject(field=Value(name), value=expr)
-                        for name, expr in date_specs
+        shp_subq = (
+            Shipment.objects.filter(linked_shipment_q)
+            .distinct()
+            .annotate(
+                data=JSONObject(
+                    id=F("id"),
+                    order_date=F("order_date"),
+                    due_date=F("due_date"),
+                    delivery_date=F("delivered_at__date"),
+                    status=F("status"),
+                    task=Case(
+                        When(
+                            task__isnull=False,
+                            then=JSONObject(
+                                id=F("task__id"),
+                                name=F("task__name"),
+                            ),
+                        ),
+                        default=None,
+                    ),
+                )
+            )
+            .values("data")
+        )
+
+        qs = scope_queryset(
+            COrder.objects.all(),
+            client_lookups=["client_id", "tasks__project__client_id"],
+            company_lookups=[
+                "client__company_id",
+                "tasks__project__client__company_id",
+            ],
+            project_lookups=["project_id", "tasks__project_id"],
+        )
+
+        if start_date and end_date:
+            qs = qs.filter(
+                Q(order_date__range=(start_date, end_date))
+                | Q(desired_delivery_date__range=(start_date, end_date))
+                | Q(delivered_at__date__range=(start_date, end_date))
+                | Exists(
+                    POrder.objects.filter(
+                        linked_po_q,
+                        Q(order_date__range=(start_date, end_date))
+                        | Q(due_date__range=(start_date, end_date))
+                        | Q(delivered_at__date__range=(start_date, end_date)),
                     )
+                )
+                | Exists(
+                    Shipment.objects.filter(
+                        linked_shipment_q,
+                        Q(in_transit_at__date__range=(start_date, end_date))
+                        | Q(delivered_at__date__range=(start_date, end_date)),
+                    )
+                )
+            )
+
+        qs = qs.annotate(
+            _task=Case(
+                When(
+                    task__isnull=False,
+                    then=JSONObject(
+                        id=F("task__id"),
+                        name=F("task__name"),
+                    ),
                 ),
-                code_text=Cast("code", CharField(max_length=64)),
-            ).values("id", "content_type", "dates", "status", "code_text")
-
-        CO_DATES = (
-            ("order_date", F("order_date")),
-            ("desired_delivery_date", F("desired_delivery_date")),
-            ("delivered_at", F("delivered_at")),
-        )
-
-        PO_DATES = (
-            ("order_date", F("order_date")),
-            ("due_date", F("due_date")),
-            ("delivered_at", F("delivered_at")),
-        )
-
-        SHIPMENT_DATES = (
-            ("in_transit_at", F("in_transit_at")),
-            ("delivered_at", F("delivered_at")),
-        )
-
-        co = annotate_dates(
-            any_date_in_range(
-                scope_queryset(
-                    COrder.objects.all(),
-                    client_lookups=["client_id", "tasks__project__client_id"],
-                    company_lookups=[
-                        "client__company_id",
-                        "tasks__project__client__company_id",
-                    ],
-                    project_lookups=["project_id", "tasks__project_id"],
-                ),
-                CO_DATES,
-                start_date,
-                end_date,
+                default=None,
             ),
-            "client.order",
-            CO_DATES,
-        )
-        po = annotate_dates(
-            any_date_in_range(
-                scope_queryset(
-                    POrder.objects.all(),
-                    client_lookups=["tasks__project__client_id"],
-                    company_lookups=["tasks__project__client__company_id"],
-                    project_lookups=["tasks__project_id", "sale_order__project_id"],
-                ),
-                PO_DATES,
-                start_date,
-                end_date,
-            ),
-            "purchase_order.order",
-            PO_DATES,
-        )
-        shipment = annotate_dates(
-            any_date_in_range(
-                scope_queryset(
-                    Shipment.objects.all(),
-                    client_lookups=["client_id"],
-                    company_lookups=["client__company_id"],
-                    project_lookups=["order__project_id", "tasks__project_id"],
-                ),
-                SHIPMENT_DATES,
-                start_date,
-                end_date,
-            ),
-            "client.shipment",
-            SHIPMENT_DATES,
+            _purchase_orders=ArraySubquery(po_subq),
+            _shipments=ArraySubquery(shp_subq),
+            due_date=F("desired_delivery_date"),
+            delivery_date=F("delivered_at__date"),
+        ).values(
+            "id",
+            "code",
+            "_task",
+            "_purchase_orders",
+            "_shipments",
+            "order_date",
+            "due_date",
+            "delivery_date",
         )
 
-        qs = co.union(po).union(shipment)
         page = self.paginate_queryset(qs)
-        return self.get_paginated_response(page)
+        serializer = self.get_serializer(page, many=True)
+        return self.get_paginated_response(serializer.data)
 
 
 class ArchivedTaskViewSet(TaskViewSet):

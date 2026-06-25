@@ -30,6 +30,7 @@ from user.models import UserRoleChoices
 
 
 class ProjectFilterSet(BaseModelFilterSet):
+    exclude_pending = filters.BooleanFilter(method="filter_exclude_pending")
     has_proposal = filters.BooleanFilter(
         field_name="proposal", lookup_expr="isnull", exclude=True
     )
@@ -45,6 +46,13 @@ class ProjectFilterSet(BaseModelFilterSet):
 
     def filter_proposal_status(self, queryset, name, value):
         return queryset.filter(proposal__status=value)
+
+    def filter_exclude_pending(self, queryset, name, value):
+        if value is True:
+            return queryset.exclude(status=ProjectStatusChoices.PENDING)
+        if value is False:
+            return queryset.filter(status=ProjectStatusChoices.PENDING)
+        return queryset
 
     def filter_approaching_billing(self, queryset, name, value):
         """
@@ -115,6 +123,7 @@ class ProjectFilterSet(BaseModelFilterSet):
         fields = [
             "status",
             "client",
+            "exclude_pending",
             # "approaching_billing",
         ]
 

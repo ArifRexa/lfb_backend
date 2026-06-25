@@ -11,7 +11,7 @@ OPTIONAL COLUMNS:
     brand, unit_price (baseline/retail price), alert_on_quantity
 
 This handles vendors that don't have API integrations (Bluff City, ThinkThreads).
-S&S has API integration already (purchase_order.integrations.s_and_s_activewear).
+S&S has API integration already (purchase_order.integrations.ssactivewear).
 
 For vendors with CSV catalogs, this command:
 1. Reads the CSV
@@ -144,9 +144,7 @@ class Command(BaseCommand):
                 alert_qty = int(alert_qty) if alert_qty else None
 
                 # Determine parent product name
-                parent_name = (
-                    row.get(parent_col, "").strip() if parent_col else name
-                )
+                parent_name = row.get(parent_col, "").strip() if parent_col else name
                 if not parent_name:
                     parent_name = name
 
