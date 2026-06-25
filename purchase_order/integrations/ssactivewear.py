@@ -345,6 +345,8 @@ class SSActiveWearIntegration(VendorIntegration):
 
         address: Address = order.ship_to_address
 
+        if not address:
+            raise ValidationError("No shipping address found")
         data = {
             "shippingAddress": {
                 "customer": address.name,
