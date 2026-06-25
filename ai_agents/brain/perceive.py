@@ -44,7 +44,10 @@ Pick `mode`:
 - "ambiguous": under-specified — a required entity is missing and you cannot
   proceed without it AND no dedicated flow can ask for it ("compare the quotes"
   with nothing named). Set needs_clarification=true and write ONE
-  clarifying_question.
+  clarifying_question. Make the question PROACTIVE: if a client/project is in
+  focus or memory, name it and offer 2-3 concrete options the user likely wants
+  (e.g. "Do you mean Acme? I can review their open projects, recent quotes, or
+  flag a revision — which?") rather than a bare "what do you need?".
 
 Rules:
 - `direct_agent`, `delegate_agent`, and `candidate_domains` MUST be names from
@@ -72,6 +75,7 @@ class Perceiver:
         focus_text: str = "",
         history_text: str = "",
         flows_text: str = "",
+        memory_text: str = "",
     ) -> IntentFrame:
         agents_block = "\n".join(
             f"- {name}: {meta.get('description', '')}"
@@ -84,6 +88,11 @@ class Perceiver:
                 f"{flows_text}\n"
             )
         context_block = ""
+        if memory_text:
+            context_block += (
+                "\nWhat you remember from this user's earlier sessions (use it to "
+                f"resolve references and stay continuous):\n{memory_text}\n"
+            )
         if focus_text:
             context_block += (
                 "\nWhat's already in focus (resolve pronouns like 'it'/'that'/'their' "

@@ -124,6 +124,25 @@ def _should_escape_active_agent(message: str, active_agent_name: str) -> bool:
     return False
 
 
+# Internal control markers agents embed for the orchestrator that must NEVER
+# reach the user. Stripped centrally in _finalize_response.
+_INTERNAL_MARKERS = ("READY_TO_CREATE_PROJECT",)
+_INTERNAL_MARKER_RE = _re.compile(
+    r"`{0,3}\s*(?:" + "|".join(_re.escape(m) for m in _INTERNAL_MARKERS) + r")\s*`{0,3}"
+)
+
+
+def _strip_internal_markers(text: str) -> str:
+    """Remove internal control tokens (and any code-fence wrapping them) from a
+    user-facing string, collapsing the whitespace they leave behind."""
+    if not text:
+        return text
+    cleaned = _INTERNAL_MARKER_RE.sub("", text)
+    # Collapse blank lines / stray fences left after removal.
+    lines = [ln for ln in cleaned.splitlines() if ln.strip() not in ("", "```")]
+    return "\n".join(lines).strip() if lines else cleaned.strip()
+
+
 USER_CONTEXT_TOOLS = {"remember_preference"}
 
 # Tools where user_id should DEFAULT to the current user if the LLM didn't
@@ -2152,6 +2171,12 @@ class AgentOrchestrator:
 
         ai_message = decision["ai_message"]
         content = coerce_to_text(ai_message.content if hasattr(ai_message, "content") else "")
+
+        # Strip internal control markers that some agents embed for the
+        # orchestrator (e.g. the project-creation readiness signal). The
+        # dedicated chatbot consumer stripped these, but the brain/orchestrator
+        # path did not — so they leaked to users. Sanitize centrally here.
+        content = _strip_internal_markers(content)
 
         if not content:
             content = "I'm not sure how to respond to that."

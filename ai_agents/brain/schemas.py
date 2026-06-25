@@ -16,13 +16,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from ai_agents.schemas.plan import ExtractedEntities
 
 # Step kinds the brain understands.
-#   gather    — read-only lookup, auto-approved, feeds context to later steps
-#   execute   — a write/mutation, always passes through existing HITL
-#   delegate  — hand the whole sub-goal to a dedicated wizard/workflow agent;
-#               that agent runs its own multi-turn flow, then the brain resumes
-#   clarify   — pause and ask the user ONE focused question
-#   synthesize— compose the final answer (handled by the executor, not an agent)
-StepKind = Literal["gather", "execute", "delegate", "clarify", "synthesize"]
+#   gather     — read-only lookup, auto-approved, feeds context to later steps
+#   conditional— read + evaluate a true/false condition; if FALSE, dependent
+#                steps are pruned and the brain stops with the reason
+#   execute    — a write/mutation, always passes through existing HITL
+#   delegate   — hand the whole sub-goal to a dedicated wizard/workflow agent;
+#                that agent runs its own multi-turn flow, then the brain resumes
+#   clarify    — pause and ask the user ONE focused question
+#   synthesize — compose the final answer (handled by the executor, not an agent)
+StepKind = Literal["gather", "conditional", "execute", "delegate", "clarify", "synthesize"]
 
 # What kind of command did the user give?
 #   direct    — one obvious tool/agent; fast-lane straight to existing routing

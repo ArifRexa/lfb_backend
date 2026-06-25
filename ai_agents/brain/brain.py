@@ -15,6 +15,7 @@ True when the brain handled the turn, or False to fall back to the existing
 orchestrator routing.
 """
 
+import asyncio
 import logging
 import time
 from typing import List, Optional
@@ -78,10 +79,12 @@ class BravoBrain:
             await self._delegate(agent, None, user_message, state)
             return True
 
-        # Context: focus (resolved entities) + recent turns so perception and
-        # planning can bind pronouns / follow-ups instead of guessing.
+        # Context: focus (resolved entities) + recent turns + cross-session
+        # memory so perception/planning can bind pronouns, stay continuous, and
+        # "remember" prior work instead of guessing.
         focus_text = self._focus_text(state)
         history_text = self._history_text(state)
+        memory_text = await self._memory_text()
         role = getattr(self.orch.user, "role", None)
         flow_cards = await sync_to_async(get_catalog().discover_flows)(
             f"{user_message}", role=role
@@ -90,7 +93,7 @@ class BravoBrain:
 
         # [1] PERCEIVE
         frame = await sync_to_async(Perceiver().perceive)(
-            user_message, registry, focus_text, history_text, flows_text
+            user_message, registry, focus_text, history_text, flows_text, memory_text
         )
         await self._emit({
             "type": "brain_perceived",
@@ -143,6 +146,35 @@ class BravoBrain:
         except Exception as exc:
             logger.debug("[brain] focus_text failed: %s", exc)
             return ""
+
+    async def _memory_text(self, max_summaries: int = 3) -> str:
+        """Cross-session memory: a few recent session summaries so Bravo stays
+        continuous across conversations ('remembers' what you were doing)."""
+        user = getattr(self.orch, "user", None)
+        if user is None or not getattr(user, "id", None):
+            return ""
+
+        def _read():
+            from ai_agents.services.user_context_service import UserContextService
+
+            svc = UserContextService(user.id)
+            return svc.get_recent_session_summaries()
+
+        try:
+            summaries = await sync_to_async(_read)()
+        except Exception as exc:
+            logger.debug("[brain] memory_text failed: %s", exc)
+            return ""
+        if not summaries:
+            return ""
+        lines: List[str] = []
+        for s in summaries[-max_summaries:]:
+            summary = (s.get("summary") or "").strip()
+            if not summary:
+                continue
+            topics = ", ".join(s.get("topics") or [])
+            lines.append(f"- {summary}" + (f" (topics: {topics})" if topics else ""))
+        return "\n".join(lines)
 
     @staticmethod
     def _history_text(state: dict, max_turns: int = 6) -> str:
@@ -216,6 +248,49 @@ class BravoBrain:
                 logger.warning("[brain] dependency deadlock on steps %s",
                                [s.n for s in remaining])
                 break
+
+            # Run ALL ready gather (read) steps CONCURRENTLY. Anything that
+            # depends on a gather isn't "ready" until it finishes, so this stays
+            # dependency-safe — it just stops independent reads from queuing
+            # behind each other (the 75s-briefing fix).
+            ready_gathers = [s for s in ready if s.kind == "gather"]
+            if ready_gathers:
+                for s in ready_gathers:
+                    await self._emit({
+                        "type": "brain_step_start", "n": s.n, "kind": "gather",
+                        "agent": s.agent, "intent": s.intent,
+                    })
+                batch = await asyncio.gather(*[
+                    self.executor.run_gather_fast(s, query, results, state)
+                    for s in ready_gathers
+                ])
+                ids = {s.n for s in ready_gathers}
+                for r in batch:
+                    results.append(r)
+                    await self._emit({
+                        "type": "brain_step_done", "n": r.n, "success": r.success,
+                        "summary": (r.summary or "")[:240],
+                    })
+                    if r.success:
+                        done_ok.add(r.n)
+                remaining = [s for s in remaining if s.n not in ids]
+                # REFLECT: if a failed gather blocks remaining steps, replan once.
+                failed = [r for r in batch if not r.success]
+                if failed and replans_left > 0 and any(
+                    r.n in s.depends_on for r in failed for s in remaining
+                ):
+                    revised = await self._replan(query, frame, results, state)
+                    if revised is not None:
+                        logger.info("[brain] replanning after gather failure (%d left)",
+                                    replans_left - 1)
+                        await self._drive(query, frame, revised, results,
+                                          preview_ok=preview_ok, state=state,
+                                          replans_left=replans_left - 1)
+                        return
+                continue
+
+            # Only non-gather steps remain ready — handle one at a time
+            # (they pause, branch, hand off, or write).
             step = ready[0]
 
             if step.kind == "clarify":
@@ -250,6 +325,31 @@ class BravoBrain:
                 )
                 return
 
+            if step.kind == "conditional":
+                await self._emit({
+                    "type": "brain_step_start", "n": step.n, "kind": "conditional",
+                    "agent": step.agent, "intent": step.intent,
+                })
+                met, reason, result = await self.executor.evaluate_condition(
+                    step, query, results, state=state
+                )
+                results.append(result)
+                await self._emit({
+                    "type": "brain_step_done", "n": step.n, "success": met,
+                    "summary": (result.summary or "")[:240],
+                })
+                remaining = [s for s in remaining if s.n != step.n]
+                if met:
+                    done_ok.add(step.n)  # dependent action steps become ready
+                else:
+                    # Condition false → skip everything that depended on it.
+                    pruned = self._descendants(step.n, plan)
+                    if pruned:
+                        logger.info("[brain] condition %s false — pruning steps %s",
+                                    step.n, sorted(pruned))
+                    remaining = [s for s in remaining if s.n not in pruned]
+                continue
+
             if step.kind == "execute" and needs_preview and not preview_ok:
                 await self._pause_preview(query, frame, plan, results)
                 return
@@ -281,6 +381,22 @@ class BravoBrain:
                         return
 
         await self._finish(query, plan, results)
+
+    @staticmethod
+    def _descendants(step_n: int, plan: BrainPlan) -> set[int]:
+        """All steps that transitively depend on ``step_n`` (to prune when a
+        conditional is false)."""
+        pruned: set[int] = set()
+        changed = True
+        while changed:
+            changed = False
+            for s in plan.steps:
+                if s.n in pruned:
+                    continue
+                if step_n in s.depends_on or any(d in pruned for d in s.depends_on):
+                    pruned.add(s.n)
+                    changed = True
+        return pruned
 
     async def _finish(self, query: str, plan: BrainPlan, results: List[StepResult]) -> None:
         final = await self.executor.synthesize(query, plan, results)
