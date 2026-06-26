@@ -17,7 +17,7 @@ def _get_user_to_process_shipment() -> User | None:
     ).first()
 
 
-@receiver(post_save, sender="client.Order")
+@receiver(post_save, sender=Order)
 def create_shipment_for_customer_order_on_po_received(
     sender, instance: Order, **kwargs
 ):

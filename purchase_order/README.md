@@ -145,3 +145,34 @@ Standalone invoice extraction endpoint:
 ## Daily maintenance note
 - Review and refresh this README regularly.
 - We run a nightly script to help keep package/app READMEs updated, but this file must still be validated against real code whenever major procurement logic, invoice matching, or integration behavior changes.
+
+
+
+
+# Warehouse Workflow — Flowchart
+End-to-end flow covering both product flows (warehouse ~85% and drop ship ~15%) with key automations and actors, based on the Scout Warehouse spec (WH-1 through WH-15).
+```mermaid
+flowchart TD
+    Start([Jana creates PO]) --> Type{"fulfillment_type?"}
+    Type -->|"drop_ship ~15%"| DS1["Vendor ships directly to client"]
+    DS1 --> DS2{"Tracking status"}
+    DS2 -->|"shipped / in_transit"| DS3["Billing badge to Jacqueline<br/>vendor cost x 1.40 markup"]
+    DS2 -->|"returned / refused / lost"| DSF["Failure badge to Katie + Jana<br/>reship or cancel/refund"]
+    DS3 --> DSEnd([Jacqueline invoices client])
+    Type -->|"warehouse ~85%"| W1["Vendor ships to LFB warehouse<br/>WH-4 inbound pipeline visibility"]
+    W1 --> W2{"Tracking = DELIVERED?"}
+    W2 -->|"no, overdue 7+ days"| OD["Overdue badge to Jana"]
+    W2 -->|"yes"| W3["PO enters Katie's receiving queue<br/>WH-5 / WH-6"]
+    W3 --> RCV["Katie opens PO and verifies line items"]
+    RCV --> WCheck{"Weight data on file?<br/>WH-1"}
+    WCheck -->|"no, first-time product"| Manual["Manual count, then weigh one unit<br/>store unit_weight_grams"]
+    WCheck -->|"yes"| Weigh["Weigh box: implied count = weight / unit weight"]
+    Weigh --> Tol{"Discrepancy vs PO"}
+    Tol -->|"<= 2% green"| OK["Auto-confirm count"]
+    Tol -->|"2-10% yellow"| Verify["Verify / adjust count"]
+    Tol -->|"> 10% red"| ManualCount["Manual count recommended"]
+    Manual --> Qual["Quality check / putaway"]
+    OK --> Qual
+    Verify --> Qual
+    ManualCount --> Qual
+```
