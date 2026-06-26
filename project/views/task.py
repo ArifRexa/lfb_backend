@@ -17,7 +17,14 @@ from django.db.models import (
     Sum,
     Value,
 )
-from django.db.models.functions import JSONObject, Extract, Round, Coalesce, Cast, TruncDate
+from django.db.models.functions import (
+    JSONObject,
+    Extract,
+    Round,
+    Coalesce,
+    Cast,
+    TruncDate,
+)
 
 from django.utils.dateparse import parse_date, parse_duration
 from django.utils import timezone
@@ -1613,6 +1620,16 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                     then=JSONObject(
                         id=F("client__id"),
                         name=F("client__name"),
+                        company=Case(
+                            When(
+                                client__company__isnull=False,
+                                then=JSONObject(
+                                    id=F("client__company_id"),
+                                    name=F("client__company__name"),
+                                ),
+                            ),
+                            default=None,
+                        ),
                     ),
                 ),
                 default=None,
