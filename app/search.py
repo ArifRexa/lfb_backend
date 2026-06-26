@@ -1,5 +1,12 @@
-from django.db.models import BigIntegerField, CharField, Q, Value
-from django.db.models.functions import Cast, Coalesce, Concat, LPad
+from django.contrib.postgres.search import (
+    SearchQuery,
+    SearchRank,
+    SearchVector,
+    TrigramSimilarity,
+    TrigramWordSimilarity,
+)
+from django.db.models import BigIntegerField, CharField, F, Q, TextField, Value
+from django.db.models.functions import Cast, Coalesce, Concat, Greatest, LPad
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -14,6 +21,10 @@ from user.models import User
 DEFAULT_LIMIT = 20
 MAX_LIMIT = 50
 MIN_QUERY_LENGTH = 2
+SEARCH_CONFIG = "simple"
+SEARCH_TYPE = "websearch"
+MIN_RANK = 0.50
+MIN_SIMILARITY = 0.60
 
 CONTENT_TYPE_GROUPS = {
     "project": "projects",
@@ -45,7 +56,6 @@ class GlobalSearchView(APIView):
     def get(self, request):
         query = request.query_params.get("q", "").strip()
 
-
         content_types = self.get_content_types(request)
         results = self.empty_results()
 
@@ -58,7 +68,9 @@ class GlobalSearchView(APIView):
 
         total = 0
         limit = self.get_limit(request)
-        for row in queryset.order_by("-created_at", "content_type", "label")[:limit]:
+        for row in queryset.order_by(
+            "-rank", "-sim", "-created_at", "content_type", "label"
+        )[:limit]:
             group = CONTENT_TYPE_GROUPS[row["content_type"]]
             results[group].append(
                 {
@@ -140,13 +152,18 @@ class GlobalSearchView(APIView):
         return getattr(user, "role", None) == UserRoleChoices.CLIENT
 
     def project_queryset(self, query, user):
-        queryset = Project.objects.select_related("client").filter(
-            Q(name__icontains=query)
-            | Q(code__icontains=query)
-            | Q(client__name__icontains=query)
-        )
+        queryset = Project.objects.select_related("client")
         if self.is_client_user(user):
             queryset = queryset.filter(client=user)
+        queryset = self.apply_ranked_search(
+            queryset,
+            query,
+            [
+                ("name", "A"),
+                ("code", "B"),
+                ("client__name", "C"),
+            ],
+        )
 
         return self.search_values(
             queryset,
@@ -157,14 +174,27 @@ class GlobalSearchView(APIView):
         )
 
     def task_queryset(self, query, user):
-        queryset = Task.objects.select_related("project", "project__client").filter(
-            Q(name__icontains=query)
-            | Q(id__icontains=query)
-            | Q(project__name__icontains=query)
-            | Q(project__code__icontains=query)
+        queryset = Task.objects.select_related(
+            "project",
+            "project__client",
+            "purchase_order",
+            "purchase_order__vendor",
         )
         if self.is_client_user(user):
             queryset = queryset.filter(project__client=user)
+        queryset = self.apply_ranked_search(
+            queryset,
+            query,
+            [
+                ("name", "A"),
+                ("description_text", "B"),
+                ("project__name", "C"),
+                ("project__code", "C"),
+                ("purchase_order__code", "C"),
+                ("purchase_order__vendor__name", "D"),
+                ("id", "D"),
+            ],
+        )
 
         return self.search_values(
             queryset,
@@ -178,11 +208,15 @@ class GlobalSearchView(APIView):
         if self.is_client_user(user):
             return None
 
-        queryset = User.objects.filter(role=UserRoleChoices.CLIENT).filter(
-            Q(name__icontains=query)
-            | Q(email__icontains=query)
-            | Q(code__icontains=query)
-            | Q(phone__icontains=query)
+        queryset = self.apply_ranked_search(
+            User.objects.filter(role=UserRoleChoices.CLIENT),
+            query,
+            [
+                ("name", "A"),
+                ("email", "B"),
+                ("code", "B"),
+                ("phone", "C"),
+            ],
         )
 
         return self.search_values(
@@ -201,15 +235,20 @@ class GlobalSearchView(APIView):
                 output_field=CharField(),
             )
         )
-        queryset = queryset.filter(
-            Q(search_code__icontains=query)
-            | Q(client__name__icontains=query)
-            | Q(client__email__icontains=query)
-            | Q(project__name__icontains=query)
-            | Q(project__code__icontains=query)
-        )
         if self.is_client_user(user):
             queryset = queryset.filter(client=user)
+        queryset = self.apply_ranked_search(
+            queryset,
+            query,
+            [
+                ("search_code", "A"),
+                ("name", "B"),
+                ("client__name", "B"),
+                ("client__email", "C"),
+                ("project__name", "C"),
+                ("project__code", "D"),
+            ],
+        )
 
         return self.search_values(
             queryset,
@@ -229,25 +268,33 @@ class GlobalSearchView(APIView):
             "sale_order__client",
             "sale_order__project",
         ).annotate(
-            code_text=Coalesce(
-                Cast("code", CharField()),
-                Value(""),
+            po_label=Concat(
+                Value("PO-"),
+                Coalesce(
+                    Cast("code", CharField()),
+                    Cast("id", CharField()),
+                    output_field=CharField(),
+                ),
                 output_field=CharField(),
             )
-        )
-        queryset = queryset.filter(
-            Q(code_text__icontains=query)
-            | Q(vendor__name__icontains=query)
-            | Q(tracking_number__icontains=query)
-            | Q(task__name__icontains=query)
-            | Q(task__project__name__icontains=query)
-            | Q(sale_order__project__name__icontains=query)
         )
         if self.is_client_user(user):
             queryset = queryset.filter(
                 Q(task__project__client=user)
                 | Q(sale_order__client=user)
             )
+        queryset = self.apply_ranked_search(
+            queryset,
+            query,
+            [
+                ("po_label", "A"),
+                ("vendor__name", "B"),
+                ("tracking_number", "C"),
+                ("task__name", "C"),
+                ("task__project__name", "D"),
+                ("sale_order__project__name", "D"),
+            ],
+        )
 
         return self.search_values(
             queryset,
@@ -255,17 +302,50 @@ class GlobalSearchView(APIView):
             object_id="id",
             label="po_label",
             subtitle="vendor__name",
-            extra_annotations={
-                "po_label": Concat(
-                    Value("PO-"),
-                    Coalesce(
-                        Cast("code", CharField()),
-                        Cast("id", CharField()),
-                        output_field=CharField(),
-                    ),
-                    output_field=CharField(),
-                )
-            },
+        )
+
+    def apply_ranked_search(self, queryset, query, weighted_fields):
+        search_query = SearchQuery(
+            query,
+            search_type=SEARCH_TYPE,
+            config=SEARCH_CONFIG,
+        )
+        aliases = {
+            f"search_text_{index}": Coalesce(
+                Cast(field, TextField()),
+                Value(""),
+                output_field=TextField(),
+            )
+            for index, (field, _weight) in enumerate(weighted_fields)
+        }
+        queryset = queryset.alias(**aliases)
+
+        search_vector = None
+        similarity_expressions = []
+        contains_filter = Q()
+        for index, (_field, weight) in enumerate(weighted_fields):
+            alias = f"search_text_{index}"
+            vector = SearchVector(alias, weight=weight, config=SEARCH_CONFIG)
+            search_vector = vector if search_vector is None else search_vector + vector
+            similarity_expressions.extend(
+                [
+                    TrigramSimilarity(alias, query),
+                    TrigramWordSimilarity(query, alias),
+                ]
+            )
+            contains_filter |= Q(**{f"{alias}__icontains": query})
+
+        return (
+            queryset.annotate(
+                search=search_vector,
+                rank=SearchRank(F("search"), search_query, normalization=2),
+                sim=Greatest(*similarity_expressions),
+            )
+            .filter(
+                Q(rank__gte=MIN_RANK)
+                | Q(sim__gte=MIN_SIMILARITY)
+                | contains_filter
+            )
         )
 
     def search_values(
@@ -291,6 +371,8 @@ class GlobalSearchView(APIView):
                 Value(""),
                 output_field=CharField(),
             ),
+            "rank": F("rank"),
+            "sim": F("sim"),
         }
         if extra_annotations:
             queryset = queryset.annotate(**extra_annotations)
@@ -304,5 +386,7 @@ class GlobalSearchView(APIView):
                 "label",
                 "subtitle",
                 "created_at",
+                "rank",
+                "sim",
             )
         )
