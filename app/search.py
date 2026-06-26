@@ -12,6 +12,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from billing.models import Invoice
+from client.models import Shipment
 from project.models import Project, Task
 from purchase_order.models import Order as PurchaseOrder
 from user.constants import UserRoleChoices
@@ -32,6 +33,7 @@ CONTENT_TYPE_GROUPS = {
     "client": "clients",
     "invoice": "invoices",
     "purchase_order": "purchase_orders",
+    "shipping": "shipping",
 }
 
 CONTENT_TYPE_ALIASES = {
@@ -49,6 +51,9 @@ CONTENT_TYPE_ALIASES = {
     "purchase-orders": "purchase_order",
     "po": "purchase_order",
     "pos": "purchase_order",
+    "shipping": "shipping",
+    "shipment": "shipping",
+    "shipments": "shipping",
 }
 
 
@@ -133,6 +138,7 @@ class GlobalSearchView(APIView):
             "client": self.client_queryset,
             "invoice": self.invoice_queryset,
             "purchase_order": self.purchase_order_queryset,
+            "shipping": self.shipping_queryset,
         }
 
         for content_type in content_types:
@@ -302,6 +308,55 @@ class GlobalSearchView(APIView):
             object_id="id",
             label="po_label",
             subtitle="vendor__name",
+        )
+
+    def shipping_queryset(self, query, user):
+        queryset = Shipment.objects.select_related(
+            "client",
+            "order",
+            "task",
+            "task__project",
+            "task__project__client",
+        ).annotate(
+            shipping_label=Concat(
+                Value("SHP-"),
+                Coalesce(
+                    Cast("code", CharField()),
+                    LPad(Cast("id", CharField()), 3, Value("0")),
+                    output_field=CharField(),
+                ),
+                output_field=CharField(),
+            )
+        )
+        if self.is_client_user(user):
+            queryset = queryset.filter(
+                Q(client=user)
+                | Q(order__client=user)
+                | Q(task__project__client=user)
+            )
+        queryset = self.apply_ranked_search(
+            queryset,
+            query,
+            [
+                ("shipping_label", "A"),
+                ("tracking_number", "A"),
+                ("shipstation_shipment_id", "B"),
+                ("recipient", "B"),
+                ("client__name", "C"),
+                ("order__code", "C"),
+                ("task__name", "D"),
+                ("task__project__name", "D"),
+                ("status", "D"),
+                ("ship_via", "D"),
+            ],
+        )
+
+        return self.search_values(
+            queryset,
+            content_type="shipping",
+            object_id="id",
+            label="shipping_label",
+            subtitle="tracking_number",
         )
 
     def apply_ranked_search(self, queryset, query, weighted_fields):
