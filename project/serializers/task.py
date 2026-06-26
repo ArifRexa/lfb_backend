@@ -530,6 +530,7 @@ class ProductionTimelineSerializer(serializers.Serializer):
 
     id = serializers.IntegerField()
     code = serializers.CharField()
+    client = serializers.DictField(source="_client")
     task = serializers.DictField(source="_task")
     purchase_orders = serializers.ListField(source="_purchase_orders")
     shipments = serializers.ListField(source="_shipments")
