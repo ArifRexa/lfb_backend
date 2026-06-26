@@ -1607,6 +1607,16 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 ),
                 default=None,
             ),
+            _client=Case(
+                When(
+                    client__isnull=False,
+                    then=JSONObject(
+                        id=F("client__id"),
+                        name=F("client__name"),
+                    ),
+                ),
+                default=None,
+            ),
             _purchase_orders=ArraySubquery(po_subq),
             _shipments=ArraySubquery(shp_subq),
             due_date=F("desired_delivery_date"),
@@ -1615,6 +1625,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             "id",
             "code",
             "_task",
+            "_client",
             "_purchase_orders",
             "_shipments",
             "order_date",
