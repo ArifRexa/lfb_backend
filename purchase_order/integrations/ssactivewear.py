@@ -17,11 +17,13 @@ from purchase_order.schemas.ssactivewear import (
 )
 from user.models import Address
 import pandas as pd
+from environs import Env
+
+env = Env()
+env.read_env()
 
 __base_url = "https://api.ssactivewear.com"
-__client = httpx.Client(
-    auth=(os.getenv("S_AND_S_ACCOUNT_ID"), os.getenv("S_AND_S_API_KEY"))
-)
+__client = httpx.Client(auth=(env.str("SNS_ACCOUNT_ID"), env.str("SNS_API_KEY")))
 
 
 def __execute(method, path, params={}, json={}):
@@ -119,11 +121,11 @@ class SSActiveWearIntegration(VendorIntegration):
 
     @property
     def auth(self) -> httpx.Auth | tuple[str, str] | None:
-        assert os.getenv("S_AND_S_ACCOUNT_ID") and os.getenv("S_AND_S_API_KEY"), (
-            "S_AND_S_ACCOUNT_ID and S_AND_S_API_KEY must be set"
+        assert os.getenv("SNS_ACCOUNT_ID") and os.getenv("SNS_API_KEY"), (
+            "SNS_ACCOUNT_ID and SNS_API_KEY must be set"
         )
         return httpx.BasicAuth(
-            os.getenv("S_AND_S_ACCOUNT_ID", ""), os.getenv("S_AND_S_API_KEY", "")
+            os.getenv("SNS_ACCOUNT_ID", ""), os.getenv("SNS_API_KEY", "")
         )
 
     def list_orders(
@@ -362,7 +364,7 @@ class SSActiveWearIntegration(VendorIntegration):
             "shipBlind": order.is_blind_shipping,
             "poNumber": order.code,
             "emailConfirmation": "scout@wearelfb.com",
-            "testOrder": True,  # TODO: REMOVE or set False
+            "testOrder": env.bool("SNS_TEST_ORDER_ENABLED", True),
             "autoselectWarehouse": True,
             "terms": "Net 30",
             "shipByDate": order.due_date.isoformat()

@@ -118,8 +118,8 @@ Standalone invoice extraction endpoint:
 
 ## Important settings, env vars, or operational assumptions
 - S&S integration requires env vars:
-  - `S_AND_S_ACCOUNT_ID`
-  - `S_AND_S_API_KEY`
+  - `SNS_ACCOUNT_ID`
+  - `SNS_API_KEY`
 - `Vendor.path_place_order` must be a valid dotted import path (`module:function`) for automatic placement on status transition to `placed`.
 - `prepopulate` depends on `project.Task` having `project`, `customer_order`, and optionally existing `purchase_order` linkage (inferred from query/select usage).
 - `extract-*` invoice endpoints require PDF uploads; non-PDF files are rejected.
