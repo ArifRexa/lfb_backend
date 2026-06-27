@@ -603,10 +603,18 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
-            task_response = super().destroy(request, *args, **kwargs)
+            if task.customer_order | task.purchase_order | task.shipment:
+                raise ValidationError(
+                    "Task cannot be deleted because it is used in other records, i.e. Customer Order, Purchase Order, Shipment."
+                )
+            task.is_active = False
+            task.save(update_fields=["is_active"])
             # Publish real time event to Channels
             RealtimeService.publish("task_deleted", {"task_id": task.id})
-            return task_response
+            return response.Response(
+                status=status.HTTP_204_NO_CONTENT,
+                data={"detail": "Task deleted successfully"},
+            )
 
         except (ProtectedError, RestrictedError, IntegrityError):
             return response.Response(
