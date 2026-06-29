@@ -22,7 +22,7 @@ from project.constants import (
 )
 from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
 import warnings
-
+from django.db.models import Q
 
 warnings.filterwarnings("ignore", category=MarkupResemblesLocatorWarning)
 
@@ -32,10 +32,11 @@ USER_MODEL = "user.User"
 
 class SubTaskManager(ModelManager):
     def get_queryset(self):
+        # exclude archived and inactive tasks
         return (
             super()
             .get_queryset()
-            .exclude(status=TaskStatusChoices.ARCHIVED)
+            .exclude(Q(status=TaskStatusChoices.ARCHIVED) | Q(is_active=False))
             .filter(parent__isnull=False)
         )
 
@@ -47,7 +48,11 @@ class TaskRevisionManager(ModelManager):
 
 class TaskModelManager(ModelManager):
     def get_queryset(self):
-        return super().get_queryset().exclude(status=TaskStatusChoices.ARCHIVED)
+        return (
+            super()
+            .get_queryset()
+            .exclude(Q(status=TaskStatusChoices.ARCHIVED) | Q(is_active=False))
+        )
 
 
 class TaskArchiveManager(ModelManager):
@@ -316,7 +321,9 @@ class Task(ModelMixin, Timer):
     is_billable = models.BooleanField(
         default=False, help_text="if the task is ready for billing."
     )
-    order = models.PositiveIntegerField(default=0, help_text="Order of the task in the list")
+    order = models.PositiveIntegerField(
+        default=0, help_text="Order of the task in the list"
+    )
 
     # @property
     # def needs_billing(self) -> bool:

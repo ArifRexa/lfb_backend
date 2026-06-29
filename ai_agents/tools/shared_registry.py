@@ -37,6 +37,7 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         GetUserChatSessionsTool,
         GetChatSessionMessagesTool,
     )
+    from ai_agents.tools.interactive_tools import PresentInteractiveTool
 
     tools = [
         SmartSearchTool(),
@@ -56,6 +57,8 @@ def _build_shared_tools() -> dict[str, BaseTool]:
         # Chat history (staff-only — tools self-gate by role).
         GetUserChatSessionsTool(),
         GetChatSessionMessagesTool(),
+        # Interactive UI presenter — universal, available to every agent.
+        PresentInteractiveTool(),
     ]
     return {t.name: t for t in tools}
 
@@ -67,6 +70,7 @@ UNIVERSAL_SHARED_TOOLS: list[str] = [
     "vault_read_note",
     "vault_backlinks",
     "vault_list_by_tag",
+    "present_interactive",
 ]
 
 

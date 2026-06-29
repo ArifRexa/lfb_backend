@@ -17,7 +17,14 @@ from django.db.models import (
     Sum,
     Value,
 )
-from django.db.models.functions import JSONObject, Extract, Round, Coalesce, Cast, TruncDate
+from django.db.models.functions import (
+    JSONObject,
+    Extract,
+    Round,
+    Coalesce,
+    Cast,
+    TruncDate,
+)
 
 from django.utils.dateparse import parse_date, parse_duration
 from django.utils import timezone
@@ -596,10 +603,18 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
-            task_response = super().destroy(request, *args, **kwargs)
+            if task.customer_order | task.purchase_order | task.shipment:
+                raise ValidationError(
+                    "Task cannot be deleted because it is used in other records, i.e. Customer Order, Purchase Order, Shipment."
+                )
+            task.is_active = False
+            task.save(update_fields=["is_active"])
             # Publish real time event to Channels
             RealtimeService.publish("task_deleted", {"task_id": task.id})
-            return task_response
+            return response.Response(
+                status=status.HTTP_204_NO_CONTENT,
+                data={"detail": "Task deleted successfully"},
+            )
 
         except (ProtectedError, RestrictedError, IntegrityError):
             return response.Response(
@@ -1607,6 +1622,26 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 ),
                 default=None,
             ),
+            _client=Case(
+                When(
+                    client__isnull=False,
+                    then=JSONObject(
+                        id=F("client__id"),
+                        name=F("client__name"),
+                        company=Case(
+                            When(
+                                client__company__isnull=False,
+                                then=JSONObject(
+                                    id=F("client__company_id"),
+                                    name=F("client__company__name"),
+                                ),
+                            ),
+                            default=None,
+                        ),
+                    ),
+                ),
+                default=None,
+            ),
             _purchase_orders=ArraySubquery(po_subq),
             _shipments=ArraySubquery(shp_subq),
             due_date=F("desired_delivery_date"),
@@ -1615,6 +1650,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             "id",
             "code",
             "_task",
+            "_client",
             "_purchase_orders",
             "_shipments",
             "order_date",

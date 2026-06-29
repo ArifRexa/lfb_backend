@@ -51,7 +51,7 @@ class GetAttentionItemsTool(BaseTool):
 
         # 1. Overdue tasks
         overdue_qs = Task.objects.select_related("project", "assignee").filter(
-            due_date__lt=today
+            due_at__date__lt=today
         ).exclude(
             status__in=[TaskStatusChoices.COMPLETED, TaskStatusChoices.CANCELLED, TaskStatusChoices.ARCHIVED]
         )
@@ -59,15 +59,15 @@ class GetAttentionItemsTool(BaseTool):
             overdue_qs = overdue_qs.filter(assignee_id=user_id)
 
         overdue_tasks = []
-        for t in overdue_qs.order_by("due_date")[:10]:
+        for t in overdue_qs.order_by("due_at")[:10]:
             overdue_tasks.append({
                 "id": t.id,
                 "name": t.name,
                 "project": t.project.name if t.project else None,
                 "assignee": t.assignee.name if t.assignee else None,
-                "due_date": str(t.due_date),
+                "due_date": str(t.due_at.date()) if t.due_at else None,
                 "status": t.status,
-                "days_overdue": (today - t.due_date).days,
+                "days_overdue": (today - t.due_at.date()).days if t.due_at else None,
             })
         result["overdue_tasks"] = {"count": overdue_qs.count(), "items": overdue_tasks}
 
@@ -90,7 +90,7 @@ class GetAttentionItemsTool(BaseTool):
 
         # 3. Tasks due today
         due_today_qs = Task.objects.select_related("project", "assignee").filter(
-            due_date=today
+            due_at__date=today
         ).exclude(
             status__in=[TaskStatusChoices.COMPLETED, TaskStatusChoices.CANCELLED, TaskStatusChoices.ARCHIVED]
         )
@@ -155,8 +155,8 @@ class GetWeeklyRiskTool(BaseTool):
 
         # 1. Tasks due this week not started
         at_risk_tasks = Task.objects.select_related("project", "assignee").filter(
-            due_date__gte=today,
-            due_date__lte=week_end,
+            due_at__date__gte=today,
+            due_at__date__lte=week_end,
             status=TaskStatusChoices.PENDING,
         )
         tasks_list = []
@@ -166,15 +166,15 @@ class GetWeeklyRiskTool(BaseTool):
                 "name": t.name,
                 "project": t.project.name if t.project else None,
                 "assignee": t.assignee.name if t.assignee else None,
-                "due_date": str(t.due_date),
+                "due_date": str(t.due_at.date()) if t.due_at else None,
                 "status": t.status,
             })
         result["tasks_due_not_started"] = {"count": at_risk_tasks.count(), "items": tasks_list}
 
         # 2. Projects with upcoming deadlines
         projects_at_risk = Project.objects.select_related("client").filter(
-            due_date__gte=today,
-            due_date__lte=week_end,
+            desired_due_date__gte=today,
+            desired_due_date__lte=week_end,
         ).exclude(
             status__in=[ProjectStatusChoices.COMPLETED, ProjectStatusChoices.CANCELLED, ProjectStatusChoices.ARCHIVED]
         )
@@ -188,7 +188,7 @@ class GetWeeklyRiskTool(BaseTool):
                 "name": p.name,
                 "code": p.code,
                 "client": p.client.name if p.client else None,
-                "due_date": str(p.due_date) if p.due_date else None,
+                "due_date": str(p.desired_due_date) if p.desired_due_date else None,
                 "status": p.status,
                 "incomplete_tasks": incomplete,
             })
@@ -196,7 +196,7 @@ class GetWeeklyRiskTool(BaseTool):
 
         # 3. Already overdue count
         overdue_count = Task.objects.filter(
-            due_date__lt=today
+            due_at__date__lt=today
         ).exclude(
             status__in=[TaskStatusChoices.COMPLETED, TaskStatusChoices.CANCELLED, TaskStatusChoices.ARCHIVED]
         ).count()
@@ -320,7 +320,7 @@ class GetPersonalSummaryTool(BaseTool):
         my_tasks = Task.objects.filter(assignee_id=user_id).select_related("project")
 
         # Due today
-        due_today = my_tasks.filter(due_date=today).exclude(
+        due_today = my_tasks.filter(due_at__date=today).exclude(
             status__in=[TaskStatusChoices.COMPLETED, TaskStatusChoices.CANCELLED]
         )
         result["due_today"] = [{
@@ -330,12 +330,12 @@ class GetPersonalSummaryTool(BaseTool):
         } for t in due_today[:10]]
 
         # Overdue
-        overdue = my_tasks.filter(due_date__lt=today).exclude(
+        overdue = my_tasks.filter(due_at__date__lt=today).exclude(
             status__in=[TaskStatusChoices.COMPLETED, TaskStatusChoices.CANCELLED, TaskStatusChoices.ARCHIVED]
         )
         result["overdue"] = [{
             "id": t.id, "name": t.name,
-            "days_overdue": (today - t.due_date).days,
+            "days_overdue": (today - t.due_at.date()).days if t.due_at else None,
             "project": t.project.name if t.project else None,
         } for t in overdue[:10]]
 

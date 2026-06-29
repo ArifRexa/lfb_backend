@@ -58,10 +58,22 @@ from ai_agents.tools.fireflies_tools import (
 )
 
 from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.agents.flow_completion import CompletionSpec, detect_completion
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.agents.base import get_llm
 
 logger = logging.getLogger(__name__)
+
+# A successful create_quote completes the quote flow. The brain uses this to
+# hand back and advance a chained plan; standalone use cleanly ends the flow.
+_QUOTE_COMPLETION = [
+    CompletionSpec(
+        tool_name="create_quote",
+        done_reason="quote_created",
+        data_keys={"quote_id": "id", "quote_number": "code", "quote_status": "status"},
+        nested_keys={"quote_total": ("financials", "total")},
+    ),
+]
 
 
 class QuoteAgent:
@@ -520,7 +532,10 @@ confirmed cost values. The deterministic step computes prices and shows the prev
 
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}
-        return self._classify_response(ai_message, updated_state)
+        decision = self._classify_response(ai_message, updated_state)
+        # Mark the turn done once a quote is actually created so the Bravo Brain
+        # can hand back and continue a chained plan (e.g. quote → proposal).
+        return detect_completion(tool_results, _QUOTE_COMPLETION, decision)
 
     def get_tool_by_name(self, name: str) -> BaseTool | None:
         for tool in self.tools:

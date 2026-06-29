@@ -70,6 +70,23 @@ class ClientProfile(ModelMixin):
     )
 
 
+class AdditionalStoreInfo(ModelMixin):
+    store_name = models.CharField(max_length=255)
+    client = models.OneToOneField(
+        USER_MODEL,
+        on_delete=models.CASCADE,
+        limit_choices_to={"role": UserRoleChoices.CLIENT},
+        related_name="additional_store_info",
+    )
+    last_week_sells_info = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        ordering = ["store_name"]
+
+    def __str__(self):
+        return f"{self.store_name} - {self.client.email}"
+
+
 # WF16 — Client onboarding checklist
 # Mirrors the HandoffChecklist JSONField shape (steps with name/completed/note)
 # so the frontend + agents can treat both uniformly. One row per ClientProfile;
