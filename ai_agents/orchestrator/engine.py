@@ -124,6 +124,43 @@ def _should_escape_active_agent(message: str, active_agent_name: str) -> bool:
     return False
 
 
+# Internal control markers agents embed for the orchestrator that must NEVER
+# reach the user. Stripped centrally in _finalize_response.
+_INTERNAL_MARKERS = ("READY_TO_CREATE_PROJECT",)
+_INTERNAL_MARKER_RE = _re.compile(
+    r"`{0,3}\s*(?:" + "|".join(_re.escape(m) for m in _INTERNAL_MARKERS) + r")\s*`{0,3}"
+)
+
+
+def _strip_internal_markers(text: str) -> str:
+    """Remove internal control tokens (and any code-fence wrapping them) from a
+    user-facing string, collapsing the whitespace they leave behind."""
+    if not text:
+        return text
+    cleaned = _INTERNAL_MARKER_RE.sub("", text)
+    # Collapse blank lines / stray fences left after removal.
+    lines = [ln for ln in cleaned.splitlines() if ln.strip() not in ("", "```")]
+    return "\n".join(lines).strip() if lines else cleaned.strip()
+
+
+def _loads_lenient(body: str) -> dict:
+    """json.loads that tolerates trailing text after the JSON object.
+
+    When an agent drops the closing ``` fence, the regex body can capture
+    extra prose after the object. Try a clean parse first; on failure, fall
+    back to the outermost ``{ … }`` slice so a valid object still parses.
+    """
+    body = (body or "").strip()
+    try:
+        return json.loads(body)
+    except Exception:
+        start = body.find("{")
+        end = body.rfind("}")
+        if start != -1 and end > start:
+            return json.loads(body[start : end + 1])
+        raise
+
+
 USER_CONTEXT_TOOLS = {"remember_preference"}
 
 # Tools where user_id should DEFAULT to the current user if the LLM didn't
@@ -342,6 +379,10 @@ class AgentOrchestrator:
         # Additive: holds a data_table interactive payload to emit at finalize
         # time. If None, the legacy markdown response flows through unchanged.
         self._pending_table: dict | None = None
+        # Additive: holds an interactive payload produced by the
+        # `present_interactive` tool (choice/confirmation/form), emitted at
+        # finalize time. Replaces fragile JSON-in-prose for agents that adopt it.
+        self._pending_interactive: dict | None = None
         # Idempotency guard: recent (parent, child, reason_hash) handoffs
         # completed in this session turn — blocks re-delegation loops.
         self._recent_handoffs: set[tuple[str, str, str]] = set()
@@ -618,6 +659,16 @@ class AgentOrchestrator:
                 "Approval request not found or already resolved"
             )
             return
+
+        # Re-resolve the agent that owns the tool BEFORE executing. The approval
+        # arrives on a later message, by which point the in-memory active_agent
+        # may have been cleared or restored (e.g. the Bravo Brain executor
+        # restores active_agent after each step). Rebuilding from the operation's
+        # agent_name guarantees _execute_tool finds the tool regardless.
+        if operation.agent_name and operation.agent_name in AGENT_REGISTRY:
+            owner = await sync_to_async(self.supervisor.get_agent)(operation.agent_name)
+            if owner is not None:
+                self.active_agent = owner
 
         if approved:
             # --- Workflow approval ---
@@ -1603,6 +1654,13 @@ class AgentOrchestrator:
                             result, tc["name"]
                         )
 
+                    # Capture an interactive card produced by present_interactive.
+                    if (
+                        isinstance(result, dict)
+                        and result.get("_interactive_ui")
+                    ):
+                        self._pending_interactive = result["_interactive_ui"]
+
                     # Capture data-table-friendly tool results. Any failure in
                     # the builder falls back silently to the markdown reply.
                     if (
@@ -1911,6 +1969,23 @@ class AgentOrchestrator:
                     "message": "Would you like to upload any reference files or images for this project?",
                 }
             )
+
+        # --- Bravo Brain hand-back (Phase 2 chaining) ---
+        # If the brain delegated this flow as one step of a multi-step plan
+        # (e.g. the proposal pipeline: quote → proposal), let it record the
+        # result and advance to the next step instead of ending here. The
+        # flow's own completion message + events have already been emitted
+        # above; the brain takes over from the now-supervisor state.
+        if getattr(settings, "BRAVO_BRAIN_ENABLED", False) and not self._cancelled:
+            try:
+                from ai_agents.brain.brain import BravoBrain
+
+                brain = BravoBrain(self)
+                if await brain.has_delegation_pause_for(agent_name):
+                    st = await self.load_state()
+                    await brain.resume_after_delegation(agent_name, done_data, st)
+            except Exception as exc:
+                logger.warning("[brain] delegation hand-back failed: %s", exc)
 
     @staticmethod
     def _handoff_key(parent: str, target: str, reason: str) -> tuple[str, str, str]:
@@ -2364,8 +2439,14 @@ class AgentOrchestrator:
                 else:
                     content = json.dumps({"rejected": True, "reason": op.error_message})
 
+                # Carry the tool name so agents can detect flow completion by
+                # tool (see ai_agents/agents/flow_completion.py).
                 all_tool_results.append(
-                    ToolMessage(content=content, tool_call_id=tool_call_id)
+                    ToolMessage(
+                        content=content,
+                        tool_call_id=tool_call_id,
+                        name=op.tool_name,
+                    )
                 )
 
             if all_tool_results:
@@ -2546,6 +2627,12 @@ class AgentOrchestrator:
         ai_message = decision["ai_message"]
         content = coerce_to_text(ai_message.content if hasattr(ai_message, "content") else "")
 
+        # Strip internal control markers that some agents embed for the
+        # orchestrator (e.g. the project-creation readiness signal). The
+        # dedicated chatbot consumer stripped these, but the brain/orchestrator
+        # path did not — so they leaked to users. Sanitize centrally here.
+        content = _strip_internal_markers(content)
+
         if not content:
             content = "I'm not sure how to respond to that."
 
@@ -2644,10 +2731,26 @@ class AgentOrchestrator:
             except Exception:
                 pass  # some AIMessage subclasses may be frozen; guards still work via `content` var
 
+        # Persist the structured envelope (chips / quick_actions) into message
+        # metadata so it survives a reload — loadMessages() on the frontend
+        # reads metadata.chips / metadata.quick_actions to re-render them.
+        # Without this the chips emit over the socket but vanish on refresh.
+        save_metadata: dict = {}
+        if bravo_reply is not None:
+            try:
+                frame_payload = serialize_for_frame(bravo_reply)
+                if frame_payload.get("chips"):
+                    save_metadata["chips"] = frame_payload["chips"]
+                if frame_payload.get("quick_actions"):
+                    save_metadata["quick_actions"] = frame_payload["quick_actions"]
+            except Exception as meta_exc:
+                logger.debug("chip metadata build failed: %s", meta_exc)
+
         await sync_to_async(self.session_manager.save_message)(
             role="assistant",
             content=content,
             agent_name=agent_name,
+            metadata=save_metadata or None,
         )
 
         async def _emit_chips_if_any() -> None:
@@ -2673,6 +2776,18 @@ class AgentOrchestrator:
             ):
                 interactive_data["text_before"] = first_line
             await self.callbacks.on_interactive(interactive_data)
+            await _emit_chips_if_any()
+            await self.callbacks.on_status("complete")
+            return
+
+        # Interactive card produced by the present_interactive tool. Emit it
+        # directly (no text-parsing) with the agent's prose as the lead-in.
+        if self._pending_interactive:
+            interactive_payload = self._pending_interactive
+            self._pending_interactive = None
+            if content:
+                interactive_payload["text_before"] = content
+            await self.callbacks.on_interactive(interactive_payload)
             await _emit_chips_if_any()
             await self.callbacks.on_status("complete")
             return
@@ -2838,34 +2953,66 @@ class AgentOrchestrator:
         """Parse agent response for interactive UI structures."""
         import re
 
-        json_block_pattern = r"```json\s*\n(.*?)\n\s*```"
-        matches = re.findall(json_block_pattern, content, re.DOTALL)
+        from ai_agents.schemas.interactive_messages import (
+            RECOGNISED_TYPES,
+            validate_interactive,
+        )
 
-        if matches:
+        # The closing ``` is OPTIONAL — agents (esp. the creation wizard) often
+        # emit the opening ```json fence + payload but drop the closing fence,
+        # which used to leak the raw JSON into the chat. Match the body up to a
+        # closing fence OR end-of-string.
+        json_block_pattern = r"```json[ \t]*\n(.*?)(?:\n[ \t]*```|\s*\Z)"
+
+        def _finalize(text: str, interactive: dict | None) -> tuple[str, dict | None]:
+            text = re.sub(
+                r"\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$",
+                "",
+                text,
+                flags=re.IGNORECASE,
+            )
+            return text.strip(), interactive
+
+        # Scan ALL json blocks (not just the first) and use the first one that
+        # is a recognised, valid interactive payload. A non-interactive code
+        # sample earlier in the message no longer hides a real choice block.
+        # Blocks that LOOK interactive (recognised `type`) but fail validation
+        # are stripped anyway so malformed JSON never leaks to the user.
+        stale_blocks: list[str] = []
+        for match in re.finditer(json_block_pattern, content, re.DOTALL):
+            block = match.group(0)
             try:
-                interactive_data = json.loads(matches[0])
-
-                if interactive_data.get("type") in [
-                    "choice",
-                    "multi_select",
-                    "form",
-                    "confirmation",
-                    "email_list",
-                ]:
-                    cleaned_content = re.sub(
-                        json_block_pattern, "", content, count=1, flags=re.DOTALL
-                    )
-                    cleaned_content = re.sub(
-                        r"\n*\s*(Please select.*?[!.]|Which.*?would you like.*?[!.])\s*$",
-                        "",
-                        cleaned_content,
-                        flags=re.IGNORECASE,
-                    )
-                    cleaned_content = cleaned_content.strip()
-                    return cleaned_content, interactive_data
-
+                parsed = _loads_lenient(match.group(1))
             except Exception as e:
                 logger.debug("Failed to parse interactive message JSON: %s", e)
+                continue
+
+            if not isinstance(parsed, dict) or parsed.get("type") not in RECOGNISED_TYPES:
+                continue  # plain code sample — leave it for markdown rendering
+
+            interactive_data = validate_interactive(parsed)
+            if interactive_data is None:
+                # Recognised interactive type but malformed — strip it so the
+                # user never sees raw broken JSON, and keep looking.
+                logger.warning(
+                    "[interactive] dropping malformed '%s' payload",
+                    parsed.get("type"),
+                )
+                stale_blocks.append(block)
+                continue
+
+            cleaned_content = content.replace(block, "", 1)
+            for stale in stale_blocks:
+                cleaned_content = cleaned_content.replace(stale, "", 1)
+            return _finalize(cleaned_content, interactive_data)
+
+        # No valid interactive block — but strip any malformed interactive
+        # blocks we found so their raw JSON doesn't reach the user.
+        if stale_blocks:
+            cleaned_content = content
+            for stale in stale_blocks:
+                cleaned_content = cleaned_content.replace(stale, "", 1)
+            return _finalize(cleaned_content, None)
 
         return content, None
 

@@ -1,6 +1,10 @@
+from decimal import Decimal
+
+from django.contrib.contenttypes.models import ContentType
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
+from ai_agents.models import Badge, BadgeType
 from project.constants import TaskStatusChoices
 from project.models import Task
 from purchase_order.constants import OrderStatusChoices
@@ -17,6 +21,10 @@ def _get_user_to_process_po_delivery() -> User | None:
         is_active=True,
         additional_roles__warehouse_process_po_delivery=True,
     ).first()
+
+
+def _get_jacqueline_user() -> User | None:
+    return User.objects.filter(email="jacqueline@wearelfb.com").first()
 
 
 @receiver(post_save, sender="purchase_order.Order")
@@ -37,18 +45,43 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
         return
 
     if instance.is_blind_shipping:
-        # if the PO is blind shipping, no need to create a task to process the delivery in LFB warehouse.
-        # TODO: Create a Billing Badge to Jacqueline (vendor cost x 1.40 markup)
-        pass
-    else:
-        Task.objects.create(
-            project=instance.task.project,
-            name=f"Process Delivery for PO {instance.code}",
-            description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
-            status=TaskStatusChoices.PENDING,
-            assignee=_get_user_to_process_po_delivery(),
-            purchase_order=instance,
+        jacqueline = _get_jacqueline_user()
+        if not jacqueline:
+            return
+
+        vendor_cost = instance.total
+        markup_amount = vendor_cost * Decimal("1.40")
+        content_type = ContentType.objects.get_for_model(instance)
+
+        if Badge.objects.filter(
+            content_type=content_type,
+            object_id=instance.pk,
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        ).exists():
+            return
+
+        Badge.objects.create(
+            badge_type=BadgeType.WARNING,
+            content_type=content_type,
+            object_id=instance.pk,
+            description=(
+                f"Blind shipping PO #{instance.code} delivered. "
+                f"Bill client: vendor cost ${vendor_cost:.2f} × 1.40 markup = ${markup_amount:.2f}"
+            ),
+            rule_key="blind_shipping_billing",
+            owner=jacqueline,
         )
+        return
+
+    Task.objects.create(
+        project=instance.task.project,
+        name=f"Process Delivery for PO {instance.code}",
+        description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
+        status=TaskStatusChoices.PENDING,
+        assignee=_get_user_to_process_po_delivery(),
+        purchase_order=instance,
+    )
 
 
 @receiver(post_save, sender="purchase_order.Order")

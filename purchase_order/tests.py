@@ -11,11 +11,16 @@ Run:
 
 from decimal import Decimal
 from unittest.mock import patch, MagicMock
+from django.contrib.contenttypes.models import ContentType
 from django.db.models import DecimalField, F, Sum, Value
 from django.db.models.functions import Coalesce
 from django.test import TestCase
 from django.utils import timezone
 from datetime import timedelta
+
+from ai_agents.models import Badge, BadgeType
+from client.models import Order as ClientOrder
+from client.models import OrderItem as ClientOrderItem
 from purchase_order.models import (
     Vendor,
     Order,
@@ -37,7 +42,8 @@ from purchase_order.services.followup_learning import (
 from inventory.models import Product
 from user.models import User
 from user.constants import UserRoleChoices
-from project.models import Project
+from project.models import Project, Task
+from project.constants import TaskStatusChoices
 
 
 class VendorFollowUpFieldTests(TestCase):
@@ -487,3 +493,284 @@ class CeleryBeatScheduleTests(TestCase):
             schedule["update-ssactivewear-orders"]["task"],
             "purchase_order.update_ssactivewear_orders",
         )
+
+
+class BlindShippingBadgeTests(TestCase):
+    """Tests for the blind shipping billing badge created in the create_task_to_process_po signal."""
+
+    def setUp(self):
+        self.jacqueline = User.objects.create(
+            username="jacqueline",
+            email="jacqueline@wearelfb.com",
+            name="Jacqueline Carpenter",
+            role=UserRoleChoices.ADMIN,
+            password="testpassword123",
+        )
+        self.project = Project.objects.create(name="Test Project")
+        self.vendor = Vendor.objects.create(name="Test Vendor")
+        self.product = Product.objects.create(name="Test Product")
+        self.client_order = ClientOrder.objects.create(project=self.project)
+        self.client_order_item = ClientOrderItem.objects.create(
+            order=self.client_order,
+            product=self.product,
+            quantity=10,
+        )
+
+    def _create_order(self, is_blind_shipping=False, status=OrderStatusChoices.PENDING):
+        order = Order.objects.create(
+            vendor=self.vendor,
+            order_date=timezone.now().date(),
+            status=status,
+            is_blind_shipping=is_blind_shipping,
+        )
+        task = Task.objects.create(
+            project=self.project,
+            name=f"PO {order.code}",
+            status=TaskStatusChoices.PENDING,
+        )
+        order.task = task
+        order.save(update_fields=["task"])
+        return order, task
+
+    def _create_order_item(self, order, unit_cost=Decimal("100.00"), quantity=5):
+        return OrderItem.objects.create(
+            order=order,
+            product=self.product,
+            unit_cost=unit_cost,
+            quantity=quantity,
+            client_order_item=self.client_order_item,
+        )
+
+    def test_blind_shipping_po_creates_badge(self):
+        """Blind shipping PO marked DELIVERED creates a billing badge."""
+        order, task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=5)
+        self._create_order_item(order, unit_cost=Decimal("50.00"), quantity=2)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        badge = Badge.objects.filter(
+            rule_key="blind_shipping_billing",
+            owner=self.jacqueline,
+            resolved_at__isnull=True,
+        ).first()
+
+        self.assertIsNotNone(badge)
+        self.assertEqual(badge.badge_type, BadgeType.WARNING)
+
+    def test_blind_shipping_creates_exactly_one_badge(self):
+        """Blind shipping PO creates exactly one badge."""
+        order, task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        badge_count = Badge.objects.filter(
+            rule_key="blind_shipping_billing",
+            owner=self.jacqueline,
+            resolved_at__isnull=True,
+        ).count()
+        self.assertEqual(badge_count, 1)
+
+    def test_badge_assigned_to_jacqueline(self):
+        """Billing badge is assigned to Jacqueline."""
+        order, task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        badge = Badge.objects.get(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        )
+        self.assertEqual(badge.owner, self.jacqueline)
+
+    def test_badge_description_contains_correct_billing_amount(self):
+        """Badge description includes vendor_cost and markup_amount (vendor_cost × 1.40)."""
+        order, task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=5)
+        self._create_order_item(order, unit_cost=Decimal("50.00"), quantity=2)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        badge = Badge.objects.get(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        )
+
+        vendor_cost = Decimal("100.00") * 5 + Decimal("50.00") * 2
+        expected_markup = vendor_cost * Decimal("1.40")
+
+        self.assertIn(f"vendor cost ${vendor_cost:.2f}", badge.description)
+        self.assertIn(f"${expected_markup:.2f}", badge.description)
+
+    def test_normal_po_creates_warehouse_task(self):
+        """Non-blind shipping PO creates a warehouse processing Task."""
+        order, original_task = self._create_order(is_blind_shipping=False)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        warehouse_task = Task.objects.filter(
+            purchase_order=order,
+            status=TaskStatusChoices.PENDING,
+        ).first()
+        self.assertIsNotNone(warehouse_task)
+        self.assertIn("Process Delivery for PO", warehouse_task.name)
+
+    def test_blind_shipping_does_not_create_warehouse_task(self):
+        """Blind shipping PO does NOT create a warehouse processing Task."""
+        order, original_task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        warehouse_task = Task.objects.filter(
+            purchase_order=order,
+            name__startswith="Process Delivery for PO",
+        ).first()
+        self.assertIsNone(warehouse_task)
+
+    def test_non_delivered_status_creates_nothing_blind(self):
+        """Blind shipping PO in a non-DELIVERED status creates nothing."""
+        order, task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        # status is already PENDING, just save again
+        order.save()
+
+        badge_exists = Badge.objects.filter(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        ).exists()
+        self.assertFalse(badge_exists)
+
+    def test_non_delivered_status_creates_nothing_normal(self):
+        """Normal PO in a non-DELIVERED status creates nothing."""
+        order, task = self._create_order(is_blind_shipping=False)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.save()
+
+        warehouse_task = Task.objects.filter(
+            purchase_order=order,
+            name__startswith="Process Delivery for PO",
+        ).first()
+        self.assertIsNone(warehouse_task)
+
+    def test_processed_po_creates_nothing_blind(self):
+        """Processed blind shipping PO creates no badge."""
+        order, task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.processed_at = timezone.now()
+        order.save()
+
+        badge_exists = Badge.objects.filter(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        ).exists()
+        self.assertFalse(badge_exists)
+
+    def test_processed_po_creates_nothing_normal(self):
+        """Processed normal PO creates no warehouse task."""
+        order, task = self._create_order(is_blind_shipping=False)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.processed_at = timezone.now()
+        order.save()
+
+        warehouse_task = Task.objects.filter(
+            purchase_order=order,
+            name__startswith="Process Delivery for PO",
+        ).first()
+        self.assertIsNone(warehouse_task)
+
+    def test_po_without_task_creates_nothing_blind(self):
+        """Blind shipping PO without a linked task creates nothing."""
+        order = Order.objects.create(
+            vendor=self.vendor,
+            order_date=timezone.now().date(),
+            status=OrderStatusChoices.DELIVERED,
+            is_blind_shipping=True,
+        )
+
+        badge_exists = Badge.objects.filter(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        ).exists()
+        self.assertFalse(badge_exists)
+
+    def test_po_without_task_creates_nothing_normal(self):
+        """Normal PO without a linked task creates nothing."""
+        order = Order.objects.create(
+            vendor=self.vendor,
+            order_date=timezone.now().date(),
+            status=OrderStatusChoices.DELIVERED,
+            is_blind_shipping=False,
+        )
+
+        warehouse_task = Task.objects.filter(
+            purchase_order=order,
+            name__startswith="Process Delivery for PO",
+        ).first()
+        self.assertIsNone(warehouse_task)
+
+    def test_duplicate_badge_not_created_on_resave(self):
+        """Re-saving a blind shipping PO while still DELIVERED does not create a duplicate badge."""
+        order, task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        badge_count_before = Badge.objects.filter(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        ).count()
+        self.assertEqual(badge_count_before, 1)
+
+        order.save()
+
+        badge_count_after = Badge.objects.filter(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        ).count()
+        self.assertEqual(badge_count_after, 1)
+
+    def test_resolved_badge_allows_new_badge_on_next_delivery(self):
+        """After a badge is resolved, a new DELIVERED event can create a fresh badge."""
+        order, task = self._create_order(is_blind_shipping=True)
+        self._create_order_item(order, unit_cost=Decimal("100.00"), quantity=1)
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        first_badge = Badge.objects.get(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        )
+        self.assertIsNotNone(first_badge)
+
+        first_badge.resolve(method="human", note="Billed")
+
+        order.status = OrderStatusChoices.PLACED
+        order.save()
+
+        order.status = OrderStatusChoices.DELIVERED
+        order.save()
+
+        second_badge = Badge.objects.filter(
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        ).first()
+        self.assertIsNotNone(second_badge)
+        self.assertNotEqual(second_badge.pk, first_badge.pk)
