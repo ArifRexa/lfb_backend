@@ -12,6 +12,7 @@ from client.models import RestockSuggestion
 from client.services.restock_suggestion import (
     build_restock_approval_url,
     build_restock_edit_url,
+    build_restock_rejection_url,
 )
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,7 @@ def build_restock_email(
     """Build the client restock email from one store's extracted sales data."""
     client_email = client.email
     # Temporary test recipient; comment out this next line when going live.
-    # client_email = "eiasin440@gmail.com"
+    client_email = "mdeaqubmia@gmail.com"
 
     client_name = client.name or client.email.split("@", 1)[0]
     total_units = sum(
@@ -61,6 +62,7 @@ def build_restock_email(
     )
     approve_url = build_restock_approval_url(restock_suggestion)
     edit_url = build_restock_edit_url(restock_suggestion)
+    reject_url = build_restock_rejection_url(restock_suggestion)
 
     html_body = f"""
     <!doctype html>
@@ -133,19 +135,19 @@ def build_restock_email(
 
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                   <tr>
-                    <td width="50%" style="padding-right:4px;">
+                    <td width="34%" style="padding-right:4px;">
                       <a href="{escape(approve_url, quote=True)}" style="display:block;padding:17px 10px;background:#ffffff;color:#000000;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">APPROVE RESTOCK</a>
                     </td>
-                    <td width="50%" style="padding-left:4px;">
+                    <td width="33%" style="padding:0 4px;">
                       <a href="{escape(edit_url, quote=True)}" style="display:block;padding:16px 10px;border:1px solid #666666;color:#ffffff;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">EDIT ORDER</a>
+                    </td>
+                    <td width="33%" style="padding-left:4px;">
+                      <a href="{escape(reject_url, quote=True)}" style="display:block;padding:16px 10px;border:1px solid #8f3434;color:#ff8b8b;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">DELETE</a>
                     </td>
                   </tr>
                 </table>
                 <p style="margin:12px 0 0;text-align:center;font-size:10px;color:#555555;">
-                  Approve ships recommended quantities. Edit lets you adjust before submitting. No login required.
-                </p>
-                <p style="margin:29px 0 0;text-align:center;font-size:11px;">
-                  <a href="#" style="color:#595959;text-decoration:underline;">No thanks, we're good this week</a>
+                  Approve ships recommended quantities. Edit lets you adjust before submitting. Delete rejects this week's suggestion. No login required.
                 </p>
 
                 <div style="height:1px;background:#242424;margin:30px 0;"></div>

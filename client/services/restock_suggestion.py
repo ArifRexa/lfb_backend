@@ -37,6 +37,10 @@ def build_restock_edit_url(restock_suggestion) -> str:
     return build_restock_action_url(restock_suggestion, "edit")
 
 
+def build_restock_rejection_url(restock_suggestion) -> str:
+    return build_restock_action_url(restock_suggestion, "reject")
+
+
 def validate_restock_action_token(
     token: str,
     restock_suggestion_id: int,
@@ -60,6 +64,10 @@ def validate_restock_approval_token(token: str, restock_suggestion_id: int) -> N
 
 def validate_restock_edit_token(token: str, restock_suggestion_id: int) -> None:
     validate_restock_action_token(token, restock_suggestion_id, "edit")
+
+
+def validate_restock_rejection_token(token: str, restock_suggestion_id: int) -> None:
+    validate_restock_action_token(token, restock_suggestion_id, "reject")
 
 
 def approve_restock_suggestion(restock_suggestion):
@@ -96,6 +104,26 @@ def review_restock_suggestion(restock_suggestion):
     restock_suggestion.reviewed_at = timezone.now()
     restock_suggestion.approved_at = None
     restock_suggestion.rejected_at = None
+    restock_suggestion.save(
+        update_fields=[
+            "status",
+            "reviewed_at",
+            "approved_at",
+            "rejected_at",
+            "updated_at",
+        ]
+    )
+    return restock_suggestion
+
+
+def reject_restock_suggestion(restock_suggestion):
+    now = timezone.now()
+    restock_suggestion.status = (
+        restock_suggestion.RestockSuggestionStatusChoices.REJECTED
+    )
+    restock_suggestion.reviewed_at = now
+    restock_suggestion.approved_at = None
+    restock_suggestion.rejected_at = now
     restock_suggestion.save(
         update_fields=[
             "status",
