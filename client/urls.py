@@ -12,7 +12,10 @@ from client.views import (
     ShipmentViewSet,
     ShipStationTrackingWebhookView,
 )
-from client.views.sales_report import SalesReportExtractView
+from client.views.sales_report import (
+    ClientAdditionalStoreInfoView,
+    SalesReportExtractView,
+)
 
 app_name = "client"
 
@@ -27,6 +30,11 @@ router.register(r"clients", ClientViewSet, basename="clients")
 router.register(r"companies", CompanyViewSet)
 urlpatterns = router.urls
 urlpatterns += [
+    path(
+        "additional-store-info/<int:client_id>/",
+        ClientAdditionalStoreInfoView.as_view(),
+        name="client-additional-store-info",
+    ),
     path(
         "sales-reports/extract/",
         SalesReportExtractView.as_view(),

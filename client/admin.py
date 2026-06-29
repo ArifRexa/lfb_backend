@@ -1,8 +1,31 @@
 from django.contrib import admin
 
-from client.models import BrandKit, ClientProfile, Order, OrderItem
+from client.models import BrandKit, ClientProfile, ClientStore, Order, OrderItem
 
 admin.site.register([BrandKit])
+
+
+@admin.register(ClientStore)
+class ClientStoreAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "store_name",
+        "client_name",
+        "client_email",
+        "updated_at",
+    )
+    search_fields = ("store_name", "client__name", "client__email")
+    autocomplete_fields = ["client"]
+    list_select_related = ["client"]
+    ordering = ["store_name"]
+
+    @admin.display(description="Client name", ordering="client__name")
+    def client_name(self, obj):
+        return obj.client.name
+
+    @admin.display(description="Client email", ordering="client__email")
+    def client_email(self, obj):
+        return obj.client.email
 
 
 class OrderItemInline(admin.TabularInline):

@@ -10,12 +10,12 @@ from zipfile import BadZipFile
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.db import transaction
-from django.db.models import Q
+from django.db.models.functions import Lower
 from django.utils.text import get_valid_filename
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from client.models import AdditionalStoreInfo
+from client.models import AdditionalStoreInfo, ClientStore
 
 
 STORE_MAP = OrderedDict(
@@ -194,60 +194,65 @@ def save_sales_report(uploaded_file) -> dict[str, str]:
 
 @transaction.atomic
 def persist_sales_report(extracted: dict) -> dict:
-    """Merge each extracted store into its AdditionalStoreInfo week history."""
+    """Save every Excel store that has a ClientStore mapping."""
     week_data = extracted["data"][0]
     week_key, stores = next(iter(week_data.items()))
     date_sheet = extracted["date_sheet"]
 
-    if not stores:
-        return {
-            "week_key": week_key,
-            "date_sheet": date_sheet,
-            "updated_records": 0,
-            "updated_stores": [],
-            "unmatched_stores": [],
-        }
-
-    store_query = Q()
-    for store_name in stores:
-        store_query |= Q(store_name__iexact=store_name)
-
-    store_info_rows = list(
-        AdditionalStoreInfo.objects.select_for_update().filter(store_query)
-    )
-    stores_by_normalized_name = {
+    excel_stores = {
         store_name.strip().casefold(): (store_name, items)
         for store_name, items in stores.items()
     }
+    store_mappings = list(
+        ClientStore.objects.select_related("client")
+        .annotate(normalized_store_name=Lower("store_name"))
+        .filter(normalized_store_name__in=list(excel_stores))
+    )
 
     updated_stores = []
-    matched_store_names = set()
-    for store_info in store_info_rows:
-        matched = stores_by_normalized_name.get(
-            store_info.store_name.strip().casefold()
+    matched_excel_names = set()
+    for store_mapping in store_mappings:
+        excel_store_name, items = excel_stores[
+            store_mapping.store_name.strip().casefold()
+        ]
+        store_info, created = (
+            AdditionalStoreInfo.objects.select_for_update().get_or_create(
+                client=store_mapping.client,
+                defaults={
+                    "store_name": store_mapping.store_name,
+                    "last_week_sells_info": {},
+                },
+            )
         )
-        if matched is None:
-            continue
-
-        extracted_store_name, items = matched
         history = normalize_sales_history(store_info.last_week_sells_info)
         history[week_key] = {
             "date": date_sheet,
             "items": items,
         }
+        store_info.store_name = store_mapping.store_name
         store_info.last_week_sells_info = history
-        store_info.save(update_fields=["last_week_sells_info", "updated_at"])
+        store_info.save(
+            update_fields=["store_name", "last_week_sells_info", "updated_at"]
+        )
 
-        updated_stores.append(store_info.store_name)
-        matched_store_names.add(extracted_store_name)
+        matched_excel_names.add(excel_store_name)
+        updated_stores.append(
+            {
+                "store_id": store_mapping.id,
+                "store_name": store_mapping.store_name,
+                "client_id": store_mapping.client_id,
+                "client_email": store_mapping.client.email,
+                "additional_store_info_created": created,
+            }
+        )
 
     return {
         "week_key": week_key,
         "date_sheet": date_sheet,
         "updated_records": len(updated_stores),
         "updated_stores": updated_stores,
-        "unmatched_stores": [
-            store_name for store_name in stores if store_name not in matched_store_names
+        "unmapped_stores": [
+            store_name for store_name in stores if store_name not in matched_excel_names
         ],
     }
 
