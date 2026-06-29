@@ -78,7 +78,8 @@ class SalesReportExtractView(APIView):
             "Save an Excel sales report locally and return its latest day data "
             "grouped by week, store, and item, matching the notebook output. "
             "Any authenticated user may upload the workbook. "
-            "Excel store names are matched to admin-managed ClientStore records, "
+            "Excel store names are matched case-insensitively to each client user's "
+            "additional_info.toast_store_identifier, "
             "then each mapped client's AdditionalStoreInfo is updated under the "
             "normalized week key."
         ),
