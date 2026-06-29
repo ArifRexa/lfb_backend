@@ -26,7 +26,7 @@ def build_restock_action_url(restock_suggestion, action: str) -> str:
     frontend_url = settings.FRONTEND_URL.rstrip("/")
     token = build_restock_action_token(restock_suggestion, action)
     query = urlencode({"action": action, "token": token})
-    return f"{frontend_url}/restock-suggestions/{restock_suggestion.id}?{query}"
+    return f"{frontend_url}/client/restock-suggestions/?{query}"
 
 
 def build_restock_approval_url(restock_suggestion) -> str:
