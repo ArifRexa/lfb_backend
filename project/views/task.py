@@ -731,6 +731,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 "purchase_order__code",
                 "customer_order__code",
                 "timer_elapsed_total",
+                "created_at",
+                "updated_at",
             ],
             rename_columns={
                 "id": "ID",
@@ -745,6 +747,8 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 "customer_order__code": "Customer Order",
                 "timer_elapsed_total": "Total Elapsed Time",
                 "parent__name": "Parent Task",
+                "created_at": "Created At",
+                "updated_at": "Updated At",
             },
             ordered_column=[
                 "id",

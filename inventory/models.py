@@ -9,8 +9,10 @@ from django.db.transaction import atomic
 from django.db.models.signals import post_migrate
 from django.dispatch import receiver
 from django.utils import timezone
+from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
+from inventory.schemas import ProductAdditionalInfo
 from inventory.integration.shopify import set_inventory_quantities
 from inventory.integration.shopify import (
     ensure_inventory_webhook,
@@ -276,6 +278,7 @@ class Product(ModelMixin):
         ordering = ["order", "name"]
 
     def save(self, *args, **kwargs):
+        self._validate_additional_info()
         instance = super().save(*args, **kwargs)
         # fire low stock alerts only when the quantity actually dropped and is now at/below the alert threshold
         # if (
@@ -288,6 +291,20 @@ class Product(ModelMixin):
         # if stock_movement := self.build_stock_movement():
         #     stock_movement.save(update_product=False)
         return instance
+
+    def _validate_additional_info(self):
+        if self.additional_info is None:
+            return
+        if not isinstance(self.additional_info, dict):
+            raise ValidationError(
+                {"additional_info": "Must be an object/dict or null."}
+            )
+        try:
+            self.additional_info = ProductAdditionalInfo(
+                **self.additional_info
+            ).to_storage()
+        except PydanticValidationError as exc:
+            raise ValidationError({"additional_info": exc.errors()})
 
     def _handle_low_stock_alert(self):
         # if stock is lower than or equal to the `alert_on_quantity`, add task and notification for the `PRODUCTION_LEAD`s and add task
