@@ -1,6 +1,10 @@
+from decimal import Decimal
+
+from django.contrib.contenttypes.models import ContentType
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
+from ai_agents.models import Badge, BadgeType
 from project.constants import TaskStatusChoices
 from project.models import Task
 from purchase_order.constants import OrderStatusChoices
@@ -18,6 +22,10 @@ def _get_user_to_process_po_delivery() -> User | None:
     ).first()
 
 
+def _get_jacqueline_user() -> User | None:
+    return User.objects.filter(email="jacqueline@wearelfb.com").first()
+
+
 @receiver(post_save, sender="purchase_order.Order")
 def create_task_to_process_po(sender, instance: Order, **kwargs):
     """
@@ -33,6 +41,36 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
         or instance.status != OrderStatusChoices.DELIVERED
     ):
         # if the new status is not `delivered`, or the PO is already processed, or there is no task, return.
+        return
+
+    if instance.is_blind_shipping:
+        jacqueline = _get_jacqueline_user()
+        if not jacqueline:
+            return
+
+        vendor_cost = instance.total
+        markup_amount = vendor_cost * Decimal("1.40")
+        content_type = ContentType.objects.get_for_model(instance)
+
+        if Badge.objects.filter(
+            content_type=content_type,
+            object_id=instance.pk,
+            rule_key="blind_shipping_billing",
+            resolved_at__isnull=True,
+        ).exists():
+            return
+
+        Badge.objects.create(
+            badge_type=BadgeType.WARNING,
+            content_type=content_type,
+            object_id=instance.pk,
+            description=(
+                f"Blind shipping PO #{instance.code} delivered. "
+                f"Bill client: vendor cost ${vendor_cost:.2f} × 1.40 markup = ${markup_amount:.2f}"
+            ),
+            rule_key="blind_shipping_billing",
+            owner=jacqueline,
+        )
         return
 
     Task.objects.create(
