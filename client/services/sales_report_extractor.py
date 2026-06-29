@@ -10,13 +10,14 @@ from zipfile import BadZipFile
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.db import transaction
-from django.db.models.functions import Lower
 from django.utils.text import get_valid_filename
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from client.models import AdditionalStoreInfo, ClientStore, RestockSuggestion
+from client.models import AdditionalStoreInfo, RestockSuggestion
 from client.services.sales_report_email import send_sales_report_restock_emails
+from user.constants import UserRoleChoices
+from user.models import User
 
 
 STORE_MAP = OrderedDict(
@@ -195,7 +196,7 @@ def save_sales_report(uploaded_file) -> dict[str, str]:
 
 @transaction.atomic
 def persist_sales_report(extracted: dict) -> dict:
-    """Save every Excel store that has a ClientStore mapping."""
+    """Save every Excel store mapped by a client's Toast identifier."""
     week_data = extracted["data"][0]
     week_key, stores = next(iter(week_data.items()))
     date_sheet = extracted["date_sheet"]
@@ -204,24 +205,41 @@ def persist_sales_report(extracted: dict) -> dict:
         store_name.strip().casefold(): (store_name, items)
         for store_name, items in stores.items()
     }
-    store_mappings = list(
-        ClientStore.objects.select_related("client")
-        .annotate(normalized_store_name=Lower("store_name"))
-        .filter(normalized_store_name__in=list(excel_stores))
-    )
+    clients_by_store = {}
+    for client in User.objects.filter(
+        role=UserRoleChoices.CLIENT,
+        additional_info__toast_store_identifier__isnull=False,
+    ).only("id", "email", "name", "additional_info"):
+        additional_info = client.additional_info or {}
+        identifier = additional_info.get("toast_store_identifier")
+        if not isinstance(identifier, str) or not identifier.strip():
+            continue
+
+        normalized_identifier = identifier.strip().casefold()
+        if normalized_identifier not in excel_stores:
+            continue
+        if normalized_identifier in clients_by_store:
+            other_client = clients_by_store[normalized_identifier]
+            raise SalesReportFormatError(
+                "Toast store identifier "
+                f"'{identifier.strip()}' is assigned to multiple clients "
+                f"({other_client.email} and {client.email})."
+            )
+        clients_by_store[normalized_identifier] = client
 
     updated_stores = []
     email_contexts = []
     matched_excel_names = set()
-    for store_mapping in store_mappings:
-        excel_store_name, items = excel_stores[
-            store_mapping.store_name.strip().casefold()
-        ]
+    for normalized_store_name, (excel_store_name, items) in excel_stores.items():
+        client = clients_by_store.get(normalized_store_name)
+        if client is None:
+            continue
+
         store_info, created = (
             AdditionalStoreInfo.objects.select_for_update().get_or_create(
-                client=store_mapping.client,
+                client=client,
                 defaults={
-                    "store_name": store_mapping.store_name,
+                    "store_name": excel_store_name,
                     "last_week_sells_info": {},
                 },
             )
@@ -231,14 +249,14 @@ def persist_sales_report(extracted: dict) -> dict:
             "date": date_sheet,
             "items": items,
         }
-        store_info.store_name = store_mapping.store_name
+        store_info.store_name = excel_store_name
         store_info.last_week_sells_info = history
         store_info.save(
             update_fields=["store_name", "last_week_sells_info", "updated_at"]
         )
 
         restock_suggestion = RestockSuggestion.objects.create(
-            client=store_mapping.client,
+            client=client,
             items=[
                 {
                     "product_name": str(product_name),
@@ -254,18 +272,21 @@ def persist_sales_report(extracted: dict) -> dict:
         matched_excel_names.add(excel_store_name)
         updated_stores.append(
             {
-                "store_id": store_mapping.id,
-                "store_name": store_mapping.store_name,
-                "client_id": store_mapping.client_id,
-                "client_email": store_mapping.client.email,
+                "store_id": store_info.id,
+                "store_name": excel_store_name,
+                "client_id": client.id,
+                "client_email": client.email,
+                "toast_store_identifier": client.additional_info[
+                    "toast_store_identifier"
+                ],
                 "additional_store_info_created": created,
                 "restock_suggestion_id": restock_suggestion.id,
             }
         )
         email_contexts.append(
             {
-                "client": store_mapping.client,
-                "store_name": store_mapping.store_name,
+                "client": client,
+                "store_name": excel_store_name,
                 "week_key": week_key,
                 "items": items,
                 "restock_suggestion": restock_suggestion,

@@ -32,6 +32,7 @@ class AdminUserChangeForm(UserChangeForm):
             "is_active",
             "groups",
             "user_permissions",
+            "additional_info",
         )
 
 
@@ -66,6 +67,7 @@ class UserAdmin(_UserAdmin):
                     "groups",
                     "user_permissions",
                     "additional_roles",
+                    "additional_info",
                 ),
             },
         ),
@@ -101,6 +103,7 @@ class ClientUserAdmin(UserAdmin):
                 "fields": (
                     "is_shopify_inventory",
                     "shopify_store_code",
+                    "additional_info",
                 ),
             },
         ),
