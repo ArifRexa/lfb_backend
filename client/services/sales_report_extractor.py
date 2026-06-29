@@ -15,7 +15,8 @@ from django.utils.text import get_valid_filename
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
-from client.models import AdditionalStoreInfo, ClientStore
+from client.models import AdditionalStoreInfo, ClientStore, RestockSuggestion
+from client.services.sales_report_email import send_sales_report_restock_emails
 
 
 STORE_MAP = OrderedDict(
@@ -210,6 +211,7 @@ def persist_sales_report(extracted: dict) -> dict:
     )
 
     updated_stores = []
+    email_contexts = []
     matched_excel_names = set()
     for store_mapping in store_mappings:
         excel_store_name, items = excel_stores[
@@ -235,6 +237,20 @@ def persist_sales_report(extracted: dict) -> dict:
             update_fields=["store_name", "last_week_sells_info", "updated_at"]
         )
 
+        restock_suggestion = RestockSuggestion.objects.create(
+            client=store_mapping.client,
+            items=[
+                {
+                    "product_name": str(product_name),
+                    "product_id": None,
+                    "quantity_sold": quantity,
+                    "quantity_suggested": quantity,
+                    "quantity_accepted": None,
+                }
+                for product_name, quantity in items.items()
+            ],
+        )
+
         matched_excel_names.add(excel_store_name)
         updated_stores.append(
             {
@@ -243,13 +259,28 @@ def persist_sales_report(extracted: dict) -> dict:
                 "client_id": store_mapping.client_id,
                 "client_email": store_mapping.client.email,
                 "additional_store_info_created": created,
+                "restock_suggestion_id": restock_suggestion.id,
             }
         )
+        email_contexts.append(
+            {
+                "client": store_mapping.client,
+                "store_name": store_mapping.store_name,
+                "week_key": week_key,
+                "items": items,
+                "restock_suggestion": restock_suggestion,
+            }
+        )
+
+    transaction.on_commit(
+        lambda contexts=email_contexts: send_sales_report_restock_emails(contexts)
+    )
 
     return {
         "week_key": week_key,
         "date_sheet": date_sheet,
         "updated_records": len(updated_stores),
+        "emails_scheduled": len(email_contexts),
         "updated_stores": updated_stores,
         "unmapped_stores": [
             store_name for store_name in stores if store_name not in matched_excel_names

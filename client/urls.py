@@ -16,6 +16,7 @@ from client.views.sales_report import (
     ClientAdditionalStoreInfoView,
     SalesReportExtractView,
 )
+from client.views.restock_suggestion import RestockSuggestionViewSet
 
 app_name = "client"
 
@@ -28,6 +29,11 @@ router.register(r"shipping-reports", ShippingReportViewSet, basename="shipping-r
 router.register(r"shipments", ShipmentViewSet)
 router.register(r"clients", ClientViewSet, basename="clients")
 router.register(r"companies", CompanyViewSet)
+router.register(
+    r"restock-suggestions",
+    RestockSuggestionViewSet,
+    basename="restock-suggestion",
+)
 urlpatterns = router.urls
 urlpatterns += [
     path(
