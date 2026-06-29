@@ -14,9 +14,11 @@ from app.utils.views import BaseModelViewSet
 from client.models import RestockSuggestion
 from client.services.restock_suggestion import (
     approve_restock_suggestion,
+    reject_restock_suggestion,
     review_restock_suggestion,
     validate_restock_approval_token,
     validate_restock_edit_token,
+    validate_restock_rejection_token,
 )
 from user.constants import UserRoleChoices
 
@@ -49,14 +51,13 @@ class RestockSuggestionSerializer(BaseModelSerializer):
         if new_status == RestockSuggestion.RestockSuggestionStatusChoices.REVIEW:
             return review_restock_suggestion(instance)
 
+        if new_status == RestockSuggestion.RestockSuggestionStatusChoices.REJECTED:
+            return reject_restock_suggestion(instance)
+
         now = timezone.now()
         update_fields = ["reviewed_at", "updated_at"]
         instance.reviewed_at = now
-        if new_status == RestockSuggestion.RestockSuggestionStatusChoices.REJECTED:
-            instance.rejected_at = now
-            instance.approved_at = None
-            update_fields.extend(["rejected_at", "approved_at"])
-        elif new_status == RestockSuggestion.RestockSuggestionStatusChoices.PENDING:
+        if new_status == RestockSuggestion.RestockSuggestionStatusChoices.PENDING:
             instance.reviewed_at = None
             instance.approved_at = None
             instance.rejected_at = None
@@ -203,4 +204,48 @@ class RestockSuggestionViewSet(BaseModelViewSet):
         return redirect(
             f"{frontend_url}/restock-suggestions/{restock_suggestion.id}/edit"
             "?status=review"
+        )
+
+    @extend_schema(
+        summary="Reject a restock suggestion from a signed email link",
+        responses={
+            302: OpenApiResponse(description="Redirect to the client portal."),
+            400: OpenApiResponse(description="Missing, invalid, or expired token."),
+            404: OpenApiResponse(description="Restock suggestion not found."),
+        },
+    )
+    @decorators.action(
+        detail=True,
+        methods=["get"],
+        permission_classes=[permissions.AllowAny],
+        authentication_classes=[],
+        url_path="reject",
+    )
+    def reject(self, request, pk=None):
+        token = request.query_params.get("token", "")
+        if not token:
+            return Response(
+                {"error": "Missing rejection token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            validate_restock_rejection_token(token, int(pk))
+        except (signing.BadSignature, signing.SignatureExpired, ValueError):
+            return Response(
+                {"error": "Invalid or expired rejection token."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        with transaction.atomic():
+            restock_suggestion = get_object_or_404(
+                RestockSuggestion.objects.select_for_update(),
+                pk=pk,
+            )
+            reject_restock_suggestion(restock_suggestion)
+
+        frontend_url = settings.FRONTEND_URL.rstrip("/")
+        return redirect(
+            f"{frontend_url}/restock-suggestions/{restock_suggestion.id}"
+            "?status=rejected"
         )
