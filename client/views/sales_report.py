@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from drf_spectacular.utils import OpenApiResponse, extend_schema
+from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
@@ -9,6 +10,7 @@ from rest_framework.views import APIView
 from client.services.sales_report_extractor import (
     SalesReportFormatError,
     extract_sales_report,
+    persist_sales_report,
     save_sales_report,
 )
 
@@ -33,9 +35,12 @@ class SalesReportUploadSerializer(serializers.Serializer):
         except SalesReportFormatError as exc:
             raise serializers.ValidationError({"file": str(exc)}) from exc
 
-        uploaded_file.seek(0)
-        saved_file = save_sales_report(uploaded_file)
-        return {"file": saved_file, **extracted}
+        with transaction.atomic():
+            database_result = persist_sales_report(extracted)
+            uploaded_file.seek(0)
+            saved_file = save_sales_report(uploaded_file)
+
+        return {"file": saved_file, "database": database_result, **extracted}
 
 
 class SalesReportExtractView(APIView):
@@ -45,7 +50,9 @@ class SalesReportExtractView(APIView):
         summary="Upload and extract a sales report",
         description=(
             "Save an Excel sales report locally and return its latest day data "
-            "grouped by week, store, and item, matching the notebook output."
+            "grouped by week, store, and item, matching the notebook output. "
+            "Each store is matched to AdditionalStoreInfo.store_name and merged "
+            "into last_week_sells_info under the normalized week key."
         ),
         request=SalesReportUploadSerializer,
         responses={
