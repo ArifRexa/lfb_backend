@@ -40,9 +40,21 @@ from ai_agents.tools.client_tools import SearchClientsTool, GetClientDetailsTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
 
 from ai_agents.agents.delegation_mixin import classify_response
+from ai_agents.agents.flow_completion import CompletionSpec, detect_completion
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.agents.base import get_llm
 logger = logging.getLogger(__name__)
+
+# Creating an opportunity completes the opportunity flow.
+_OPPORTUNITY_COMPLETION = [
+    CompletionSpec(
+        tool_name="create_opportunity",
+        done_reason="opportunity_created",
+        data_keys={
+            "opportunity_id": "opportunity_id", "opportunity_code": "code",
+        },
+    ),
+]
 
 
 class OpportunityAgent:
@@ -180,7 +192,9 @@ If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}
-        return self._classify_response(ai_message, updated_state)
+        decision = self._classify_response(ai_message, updated_state)
+        # Mark done once an opportunity is created so the brain can hand back.
+        return detect_completion(tool_results, _OPPORTUNITY_COMPLETION, decision)
 
     def get_tool_by_name(self, name: str) -> BaseTool | None:
         for tool in self.tools:

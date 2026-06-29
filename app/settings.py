@@ -700,6 +700,18 @@ BRAVO_USE_PLANNER = env.bool("BRAVO_USE_PLANNER", False)
 BRAVO_PARALLEL_TOOL_CALLS = env.bool("BRAVO_PARALLEL_TOOL_CALLS", True)
 BRAVO_NEW_ROUTER = env.bool("BRAVO_NEW_ROUTER", False)
 
+# Bravo Brain (JARVIS-style perceive→discover→plan→execute loop). When enabled,
+# the brain owns fresh turns: it understands the command, discovers the right
+# tools from the capability catalog, gathers context, then executes (with HITL)
+# or asks one focused question. Falls back to the existing routing for anything
+# it declines. Default OFF — flip on per environment.
+BRAVO_BRAIN_ENABLED = env.bool("BRAVO_BRAIN_ENABLED", False)
+# Max bounded replans when a blocking step fails before giving up.
+BRAIN_MAX_REPLANS = env.int("BRAIN_MAX_REPLANS", 2)
+# How long a paused brain plan (plan-preview / clarify) can sit before it is
+# discarded instead of resumed. Prevents a stale write from firing much later.
+BRAIN_PAUSE_TTL_SECONDS = env.int("BRAIN_PAUSE_TTL_SECONDS", 1800)
+
 # ========================================
 # Bravo Workflow Engine Configuration
 # ========================================

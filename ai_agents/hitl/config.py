@@ -126,6 +126,13 @@ TOOLS_REQUIRE_APPROVAL = [
     "client_approve_quote",
     "client_approve_proposal",
     "request_revision",
+    # Write tools whose verb prefix isn't in WRITE_PREFIXES — listed explicitly.
+    "flag_for_teammate",        # creates a routed flag/notification
+    "invite_teammate",          # creates a CLIENT User + invite
+    "refresh_fireflies_meeting", # refetches and UPDATES the local record
+    "request_quote_revision",   # mutates a sent quote
+    # NOTE: reorder_past_order is in CONDITIONAL_APPROVAL (inspect=read,
+    # commit=write), so it is intentionally NOT listed here.
 ]
 
 # Tools that NEVER require approval (read-only operations)
@@ -256,6 +263,24 @@ TOOLS_AUTO_APPROVE = [
     "get_client_inventory",
     "get_task_progress",
     "get_recent_activity",
+    # Read/analysis tools whose verb prefix isn't in READ_PREFIXES — listed
+    # explicitly so the fail-closed default doesn't force needless approvals.
+    "browse_lfb_portfolio",          # browses portfolio, no writes
+    "digest_scope_from_email",       # AI scope extraction, read-only
+    "digest_scope_from_fireflies",   # AI scope extraction, read-only
+    "draft_proposal_followup",       # returns draft text, does not send
+    "generate_proposal_sections",    # returns proposal text, no persist
+    "price_design_dev_proposal",     # pricing calculation, no persist
+    "price_merchandise_proposal",    # pricing calculation, no persist
+    "toggle_task_timer",             # timer start/stop/status (low-risk, like start_timer)
+    # Knowledge-vault reads
+    "vault_search",
+    "vault_read_note",
+    "vault_list_by_tag",
+    "vault_backlinks",
+    # Interactive UI presenter — renders a choice/confirmation/form card. No
+    # DB writes; the user's actual choice comes back as a normal message.
+    "present_interactive",
 ]
 
 
@@ -1163,13 +1188,64 @@ HITL_CONFIG = {
 }
 
 
+# Verb prefixes that unambiguously denote a READ/lookup tool. Used ONLY as a
+# fallback for tools not present in either explicit list, so a brand-new read
+# tool doesn't pop an approval card before someone lists it. Deliberately
+# conservative: ambiguous verbs (resolve_*, apply_*, qualify_*, prepare_*) are
+# NOT here because some are writes — those must be listed explicitly.
+READ_PREFIXES = (
+    "get_", "list_", "search_", "find_", "fetch_", "show_", "view_",
+    "check_", "count_", "summarize_", "lookup_", "detect_", "audit_",
+    "compare_", "read_",
+)
+
+# Verb prefixes that unambiguously denote a WRITE/mutation. Belt-and-suspenders
+# alongside the fail-closed default below.
+WRITE_PREFIXES = (
+    "create_", "update_", "delete_", "cancel_", "send_", "assign_",
+    "add_", "remove_", "edit_", "set_", "approve_", "reject_", "convert_",
+    "push_", "pay_", "refund_", "void_", "issue_", "archive_", "merge_",
+    "publish_", "submit_", "complete_", "escalate_", "resolve_", "apply_",
+    "link_", "unlink_", "mark_", "duplicate_", "reassign_", "receive_",
+    "advance_", "route_proposal", "repush_", "import_", "export_", "book_",
+    "schedule_", "reset_", "request_revision", "client_approve",
+)
+
+
+# Tools whose write-ness depends on their ARGUMENTS, not just their name.
+# Some tools are read-only in one mode and a mutation in another (e.g. an
+# "inspect vs commit" tool). The predicate receives the call's tool_args and
+# returns True only when THIS specific call actually mutates data.
+#
+# This is how HITL stays quiet while you're just looking, and only asks before
+# the real write — instead of nagging on every call of a dual-mode tool.
+CONDITIONAL_APPROVAL = {
+    # reorder_past_order: confirm=False (default) is inspect-only (read);
+    # confirm=True actually clones the project into a new order (write).
+    "reorder_past_order": lambda args: bool((args or {}).get("confirm")),
+}
+
+
 def requires_approval(tool_name: str, tool_args: dict = None) -> bool:
     """
     Check if a tool requires human approval.
 
+    Resolution order (the explicit lists are authoritative):
+      1. routing/handoff signals  -> auto-approve (never a real mutation)
+      2. CONDITIONAL_APPROVAL      -> ask the per-tool predicate (uses tool_args)
+      3. TOOLS_AUTO_APPROVE        -> auto-approve
+      4. TOOLS_REQUIRE_APPROVAL    -> require approval
+      5. WRITE_PREFIXES match      -> require approval
+      6. READ_PREFIXES match       -> auto-approve
+      7. anything else             -> FAIL CLOSED (require approval) + WARN log,
+         so an unlisted tool can never silently mutate data, and the log tells
+         us to add it to one of the lists.
+
     Args:
         tool_name: Name of the tool (e.g., "create_task")
-        tool_args: Optional tool arguments (used for conditional approval)
+        tool_args: The call's arguments. Used for CONDITIONAL_APPROVAL tools.
+            When omitted (e.g. the catalog computing a static is_write flag),
+            a conditional tool defaults to REQUIRE — the safe assumption.
 
     Returns:
         True if approval is required
@@ -1183,17 +1259,34 @@ def requires_approval(tool_name: str, tool_args: dict = None) -> bool:
     if normalized == "route_to_agent" or normalized.startswith("handoff_to_"):
         return False
 
-    # Check explicit lists first
+    # Argument-dependent tools: let the predicate decide for THIS call.
+    if normalized in CONDITIONAL_APPROVAL:
+        if tool_args is None:
+            # No args context (static classification) — assume it writes.
+            return True
+        return bool(CONDITIONAL_APPROVAL[normalized](tool_args))
+
+    # Explicit lists win.
     if normalized in TOOLS_AUTO_APPROVE:
         return False
-
     if normalized in TOOLS_REQUIRE_APPROVAL:
         return True
 
-    # Default: require approval for write operations (safer)
-    write_prefixes = ["create", "update", "delete", "cancel", "send", "assign"]
-    for prefix in write_prefixes:
-        if normalized.startswith(prefix):
-            return True
+    # Heuristic: known write verbs require approval.
+    if normalized.startswith(WRITE_PREFIXES):
+        return True
 
-    return False
+    # Heuristic: known read verbs are safe to auto-run.
+    if normalized.startswith(READ_PREFIXES):
+        return False
+
+    # Unknown verb — FAIL CLOSED. Better to ask than to silently mutate.
+    import logging
+
+    logging.getLogger(__name__).warning(
+        "[hitl] tool '%s' is in neither approval list and matches no known "
+        "read/write prefix — defaulting to REQUIRE approval. Add it to "
+        "TOOLS_AUTO_APPROVE or TOOLS_REQUIRE_APPROVAL in hitl/config.py.",
+        tool_name,
+    )
+    return True
