@@ -5,17 +5,30 @@ from html import escape
 
 from django.conf import settings
 from django.core.mail import EmailMessage
+from django.utils import timezone
 
 from app.tasks import send_gmail_emails
+from client.models import RestockSuggestion
+from client.services.restock_suggestion import (
+    build_restock_approval_url,
+    build_restock_edit_url,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def build_restock_email(*, client, store_name: str, week_key: str, items: dict):
+def build_restock_email(
+    *,
+    client,
+    store_name: str,
+    week_key: str,
+    items: dict,
+    restock_suggestion,
+):
     """Build the client restock email from one store's extracted sales data."""
     client_email = client.email
     # Temporary test recipient; comment out this next line when going live.
-    client_email = "ymahmud@jatratech.io"
+    client_email = "eiasin440@gmail.com"
 
     client_name = client.name or client.email.split("@", 1)[0]
     total_units = sum(
@@ -46,6 +59,8 @@ def build_restock_email(*, client, store_name: str, week_key: str, items: dict):
         '<tr><td colspan="4" style="padding:14px;color:#777777;">'
         "No product detail found.</td></tr>"
     )
+    approve_url = build_restock_approval_url(restock_suggestion)
+    edit_url = build_restock_edit_url(restock_suggestion)
 
     html_body = f"""
     <!doctype html>
@@ -119,10 +134,10 @@ def build_restock_email(*, client, store_name: str, week_key: str, items: dict):
                 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                   <tr>
                     <td width="50%" style="padding-right:4px;">
-                      <a href="#" style="display:block;padding:17px 10px;background:#ffffff;color:#000000;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">APPROVE RESTOCK</a>
+                      <a href="{escape(approve_url, quote=True)}" style="display:block;padding:17px 10px;background:#ffffff;color:#000000;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">APPROVE RESTOCK</a>
                     </td>
                     <td width="50%" style="padding-left:4px;">
-                      <a href="#" style="display:block;padding:16px 10px;border:1px solid #666666;color:#ffffff;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">EDIT ORDER</a>
+                      <a href="{escape(edit_url, quote=True)}" style="display:block;padding:16px 10px;border:1px solid #666666;color:#ffffff;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">EDIT ORDER</a>
                     </td>
                   </tr>
                 </table>
@@ -168,5 +183,8 @@ def send_sales_report_restock_emails(email_contexts: list[dict]) -> None:
 
     try:
         send_gmail_emails(emails)
+        RestockSuggestion.objects.filter(
+            id__in=[context["restock_suggestion"].id for context in email_contexts]
+        ).update(email_sent_at=timezone.now())
     except Exception:
         logger.exception("Failed to send sales report restock emails")
