@@ -28,7 +28,7 @@ def build_restock_email(
     """Build the client restock email from one store's extracted sales data."""
     client_email = client.email
     # Temporary test recipient; comment out this next line when going live.
-    client_email = "eiasin440@gmail.com"
+    # client_email = "eiasin440@gmail.com"
 
     client_name = client.name or client.email.split("@", 1)[0]
     total_units = sum(
@@ -49,8 +49,8 @@ def build_restock_email(
               <td style="padding:12px 10px;text-align:right;color:#666666;border-bottom:1px solid #232323;font-style:italic;font-variant-numeric:tabular-nums;">
                 ~&mdash;
               </td>
-              <td style="padding:12px 10px;text-align:right;color:#555555;border-bottom:1px solid #232323;font-variant-numeric:tabular-nums;">
-                &mdash;
+              <td style="padding:12px 10px;text-align:right;color:#ffffff;border-bottom:1px solid #232323;font-weight:700;font-variant-numeric:tabular-nums;">
+                {escape(str(quantity))}
               </td>
             </tr>
             """
