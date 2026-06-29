@@ -52,15 +52,6 @@ class SalesReportUploadSerializer(serializers.Serializer):
 
     def create(self, validated_data):
         uploaded_file = validated_data["file"]
-        client = self.context["request"].user
-        if client.role != UserRoleChoices.CLIENT:
-            raise serializers.ValidationError(
-                "Only authenticated client users can upload sales reports."
-            )
-        if not client.name.strip():
-            raise serializers.ValidationError(
-                "The authenticated client must have a name matching an Excel store."
-            )
 
         try:
             extracted = extract_sales_report(uploaded_file)
@@ -86,6 +77,7 @@ class SalesReportExtractView(APIView):
         description=(
             "Save an Excel sales report locally and return its latest day data "
             "grouped by week, store, and item, matching the notebook output. "
+            "Any authenticated user may upload the workbook. "
             "Excel store names are matched to admin-managed ClientStore records, "
             "then each mapped client's AdditionalStoreInfo is updated under the "
             "normalized week key."
@@ -98,10 +90,7 @@ class SalesReportExtractView(APIView):
         tags=["Client - Sales Reports"],
     )
     def post(self, request):
-        serializer = SalesReportUploadSerializer(
-            data=request.data,
-            context={"request": request},
-        )
+        serializer = SalesReportUploadSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result = serializer.save()
         return Response(result, status=status.HTTP_200_OK)
