@@ -189,6 +189,26 @@ def evaluate_gmailemail_badges(sender, instance, **kwargs):
     _safe_signal_handler(instance)
 
 
+@receiver(post_save, sender="project.Opportunity")
+def evaluate_opportunity_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
+@receiver(post_save, sender="social.ContentItem")
+def evaluate_contentitem_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
+@receiver(post_save, sender="social.ConceptBatch")
+def evaluate_conceptbatch_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
+@receiver(post_save, sender="social.Shoot")
+def evaluate_shoot_badges(sender, instance, **kwargs):
+    _safe_signal_handler(instance)
+
+
 # ---------------------------------------------------------------------------
 # Schema embedding auto-sync on migration
 # ---------------------------------------------------------------------------

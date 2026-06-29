@@ -402,6 +402,17 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         obj.refresh_from_db()
         return response.Response(self.get_serializer(obj).data)
 
+    @decorators.action(methods=["post"], detail=True, url_path="place-on-vendor")
+    def place_on_vendor(self, request, *args, **kwargs):
+        """
+        Place the order on the vendor's system (if applicable).
+        """
+        obj = self.get_object()
+        if obj.vendor.integration_code == "ssactivewear":
+            SSActiveWearIntegration().place_order(obj)
+        obj.refresh_from_db()
+        return response.Response(self.get_serializer(obj).data)
+
 
 class OrderVendorServiceViewSet(BaseModelViewSet):
     queryset = OrderVendorService.objects.all()

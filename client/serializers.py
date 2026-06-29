@@ -77,7 +77,14 @@ class OrderItemSerializer(BaseModelSerializer):
 
 
 class OrderSerializer(BaseModelSerializer):
-    representor_serializers = {"client": UserBasicInfoSerializer}
+    @property
+    def representor_serializers(self):
+        from project.serializers import TaskMiniSerializer
+
+        return {
+            "client": UserBasicInfoSerializer,
+            "task": TaskMiniSerializer,
+        }
 
     items = OrderItemSerializer(many=True)
 
@@ -421,7 +428,9 @@ class ShipmentSerializer(BaseModelSerializer):
         fields = "__all__"
 
     def create(self, validated_data):
-        from client.integrations.shipstation import create_shipstation_order_for_shipment
+        from client.integrations.shipstation import (
+            create_shipstation_order_for_shipment,
+        )
 
         place_in_shipstation = validated_data.pop("place_in_shipstation", False)
         shipment_items_data = validated_data.pop("items", [])

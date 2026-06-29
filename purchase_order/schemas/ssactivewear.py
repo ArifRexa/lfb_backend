@@ -17,6 +17,15 @@ SS_ACTIVEWEAR_DELIVERY_STATUS_MAP: dict[str, str] = {
     "Shipped - Unknown": OrderStatusChoices.PLACED,
 }
 
+SS_ACTIVEWEAR_ORDER_STATUS_MAP: dict[str, str] = {
+    "In Progress": OrderStatusChoices.PLACED,
+    "InProgress": OrderStatusChoices.PLACED,
+    "Shipped": OrderStatusChoices.IN_TRANSIT,
+    "Completed": OrderStatusChoices.DELIVERED,
+    "Canceled": OrderStatusChoices.CANCELED,
+    "Cancelled": OrderStatusChoices.CANCELED,
+}
+
 
 def map_ssactivewear_delivery_status(
     delivery_status: str | None,
@@ -24,6 +33,14 @@ def map_ssactivewear_delivery_status(
     if not delivery_status:
         return None
     return SS_ACTIVEWEAR_DELIVERY_STATUS_MAP.get(delivery_status.strip())
+
+
+def map_ssactivewear_order_status(
+    order_status: str | None,
+) -> str | None:
+    if not order_status:
+        return None
+    return SS_ACTIVEWEAR_ORDER_STATUS_MAP.get(order_status.strip())
 
 
 class SSActivewearShippingAddress(BaseModel):
@@ -94,7 +111,7 @@ class SSActiveWearOrder(BaseModel):
 
     @property
     def mapped_po_status(self) -> str | None:
-        return map_ssactivewear_delivery_status(self.delivery_status)
+        return map_ssactivewear_order_status(self.order_status)
 
 
 class SSActivewearTrackingCheckpoint(BaseModel):

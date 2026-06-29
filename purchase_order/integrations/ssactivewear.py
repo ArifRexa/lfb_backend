@@ -1,3 +1,4 @@
+from purchase_order.constants import OrderStatusChoices
 import logging
 from typing import Literal, Iterable
 import os
@@ -16,11 +17,13 @@ from purchase_order.schemas.ssactivewear import (
 )
 from user.models import Address
 import pandas as pd
+from environs import Env
+
+env = Env()
+env.read_env()
 
 __base_url = "https://api.ssactivewear.com"
-__client = httpx.Client(
-    auth=(os.getenv("S_AND_S_ACCOUNT_ID"), os.getenv("S_AND_S_API_KEY"))
-)
+__client = httpx.Client(auth=(env.str("SNS_ACCOUNT_ID"), env.str("SNS_API_KEY")))
 
 
 def __execute(method, path, params={}, json={}):
@@ -38,37 +41,6 @@ def __execute(method, path, params={}, json={}):
         )
         raise ValidationError(error)
     return response.json()
-
-
-def place_order(po: PurchaseOrder, customer_name: str = "", attn: str = ""):
-    address: Address = po.ship_to_address
-    data = {
-        "shippingAddress": {
-            "customer": customer_name or address.name,
-            "attn": attn or f"LFB PO {po.code}",
-            "address": address.address_line1
-            + (f" {address.address_line2}" if address.address_line2 else ""),
-            "city": address.city,
-            "state": address.state,
-            "zip": address.postal_code,
-            "residential": address.is_residential,
-        },
-        "shippingMethod": "1",
-        "shipBlind": po.is_blind_shipping,
-        "poNumber": po.code,
-        "emailConfirmation": "scout@wearelfb.com",
-        "testOrder": True,  # TODO: REMOVE or set False
-        "autoselectWarehouse": True,
-        "terms": "Net 30",
-        "lines": [
-            {
-                "identifier": f"{i.product.additional_info.get('sku_prepend')}{i.product.sku}",
-                "qty": i.quantity,
-            }
-            for i in po.items.all()
-        ],
-    }
-    return __execute(method="post", path="/v2/orders/", json=data)
 
 
 def get_styles(style_id=""):
@@ -135,13 +107,25 @@ class SSActiveWearIntegration(VendorIntegration):
     base_url = "https://api.ssactivewear.com"
     integration_code = "ssactivewear"
 
+    _sync_update_fields = [
+        "status",
+        "tracking_number",
+        "ship_via",
+        "integration_data",
+        "order_date",
+        "placed_at",
+        "in_transit_at",
+        "delivered_at",
+        "integration_order_id",
+    ]
+
     @property
     def auth(self) -> httpx.Auth | tuple[str, str] | None:
-        assert os.getenv("S_AND_S_ACCOUNT_ID") and os.getenv("S_AND_S_API_KEY"), (
-            "S_AND_S_ACCOUNT_ID and S_AND_S_API_KEY must be set"
+        assert os.getenv("SNS_ACCOUNT_ID") and os.getenv("SNS_API_KEY"), (
+            "SNS_ACCOUNT_ID and SNS_API_KEY must be set"
         )
         return httpx.BasicAuth(
-            os.getenv("S_AND_S_ACCOUNT_ID", ""), os.getenv("S_AND_S_API_KEY", "")
+            os.getenv("SNS_ACCOUNT_ID", ""), os.getenv("SNS_API_KEY", "")
         )
 
     def list_orders(
@@ -187,17 +171,6 @@ class SSActiveWearIntegration(VendorIntegration):
         orders = parse_ssactivewear_order_response(response)
         return orders[0]
 
-    _sync_update_fields = [
-        "status",
-        "tracking_number",
-        "ship_via",
-        "integration_data",
-        "order_date",
-        "placed_at",
-        "in_transit_at",
-        "delivered_at",
-    ]
-
     def _set_purchase_order_fields(
         self,
         purchase_order: PurchaseOrder | None = None,
@@ -225,7 +198,9 @@ class SSActiveWearIntegration(VendorIntegration):
             else self.get_order_details(integration_order_id)
         )
 
-        purchase_order.status = integration_order.mapped_po_status
+        if integration_order.mapped_po_status:
+            # only update the status if it has value
+            purchase_order.status = integration_order.mapped_po_status
 
         # # map concrete dates from the integration to the PO's date fields
         # if integration_order.order_date:
@@ -236,12 +211,20 @@ class SSActiveWearIntegration(VendorIntegration):
         # if not purchase_order.delivered_at and integration_order.actual_delivery_date:
         #     purchase_order.delivered_at = integration_order.actual_delivery_date
 
-        if not getattr(purchase_order, f"{purchase_order.status}_at"):
+        purchase_order.integration_order_id = integration_order.order_number
+
+        if purchase_order.status and not getattr(
+            purchase_order, f"{purchase_order.status}_at"
+        ):
             happening_time = timezone.now()
             setattr(purchase_order, f"{purchase_order.status}_at", happening_time)
 
-        purchase_order.tracking_number = integration_order.tracking_number
-        purchase_order.ship_via = integration_order.shipping_carrier
+        purchase_order.tracking_number = (
+            integration_order.tracking_number or purchase_order.tracking_number
+        )
+        purchase_order.ship_via = (
+            integration_order.shipping_carrier or purchase_order.ship_via
+        )
         purchase_order.integration_data = {
             "guid": integration_order.guid,
             "invoice_number": integration_order.invoice_number,
@@ -276,15 +259,16 @@ class SSActiveWearIntegration(VendorIntegration):
             purchase_order=purchase_order,
             integration_order_id=integration_order_id,
         )
-        purchase_order.save(
-            update_fields=self._sync_update_fields + [f"{purchase_order.status}_at"]
-        )
+        to_update_fields = self._sync_update_fields
+        if purchase_order.status:
+            to_update_fields += [f"{purchase_order.status}_at"]
+        purchase_order.save(update_fields=to_update_fields)
         return purchase_order
 
     def update_unprocessed_orders(self):
         to_update_orders = []
         unprocessed_orders = PurchaseOrder.objects.filter(
-            vendor__integration_code="ssactivewear", processed_at__isnull=True
+            vendor__integration_code=self.integration_code, processed_at__isnull=True
         ).exclude(
             integration_order_id=""
         )  # filter out orders that have already been processed
@@ -316,3 +300,103 @@ class SSActiveWearIntegration(VendorIntegration):
             to_update_orders, fields=self._sync_update_fields
         )
         return to_update_orders
+
+    @staticmethod
+    def _build_order_error(exc: ValidationError) -> ValidationError:
+        """
+        Convert a raw S&S Activewear error response into a readable ValidationError.
+
+        The first element is a human-readable summary (surfaced as the response
+        `error` message) and the remaining elements are the individual line
+        errors (surfaced as the response `error_list` so the frontend can render
+        them as a list).
+
+        S&S returns errors shaped like:
+            {
+                "code": "400",
+                "message": "Bad Request.",
+                "errors": [
+                    {"field": "Lines-Line1-Identifier", "message": "Item Identifier ..."},
+                    {"field": "Lines", "message": "No lines in stock."},
+                ],
+            }
+        """
+        detail = exc.detail
+        summary = "Failed to place order with S&S Activewear"
+        line_errors: list[str] = []
+
+        if isinstance(detail, dict):
+            code = str(detail.get("code", "")).strip()
+            message = str(detail.get("message", "")).strip()
+            if code or message:
+                summary += f" ({' '.join(p for p in (code, message) if p)})"
+
+            for err in detail.get("errors", []) or []:
+                if isinstance(err, dict) and err.get("message"):
+                    field = str(err.get("field", "")).strip()
+                    err_message = str(err.get("message", "")).strip()
+                    line_errors.append(
+                        f"{field}: {err_message}" if field else err_message
+                    )
+        else:
+            summary = f"{summary}: {detail}"
+
+        return ValidationError([summary, *line_errors])
+
+    def place_order(self, order: PurchaseOrder):
+
+        address: Address = order.ship_to_address
+
+        if not address:
+            raise ValidationError("No shipping address found")
+        data = {
+            "shippingAddress": {
+                "customer": address.name,
+                "attn": order.attn_to or f"LFB PO {order.code}",
+                "address": address.address_line1
+                + (f" {address.address_line2}" if address.address_line2 else ""),
+                "city": address.city,
+                "state": address.state,
+                "zip": address.postal_code,
+                "residential": address.is_residential,
+            },
+            "shippingMethod": "1",
+            "shipBlind": order.is_blind_shipping,
+            "poNumber": order.code,
+            "emailConfirmation": "scout@wearelfb.com",
+            "testOrder": env.bool("SNS_TEST_ORDER_ENABLED", True),
+            "autoselectWarehouse": True,
+            "terms": "Net 30",
+            "shipByDate": order.due_date.isoformat()
+            if order.due_date
+            else None,  # desired delivery date
+            "rejectLineErrors": False,
+            "lines": [
+                {
+                    "identifier": i.product.sku,
+                    "qty": i.quantity,
+                }
+                for i in order.items.all()
+            ],
+        }
+        try:
+            response = self.invoke(method="post", endpoint="/v2/orders/", json=data)
+        except ValidationError as exc:
+            raise self._build_order_error(exc) from exc
+
+        integration_order = response.get("orders")[0]
+
+        if integration_order:
+            self._set_purchase_order_fields(
+                purchase_order=order,
+                integration_order=SSActiveWearOrder.model_validate(integration_order),
+            )
+            # if not order.placed_at:
+            #     if order.status == OrderStatusChoices.PENDING:
+            #         order.status = OrderStatusChoices.PLACED
+            #     order.placed_at = timezone.now()
+            order.save(update_fields=self._sync_update_fields + [f"{order.status}_at"])
+        return response
+
+    def check_stock_availability(self, order: PurchaseOrder):
+        pass

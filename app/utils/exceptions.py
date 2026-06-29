@@ -30,6 +30,10 @@ def custom_exception_handler(exc, context):
                 "error": error.detail,
                 "field": error.attr,
                 "index": None,
+                "error_list": [
+                    {"code": e.code, "detail": e.detail, "field": e.attr}
+                    for e in error_response.errors
+                ],
             },
             status=status.HTTP_409_CONFLICT,
         )
@@ -47,6 +51,10 @@ class ExceptionFormatter(ExceptionFormatter_):
             "error": error.detail,
             "field": error.attr,
             "index": None,
+            "error_list": [
+                {"code": e.code, "detail": e.detail, "field": e.attr}
+                for e in error_response.errors
+            ],
         }
 
 

@@ -957,6 +957,41 @@ def process_pending_billing_emails_task():
         }
 
 
+# ============================================================================
+# PO Tracking Task
+# ============================================================================
+
+
+@shared_task(name="integration.process_po_tracking_from_email")
+def process_po_tracking_from_email_task(email_id: int):
+    """
+    Check if an incoming email is from a vendor and contains a PO status update.
+    If so, extract the PO code and status from the email body/attachments,
+    match it to a vendor's Purchase Order, and auto-update the status.
+
+    Args:
+        email_id: Database ID of the GmailEmail to process
+    """
+    from integration.models import GmailEmail
+    from purchase_order.services.po_tracking import POTrackingService
+
+    logger.info(f"Starting PO tracking check for email_id={email_id}")
+
+    try:
+        email = GmailEmail.objects.get(id=email_id, is_active=True)
+    except GmailEmail.DoesNotExist:
+        logger.error(f"Email with id={email_id} not found for PO tracking")
+        return {"status": "error", "error": f"Email with id={email_id} not found"}
+
+    try:
+        result = POTrackingService().process_email(email)
+        logger.info(f"PO tracking result for email {email_id}: {result.get('status')}")
+        return result
+    except Exception as e:
+        logger.error(f"PO tracking failed for email {email_id}: {e}", exc_info=True)
+        return {"status": "error", "error": str(e)}
+
+
 @shared_task(name="integration.process_new_email_pipeline")
 def process_new_email_pipeline_task(email_id: int):
     """
@@ -1118,12 +1153,21 @@ def process_new_email_pipeline_task(email_id: int):
             logger.info(f"Queued AI processing for routed email {email_id}")
             ai_queued = True
 
+        # Step 5.5: Queue PO tracking check for vendor status updates
+        po_tracking_queued = False
+        try:
+            process_po_tracking_from_email_task.delay(email_id)
+            po_tracking_queued = True
+        except Exception:
+            logger.warning(f"Failed to queue PO tracking for email {email_id}", exc_info=True)
+
         return {
             "status": "success",
             "email_id": email_id,
             "attachments_saved": len(email.attachments_metadata or []),
             "indexed": email.is_indexed,
             "ai_queued": ai_queued,
+            "po_tracking_queued": po_tracking_queued,
             "routing_status": email.routing_status,
             "routing_strategy": email.routing_strategy,
             "toast_processed": toast_result is not None and toast_result.get("status") == "success",

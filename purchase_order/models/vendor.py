@@ -49,20 +49,6 @@ class Vendor(NameModelMixin):
             "false positives on vendors where free/included shipping is the norm."
         ),
     )
-
-    path_place_order = models.CharField(
-        max_length=512,
-        default="",
-        blank=True,
-        help_text="integration `place order` function path. i.e. for s&s: 'purchase_order.integrations.ssactivewear:place_order'",
-    )
-    path_cancel_order = models.CharField(
-        max_length=512,
-        default="",
-        blank=True,
-        help_text="integration `cancel order` function path. i.e. for s&s: 'purchase_order.integrations.ssactivewear:cancel_order'",
-    )
-
     followup_threshold_days = models.PositiveIntegerField(
         default=2,
         help_text="Days post-PO send to wait before follow-up",

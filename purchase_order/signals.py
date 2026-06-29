@@ -14,6 +14,7 @@ from user.models import User
 
 def _get_user_to_process_po_delivery() -> User | None:
     return User.objects.filter(
+        is_active=True,
         additional_roles__warehouse_process_po_delivery=True,
     ).first()
 
@@ -35,14 +36,19 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
         # if the new status is not `delivered`, or the PO is already processed, or there is no task, return.
         return
 
-    Task.objects.create(
-        project=instance.task.project,
-        name=f"Process Delivery for PO {instance.code}",
-        description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
-        status=TaskStatusChoices.PENDING,
-        assignee=_get_user_to_process_po_delivery(),
-        purchase_order=instance,
-    )
+    if instance.is_blind_shipping:
+        # if the PO is blind shipping, no need to create a task to process the delivery in LFB warehouse.
+        # TODO: Create a Billing Badge to Jacqueline (vendor cost x 1.40 markup)
+        pass
+    else:
+        Task.objects.create(
+            project=instance.task.project,
+            name=f"Process Delivery for PO {instance.code}",
+            description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
+            status=TaskStatusChoices.PENDING,
+            assignee=_get_user_to_process_po_delivery(),
+            purchase_order=instance,
+        )
 
 
 @receiver(post_save, sender="purchase_order.Order")

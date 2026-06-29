@@ -47,6 +47,7 @@ class Order(ModelMixin):
     due_date = models.DateField(
         null=True,
         blank=True,
+        help_text="Desired delivery date",
     )
     code = models.BigIntegerField(
         unique=True, editable=True, null=True, blank=True, help_text="PO ID"
@@ -81,6 +82,7 @@ class Order(ModelMixin):
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
     processed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    canceled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     original_send_message_id = models.CharField(
         max_length=255,
@@ -202,14 +204,10 @@ class Order(ModelMixin):
             setattr(self, f"{value}_at", timezone.now())
         return value
 
-    def on_status_placed(self, *args, **kwargs):
-        vendor: Vendor = self.vendor
-        if place_order_func := vendor.path_place_order:
-            func = resolve_name(place_order_func)
-            func(self)
-
     def save(self, *args, **kwargs) -> None:
-        status_at_was_set = getattr(self, f"{self.status}_at") is not None
+        status_at_was_set = (
+            self.status and getattr(self, f"{self.status}_at") is not None
+        )
         super().save(*args, **kwargs)
         if (
             self.status != self._old_status
