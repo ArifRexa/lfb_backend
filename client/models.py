@@ -1058,6 +1058,43 @@ class ShipmentItem(ModelMixin):
     )
 
 
+class RestockSuggestion(ModelMixin):
+    class RestockSuggestionStatusChoices(models.TextChoices):
+        PENDING = "pending", "Pending"
+        APPROVED = "approved", "Approved"
+        REVIEW = "review", "Review Requested"
+        REJECTED = "rejected", "Rejected"
+
+    client = models.ForeignKey(
+        "user.User", on_delete=models.CASCADE, related_name="restock_suggestions"
+    )
+    status = models.CharField(
+        max_length=32,
+        choices=RestockSuggestionStatusChoices.choices,
+        default=RestockSuggestionStatusChoices.PENDING,
+    )
+
+    requested_at = models.DateTimeField(auto_now_add=True)
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_at = models.DateTimeField(null=True, blank=True)
+
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+
+    items = models.JSONField(
+        default=list,
+        help_text="""[
+            {   
+            "product_name: "...",
+                "product_id": "...", # not required, but helpful for reference,
+                "quantity_sold": "...",
+                "quantity_suggested": "...", # quantity to restock
+                "quantity_accepted": "...", # quantity accepted by the client
+            }
+        ]""",
+    )
+
+
 # @receiver(post_save, sender=Order)
 # def add_task_on_order_update(
 #     sender: Any,
