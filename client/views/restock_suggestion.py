@@ -80,6 +80,12 @@ class RestockSuggestionViewSet(BaseModelViewSet):
     search_fields = ["client__name", "client__email"]
     ordering = ["-id"]
 
+    def filter_queryset(self, queryset):
+        queryset = super().filter_queryset(queryset)
+        if self.action == "list":
+            return queryset.order_by("-id")[:1]
+        return queryset
+
     def get_queryset(self):
         queryset = super().get_queryset()
         if getattr(self.request.user, "role", None) == UserRoleChoices.CLIENT:
