@@ -14,36 +14,13 @@ class PricingGroupSerializer(BaseModelSerializer):
         fields = "__all__"
 
 
-class NamedFieldErrorMixin:
-    def __init__(self, *args, **kwargs):
-        super().__init__(*args, **kwargs)
-
-        for name, field in self.fields.items():
-            field.error_messages.update({
-                "required": f"The {name} field is required.",
-                "null": f"The {name} field may not be null.",
-                "blank": f"The {name} field may not be blank.",
-                "invalid": f"The {name} field is invalid.",
-            })
-
 class VendorSerializer(BaseModelSerializer):
     class Meta:
         model = Vendor
         fields = "__all__"
 
-    def __init__(self, *args, **kwargs):
-            super().__init__(*args, **kwargs)
 
-            for name, field in self.fields.items():
-                field.error_messages.update({
-                    "required": f"The {name} field is required.",
-                    "null": f"The {name} field may not be null.",
-                    "blank": f"The {name} field may not be blank.",
-                    "invalid": f"The {name} field is invalid.",
-                })
-
-
-class VendorMiniSerializer(BaseModelSerializer, NamedFieldErrorMixin):
+class VendorMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Vendor
         fields = ["id", "name", "vendor_type"]
