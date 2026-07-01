@@ -548,6 +548,9 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             request.query_params,
             queryset=self.get_queryset(),
         ).qs
+        total_invoices_amount = base_queryset.aggregate(
+            total=Coalesce(Sum("total_amount"), Decimal("0.00"))
+        )["total"]
         recent_paid_invoice_ids = (
             base_queryset
             .filter(paid_at__isnull=False)
@@ -614,7 +617,10 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         page = list(self.paginate_queryset(queryset))
         for item in page:
             item["status"] = item.pop("portal_status")
-        return self.get_paginated_response(page)
+        paginated_response = self.get_paginated_response(page)
+        paginated_response.data["total_invoices_amount"] = total_invoices_amount
+        paginated_response.data.move_to_end("results")
+        return paginated_response
 
     @extend_schema(
         parameters=[
