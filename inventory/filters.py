@@ -2,7 +2,7 @@ import re
 from django.db.models import F, Q
 from django_filters import filters
 from app.utils.filters import BaseModelFilterSet
-from inventory.models import InventoryLocation, Product, StockMovement
+from inventory.models import FinishedProduct, InventoryLocation, Product, StockMovement
 from django.db.models.expressions import RawSQL
 
 
@@ -86,6 +86,13 @@ class ProductVariantFilterSet(BaseModelFilterSet):
     class Meta:
         model = Product
         fields = ["name", "sku", "colors"]
+
+
+class FinishedProductFilterSet(BaseModelFilterSet):
+
+    class Meta:
+        model = FinishedProduct
+        fields = ["parent"]
 
 
 class InventoryLocationFilterSet(BaseModelFilterSet):

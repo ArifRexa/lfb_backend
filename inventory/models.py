@@ -1,4 +1,5 @@
 from __future__ import annotations
+from inventory.constants import VariantTypeChoices
 import logging
 from typing import Collection, Iterable
 import warnings
@@ -6,8 +7,6 @@ from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
 from django.db.models import Case, Sum, When
 from django.db.transaction import atomic
-from django.db.models.signals import post_migrate
-from django.dispatch import receiver
 from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
@@ -171,6 +170,10 @@ class InventoryLocationManager(ModelManager):
             obj.delete()
 
 
+class FinishedProductManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().filter(variant_type=VariantTypeChoices.FINISHED)
+
 class Product(ModelMixin):
     _old_quantity = None
 
@@ -272,7 +275,22 @@ class Product(ModelMixin):
     )
     storefront_url = models.URLField(blank=True, null=True, db_index=True)
 
-    objects: ProductModelManager = ProductModelManager()
+    variant_type = models.CharField(
+        max_length=255,
+        choices=VariantTypeChoices.choices,
+        blank=True,
+        default="",
+        help_text="blank '' (default for existing variants) or 'finished'",
+    )
+    design_name = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="design name for finished variants",
+    )
+
+
+    objects: ModelManager = ProductModelManager()
 
     class Meta:
         ordering = ["order", "name"]
@@ -561,7 +579,7 @@ class InventoryLocation(ModelMixin):
         help_text="Schema: [{id, store_code, last_sync_at, location_name, quantity}]",
     )
 
-    objects: InventoryLocationManager = InventoryLocationManager()
+    objects = InventoryLocationManager()
 
     def get_shopify_quantity_change_models(
         self, shopify_store_code: str = ""
@@ -664,7 +682,7 @@ class StockMovement(ModelMixin):
         related_name="stock_movements",
     )
 
-    objects: StockMovementManager = StockMovementManager()
+    objects = StockMovementManager()
 
     def clean(self):
         quantity_before = self.quantity_before or self.product.quantity
@@ -797,9 +815,7 @@ class StockMovement(ModelMixin):
         return instance
 
 
-@receiver(post_migrate)
-def ensure_default_location(sender, app_config, **kwargs):
-    if app_config.label != "inventory":
-        return
-    using = kwargs.get("using")
-    Location.objects.using(using).get_or_create(name="Unassigned")
+class FinishedProduct(Product):
+    objects = FinishedProductManager()
+    class Meta:
+        proxy = True

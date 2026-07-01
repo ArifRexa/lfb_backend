@@ -1,3 +1,4 @@
+from inventory.serializers import FinishedProductSerializer
 import logging
 from django.core.cache import cache
 from django.db.models.functions import Coalesce
@@ -17,6 +18,7 @@ from app.utils.pagination import (
     StandardPagination,
 )
 from inventory.filters import (
+    FinishedProductFilterSet,
     InventoryLocationFilterSet,
     ProductFilterSet,
     ProductVariantFilterSet,
@@ -27,7 +29,7 @@ from inventory.integration.shopify import get_access_token, list_shopify_locatio
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from app.utils.views import BaseModelViewSet
-from inventory.models import InventoryLocation, Location, Product, StockMovement
+from inventory.models import InventoryLocation, Location, Product, StockMovement, FinishedProduct
 from inventory.serializers import (
     InventoryLocationSerializer,
     ListProductSerializer,
@@ -623,3 +625,12 @@ class ShopifyInventoryWebhookView(APIView):
     @staticmethod
     def _resolve_access_token(store_code: str) -> str | None:
         return get_access_token(store_code)
+
+
+class FinishedProductViewSet(BaseModelViewSet):
+    serializer_class = FinishedProductSerializer
+    queryset = FinishedProduct.objects.prefetch_related(
+        "inventory_locations"
+    ).order_by("name")
+    filterset_class = FinishedProductFilterSet
+    search_fields = ["name", "sku", "design_name"]

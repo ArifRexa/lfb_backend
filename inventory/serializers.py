@@ -12,7 +12,7 @@ from inventory.integration.shopify import (
     ProductSetData,
     ProductVariantsData,
 )
-from inventory.models import InventoryLocation, Location, Product, StockMovement
+from inventory.models import InventoryLocation, Location, Product, StockMovement, FinishedProduct
 from inventory.tasks import sync_with_shopify
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
@@ -590,3 +590,8 @@ class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Product
         fields = ["id", "name", "sku", "image", "unit_weight"]
+
+
+class FinishedProductSerializer(ProductVariantSerializer):
+    class Meta(ProductVariantSerializer.Meta):
+        model = FinishedProduct
