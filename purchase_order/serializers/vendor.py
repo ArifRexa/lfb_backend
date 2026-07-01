@@ -31,13 +31,6 @@ class VendorSerializer(BaseModelSerializer):
 
 
 class VendorMiniSerializer(BaseModelSerializer):
-    integration_code = serializers.CharField(required=True,
-                                             error_messages={
-            "required": "Integration code is required.",
-            "blank": "Integration code cannot be blank.",
-            "null": "Integration code cannot be null.",
-        }
-                                                )
     class Meta:
         model = Vendor
         fields = ["id", "name", "vendor_type", "integration_code"]
