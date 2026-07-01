@@ -142,7 +142,7 @@ def build_restock_email(
                       <a href="{escape(edit_url, quote=True)}" style="display:block;padding:16px 10px;border:1px solid #666666;color:#ffffff;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">EDIT ORDER</a>
                     </td>
                     <td width="33%" style="padding-left:4px;">
-                      <a href="{escape(reject_url, quote=True)}" style="display:block;padding:16px 10px;border:1px solid #8f3434;color:#ff8b8b;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">DELETE</a>
+                      <a href="{escape(reject_url, quote=True)}" style="display:block;padding:16px 10px;border:1px solid #8f3434;color:#ff8b8b;text-align:center;text-decoration:none;font-size:13px;font-weight:800;letter-spacing:.5px;">CANCEL</a>
                     </td>
                   </tr>
                 </table>
