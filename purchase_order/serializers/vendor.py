@@ -7,6 +7,7 @@ from purchase_order.models import (
     VendorServicePricing,
 )
 
+from rest_framework import serializers
 
 class PricingGroupSerializer(BaseModelSerializer):
     class Meta:
@@ -15,6 +16,15 @@ class PricingGroupSerializer(BaseModelSerializer):
 
 
 class VendorSerializer(BaseModelSerializer):
+    integration_code = serializers.CharField(
+        required=True,
+        error_messages={
+            "required": "Integration code is required.",
+            "blank": "Integration code cannot be blank.",
+            "null": "Integration code is required.",
+        },
+    )
+
     class Meta:
         model = Vendor
         fields = "__all__"
@@ -23,7 +33,7 @@ class VendorSerializer(BaseModelSerializer):
 class VendorMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Vendor
-        fields = ["id", "name", "vendor_type"]
+        fields = ["id", "name", "vendor_type", "integration_code"]
 
 
 class VendorServicePricingSerializer(BaseModelSerializer):

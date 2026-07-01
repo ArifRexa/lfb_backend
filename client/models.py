@@ -7,7 +7,7 @@ from rest_framework.exceptions import ValidationError
 from typing import Any
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
-from django.db.models.functions import Cast, Concat, Lower
+from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 import logging
 
@@ -70,31 +70,6 @@ class ClientProfile(ModelMixin):
     )
 
 
-class ClientStore(ModelMixin):
-    store_name = models.CharField(max_length=255)
-    client = models.OneToOneField(
-        USER_MODEL,
-        on_delete=models.CASCADE,
-        limit_choices_to={"role": UserRoleChoices.CLIENT},
-        related_name="store_mapping",
-    )
-
-    class Meta:
-        ordering = ["store_name"]
-        constraints = [
-            models.UniqueConstraint(
-                Lower("store_name"),
-                name="client_store_name_ci_unique",
-            )
-        ]
-
-    def clean_store_name(self, value):
-        return value.strip()
-
-    def __str__(self):
-        return f"{self.store_name} - {self.client.email}"
-
-
 class AdditionalStoreInfo(ModelMixin):
     store_name = models.CharField(max_length=255)
     client = models.OneToOneField(
@@ -110,25 +85,6 @@ class AdditionalStoreInfo(ModelMixin):
 
     def __str__(self):
         return f"{self.store_name} - {self.client.email}"
-
-
-@receiver(post_save, sender=ClientStore)
-def sync_client_store_with_additional_info(
-    sender: Any,
-    instance: ClientStore,
-    **kwargs: Any,
-):
-    """Keep the client/store identity aligned when an admin edits the mapping."""
-    store_info, _ = AdditionalStoreInfo.objects.get_or_create(
-        client=instance.client,
-        defaults={
-            "store_name": instance.store_name,
-            "last_week_sells_info": {},
-        },
-    )
-    if store_info.store_name != instance.store_name:
-        store_info.store_name = instance.store_name
-        store_info.save(update_fields=["store_name", "updated_at"])
 
 
 # WF16 — Client onboarding checklist
