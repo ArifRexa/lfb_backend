@@ -282,12 +282,6 @@ class Product(ModelMixin):
         default="",
         help_text="blank '' (default for existing variants) or 'finished'",
     )
-    design_name = models.CharField(
-        max_length=255,
-        blank=True,
-        default="",
-        help_text="design name for finished variants",
-    )
 
 
     objects: ModelManager = ProductModelManager()

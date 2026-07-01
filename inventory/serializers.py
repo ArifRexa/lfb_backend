@@ -12,7 +12,14 @@ from inventory.integration.shopify import (
     ProductSetData,
     ProductVariantsData,
 )
-from inventory.models import InventoryLocation, Location, Product, StockMovement, FinishedProduct
+from inventory.constants import VariantTypeChoices
+from inventory.models import (
+    InventoryLocation,
+    Location,
+    Product,
+    StockMovement,
+    FinishedProduct,
+)
 from inventory.tasks import sync_with_shopify
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
@@ -593,5 +600,39 @@ class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
 
 
 class FinishedProductSerializer(ProductVariantSerializer):
-    class Meta(ProductVariantSerializer.Meta):
+    stock_movement = StockMovementSerializer(write_only=True, required=False)
+
+    # representor_serializers = {"parent": ProductVariantOnlyMiniSerializer}
+
+    class Meta:
         model = FinishedProduct
+        fields = "__all__"
+
+    @atomic
+    def create(self, validated_data):
+        parent = validated_data.pop("parent")
+        stock_movement_data = validated_data.pop(
+            "stock_movement",
+            {
+                "movement_type": "adjustment",
+                "quantity_delta": 0,
+                "source": "manual",
+                "note": "Finished product created",
+                "location_changes": [],
+            },
+        )
+
+        finished_product = FinishedProduct(
+            **validated_data,
+            parent=parent,
+            variant_type=VariantTypeChoices.FINISHED,
+        )
+        finished_product.save()
+
+        stock_movement_instance = StockMovementSerializer().get_stock_movement_instance(
+            validated_data=stock_movement_data | {"product": finished_product}
+        )
+        stock_movement_instance.product = finished_product
+        stock_movement_instance.save(update_shopify_locations=False)
+
+        return finished_product
