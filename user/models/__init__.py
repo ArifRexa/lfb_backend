@@ -132,7 +132,7 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     )
     # WF16: invoice due-date window, in days. Default Net 30.
     payment_terms_days = models.PositiveIntegerField(default=30)
-    code = models.CharField(unique=True, max_length=10, null=True, blank=True)
+    code = models.CharField(unique=True, max_length=34, null=True, blank=True)
 
     company = models.ForeignKey(
         "client.Company",
