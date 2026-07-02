@@ -6,7 +6,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from django.db.models.aggregates import Count
 from django.db import transaction
-from django.db.models import F, Q, IntegerField, Sum, Value, OuterRef, Subquery
+from django.db.models import F, Q, IntegerField, Sum, Value
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import response
@@ -109,23 +109,10 @@ class ProductViewSet(BaseModelViewSet):
         ]
     )
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
-        variant_count_subquery = (
-            Product.objects.filter(parent_id=OuterRef("pk"))
-            .values("parent_id")
-            .annotate(total=Count("id"))
-            .values("total")[:1]
-        )
-      
         queryset = self.filter_queryset(
-            Product.objects.with_mismatch_annotations().select_related("supplier")
-            .annotate(
-                count_variant=Coalesce(
-                    Subquery(variant_count_subquery, output_field=IntegerField()),
-                    Value(0),
-                ),
-                total_quantity=F('quantity'),
-            )
-            .filter(parent__isnull=True)
+            Product.objects.filter(parent__isnull=True)
+            .with_parent_list_annotations()
+            .select_related("supplier")
         )
         pagination_type = request.query_params.get("pagination_type", "").lower()
         paginator = (

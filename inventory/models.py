@@ -5,7 +5,19 @@ from typing import Collection, Iterable
 import warnings
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
-from django.db.models import Case, Sum, When, Q, F, Subquery, OuterRef
+from django.db.models import (
+    Case,
+    Count,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
 from django.db.transaction import atomic
 from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
@@ -42,38 +54,85 @@ SHOPIFY_INTEGRATION_SCHEMA = {
 
 
 class ProductModelQuerySet(ModelQuerySet):
+    @staticmethod
+    def _inventory_sum(filter_kwargs, group_field):
+        return Coalesce(
+            Subquery(
+                InventoryLocation.objects.filter(**filter_kwargs)
+                .values(group_field)
+                .annotate(total=Sum("quantity", default=0))
+                .values("total")[:1],
+                output_field=IntegerField(),
+            ),
+            Value(0),
+        )
+
     def with_mismatch_annotations(self):
         """
         - Annotate each product with `location_qty_mismatch`, the difference between
           `quantity` and summed `inventory_locations` quantities (positive means
           missing units, negative means overcount).
         """
-        qty_self = (
-            InventoryLocation.objects.filter(product_id=OuterRef("id"))
-            .values("product_id")
-            .annotate(total_quantity=Sum("quantity", default=0))[:1]
+        qty_own = self._inventory_sum({"product_id": OuterRef("pk")}, "product_id")
+        qty_variants = self._inventory_sum(
+            {"product__parent_id": OuterRef("pk")}, "product__parent_id"
         )
-        qty_variants = (
-            InventoryLocation.objects.filter(product__parent_id=OuterRef("id"))
-            .values("product__parent_id")
-            .annotate(total_quantity=Sum("quantity", default=0))[:1]
-        )
-        qty_sub_variants = (
-            InventoryLocation.objects.filter(product__parent__parent_id=OuterRef("id"))
-            .values("product__parent__parent_id")
-            .annotate(total_quantity=Sum("quantity", default=0))[:1]
+        qty_sub_variants = self._inventory_sum(
+            {"product__parent__parent_id": OuterRef("pk")},
+            "product__parent__parent_id",
         )
         return self.annotate(
-            qty_self=Subquery(qty_self.values("total_quantity")),
-            qty_variants=Subquery(qty_variants.values("total_quantity")),
-            qty_sub_variants=Subquery(qty_sub_variants.values("total_quantity")),
+            _qty_own=qty_own,
+            _qty_variants=qty_variants,
+            _qty_sub_variants=qty_sub_variants,
             quantity=Case(
-                When(parent__isnull=True,then=F("qty_variants")+F("qty_sub_variants")),
-                When(parent__isnull=False,then=F("qty_self")+F("qty_variants")),
-                default=0
+                When(
+                    parent__isnull=True,
+                    then=F("_qty_variants") + F("_qty_sub_variants"),
+                ),
+                When(
+                    parent__isnull=False,
+                    then=F("_qty_own") + F("_qty_variants"),
+                ),
+                default=Value(0),
+                output_field=IntegerField(),
             ),
-            location_qty_mismatch=models.F("quantity")
-            - models.Sum("inventory_locations__quantity"),
+            location_qty_mismatch=Case(
+                When(
+                    parent__isnull=True,
+                    then=F("_qty_variants") + F("_qty_sub_variants") - F("_qty_own"),
+                ),
+                When(parent__isnull=False, then=F("_qty_variants")),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+        )
+
+    def with_parent_list_annotations(self):
+        """
+        Lightweight annotations for parent-product list endpoints.
+        Skips qty_self, location_qty_mismatch, and the inventory_locations join
+        used by with_mismatch_annotations().
+        """
+        qty_variants = self._inventory_sum(
+            {"product__parent_id": OuterRef("pk")}, "product__parent_id"
+        )
+        qty_sub_variants = self._inventory_sum(
+            {"product__parent__parent_id": OuterRef("pk")},
+            "product__parent__parent_id",
+        )
+        variant_count = (
+            Product.objects.filter(parent_id=OuterRef("pk"))
+            .values("parent_id")
+            .annotate(total=Count("id"))
+            .values("total")[:1]
+        )
+        return self.annotate(
+            total_quantity=qty_variants + qty_sub_variants,
+            count_variant=Coalesce(
+                Subquery(variant_count, output_field=IntegerField()),
+                Value(0),
+            ),
         )
 
 
@@ -83,6 +142,9 @@ class ProductModelManager(ModelManager):
 
     def with_mismatch_annotations(self):
         return self.get_queryset().with_mismatch_annotations()
+
+    def with_parent_list_annotations(self):
+        return self.get_queryset().with_parent_list_annotations()
 
     # def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
     #     to_create_stock_movements = []
