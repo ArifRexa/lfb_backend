@@ -5,7 +5,7 @@ from typing import Collection, Iterable
 import warnings
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
-from django.db.models import Case, Sum, When
+from django.db.models import Case, Sum, When, Q, F, Subquery, OuterRef
 from django.db.transaction import atomic
 from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
@@ -48,15 +48,29 @@ class ProductModelQuerySet(ModelQuerySet):
           `quantity` and summed `inventory_locations` quantities (positive means
           missing units, negative means overcount).
         """
-
+        qty_self = (
+            InventoryLocation.objects.filter(product_id=OuterRef("id"))
+            .values("product_id")
+            .annotate(total_quantity=Sum("quantity", default=0))[:1]
+        )
+        qty_variants = (
+            InventoryLocation.objects.filter(product__parent_id=OuterRef("id"))
+            .values("product__parent_id")
+            .annotate(total_quantity=Sum("quantity", default=0))[:1]
+        )
+        qty_sub_variants = (
+            InventoryLocation.objects.filter(product__parent__parent_id=OuterRef("id"))
+            .values("product__parent__parent_id")
+            .annotate(total_quantity=Sum("quantity", default=0))[:1]
+        )
         return self.annotate(
+            qty_self=Subquery(qty_self.values("total_quantity")),
+            qty_variants=Subquery(qty_variants.values("total_quantity")),
+            qty_sub_variants=Subquery(qty_sub_variants.values("total_quantity")),
             quantity=Case(
-                When(
-                    parent__isnull=True,
-                    then=Sum("variants__inventory_locations__quantity"),
-                ),
-                When(parent__isnull=False, then=Sum("inventory_locations__quantity")),
-                default=0,
+                When(parent__isnull=True,then=F("qty_variants")+F("qty_sub_variants")),
+                When(parent__isnull=False,then=F("qty_self")+F("qty_variants")),
+                default=0
             ),
             location_qty_mismatch=models.F("quantity")
             - models.Sum("inventory_locations__quantity"),
@@ -174,6 +188,7 @@ class FinishedProductManager(ModelManager):
     def get_queryset(self):
         return super().get_queryset().filter(variant_type=VariantTypeChoices.FINISHED)
 
+
 class Product(ModelMixin):
     _old_quantity = None
 
@@ -283,8 +298,7 @@ class Product(ModelMixin):
         help_text="blank '' (default for existing variants) or 'finished'",
     )
 
-
-    objects: ModelManager = ProductModelManager()
+    objects: ProductModelManager = ProductModelManager()
 
     class Meta:
         ordering = ["order", "name"]
@@ -811,5 +825,6 @@ class StockMovement(ModelMixin):
 
 class FinishedProduct(Product):
     objects = FinishedProductManager()
+
     class Meta:
         proxy = True

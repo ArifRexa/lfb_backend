@@ -115,23 +115,15 @@ class ProductViewSet(BaseModelViewSet):
             .annotate(total=Count("id"))
             .values("total")[:1]
         )
-        total_quantity_subquery = (
-            InventoryLocation.objects.filter(product__parent_id=OuterRef("pk"))
-            .values("product__parent_id")
-            .annotate(total=Sum("quantity"))
-            .values("total")[:1]
-        )
+      
         queryset = self.filter_queryset(
-            Product.objects.select_related("supplier")
+            Product.objects.with_mismatch_annotations().select_related("supplier")
             .annotate(
                 count_variant=Coalesce(
                     Subquery(variant_count_subquery, output_field=IntegerField()),
                     Value(0),
                 ),
-                total_quantity=Coalesce(
-                    Subquery(total_quantity_subquery, output_field=IntegerField()),
-                    Value(0),
-                ),
+                total_quantity=F('quantity'),
             )
             .filter(parent__isnull=True)
         )

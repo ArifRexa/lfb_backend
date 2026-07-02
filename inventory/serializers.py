@@ -636,3 +636,25 @@ class FinishedProductSerializer(ProductVariantSerializer):
         stock_movement_instance.save(update_shopify_locations=False)
 
         return finished_product
+
+    @atomic
+    def update(self, instance, validated_data):
+        stock_movement_data = validated_data.pop(
+            "stock_movement",
+            {
+                "movement_type": "adjustment",
+                "quantity_delta": 0,
+                "source": "manual",
+                "note": "Finished product updated",
+                "location_changes": [],
+            },
+        )
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        stock_movement_instance = StockMovementSerializer().get_stock_movement_instance(
+            validated_data=stock_movement_data | {"product": instance}
+        )
+        stock_movement_instance.product = instance
+        stock_movement_instance.save(update_shopify_locations=False)
+        return instance
