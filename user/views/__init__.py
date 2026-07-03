@@ -49,7 +49,7 @@ class UserViewSet(BaseModelViewSet):
         "user_role_display": "user_role",
     }
     ordering = ["name"]
-    search_fields = ["name", "email", "username"]
+    search_fields = ["id", "code", "name", "email", "username"]
 
     @decorators.action(
         methods=["put"],
@@ -69,7 +69,7 @@ class UserViewSet(BaseModelViewSet):
         serializer.is_valid(raise_exception=True)
         instance = serializer.save()
         return response.Response(serializer.to_representation(instance))
-        
+
     @decorators.action(
         methods=["delete"],
         detail=True,
@@ -149,5 +149,6 @@ class UserViewSet(BaseModelViewSet):
                 "service_markup_type",
             )
         )
+        qs = self.filter_queryset(qs)
         page = self.paginate_queryset(qs)
         return self.get_paginated_response(self.get_serializer(page, many=True).data)
