@@ -22,19 +22,11 @@ class Vendor(NameModelMixin):
         default=VendorTypeChoices.OTHER,
         choices=VendorTypeChoices.choices,
     )
-    code = models.GeneratedField(
-        expression=Concat(
-            models.Value("VN-"),
-            models.Func(
-                Cast(F("id"), output_field=models.CharField()),
-                models.Value(3),
-                models.Value("0"),
-                function="LPAD",
-                output_field=models.CharField(),
-            ),
-        ),
-        output_field=models.CharField(max_length=24),
-        db_persist=True,
+    code = models.CharField(
+        max_length=34,
+        null=True,
+        blank=True,
+        unique=True,
     )
     lead_time_days = models.PositiveIntegerField(
         null=True,
