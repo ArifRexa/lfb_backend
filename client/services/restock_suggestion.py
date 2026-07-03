@@ -1,10 +1,12 @@
 from __future__ import annotations
-
+from inventory.models import Product
+from client.models import RestockSuggestion
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.core import signing
 from django.utils import timezone
+from client.models import Order as COrder, OrderItem as COItem
 
 # Keep the original salt so approval links from already-sent emails remain valid.
 RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
@@ -134,3 +136,53 @@ def reject_restock_suggestion(restock_suggestion):
         ]
     )
     return restock_suggestion
+
+
+
+def create_co_order_from_restock_suggestion(restock_suggestion:RestockSuggestion) -> COrder:
+    # convert the restock suggestion to a co order
+    
+    rows = restock_suggestion.items
+    product_ids = {row["product_id"] for row in rows if row.get("product_id")}
+    toast_ids = {
+        row["toast_product_identifier"]
+        for row in rows
+        if row.get("toast_product_identifier")
+    }
+
+    products_by_id = Product.objects.in_bulk(product_ids)
+    products_by_toast_id = {
+        product.additional_info["toast_product_identifier"]: product
+        for product in Product.objects.filter(
+            client_id=restock_suggestion.client_id, # type: ignore
+            additional_info__toast_product_identifier__in=toast_ids,
+        )
+    }
+
+    resolved = [] #[{'toast_product_identifier': 'Classic T-Shirt','product_id': 1,'quantity_sold': 12,'quantity_suggested': 12,'product': <Product: Clean Up Cap - 4700>}]
+    for row in rows:
+        product = None
+        if row.get("product_id"):
+            product = products_by_id.get(row["product_id"])
+        if product is None and row.get("toast_product_identifier"):
+            product = products_by_toast_id.get(row["toast_product_identifier"])
+        resolved.append({**row, "product": product})
+
+    #TODO: Should I create a project for the co order? or should I use the existing project?
+    corder = COrder(
+        client=restock_suggestion.client,
+        order_date=timezone.now(),
+    )
+    co_items = []
+    for i in resolved:
+        co_item = COItem(
+            order=corder,
+            product=i["product"],
+            quantity=i.get('quantity_suggested', 0),
+        )
+        co_items.append(co_item)
+
+
+    corder.save()
+    COItem.objects.bulk_create(co_items)
+    return corder

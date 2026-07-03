@@ -66,6 +66,7 @@ class RestockSuggestionSerializer(BaseModelSerializer):
         return instance
 
 
+
 class RestockSuggestionStatusSerializer(serializers.Serializer):
     status = serializers.ChoiceField(
         choices=RestockSuggestion.RestockSuggestionStatusChoices.choices
