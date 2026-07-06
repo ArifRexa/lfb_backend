@@ -85,14 +85,14 @@ def approve_restock_suggestion(restock_suggestion):
     restock_suggestion.status = (
         restock_suggestion.RestockSuggestionStatusChoices.APPROVED
     )
-    restock_suggestion.reviewed_at = now
+    restock_suggestion.review_at = now
     restock_suggestion.approved_at = now
     restock_suggestion.rejected_at = None
     restock_suggestion.save(
         update_fields=[
             "items",
             "status",
-            "reviewed_at",
+            "review_at",
             "approved_at",
             "rejected_at",
             "updated_at",
@@ -103,13 +103,13 @@ def approve_restock_suggestion(restock_suggestion):
 
 def review_restock_suggestion(restock_suggestion):
     restock_suggestion.status = restock_suggestion.RestockSuggestionStatusChoices.REVIEW
-    restock_suggestion.reviewed_at = timezone.now()
+    restock_suggestion.review_at = timezone.now()
     restock_suggestion.approved_at = None
     restock_suggestion.rejected_at = None
     restock_suggestion.save(
         update_fields=[
             "status",
-            "reviewed_at",
+            "review_at",
             "approved_at",
             "rejected_at",
             "updated_at",
@@ -123,13 +123,13 @@ def reject_restock_suggestion(restock_suggestion):
     restock_suggestion.status = (
         restock_suggestion.RestockSuggestionStatusChoices.REJECTED
     )
-    restock_suggestion.reviewed_at = now
+    restock_suggestion.review_at = now
     restock_suggestion.approved_at = None
     restock_suggestion.rejected_at = now
     restock_suggestion.save(
         update_fields=[
             "status",
-            "reviewed_at",
+            "review_at",
             "approved_at",
             "rejected_at",
             "updated_at",
@@ -139,7 +139,9 @@ def reject_restock_suggestion(restock_suggestion):
 
 
 
-def create_co_order_from_restock_suggestion(restock_suggestion:RestockSuggestion) -> COrder:
+def create_co_order_from_restock_suggestion(
+    restock_suggestion: RestockSuggestion,
+) -> COrder | None:
     # convert the restock suggestion to a co order
     
     rows = restock_suggestion.items
@@ -166,7 +168,11 @@ def create_co_order_from_restock_suggestion(restock_suggestion:RestockSuggestion
             product = products_by_id.get(row["product_id"])
         if product is None and row.get("toast_product_identifier"):
             product = products_by_toast_id.get(row["toast_product_identifier"])
-        resolved.append({**row, "product": product})
+        if product is not None:
+            resolved.append({**row, "product": product})
+
+    if not resolved:
+        return None
 
     #TODO: Should I create a project for the co order? or should I use the existing project?
     corder = COrder(
