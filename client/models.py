@@ -1112,7 +1112,7 @@ class RestockSuggestion(ModelMixin):
         default=list,
         help_text="""[
             {   
-            "Toast product_name: "...",
+            "toast product_name: "...",
                 "product_id": "...", # not required, but helpful for reference,
                 "quantity_sold": "...",
                 "quantity_suggested": "...", # quantity to restock
