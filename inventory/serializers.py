@@ -602,7 +602,7 @@ class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
 class FinishedProductSerializer(ProductVariantSerializer):
     stock_movement = StockMovementSerializer(write_only=True, required=False)
 
-    # representor_serializers = {"parent": ProductVariantOnlyMiniSerializer}
+    representor_serializers = {"parent": ProductVariantOnlyMiniSerializer,}
 
     class Meta:
         model = FinishedProduct
