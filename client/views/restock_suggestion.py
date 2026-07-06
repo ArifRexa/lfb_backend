@@ -33,13 +33,15 @@ class RestockSuggestionSerializer(BaseModelSerializer):
         model = RestockSuggestion
         fields = "__all__"
         read_only_fields = [
-            "requested_at",
-            "reviewed_at",
+            "pending_at",
+            "review_at",
             "approved_at",
             "rejected_at",
             "email_sent_at",
+            "approved_with_edits_at",
         ]
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         new_status = validated_data.get("status")
         instance = super().update(instance, validated_data)
@@ -58,10 +60,10 @@ class RestockSuggestionSerializer(BaseModelSerializer):
             return reject_restock_suggestion(instance)
 
         now = timezone.now()
-        update_fields = ["reviewed_at", "updated_at"]
-        instance.reviewed_at = now
+        update_fields = ["review_at", "updated_at"]
+        instance.review_at = now
         if new_status == RestockSuggestion.RestockSuggestionStatusChoices.PENDING:
-            instance.reviewed_at = None
+            instance.review_at = None
             instance.approved_at = None
             instance.rejected_at = None
             update_fields.extend(["approved_at", "rejected_at"])
