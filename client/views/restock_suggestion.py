@@ -14,6 +14,7 @@ from app.utils.views import BaseModelViewSet
 from client.models import RestockSuggestion
 from client.services.restock_suggestion import (
     approve_restock_suggestion,
+    create_co_order_from_restock_suggestion,
     reject_restock_suggestion,
     review_restock_suggestion,
     validate_restock_approval_token,
@@ -46,7 +47,9 @@ class RestockSuggestionSerializer(BaseModelSerializer):
             return instance
 
         if new_status == RestockSuggestion.RestockSuggestionStatusChoices.APPROVED:
-            return approve_restock_suggestion(instance)
+            instance = approve_restock_suggestion(instance)
+            create_co_order_from_restock_suggestion(instance)
+            return instance
 
         if new_status == RestockSuggestion.RestockSuggestionStatusChoices.REVIEW:
             return review_restock_suggestion(instance)
