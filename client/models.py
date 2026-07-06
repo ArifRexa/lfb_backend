@@ -1090,6 +1090,7 @@ class RestockSuggestion(ModelMixin):
         REVIEW = "review", "Review Requested"
         APPROVED = "approved", "Approved"        
         REJECTED = "rejected", "Rejected"
+        APPROVED_WITH_EDITS = "approved_with_edits", "Approved with Edits"
 
     client = models.ForeignKey(
         "user.User", on_delete=models.CASCADE, related_name="restock_suggestions"
@@ -1105,7 +1106,7 @@ class RestockSuggestion(ModelMixin):
     review_at = models.DateTimeField(null=True, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
-
+    approved_with_edits_at = models.DateTimeField(null=True, blank=True)
     
 
     items = models.JSONField(
