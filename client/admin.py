@@ -47,14 +47,6 @@ class OrderItemAdmin(admin.ModelAdmin):
 
 @admin.register(RestockSuggestion)
 class RestockSuggestionAdmin(admin.ModelAdmin):
-    list_display = ("id", "client", "status", "requested_at", "reviewed_at")
     search_fields = ("id", "client__name", "client__email")
-    list_filter = ("status", "requested_at")
     list_select_related = ["client"]
-    readonly_fields = (
-        "requested_at",
-        "reviewed_at",
-        "approved_at",
-        "rejected_at",
-        "email_sent_at",
-    )
+  

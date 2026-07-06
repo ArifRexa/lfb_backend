@@ -178,7 +178,7 @@ def create_co_order_from_restock_suggestion(restock_suggestion:RestockSuggestion
         co_item = COItem(
             order=corder,
             product=i["product"],
-            quantity=i.get('quantity_suggested', 0),
+            quantity=i.get('quantity_accepted', 0),
         )
         co_items.append(co_item)
 

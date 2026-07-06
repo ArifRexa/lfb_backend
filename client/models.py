@@ -1076,10 +1076,19 @@ class ShipmentItem(ModelMixin):
 
 
 class RestockSuggestion(ModelMixin):
+
+    _old_status = ""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
     class RestockSuggestionStatusChoices(models.TextChoices):
         PENDING = "pending", "Pending"
-        APPROVED = "approved", "Approved"
+        EMAIL_SENT = "email_sent", "Email Sent"
         REVIEW = "review", "Review Requested"
+        APPROVED = "approved", "Approved"        
         REJECTED = "rejected", "Rejected"
 
     client = models.ForeignKey(
@@ -1091,12 +1100,13 @@ class RestockSuggestion(ModelMixin):
         default=RestockSuggestionStatusChoices.PENDING,
     )
 
-    requested_at = models.DateTimeField(auto_now_add=True)
-    reviewed_at = models.DateTimeField(null=True, blank=True)
+    pending_at = models.DateTimeField(auto_now_add=True)
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+    review_at = models.DateTimeField(null=True, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
 
-    email_sent_at = models.DateTimeField(null=True, blank=True)
+    
 
     items = models.JSONField(
         default=list,
@@ -1111,6 +1121,10 @@ class RestockSuggestion(ModelMixin):
         ]""",
     )
 
+    def clean_status(self, value):
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
 
 # @receiver(post_save, sender=Order)
 # def add_task_on_order_update(
