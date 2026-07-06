@@ -27,3 +27,12 @@ def stop_all_running_timers():
     )
 
     return f"Stopped {updated_count} running timers for tasks and {updated_tracker_count} for time trackers."
+
+
+@shared_task
+def generate_recurring_tasks():
+    """Create task instances for active recurrence schedules that are due."""
+    from project.services.task_recurrence import generate_due_instances
+
+    created = generate_due_instances()
+    return f"Created {created} recurring task instance(s)."

@@ -368,6 +368,31 @@ class ProposalVersionStatusChoices(models.TextChoices):
     SUPERSEDED = "superseded", "Superseded by New Version"
 
 
+class TaskRecurrenceFrequencyChoices(models.TextChoices):
+    DAILY = "daily", "Daily"
+    WEEKDAYS = "weekdays", "Weekdays (Mon-Fri)"
+    WEEKLY = "weekly", "Weekly"
+    BIWEEKLY = "biweekly", "Bi-Weekly"
+    MONTHLY = "monthly", "Monthly"
+    CUSTOM = "custom", "Custom"
+
+
+class TaskRecurrenceUnitChoices(models.TextChoices):
+    """Unit for custom recurrence intervals (e.g. every 3 `weeks`)."""
+
+    DAYS = "days", "Days"
+    WEEKS = "weeks", "Weeks"
+    MONTHS = "months", "Months"
+
+
+class TaskRecurrenceStatusChoices(models.TextChoices):
+    ACTIVE = "active", "Active"
+    PAUSED = "paused", "Paused"
+    STOPPED = "stopped", "Stopped"
+    # reached its end date; no more instances will be created
+    COMPLETED = "completed", "Completed"
+
+
 class TaskTypeChoices(models.TextChoices):
     """
     Routing category for a task. Drives automatic assignee selection via route_task().

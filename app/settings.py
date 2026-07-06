@@ -276,6 +276,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "project.tasks.stop_all_running_timers",
         "schedule": crontab(hour=19, minute=0),  # Daily at 7:00 PM
     },
+    # Project: Materialize due recurring task instances
+    "generate-recurring-tasks": {
+        "task": "project.tasks.generate_recurring_tasks",
+        "schedule": crontab(minute="*/15"),  # Every 15 minutes
+    },
     "check-stock-levels": {
         "task": "inventory.tasks.check_stock_levels_task",
         "schedule": crontab(hour=7, minute=0),  # Run daily at 7 AM
