@@ -771,6 +771,11 @@ class Badge(ModelMixin):
         blank=True,
     )
     resolution_note = models.TextField(blank=True)
+    resolution_data = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Structured resolution outcome. Keys: 'action' (data_is_correct, not_duplicate, merged, renamed, forwarded, etc.), plus action-specific payload.",
+    )
 
     # Escalation
     escalated = models.BooleanField(default=False)
@@ -948,6 +953,53 @@ class Badge(ModelMixin):
         self.save(update_fields=[
             "escalated", "escalated_at", "escalated_to", "updated_at",
         ])
+
+
+class AuditScanRecord(ModelMixin):
+    """
+    Execution history for audit domain scans.
+    
+    Tracks each on-demand or weekly scan run per domain for the audit
+    dashboard — last scan date, progress, issues found, etc.
+    """
+
+    DOMAIN_CHOICES = [
+        ("tasks_and_time", "Tasks & Time"),
+        ("projects", "Projects"),
+        ("invoices_and_billing", "Invoices & Billing"),
+        ("orders_and_pos", "Orders & POs"),
+        ("clients", "Clients"),
+        ("vendors", "Vendors"),
+    ]
+
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("running", "Running"),
+        ("completed", "Completed"),
+        ("failed", "Failed"),
+    ]
+
+    domain = models.CharField(max_length=32, choices=DOMAIN_CHOICES, db_index=True)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default="pending")
+    started_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    total_objects_evaluated = models.PositiveIntegerField(default=0)
+    current_progress = models.PositiveIntegerField(default=0)
+    badges_created = models.PositiveIntegerField(default=0)
+    badges_skipped = models.PositiveIntegerField(default=0)
+    celery_task_id = models.CharField(max_length=255, blank=True, default="")
+    is_initial = models.BooleanField(default=True)
+    error_message = models.TextField(blank=True, default="")
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["domain", "-created_at"]),
+            models.Index(fields=["status"]),
+        ]
+
+    def __str__(self):
+        return f"AuditScan({self.get_domain_display()}) — {self.status}"
 
 
 # ---------------------------------------------------------------------------

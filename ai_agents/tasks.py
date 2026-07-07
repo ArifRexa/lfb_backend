@@ -947,3 +947,331 @@ def scan_email_badges_task(self):
         evaluated, created_n, resolved_n,
     )
     return {"evaluated": evaluated, "created": created_n, "resolved": resolved_n}
+
+
+# =============================================================================
+# Audit System Tasks
+# =============================================================================
+
+
+@shared_task(
+    name="ai_agents.run_audit_scan",
+    bind=True,
+    max_retries=1,
+)
+def run_audit_scan_task(self, domain=None, incremental=False, scan_record_id=None):
+    """
+    On-demand or weekly audit scan task.
+
+    Runs all (or a single) domain's audit rules and creates badges for
+    detected anomalies. If domain is None, runs all 6 domains sequentially.
+
+    domain: one of tasks_and_time, projects, invoices_and_billing, orders_and_pos,
+            clients, vendors, or None for all
+    incremental: if True, only scans objects updated since the last completed scan
+    scan_record_id: pk of a pre-created AuditScanRecord to update (from the view)
+    """
+    from ai_agents.services.audit_rules import (
+        AuditRulesEngine,
+        detect_timer_overlaps,
+        get_all_domains,
+    )
+
+    engine = AuditRulesEngine()
+
+    if domain is not None:
+        domains_to_scan = [domain]
+    else:
+        domains_to_scan = get_all_domains()
+
+    results = {}
+    total_created = 0
+    total_skipped = 0
+
+    for d in domains_to_scan:
+        try:
+            result = engine.run_domain_scan(
+                d, incremental=incremental, scan_record_id=scan_record_id,
+            )
+            if scan_record_id and self.request.id:
+                _update_scan_record(scan_record_id, self.request.id)
+            results[d] = result
+            total_created += result.get("created", 0)
+            total_skipped += result.get("skipped", 0)
+            logger.info(
+                "Audit scan domain=%s status=%s created=%d skipped=%d",
+                d, result.get("status"), result.get("created"), result.get("skipped"),
+            )
+        except Exception:
+            logger.exception("Audit scan failed for domain=%s", d)
+            results[d] = {"domain": d, "status": "failed"}
+            if scan_record_id:
+                _mark_scan_failed(scan_record_id, d)
+
+    # Cross-task rule: timer overlap detection
+    if domain is None or domain == "tasks_and_time":
+        try:
+            overlap_results = detect_timer_overlaps()
+            logger.info("Timer overlap detection found %d groups", len(overlap_results))
+            if "tasks_and_time" in results:
+                results["tasks_and_time"]["overlaps"] = len(overlap_results)
+        except Exception:
+            logger.exception("Timer overlap detection failed")
+
+    _send_audit_slack_notification(results, total_created, total_skipped)
+
+    return {
+        "domains_scanned": domains_to_scan,
+        "total_created": total_created,
+        "total_skipped": total_skipped,
+        "results": results,
+    }
+
+
+def _update_scan_record(scan_record_id, celery_task_id):
+    from ai_agents.models import AuditScanRecord
+    AuditScanRecord.objects.filter(pk=scan_record_id).update(
+        celery_task_id=celery_task_id,
+    )
+
+
+def _mark_scan_failed(scan_record_id, domain):
+    from ai_agents.models import AuditScanRecord
+    from django.utils import timezone
+    AuditScanRecord.objects.filter(pk=scan_record_id).update(
+        status="failed",
+        error_message=f"Scan failed for domain {domain}",
+        completed_at=timezone.now(),
+    )
+
+
+def _send_audit_slack_notification(results, total_created, total_skipped):
+    """Send a Slack notification with audit scan results."""
+    from integration.services.slack import SlackService
+    from integration.models import SlackChannel, SlackAccount
+
+    if total_created == 0:
+        text = "Weekly audit scan complete. No new issues found."
+    else:
+        breakdown = []
+        from ai_agents.services.audit_rules import get_domain_label
+        for domain, result in sorted(results.items()):
+            if isinstance(result, dict):
+                created = result.get("created", 0)
+                skipped = result.get("skipped", 0)
+                if created > 0:
+                    label = get_domain_label(domain)
+                    breakdown.append(f"  {label}: {created} new (skipped {skipped} verified)")
+        summary = "\n".join(breakdown)
+        text = (
+            f"Weekly audit scan complete. {total_created} new issues found:\n"
+            f"{summary}\n"
+            f"{total_skipped} previously-verified items were skipped."
+        )
+
+    try:
+        channel_name = getattr(
+            __import__("django.conf", fromlist=["settings"]).settings,
+            "AUDIT_SLACK_CHANNEL", "general",
+        )
+        account = SlackAccount.objects.filter(is_active=True).first()
+        if account is None:
+            logger.error("Audit Slack notification: no active SlackAccount found")
+            return
+
+        channel = SlackChannel.objects.filter(
+            account=account, name__iexact=channel_name,
+        ).first()
+        if channel is None:
+            channel = SlackChannel.objects.filter(
+                account=account, name__icontains=channel_name,
+            ).first()
+        if channel is None:
+            logger.error(
+                "Audit Slack notification: channel '%s' not found for account %s",
+                channel_name, account.workspace_name,
+            )
+            return
+
+        service = SlackService(account)
+        resp = service.send_message(channel_id=channel.channel_id, text=text)
+        if not resp.get("ok"):
+            logger.error("Audit Slack notification failed: %s", resp.get("error"))
+        else:
+            logger.info("Audit Slack notification sent to %s", channel_name)
+    except Exception as e:
+        logger.error("Failed to send audit Slack notification: %s", e)
+
+
+@shared_task(
+    name="ai_agents.check_audit_escalations",
+    bind=True,
+    max_retries=1,
+)
+def check_audit_escalations_task(self):
+    """
+    Audit-specific escalation check — runs every hour.
+
+    For audit badges (rule_key starts with audit_):
+    - Day 10 (240 hours): escalate unresolved badges from owner to Bose
+    - Day 20 (480 hours): if still unresolved after Bose escalation, re-flag
+      for Bose's MANUAL decision (not auto-escalated to Andy)
+    """
+    from datetime import timedelta
+    from ai_agents.models import Badge
+    from django.contrib.auth import get_user_model
+    from django.conf import settings
+
+    User = get_user_model()
+    triage_email = getattr(settings, "AUDIT_TRIAGE_USER_EMAIL", "")
+    if not triage_email:
+        logger.warning("AUDIT_TRIAGE_USER_EMAIL not set — skipping audit escalation check")
+        return {"escalated": 0}
+
+    try:
+        triage_user = User.objects.get(email=triage_email, is_active=True)
+    except User.DoesNotExist:
+        logger.warning("AUDIT_TRIAGE_USER_EMAIL=%s not found/inactive", triage_email)
+        return {"escalated": 0}
+
+    now = timezone.now()
+    day_10_threshold = now - timedelta(hours=240)
+    day_20_threshold = now - timedelta(hours=480)
+
+    escalated_day10 = 0
+    escalated_day20 = 0
+
+    # Day 10: escalate to Bose (first escalation)
+    for badge in Badge.objects.filter(
+        rule_key__startswith="audit_",
+        resolved_at__isnull=True,
+        escalated=False,
+        created_at__lte=day_10_threshold,
+    ).select_related("owner").iterator():
+        badge.escalate(triage_user)
+        badge.resolution_data = {"escalation_round": 1, "escalated_at_day": 10}
+        badge.save(update_fields=["resolution_data"])
+        escalated_day10 += 1
+        logger.info("Audit badge %s escalated to triage (Day 10)", badge.pk)
+
+    # Day 20: re-escalate to Bose for manual decision
+    # Only applies to badges already escalated and still unresolved 10+ days
+    # after first escalation (i.e., 20+ days since creation)
+    for badge in Badge.objects.filter(
+        rule_key__startswith="audit_",
+        resolved_at__isnull=True,
+        escalated=True,
+        escalated_at__lte=day_10_threshold,  # escalated 10+ days ago
+        created_at__lte=day_20_threshold,
+    ).select_related("owner").iterator():
+        if badge.escalated_to_id == triage_user.pk:
+            existing_data = badge.resolution_data or {}
+            if existing_data.get("escalation_round") == 1:
+                badge.resolution_data = {"escalation_round": 2, "needs_bose_decision": True}
+                badge.save(update_fields=["resolution_data"])
+                escalated_day20 += 1
+                logger.info(
+                    "Audit badge %s flagged for Day 20 Bose decision (owner=%s)",
+                    badge.pk, badge.owner.email if badge.owner else None,
+                )
+
+    if escalated_day10 or escalated_day20:
+        logger.info(
+            "Audit escalation: %d Day-10, %d Day-20",
+            escalated_day10, escalated_day20,
+        )
+
+    return {"escalated_day10": escalated_day10, "escalated_day20": escalated_day20}
+
+
+@shared_task(
+    name="ai_agents.detect_audit_patterns",
+    bind=True,
+    max_retries=1,
+)
+def detect_audit_patterns_task(self):
+    """
+    Pattern detection: check for users with 10+ unresolved audit badges
+    and zero resolutions in the last 7 days.
+
+    Creates pattern badges routed to the triage user.
+
+    Scheduled weekly via Celery beat or triggered after audit scans.
+    """
+    from datetime import timedelta
+    from django.contrib.contenttypes.models import ContentType
+    from ai_agents.models import Badge
+    from django.contrib.auth import get_user_model
+    from django.conf import settings
+    from django.db.models import Count
+
+    User = get_user_model()
+    triage_email = getattr(settings, "AUDIT_TRIAGE_USER_EMAIL", "")
+    if not triage_email:
+        logger.warning("AUDIT_TRIAGE_USER_EMAIL not set — skipping pattern detection")
+        return {"patterns_found": 0}
+
+    try:
+        triage_user = User.objects.get(email=triage_email, is_active=True)
+    except User.DoesNotExist:
+        return {"patterns_found": 0}
+
+    threshold = getattr(settings, "AUDIT_PATTERN_THRESHOLD", 10)
+    pattern_days = getattr(settings, "AUDIT_PATTERN_DAYS", 7)
+    cutoff = timezone.now() - timedelta(days=pattern_days)
+
+    # Exclude Bose from pattern detection (she's the auditor, not the auditee)
+    unresolved = Badge.objects.filter(
+        rule_key__startswith="audit_",
+        resolved_at__isnull=True,
+    ).exclude(owner_id=triage_user.pk).values("owner_id").annotate(
+        cnt=Count("id"),
+    ).filter(cnt__gte=threshold)
+
+    patterns_created = 0
+    for row in unresolved:
+        user_id = row["owner_id"]
+        cnt = row["cnt"]
+
+        # Check zero progress in last N days
+        has_recent_resolution = Badge.objects.filter(
+            rule_key__startswith="audit_",
+            owner_id=user_id,
+            resolved_at__gte=cutoff,
+        ).exists()
+        if has_recent_resolution:
+            continue
+
+        try:
+            user = User.objects.get(pk=user_id, is_active=True)
+        except User.DoesNotExist:
+            continue
+
+        user_ct = ContentType.objects.get_for_model(User)
+
+        if not Badge.objects.filter(
+            content_type=user_ct,
+            object_id=user.pk,
+            rule_key="audit_pattern_stagnation",
+            resolved_at__isnull=True,
+        ).exists():
+            badge = Badge(
+                badge_type="warning",
+                content_type=user_ct,
+                object_id=user.pk,
+                description=(
+                    f"{user.name} has {cnt} unresolved audit issues "
+                    f"and hasn't addressed any in the past {pattern_days} days."
+                ),
+                rule_key="audit_pattern_stagnation",
+                owner=triage_user,
+            )
+            badge.save()
+            badge.routed_to.set([triage_user])
+            patterns_created += 1
+            logger.info(
+                "Audit pattern badge created for user=%s (%d unresolved, zero progress)",
+                user.email, cnt,
+            )
+
+    return {"patterns_created": patterns_created}

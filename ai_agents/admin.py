@@ -7,6 +7,7 @@ Admin interface for viewing and managing chat sessions.
 from django.contrib import admin
 from ai_agents.models import (
     ActionItemBadge,
+    AuditScanRecord,
     Badge,
     BravoCorrection,
     ChatSession,
@@ -342,3 +343,11 @@ class BravoCorrectionAdmin(admin.ModelAdmin):
             obj.reviewed_at = timezone.now()
             obj.reviewed_by = request.user
         super().save_model(request, obj, form, change)
+
+
+@admin.register(AuditScanRecord)
+class AuditScanRecordAdmin(admin.ModelAdmin):
+    list_display = ["id", "domain", "status", "badges_created", "badges_skipped", "started_at", "completed_at"]
+    list_filter = ["domain", "status", "is_initial"]
+    search_fields = ["celery_task_id"]
+    readonly_fields = ["created_at", "updated_at"]
