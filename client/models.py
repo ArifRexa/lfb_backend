@@ -1,22 +1,22 @@
+import logging
 from decimal import Decimal
-from django.contrib.contenttypes.fields import GenericRelation
-from django.db.models import F
-from django.db.models.signals import post_save
-from django.dispatch import receiver
-from rest_framework.exceptions import ValidationError
 from typing import Any
+
+from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.db.models import F
 from django.db.models.functions import Cast, Concat
+from django.db.models.signals import post_save
+from django.dispatch import receiver
 from django.utils import timezone
-import logging
+from rest_framework.exceptions import ValidationError
 
 from app.utils.mixins.models import ModelMixin
 from client.constants import (
     OrderStatusChoices,
     ShipmentStatusChoices,
 )
-
 from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
@@ -1076,7 +1076,6 @@ class ShipmentItem(ModelMixin):
 
 
 class RestockSuggestion(ModelMixin):
-
     _old_status = ""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
@@ -1088,7 +1087,7 @@ class RestockSuggestion(ModelMixin):
         PENDING = "pending", "Pending"
         EMAIL_SENT = "email_sent", "Email Sent"
         REVIEW = "review", "Review Requested"
-        APPROVED = "approved", "Approved"        
+        APPROVED = "approved", "Approved"
         REJECTED = "rejected", "Rejected"
         # APPROVED_WITH_EDITS = "approved_with_edits", "Approved with Edits"
 
@@ -1107,14 +1106,21 @@ class RestockSuggestion(ModelMixin):
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
     # approved_with_edits_at = models.DateTimeField(null=True, blank=True)
-    
 
+    customer_order = models.ForeignKey(
+        "client.Order",
+        on_delete=models.CASCADE,
+        related_name="+",
+        null=True,
+        blank=True,
+        help_text="Customer order created from this restock suggestion",
+    )
     items = models.JSONField(
         default=list,
         help_text="""[
             {   
-            "toast product_name: "...",
-                "product_id": "...", # not required, but helpful for reference,
+                "toast_product_identifier": "...",
+                "product_id": "...", # has precedence over toast_product_identifier, if both are provided, product_id will be used. Not Required
                 "quantity_sold": "...",
                 "quantity_suggested": "...", # quantity to restock
                 "quantity_accepted": "...", # quantity accepted by the client
@@ -1127,24 +1133,32 @@ class RestockSuggestion(ModelMixin):
             setattr(self, f"{value}_at", timezone.now())
         return value
 
-    def save(self, *args, **kwargs):
-        status_changed = self.pk and self.status != self._old_status
-
-        super().save(*args, **kwargs)
-
-        if status_changed:
-            handler = f"on_status_{self.status}"
-            if hasattr(self, handler):
-                getattr(self, handler)()
-
-            self._old_status = self.status
-
     def on_status_approved(self):
         from client.services.restock_suggestion import (
             create_co_order_from_restock_suggestion,
         )
 
-        create_co_order_from_restock_suggestion(self)
+        update_fields = ["items"]
+        accepted_items = []
+
+        for entry in self.items:
+            item = dict(entry)
+            if item.get("quantity_accepted") is None:
+                item["quantity_accepted"] = item.get("quantity_suggested")
+            accepted_items.append(item)
+
+        co = create_co_order_from_restock_suggestion(self)
+        if co:
+            self.customer_order = co
+            update_fields.append("customer_order")
+        self.save(update_fields=update_fields)
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        old_status, self._old_status = self._old_status, self.status
+        if old_status != self.status and hasattr(self, f"on_status_{self.status}"):
+            getattr(self, f"on_status_{self.status}")()
+
 
 # @receiver(post_save, sender=Order)
 # def add_task_on_order_update(

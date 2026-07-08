@@ -1,13 +1,15 @@
 from typing import Any
+
+from rest_framework import serializers
+
 from app.utils.serializers import BaseModelSerializer
 from purchase_order.models import (
-    Vendor,
     PricingGroup,
+    Vendor,
     VendorService,
     VendorServicePricing,
 )
 
-from rest_framework import serializers
 
 class PricingGroupSerializer(BaseModelSerializer):
     class Meta:
@@ -16,15 +18,6 @@ class PricingGroupSerializer(BaseModelSerializer):
 
 
 class VendorSerializer(BaseModelSerializer):
-    integration_code = serializers.CharField(
-        required=True,
-        error_messages={
-            "required": "Integration code is required.",
-            "blank": "Integration code cannot be blank.",
-            "null": "Integration code is required.",
-        },
-    )
-
     class Meta:
         model = Vendor
         fields = "__all__"

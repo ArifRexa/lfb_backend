@@ -1,24 +1,26 @@
-from purchase_order.constants import OrderStatusChoices
+from typing import Any, Iterable
+
 import django.db.transaction
 from django.db.models import F
-from inventory.constants import MovementTypeChoices
-from project.serializers.project import ProjectMiniSerializer
-from purchase_order.serializers.vendor import (
-    MiniVendorServiceSerializer,
-    VendorMiniSerializer,
-)
-from inventory.models import StockMovement
-from user.models import User
-from user.serializers import MiniUserSerializer
-from user.serializers.address import AddressSerializer
-from typing import Any, Iterable
-from app.utils.serializers import BaseModelSerializer
-from purchase_order.models import Order, OrderItem, OrderVendorService
-from purchase_order.serializers.vendor import VendorSerializer
 from rest_framework import serializers
+
+from app.utils.serializers import BaseModelSerializer
 from client.serializers import (
     OrderItemSerializer as ClientOrderItemSerializer,
 )
+from inventory.constants import MovementTypeChoices
+from inventory.models import StockMovement
+from project.serializers.project import ProjectMiniSerializer
+from purchase_order.constants import OrderStatusChoices
+from purchase_order.models import Order, OrderItem, OrderVendorService
+from purchase_order.serializers.vendor import (
+    MiniVendorServiceSerializer,
+    VendorMiniSerializer,
+    VendorSerializer,
+)
+from user.models import User
+from user.serializers import MiniUserSerializer
+from user.serializers.address import AddressSerializer
 
 # Matches Prefetch(..., to_attr=...) on OrderViewSet for line-level vendor services.
 LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR = "_prefetched_line_vendor_services"
@@ -114,7 +116,8 @@ class OrderSerializer(BaseModelSerializer):
 
     def _upsert_items(self, instance: Order, items_data: list[dict[str, Any]]) -> None:
 
-        if not items_data:
+        if items_data == []:
+            instance.items.all().delete()
             return
 
         existing_items = instance.items.in_bulk()
@@ -130,16 +133,11 @@ class OrderSerializer(BaseModelSerializer):
                 to_update_items.append(existing_item)
             else:
                 to_create_items.append(OrderItem(**item | {"order": instance}))
+
         OrderItem.objects.bulk_create(to_create_items)
         OrderItem.objects.bulk_update(
             to_update_items,
-            fields=[
-                "product",
-                "color",
-                "quantity",
-                "unit_cost",
-                "client_order_item",
-            ],
+            fields=["product", "color", "quantity", "unit_cost", "client_order_item"],
         )
         OrderItem.objects.filter(id__in=existing_items.keys()).delete()
 
@@ -147,7 +145,8 @@ class OrderSerializer(BaseModelSerializer):
         self, instance: Order, vendor_services_data: list[dict[str, Any]]
     ) -> None:
 
-        if not vendor_services_data:
+        if vendor_services_data == []:
+            instance.vendor_services.all().delete()
             return
 
         existing_services = instance.vendor_services.in_bulk()
