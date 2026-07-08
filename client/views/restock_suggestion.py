@@ -4,70 +4,19 @@ from django.conf import settings
 from django.core import signing
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect
-from django.utils import timezone
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import decorators, permissions, serializers, status
 from rest_framework.response import Response
 
-from app.utils.serializers import BaseModelSerializer
 from app.utils.views import BaseModelViewSet
 from client.models import RestockSuggestion
+from client.serializers import RestockSuggestionSerializer
 from client.services.restock_suggestion import (
-    approve_restock_suggestion,
-    reject_restock_suggestion,
-    review_restock_suggestion,
     validate_restock_approval_token,
     validate_restock_edit_token,
     validate_restock_rejection_token,
 )
 from user.constants import UserRoleChoices
-
-
-class RestockSuggestionSerializer(BaseModelSerializer):
-    client_name = serializers.CharField(source="client.name", read_only=True)
-    client_email = serializers.EmailField(source="client.email", read_only=True)
-    items = serializers.ListField(child=serializers.DictField())
-
-    class Meta:
-        model = RestockSuggestion
-        fields = "__all__"
-        read_only_fields = [
-            "pending_at",
-            "review_at",
-            "approved_at",
-            "rejected_at",
-            "email_sent_at",
-            "approved_with_edits_at",
-        ]
-
-    # @transaction.atomic
-    # def update(self, instance, validated_data):
-    #     new_status = validated_data.get("status")
-    #     instance = super().update(instance, validated_data)
-    #     if not new_status:
-    #         return instance
-
-    #     if new_status == RestockSuggestion.RestockSuggestionStatusChoices.APPROVED:
-    #         instance = approve_restock_suggestion(instance)
-    #         create_co_order_from_restock_suggestion(instance)
-    #         return instance
-
-    #     if new_status == RestockSuggestion.RestockSuggestionStatusChoices.REVIEW:
-    #         return review_restock_suggestion(instance)
-
-    #     if new_status == RestockSuggestion.RestockSuggestionStatusChoices.REJECTED:
-    #         return reject_restock_suggestion(instance)
-
-    #     now = timezone.now()
-    #     update_fields = ["review_at", "updated_at"]
-    #     instance.review_at = now
-    #     if new_status == RestockSuggestion.RestockSuggestionStatusChoices.PENDING:
-    #         instance.review_at = None
-    #         instance.approved_at = None
-    #         instance.rejected_at = None
-    #         update_fields.extend(["approved_at", "rejected_at"])
-    #     instance.save(update_fields=update_fields)
-    #     return instance
 
 
 class RestockSuggestionStatusSerializer(serializers.Serializer):
@@ -212,7 +161,10 @@ class RestockSuggestionViewSet(BaseModelViewSet):
                 RestockSuggestion.objects.select_for_update(),
                 pk=pk,
             )
-            review_restock_suggestion(restock_suggestion)
+            restock_suggestion.status = (
+                RestockSuggestion.RestockSuggestionStatusChoices.REVIEW
+            )
+            restock_suggestion.save()
 
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         return redirect(
@@ -256,7 +208,10 @@ class RestockSuggestionViewSet(BaseModelViewSet):
                 RestockSuggestion.objects.select_for_update(),
                 pk=pk,
             )
-            reject_restock_suggestion(restock_suggestion)
+            restock_suggestion.status = (
+                RestockSuggestion.RestockSuggestionStatusChoices.REJECTED
+            )
+            restock_suggestion.save()
 
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         return redirect(
