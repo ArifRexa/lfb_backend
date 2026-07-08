@@ -1108,14 +1108,13 @@ class RestockSuggestion(ModelMixin):
     # approved_with_edits_at = models.DateTimeField(null=True, blank=True)
 
     customer_order = models.ForeignKey(
-        "customer.CustomerOrder",
+        "client.Order",
         on_delete=models.CASCADE,
-        related_name="restock_suggestions",
+        related_name="+",
         null=True,
         blank=True,
         help_text="Customer order created from this restock suggestion",
     )
-
     items = models.JSONField(
         default=list,
         help_text="""[
