@@ -5,7 +5,15 @@ from django.db.models import Count, Q
 from rest_framework import serializers
 
 from app.utils.serializers import BaseModelSerializer
-from client.models import BrandKit, Company, Order, OrderItem, Shipment, ShipmentItem
+from client.models import (
+    BrandKit,
+    Company,
+    Order,
+    OrderItem,
+    RestockSuggestion,
+    Shipment,
+    ShipmentItem,
+)
 from client.constants import ShipmentStatusChoices
 from inventory.serializers import MiniProductSerializer
 from user.serializers import UserBasicInfoSerializer, AddressSerializer
@@ -27,6 +35,28 @@ class CompanySerializer(BaseModelSerializer):
     class Meta:
         model = Company
         fields = "__all__"
+
+
+class RestockSuggestionSerializer(BaseModelSerializer):
+    client_name = serializers.CharField(source="client.name", read_only=True)
+    client_email = serializers.EmailField(source="client.email", read_only=True)
+    items = serializers.ListField(child=serializers.DictField())
+
+    class Meta:
+        model = RestockSuggestion
+        fields = "__all__"
+        read_only_fields = [
+            "pending_at",
+            "review_at",
+            "approved_at",
+            "rejected_at",
+            "email_sent_at",
+            "approved_with_edits_at",
+        ]
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        return super().update(instance, validated_data)
 
 
 class ClientProfilePublicSerializer(serializers.ModelSerializer):
