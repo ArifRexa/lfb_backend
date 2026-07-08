@@ -121,7 +121,7 @@ class RestockSuggestionViewSet(BaseModelViewSet):
 
         frontend_url = settings.FRONTEND_URL.rstrip("/")
         return redirect(
-            f"{frontend_url}/restock-suggestions/{restock_suggestion.id}"
+            f"{frontend_url}/restock-suggestions/{obj.id}"
             "?status=approved"
         )
 
