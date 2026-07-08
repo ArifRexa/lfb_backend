@@ -1,7 +1,7 @@
 from __future__ import annotations
-from django.utils import timezone
 
 from django.db import transaction
+from django.utils import timezone
 
 from client.constants import ShipmentStatusChoices
 from client.models import Order, Shipment, ShipmentItem
