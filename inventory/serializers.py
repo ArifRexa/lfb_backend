@@ -2,29 +2,29 @@ import logging
 
 from django.db.models import Sum
 from django.db.transaction import atomic
-from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
+from rest_framework import serializers
 from rest_framework.exceptions import APIException
+
 from app.celery import is_celery_running
 from app.utils.serializers import BaseModelSerializer
+from inventory.constants import VariantTypeChoices
 from inventory.integration.shopify import (
     InventoryLocationData,
     ProductSetData,
     ProductVariantsData,
 )
-from inventory.constants import VariantTypeChoices
 from inventory.models import (
+    FinishedProduct,
     InventoryLocation,
     Location,
     Product,
     StockMovement,
-    FinishedProduct,
 )
 from inventory.tasks import sync_with_shopify
+from purchase_order.serializers.vendor import VendorMiniSerializer
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
-from purchase_order.serializers.vendor import VendorMiniSerializer
-
 
 logger = logging.getLogger(__name__)
 
@@ -602,7 +602,10 @@ class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
 class FinishedProductSerializer(ProductVariantSerializer):
     stock_movement = StockMovementSerializer(write_only=True, required=False)
 
-    representor_serializers = {"parent": ProductVariantOnlyMiniSerializer,}
+    representor_serializers = {
+        "parent": ProductVariantOnlyMiniSerializer,
+        "client": InventoryClientSerializer,
+    }
 
     class Meta:
         model = FinishedProduct

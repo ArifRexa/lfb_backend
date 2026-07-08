@@ -3,8 +3,8 @@ from django_filters import rest_framework as dj_filters
 
 from app.utils.filters import BaseModelFilterSet
 from purchase_order.models import OrderVendorService, Vendor
-from purchase_order.models.vendor import VendorService
 from purchase_order.models.order import Order
+from purchase_order.models.vendor import VendorService
 
 
 class VendorServiceFilterSet(BaseModelFilterSet):
@@ -42,7 +42,7 @@ class OrderFilterSet(BaseModelFilterSet):
 class VendorFilterSet(BaseModelFilterSet):
     class Meta:
         model = Vendor
-        fields = ["vendor_type"]
+        fields = ["vendor_type", "is_active"]
 
 
 class OrderVendorServiceFilterSet(BaseModelFilterSet):

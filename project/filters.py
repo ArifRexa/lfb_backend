@@ -1,22 +1,20 @@
 from datetime import timedelta
 
-from django.db.models import Count, F, Q, TextField, Value
-from django.utils.timezone import localdate, now
-from django_filters import filters
-from rest_framework.filters import BaseFilterBackend
-from django.db.models.functions import Cast, Coalesce, Greatest
 from django.contrib.postgres.search import (
-    SearchVector,
     SearchQuery,
     SearchRank,
+    SearchVector,
     TrigramSimilarity,
     TrigramWordSimilarity,
 )
-
+from django.db.models import Count, F, Q, TextField, Value
+from django.db.models.functions import Cast, Coalesce, Greatest
+from django.utils.timezone import localdate, now
+from django_filters import filters
+from rest_framework.filters import BaseFilterBackend, SearchFilter
 
 from app.utils.filters import BaseModelFilterSet, FloatRangeFilter
 from billing.models import BillStatusChoices
-from rest_framework.filters import SearchFilter
 from project.constants import (
     ProjectProposalStatusChoices,
     ProjectStatusChoices,
@@ -413,6 +411,8 @@ class TaskSearchFilter(SearchFilter):
                 | Q(name__icontains=q)
                 | Q(desc_text__icontains=q)
                 | Q(id__icontains=q)
+                | Q(project__client__name__icontains=q)
+                | Q(project__client__company__name__icontains=q)
             )
         )
         return queryset.order_by("-rank", "-sim")

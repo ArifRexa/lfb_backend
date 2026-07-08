@@ -2,64 +2,62 @@ import calendar
 import datetime
 from datetime import timedelta
 
-from django.http import StreamingHttpResponse
-from django.db.models import Count, F, Q, Sum, Value, Subquery, Min, Max, CharField
-
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.expressions import ArraySubquery
+from django.db import IntegrityError, transaction
 from django.db.models import (
+    Case,
+    CharField,
     Count,
     DurationField,
+    Exists,
+    ExpressionWrapper,
     F,
+    FloatField,
     IntegerField,
+    Max,
+    Min,
     OuterRef,
+    PositiveIntegerField,
+    Prefetch,
     Q,
+    Subquery,
     Sum,
     Value,
+    When,
 )
+from django.db.models.deletion import ProtectedError, RestrictedError
 from django.db.models.functions import (
-    JSONObject,
-    Extract,
-    Round,
-    Coalesce,
     Cast,
+    Coalesce,
+    Extract,
+    JSONObject,
+    Round,
     TruncDate,
 )
-
-from django.utils.dateparse import parse_date, parse_duration
+from django.http import StreamingHttpResponse
 from django.utils import timezone
+from django.utils.dateparse import parse_date, parse_duration
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
 from rest_framework import decorators, request, response, status
 from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
-from django.db.models.deletion import ProtectedError, RestrictedError
-from django.db import IntegrityError
-from django.db import transaction
 from rest_framework.response import Response
 
+from app.utils import format_duration_hhmmday, format_duration_hhmmss
 from app.utils.filters import (
     AudienceFilter,
     ExtendedSearchFilter,
     ProximityOrderingFilter,
 )
 from app.utils.pagination import DummyPagination, StandardCursorPagination
-from app.utils import format_duration_hhmmday, format_duration_hhmmss
 from app.utils.views import BaseModelViewSet, ExportMixin
-from client.models import Order as COrder, Shipment
-from purchase_order.models import Order as POrder
+from client.models import Order as COrder
+from client.models import Shipment
+from library.utils import safe_filename, stream_files_as_zip
 from project.constants import TaskAssetEntryTypeChoices, TaskStatusChoices
-from project.pdf_branding import (
-    LFB_COMPANY_ADDRESS,
-    LFB_COMPANY_EMAIL,
-    LFB_COMPANY_NAME,
-    LFB_COMPANY_PHONE,
-    LFB_COMPANY_WEBSITE,
-    format_lfb_date_range,
-    format_lfb_readable_datetime,
-    lfb_logo_data_uri,
-)
 from project.filters import (
     BillableTaskReportFilterSet,
     TaskAssetFilterSet,
@@ -67,8 +65,6 @@ from project.filters import (
     TaskSearchFilter,
     TimeTrackerFilterSet,
 )
-from library.utils import safe_filename, stream_files_as_zip
-from project.utils.realtime import RealtimeService
 from project.models import (
     Project,
     SubTask,
@@ -83,7 +79,16 @@ from project.models.task import (
     TaskStatusTracking,
     TimeTracker,
 )
-from project.services import task_recurrence as recurrence_service
+from project.pdf_branding import (
+    LFB_COMPANY_ADDRESS,
+    LFB_COMPANY_EMAIL,
+    LFB_COMPANY_NAME,
+    LFB_COMPANY_PHONE,
+    LFB_COMPANY_WEBSITE,
+    format_lfb_date_range,
+    format_lfb_readable_datetime,
+    lfb_logo_data_uri,
+)
 from project.serializers import (
     AcceptAISuggestionSerializer,
     ClientWiseTaskSerializer,
@@ -98,47 +103,22 @@ from project.serializers import (
     TaskUpdateStatusSerializer,
 )
 from project.serializers.task import (
-    TaskProjectUsersSerializer,
-    TaskStatusTrackingSerializer,
-    TimeTrackerSerializer,
     ActiveTaskTimeTrackerSerializer,
+    ProductionTimelineSerializer,
+    TaskOrderRowSerializer,
     TaskProjectUsersSerializer,
+    TaskRecurrenceInstanceSerializer,
+    TaskRecurrencePreviewSerializer,
+    TaskRecurrenceSerializer,
     TaskStatusTrackingSerializer,
     TimeTrackerSerializer,
     UserWiseTimerElapsedTotalBreakdownSerializer,
-    TaskOrderRowSerializer,
-    ProductionTimelineSerializer,
-    TaskRecurrenceSerializer,
-    TaskRecurrencePreviewSerializer,
-    TaskRecurrenceInstanceSerializer,
 )
-from user.models import User
+from project.services import task_recurrence as recurrence_service
+from project.utils.realtime import RealtimeService
+from purchase_order.models import Order as POrder
 from user.constants import UserRoleChoices
-
-
-from django.db.models import (
-    Case,
-    Count,
-    Exists,
-    ExpressionWrapper,
-    F,
-    FloatField,
-    Prefetch,
-    Q,
-    Sum,
-    Value,
-    When,
-    PositiveIntegerField,
-)
-
-from project.models import (
-    Project,
-    SubTask,
-    Task,
-    TaskAsset,
-    TaskComment,
-    TaskRevision,
-)
+from user.models import User
 
 
 def filter_leads_task(user):
@@ -1730,9 +1710,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
         context = {**self.get_serializer_context(), "template_task": task}
         if request.method == "POST" and recurrence is None:
-            serializer = TaskRecurrenceSerializer(
-                data=request.data, context=context
-            )
+            serializer = TaskRecurrenceSerializer(data=request.data, context=context)
             created = True
         else:
             if recurrence is None:
@@ -1778,9 +1756,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         return self._recurrence_control(request, "stop")
 
     @extend_schema(tags=["Task Recurrence"])
-    @decorators.action(
-        methods=["get"], detail=True, url_path="recurrence/instances"
-    )
+    @decorators.action(methods=["get"], detail=True, url_path="recurrence/instances")
     def recurrence_instances(self, request, pk=None, *args, **kwargs):
         """Previous instances of this recurring task (dates and tracked hours)."""
         task = self.get_object()
@@ -1801,9 +1777,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         return self.get_paginated_response(serializer.data)
 
     @extend_schema(tags=["Task Recurrence"])
-    @decorators.action(
-        methods=["post"], detail=False, url_path="recurrence-preview"
-    )
+    @decorators.action(methods=["post"], detail=False, url_path="recurrence-preview")
     def recurrence_preview(self, request, *args, **kwargs):
         """
         Stateless schedule-picker preview. Returns the preview text

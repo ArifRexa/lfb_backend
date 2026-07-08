@@ -1,11 +1,11 @@
 import logging
 from typing import Any, Type, Union
+
 from django.contrib.contenttypes.models import ContentType
-from django.db import ProgrammingError
-from django.db import models
+from django.db import ProgrammingError, models
 from rest_framework import serializers
-from rest_framework.serializers import ModelSerializer, Field, Serializer
 from rest_framework.fields import empty
+from rest_framework.serializers import Field, ModelSerializer, Serializer
 
 from app.utils.mixins.models import CodeModelMixin, ModelMixin
 
@@ -32,7 +32,7 @@ class BaseModelSerializer(ModelSerializer):
         "created_by",
         "updated_by",
         "deleted_at",
-        "is_active",
+        # "is_active",
     )  # fields that should always be excluded
 
     representor_serializers: dict[
