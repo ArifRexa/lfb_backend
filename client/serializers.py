@@ -156,6 +156,11 @@ class OrderSerializer(BaseModelSerializer):
             }
         return list(grouped.values())
 
+    def validate_task(self, task):
+        if task and task.customer_order_id:
+            raise serializers.ValidationError("This task already has a customer order.")
+        return task
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
 
@@ -190,13 +195,19 @@ class OrderSerializer(BaseModelSerializer):
 
         return data
 
+    @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items", [])
+        task = validated_data.get("task")
+
         order = Order.objects.create(**validated_data)
-        to_create_items = [
-            OrderItem(**item_data | {"order": order}) for item_data in items_data
-        ]
-        OrderItem.objects.bulk_create(to_create_items)
+        OrderItem.objects.bulk_create(
+            [OrderItem(**item | {"order": order}) for item in items_data]
+        )
+
+        if task:
+            Task.objects.filter(pk=task.pk).update(customer_order=order)
+
         return order
 
     def update(self, instance, validated_data):
