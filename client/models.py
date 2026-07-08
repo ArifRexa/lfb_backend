@@ -1127,6 +1127,25 @@ class RestockSuggestion(ModelMixin):
             setattr(self, f"{value}_at", timezone.now())
         return value
 
+    def save(self, *args, **kwargs):
+        status_changed = self.pk and self.status != self._old_status
+
+        super().save(*args, **kwargs)
+
+        if status_changed:
+            handler = f"on_status_{self.status}"
+            if hasattr(self, handler):
+                getattr(self, handler)()
+
+            self._old_status = self.status
+
+    def on_status_approved(self):
+        from client.services.restock_suggestion import (
+            create_co_order_from_restock_suggestion,
+        )
+
+        create_co_order_from_restock_suggestion(self)
+
 # @receiver(post_save, sender=Order)
 # def add_task_on_order_update(
 #     sender: Any,
