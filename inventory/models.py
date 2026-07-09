@@ -1,8 +1,10 @@
 from __future__ import annotations
-from inventory.constants import VariantTypeChoices
+
 import logging
-from typing import Collection, Iterable
 import warnings
+from collections import defaultdict
+from typing import Collection, Iterable
+
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
 from django.db.models import (
@@ -22,22 +24,22 @@ from django.db.transaction import atomic
 from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
+
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
-from inventory.schemas import ProductAdditionalInfo
-from inventory.integration.shopify import set_inventory_quantities
+from inventory.constants import MovementTypeChoices, SourceChoices, VariantTypeChoices
 from inventory.integration.shopify import (
+    WEBHOOK_CALLBACK_URL,
     ensure_inventory_webhook,
     get_access_token,
     iter_products,
+    set_inventory_quantities,
     sync_product_with_variants,
-    WEBHOOK_CALLBACK_URL,
 )
+from inventory.schemas import ProductAdditionalInfo
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
-from inventory.constants import MovementTypeChoices, SourceChoices
-from collections import defaultdict
 
 logger = logging.getLogger(__name__)
 
@@ -259,6 +261,14 @@ class Product(ModelMixin):
         if self.pk:
             self._old_quantity = self.quantity
 
+    company = models.ForeignKey(
+        "client.Company",
+        on_delete=models.CASCADE,
+        related_name="products",
+        blank=True,
+        null=True,
+        db_index=True,
+    )
     client = models.ForeignKey(
         ClientUser,
         on_delete=models.CASCADE,
@@ -364,6 +374,10 @@ class Product(ModelMixin):
 
     class Meta:
         ordering = ["order", "name"]
+
+    def clean_client(self):
+        if self.client and not self.company:
+            self.company = self.client.company
 
     def save(self, *args, **kwargs):
         self._validate_additional_info()

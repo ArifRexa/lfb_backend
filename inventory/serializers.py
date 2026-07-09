@@ -602,10 +602,15 @@ class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
 class FinishedProductSerializer(ProductVariantSerializer):
     stock_movement = StockMovementSerializer(write_only=True, required=False)
 
-    representor_serializers = {
-        "parent": ProductVariantOnlyMiniSerializer,
-        "client": InventoryClientSerializer,
-    }
+    @property
+    def representor_serializers(self):
+        from client.serializers import CompanySerializer
+
+        return {
+            "parent": ProductVariantOnlyMiniSerializer,
+            "client": InventoryClientSerializer,
+            "company": CompanySerializer,
+        }
 
     class Meta:
         model = FinishedProduct
