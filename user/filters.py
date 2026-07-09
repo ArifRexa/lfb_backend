@@ -1,8 +1,9 @@
-from user.constants import UserRoleChoices
-from django_filters import rest_framework as filters
-from app.utils.filters import BaseModelFilterSet
-from user.models import Address, User
 from django.db.models import Q
+from django_filters import rest_framework as filters
+
+from app.utils.filters import BaseModelFilterSet
+from user.constants import UserRoleChoices
+from user.models import Address, User
 
 
 class UserFilterSet(BaseModelFilterSet):
@@ -17,7 +18,7 @@ class UserFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = User
-        fields = ["user_role", "username", "superior", "role", "is_active"]
+        fields = ["user_role", "username", "superior", "role", "is_active", "company"]
 
     def filter_superior(self, queryset, name, value):
         """* Keep the commented code for future usage. They might be needed later.
