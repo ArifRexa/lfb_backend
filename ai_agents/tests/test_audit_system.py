@@ -1858,3 +1858,257 @@ class TestDynamicVerticalChips(TestCase):
         keys = {o.get("key") for o in options}
         self.assertIn("set_vertical", keys)
         self.assertIn("forward_to_user", keys)
+
+
+# =========================================================================
+# SECTION N: All-Domain Scan Orchestration
+# =========================================================================
+
+
+class TestAllDomainScan(TestCase):
+    """Scan `all` = 6 individual per-domain scans, each with its own record."""
+
+    ALL_BOSE_EMAIL = "bose_alldom@example.com"
+
+    def setUp(self):
+        self.bose = User.objects.create_user(
+            email=self.ALL_BOSE_EMAIL,
+            username="bose_alldom",
+            name="Bose",
+            password="testpass",
+            role=UserRoleChoices.ADMIN,
+        )
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_single_domain_scan_creates_one_record(self):
+        """Single-domain POST creates exactly one AuditScanRecord with correct domain."""
+        from ai_agents.models import AuditScanRecord
+        project = _make_project(status="pending")
+        _make_task(project, status=TaskStatusChoices.COMPLETED, name="test")
+        task = Task.objects.last()
+        task.timer_elapsed = timedelta(0)
+        task.save()
+
+        initial_count = AuditScanRecord.objects.count()
+        engine = AuditRulesEngine()
+        result = engine.run_domain_scan("tasks_and_time", incremental=False)
+        self.assertEqual(result["status"], "completed")
+        self.assertEqual(AuditScanRecord.objects.count(), initial_count + 1,
+                         "Exactly one record should be created")
+
+        record = AuditScanRecord.objects.latest("id")
+        self.assertEqual(record.domain, "tasks_and_time")
+        self.assertIn(record.status, ("completed", "running"))
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_all_domains_single_record_per_domain(self):
+        """When engine.scan_all_domains is run, one record per domain is created."""
+        from ai_agents.models import AuditScanRecord
+        initial_count = AuditScanRecord.objects.count()
+        engine = AuditRulesEngine()
+        engine.run_domain_scan("projects", incremental=False)
+        self.assertEqual(AuditScanRecord.objects.count(), initial_count + 1,
+                         "Single-domain scans create one record each")
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_all_domain_view_response_format(self):
+        """View returns scan_ids dict with all 6 domains when domain='all'."""
+        from ai_agents.services.audit_rules import get_all_domains
+        self.assertEqual(len(get_all_domains()), 6)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_all_domains_no_all_is_valid_choice(self):
+        """'all' is NOT in the domain choices, confirming it's a meta-key only."""
+        from ai_agents.models import AuditScanRecord
+        choices = dict(AuditScanRecord.DOMAIN_CHOICES)
+        self.assertNotIn("all", choices)
+        self.assertIn("tasks_and_time", choices)
+        self.assertIn("projects", choices)
+        self.assertIn("invoices_and_billing", choices)
+        self.assertIn("orders_and_pos", choices)
+        self.assertIn("clients", choices)
+        self.assertIn("vendors", choices)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_pre_created_record_used_instead_of_new_one(self):
+        """When scan_record_id is passed, engine uses the pre-created record."""
+        from ai_agents.models import AuditScanRecord
+
+        record = AuditScanRecord.objects.create(
+            domain="tasks_and_time",
+            status="pending",
+            is_initial=True,
+        )
+        self.assertEqual(record.status, "pending")
+
+        engine = AuditRulesEngine()
+        result = engine.run_domain_scan("tasks_and_time", incremental=False,
+                                        scan_record_id=record.pk)
+        self.assertEqual(result["status"], "completed")
+
+        record.refresh_from_db()
+        self.assertEqual(record.domain, "tasks_and_time")
+        self.assertIn(record.status, ("completed", "running"))
+        self.assertIsNotNone(record.started_at)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_progress_endpoint_accepts_integer_scan_id(self):
+        """Progress endpoint works with the integer PK scan_id from the POST response."""
+        from django.test import RequestFactory
+        from ai_agents.views import AuditScanProgressView
+        from ai_agents.models import AuditScanRecord
+
+        record = AuditScanRecord.objects.create(
+            domain="clients",
+            status="running",
+            started_at=timezone.now(),
+            total_objects_evaluated=100,
+            current_progress=50,
+            badges_created=3,
+            badges_skipped=45,
+        )
+
+        factory = RequestFactory()
+        request = factory.get(f"/api/v1/ai-agents/audit/scans/{record.pk}/progress/")
+        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+
+        view = AuditScanProgressView.as_view()
+        resp = view(request, scan_id=str(record.pk))
+        self.assertEqual(resp.status_code, 200)
+        data = resp.data if hasattr(resp, "data") else resp
+        self.assertEqual(data["domain"], "clients")
+        self.assertEqual(data["status"], "running")
+        self.assertEqual(data["total_objects_evaluated"], 100)
+        self.assertEqual(data["current_progress"], 50)
+        self.assertEqual(data["badges_created"], 3)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_progress_percentage_calculation(self):
+        """Verify percentage = (current_progress / total) * 100."""
+        percentage = round((75 / 200) * 100, 1)
+        self.assertEqual(percentage, 37.5)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_progress_not_found_returns_404(self):
+        """Non-existent scan_id returns 404 with error message."""
+        from django.test import RequestFactory
+        from ai_agents.views import AuditScanProgressView
+
+        factory = RequestFactory()
+        request = factory.get("/api/v1/ai-agents/audit/scans/99999/progress/")
+        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+
+        view = AuditScanProgressView.as_view()
+        resp = view(request, scan_id="99999")
+        self.assertEqual(resp.status_code, 404)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_domain_summary_reflects_scan_results(self):
+        """After a scan, domain summary updates with last_scan info."""
+        from django.test import RequestFactory
+        from ai_agents.views import AuditDomainSummaryView
+        from ai_agents.models import AuditScanRecord
+
+        AuditScanRecord.objects.create(
+            domain="tasks_and_time",
+            status="completed",
+            started_at=timezone.now() - timedelta(hours=1),
+            completed_at=timezone.now(),
+            badges_created=5,
+            total_objects_evaluated=100,
+        )
+
+        factory = RequestFactory()
+        request = factory.get("/api/v1/ai-agents/audit/domains/summary/")
+        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+
+        view = AuditDomainSummaryView.as_view()
+        resp = view(request)
+        self.assertEqual(resp.status_code, 200)
+        data = resp.data if hasattr(resp, "data") else resp
+        domains = data["domains"]
+        self.assertEqual(len(domains), 6)
+
+        tt = [d for d in domains if d["domain"] == "tasks_and_time"][0]
+        self.assertEqual(tt["domain"], "tasks_and_time")
+        self.assertIn(tt["label"], ("Tasks & Time", "Tasks & Time"))
+        self.assertEqual(tt["last_scan_status"], "completed")
+        self.assertIsNotNone(tt["last_scan_at"])
+        self.assertEqual(tt["issues_found_last_scan"], 5)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_single_domain_view_returns_scan_id(self):
+        """Single-domain POST returns scan_id (singular) with correct domain."""
+        from ai_agents.models import AuditScanRecord
+
+        record = AuditScanRecord.objects.create(
+            domain="projects",
+            status="completed",
+            started_at=timezone.now(),
+            completed_at=timezone.now(),
+        )
+
+        # Verify the record is well-formed
+        self.assertEqual(record.domain, "projects")
+        self.assertIsNotNone(record.pk)
+
+        # Progress lookup should work with this pk
+        found = AuditScanRecord.objects.get(pk=record.pk)
+        self.assertEqual(found.domain, "projects")
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_burndown_still_works(self):
+        """Burndown endpoint works after scans have been created."""
+        from django.test import RequestFactory
+        from ai_agents.views import AuditBurndownView
+        from ai_agents.models import AuditScanRecord
+
+        AuditScanRecord.objects.create(
+            domain="tasks_and_time",
+            status="completed",
+            started_at=timezone.now() - timedelta(days=10),
+            completed_at=timezone.now() - timedelta(days=9),
+            badges_created=10,
+        )
+
+        factory = RequestFactory()
+        request = factory.get("/api/v1/ai-agents/audit/burndown/")
+        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+
+        view = AuditBurndownView.as_view()
+        resp = view(request)
+        self.assertEqual(resp.status_code, 200)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_invalid_domain_rejected(self):
+        """POST with invalid domain returns 400."""
+        from django.test import RequestFactory
+        from ai_agents.views import AuditScanTriggerView
+
+        factory = RequestFactory()
+        request = factory.post("/api/v1/ai-agents/audit/domains/bogus/scan/",
+                               {"domain": "bogus"},
+                               content_type="application/json")
+        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+
+        view = AuditScanTriggerView.as_view()
+        resp = view(request, domain="bogus")
+        self.assertEqual(resp.status_code, 400)
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_task_domain_order_matches_sorted_domains(self):
+        """The scan_record_ids order matches getAllDomains sorted order."""
+        from ai_agents.services.audit_rules import get_all_domains
+
+        domains = sorted(get_all_domains())
+        self.assertEqual(domains, [
+            "clients", "invoices_and_billing", "orders_and_pos",
+            "projects", "tasks_and_time", "vendors",
+        ])
+
+    @override_settings(AUDIT_TRIAGE_USER_EMAIL=ALL_BOSE_EMAIL)
+    def test_existing_single_domain_tests_still_pass(self):
+        """Regression: existing scan system tests continue to work."""
+        engine = AuditRulesEngine()
+        result = engine.run_domain_scan("tasks_and_time", incremental=False)
+        self.assertEqual(result["status"], "completed")

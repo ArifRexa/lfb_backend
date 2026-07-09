@@ -1434,12 +1434,20 @@ class AuditBadgeListView(APIView):
 
 
 class AuditScanTriggerView(APIView):
-    """POST /api/v1/ai-agents/audit/domains/{domain}/scan/"""
+    """POST /api/v1/ai-agents/audit/domains/{domain}/scan/
+
+    Domain can be one of the 6 real audit domains, or 'all' (which launches
+    individual scans for every domain, each with its own AuditScanRecord).
+
+    When domain='all', the response includes ``scan_ids`` (plural) — an object
+    keyed by domain key, each mapping to its own AuditScanRecord.pk.  The
+    frontend polls ``/audit/scans/{scan_id}/progress/`` per domain.
+    """
 
     def post(self, request, domain=None):
         if domain is None:
             domain = request.data.get("domain", "")
-        incremental = request.data.get("incremental", False)
+        incremental_param = request.data.get("incremental", False)
 
         from ai_agents.tasks import run_audit_scan_task
         from ai_agents.models import AuditScanRecord
@@ -1452,26 +1460,56 @@ class AuditScanTriggerView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        target = None if domain in (None, "", "all") else domain
+        # ── "all" — launch per-domain scans ────────────────────────
+        if domain in (None, "", "all"):
+            scan_ids = {}
+            scan_record_ids = []
+            for d in sorted(valid_domains):
+                record = AuditScanRecord.objects.create(
+                    domain=d,
+                    status="pending",
+                    is_initial=not incremental_param,
+                )
+                scan_ids[d] = record.pk
+                scan_record_ids.append(record.pk)
 
-        effective_domain = target or "all"
+            task_result = run_audit_scan_task.delay(
+                domain=None,
+                incremental=incremental_param,
+                scan_record_ids=scan_record_ids,
+            )
+            # Store the celery_task_id on every record
+            AuditScanRecord.objects.filter(
+                pk__in=scan_record_ids,
+            ).update(celery_task_id=task_result.id)
+
+            return response.Response({
+                "scan_ids": scan_ids,
+                "celery_task_id": task_result.id,
+                "status": "started",
+                "domain": "all",
+                "incremental": incremental_param,
+            })
+
+        # ── Single domain ──────────────────────────────────────────
         record = AuditScanRecord.objects.create(
-            domain=effective_domain,
+            domain=domain,
             status="pending",
-            is_initial=not incremental,
+            is_initial=not incremental_param,
         )
 
         task_result = run_audit_scan_task.delay(
-            domain=target, incremental=incremental, scan_record_id=record.pk,
+            domain=domain, incremental=incremental_param, scan_record_ids=[record.pk],
         )
         record.celery_task_id = task_result.id
         record.save(update_fields=["celery_task_id"])
 
         return response.Response({
             "scan_id": record.pk,
+            "celery_task_id": task_result.id,
             "status": "started",
-            "domain": effective_domain,
-            "incremental": incremental,
+            "domain": domain,
+            "incremental": incremental_param,
         })
 
 
