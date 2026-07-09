@@ -581,6 +581,21 @@ HANDLERS = {
     "retry_email_digest": retry_email_digest,
 }
 
+# Late import: add audit-specific handlers into the same registry so
+# apply_option() finds them by key name. Placed after the dict definition
+# to avoid circular imports at module-load time.
+def _load_audit_handlers():
+    try:
+        from ai_agents.services.audit_actions import HANDLERS as AUDIT_HANDLERS
+        for key, fn in AUDIT_HANDLERS.items():
+            if key not in HANDLERS:
+                HANDLERS[key] = fn
+    except Exception:
+        pass
+
+_load_audit_handlers()
+del _load_audit_handlers
+
 
 def _parse_date(value):
     if isinstance(value, date):
@@ -613,7 +628,7 @@ def apply_option(badge, option_key: str, args: Dict[str, Any]) -> Tuple[bool, Di
     if badge.is_resolved:
         return False, None, "Badge is already resolved"
 
-    options = get_options_for_rule(badge.rule_key)
+    options = get_options_for_rule(badge.rule_key, badge=badge)
     matched = next((o for o in options if o["key"] == option_key), None)
     if matched is None:
         valid_keys = [o["key"] for o in options]

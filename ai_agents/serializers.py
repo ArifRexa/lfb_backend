@@ -524,9 +524,37 @@ class BadgeListSerializer(BaseModelSerializer):
 
         Computed from the rule registry at read time — no DB column. Empty
         list for resolved badges and for legacy/manual badges whose rule has
-        no options configured."""
+        no options configured.
+
+        Audit overrides:
+        - Day 20 Bose decision: when resolution_data.needs_bose_decision is
+          True, expose day20_fix_myself / day20_forward / day20_escalate_andy
+          instead of the rule's normal options.
+        - Pattern stagnation: audit_pattern_stagnation rule uses pattern-specific
+          options since the rule is created dynamically without options in the
+          static registry.
+        """
         if obj.is_resolved:
             return []
+
+        # Day 20 Bose manual decision override
+        rd = (obj.resolution_data or {})
+        if isinstance(rd, dict) and rd.get("needs_bose_decision"):
+            return [
+                {"key": "day20_fix_myself", "label": "Fix it myself", "args_schema": []},
+                {"key": "day20_forward", "label": "Forward to someone", "args_schema": [
+                    {"name": "user_id", "type": "integer", "required": True, "label": "User ID"},
+                ]},
+                {"key": "day20_escalate_andy", "label": "Escalate to Andy", "args_schema": []},
+            ]
+
+        # Pattern stagnation badge — dynamically created, no static options
+        if obj.rule_key == "audit_pattern_stagnation":
+            return [
+                {"key": "pattern_follow_up", "label": "Follow up directly", "args_schema": []},
+                {"key": "pattern_escalate_to_andy", "label": "Escalate to Andy", "args_schema": []},
+            ]
+
         from ai_agents.services.badge_rules import get_options_for_rule
 
         options = get_options_for_rule(obj.rule_key)

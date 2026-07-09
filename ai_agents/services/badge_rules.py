@@ -2635,13 +2635,24 @@ def get_rule(rule_key: str):
     return None
 
 
-def get_options_for_rule(rule_key: str):
+def get_options_for_rule(rule_key: str, badge=None):
     """Return the options list for a given rule_key. Empty list if no rule
-    or no options configured (e.g. legacy / manual badges)."""
+    or no options configured (e.g. legacy / manual badges).
+
+    For audit_* rules, options are stored in ai_agents.services.audit_rules
+    rather than BADGE_RULES — the audit registry is checked as a fallback.
+    Pass the badge instance to allow dynamic option expansion (e.g.
+    unassigned vertical chips from the assignee's vertical_map).
+    """
     rule = get_rule(rule_key)
-    if not rule:
-        return []
-    return rule.get("options", []) or []
+    if rule and rule.get("options"):
+        return rule["options"]
+
+    if rule_key.startswith("audit_"):
+        from ai_agents.services.audit_rules import get_audit_options_for_rule
+        return get_audit_options_for_rule(rule_key, badge=badge) or []
+
+    return []
 
 
 # Object types that have at least one periodic rule. Used by the daily

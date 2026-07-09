@@ -12,6 +12,11 @@ from ai_agents.views import (
     ChatSessionViewSet,
     ClientChipsView,
     SessionSystemMessageView,
+    AuditBadgeListView,
+    AuditBurndownView,
+    AuditDomainSummaryView,
+    AuditScanProgressView,
+    AuditScanTriggerView,
 )
 
 
@@ -37,4 +42,10 @@ urlpatterns = router.urls + [
         SessionSystemMessageView.as_view(),
         name="session-system-message",
     ),
+    # Audit dashboard
+    path("audit/domains/summary/", AuditDomainSummaryView.as_view(), name="audit-domain-summary"),
+    path("audit/domains/<str:domain>/scan/", AuditScanTriggerView.as_view(), name="audit-scan-trigger"),
+    path("audit/scans/<str:scan_id>/progress/", AuditScanProgressView.as_view(), name="audit-scan-progress"),
+    path("audit/burndown/", AuditBurndownView.as_view(), name="audit-burndown"),
+    path("audit/badges/", AuditBadgeListView.as_view(), name="audit-badges"),
 ]
