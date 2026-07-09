@@ -616,6 +616,28 @@ class FinishedProductSerializer(ProductVariantSerializer):
         model = FinishedProduct
         fields = "__all__"
 
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        if self.instance:
+            company = attrs.get("company", self.instance.company)
+            client = attrs.get("client", self.instance.client)
+        else:
+            company = attrs.get("company")
+            client = attrs.get("client")
+
+        if not company and not client:
+            raise serializers.ValidationError(
+                "Either company or client must be provided."
+            )
+
+        if company and client and client.company_id != company.pk:
+            raise serializers.ValidationError(
+                {"client": "Client must belong to the provided company."}
+            )
+
+        return attrs
+
     @atomic
     def create(self, validated_data):
         parent = validated_data.pop("parent")
