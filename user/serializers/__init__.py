@@ -100,10 +100,10 @@ class PartialUserCreationSerializer(BaseModelSerializer):
         extra_kwargs = {"address": {"required": False, "allow_blank": True}}
 
     def create(self, validated_data):
-        validated_data["is_active"] = False
-        validated_data["access_halt_reason"] = (
-            AccessHaltReasonChoices.APPLICATION_PENDING
-        )
+        # validated_data["is_active"] = False
+        # validated_data["access_halt_reason"] = (
+        #     AccessHaltReasonChoices.APPLICATION_PENDING
+        # )
         # validated_data["username"] = generate_username(validated_data["name"])
         user: User = super().create(validated_data)
 

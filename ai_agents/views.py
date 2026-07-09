@@ -1190,3 +1190,361 @@ class SessionSystemMessageView(APIView):
             },
             status=status.HTTP_201_CREATED,
         )
+
+
+# =============================================================================
+# Audit Dashboard Views
+# =============================================================================
+
+TOP_CLIENTS = {"hb", "msb", "mshb", "desert sky"}
+
+
+class AuditDomainSummaryView(APIView):
+    """GET /api/v1/ai-agents/audit/domains/summary/
+
+    Returns stats per domain: last scan, issues found, resolved, outstanding, forwarded.
+    """
+
+    def get(self, request):
+        from ai_agents.services.audit_rules import get_all_domains, get_domain_label
+        from ai_agents.models import AuditScanRecord
+
+        domains = get_all_domains()
+        results = []
+
+        for domain in domains:
+            last_scan = AuditScanRecord.objects.filter(
+                domain=domain,
+            ).order_by("-created_at").first()
+
+            domain_outstanding = self._count_domain_badges(domain, resolved=False)
+            domain_forwarded = self._count_domain_badges(domain, resolved=False, forwarded_only=True)
+            domain_resolved = self._count_domain_badges(domain, resolved=True)
+
+            results.append({
+                "domain": domain,
+                "label": get_domain_label(domain),
+                "last_scan_at": str(last_scan.started_at) if last_scan and last_scan.started_at else None,
+                "last_scan_status": last_scan.status if last_scan else None,
+                "issues_found_last_scan": last_scan.badges_created if last_scan else 0,
+                "issues_resolved_cumulative": domain_resolved,
+                "issues_outstanding": domain_outstanding,
+                "issues_forwarded": domain_forwarded,
+            })
+
+        return response.Response({"domains": results})
+
+    def _count_domain_badges(self, domain, resolved=False, forwarded_only=False):
+        fragment = self._domain_to_rule_fragment(domain)
+        qs = Badge.objects.filter(rule_key__startswith="audit_")
+        if resolved:
+            qs = qs.filter(resolved_at__isnull=False)
+        else:
+            qs = qs.filter(resolved_at__isnull=True)
+        if forwarded_only:
+            qs = qs.filter(escalated=True)
+        if fragment:
+            q_filters = Q()
+            for kw in fragment.split("|"):
+                q_filters |= Q(rule_key__startswith=kw)
+            qs = qs.filter(q_filters)
+        return qs.count()
+
+    @staticmethod
+    def _domain_to_rule_fragment(domain):
+        mapping = {
+            "tasks_and_time": "audit_zero_time|audit_runaway|audit_stale_in_progress|audit_completed_open|audit_duplicate_task|audit_vague_task|audit_unassigned_vertical|audit_timer_overlap",
+            "projects": "audit_missing_billing_type|audit_missing_dates|audit_stale_project|audit_project_no_tasks|audit_missing_work_type|audit_wrong_client",
+            "invoices_and_billing": "audit_invoice",
+            "orders_and_pos": "audit_po",
+            "clients": "audit_client",
+            "vendors": "audit_vendor",
+        }
+        return mapping.get(domain, "")
+
+
+class AuditBurndownView(APIView):
+    """GET /api/v1/ai-agents/audit/burndown/?from=YYYY-MM-DD&to=YYYY-MM-DD"""
+
+    def get(self, request):
+        from datetime import date, timedelta
+
+        from_str = request.query_params.get("from")
+        to_str = request.query_params.get("to")
+        try:
+            start = date.fromisoformat(from_str) if from_str else date.today() - timedelta(days=90)
+            end = date.fromisoformat(to_str) if to_str else date.today()
+        except (ValueError, TypeError):
+            return response.Response(
+                {"error": "Invalid date format. Use YYYY-MM-DD."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        badges = Badge.objects.filter(
+            rule_key__startswith="audit_",
+        ).values("created_at", "resolved_at").order_by("created_at")
+
+        dates = {}
+        current = start
+        while current <= end:
+            dates[current.isoformat()] = {"found": 0, "resolved": 0}
+            current += timedelta(days=1)
+
+        cum_found = 0
+        cum_resolved = 0
+
+        for b in badges:
+            c_date = b["created_at"].date() if b["created_at"] else end
+            r_date = b["resolved_at"].date() if b["resolved_at"] else None
+
+            date_key = max(start, c_date).isoformat()
+            if date_key in dates:
+                cum_found += 1
+                dates[date_key]["found"] = cum_found
+
+            if r_date and r_date >= start and r_date.isoformat() in dates:
+                cum_resolved += 1
+                dates[r_date.isoformat()]["resolved"] = cum_resolved
+
+        last_found = 0
+        last_resolved = 0
+        series_data = []
+        for d in sorted(dates.keys()):
+            if dates[d]["found"] > 0:
+                last_found = dates[d]["found"]
+            else:
+                dates[d]["found"] = last_found
+            if dates[d]["resolved"] > 0:
+                last_resolved = dates[d]["resolved"]
+            else:
+                dates[d]["resolved"] = last_resolved
+            series_data.append({
+                "date": d,
+                "found": dates[d]["found"],
+                "resolved": dates[d]["resolved"],
+                "outstanding": max(0, dates[d]["found"] - dates[d]["resolved"]),
+            })
+
+        return response.Response({"series": series_data})
+
+
+def _audit_badge_priority_sort_key(badge):
+    parent = badge.parent_object
+    tier = 99
+    client_name = ""
+
+    if parent:
+        parent_status = str(getattr(parent, "status", "")).lower()
+        project_status = parent_status
+        if hasattr(parent, "project") and parent.project:
+            project_status = str(getattr(parent.project, "status", "")).lower()
+
+        active_statuses = {
+            "pending", "owner_approved", "in_progress", "on_hold",
+            "review", "revision", "approved",
+        }
+        if project_status in active_statuses:
+            tier = 1
+        elif project_status in ("completed", "billed", "paid", "billable"):
+            tier = 2
+        elif project_status in ("archived",):
+            tier = 3
+
+        client = getattr(parent, "client", None)
+        if client:
+            client_name = (getattr(client, "name", "") or "").lower()
+
+    tier_boost = 0
+    for tc in TOP_CLIENTS:
+        if tc in client_name or tc in str(getattr(parent, "name", "")).lower():
+            tier_boost = -0.5
+            break
+
+    is_severe = any(
+        kw in (badge.rule_key or "")
+        for kw in ("zero_time", "billing", "invoice", "runaway", "overlap")
+    )
+    severity = 0 if is_severe else 1
+    age_key = -(badge.created_at.timestamp() if badge.created_at else 0)
+    return (tier + tier_boost, severity, age_key)
+
+
+class AuditBadgeListView(APIView):
+    """GET /api/v1/ai-agents/audit/badges/
+
+    Filters: owner_id, domain, status, priority_tier
+    Sorted by priority: active → closed → archived, top clients first.
+    """
+
+    def get(self, request):
+        owner_id = request.query_params.get("owner_id")
+        domain = request.query_params.get("domain")
+        status_filter = request.query_params.get("status", "open")
+        limit = int(request.query_params.get("limit", 50))
+
+        qs = Badge.objects.filter(
+            rule_key__startswith="audit_",
+        ).select_related("owner", "content_type", "escalated_to").prefetch_related("routed_to")
+
+        if owner_id:
+            qs = qs.filter(Q(owner_id=int(owner_id)) | Q(routed_to__id=int(owner_id))).distinct()
+
+        if domain:
+            fragment = AuditDomainSummaryView._domain_to_rule_fragment(domain)
+            if fragment:
+                q_filters = Q()
+                for kw in fragment.split("|"):
+                    q_filters |= Q(rule_key__startswith=kw)
+                qs = qs.filter(q_filters)
+
+        if status_filter == "open":
+            qs = qs.filter(resolved_at__isnull=True)
+        elif status_filter == "resolved":
+            qs = qs.filter(resolved_at__isnull=False)
+
+        badges = list(qs[:500])
+        badges.sort(key=_audit_badge_priority_sort_key)
+        badges = badges[:limit]
+
+        result = []
+        for b in badges:
+            result.append({
+                "id": b.id,
+                "badge_type": b.badge_type,
+                "rule_key": b.rule_key,
+                "description": b.description,
+                "owner_id": b.owner_id,
+                "owner_name": b.owner.name if b.owner else None,
+                "routed_to": [
+                    {"id": u.id, "name": u.name, "email": u.email}
+                    for u in b.routed_to.all()
+                ],
+                "resolved": b.is_resolved,
+                "resolved_at": str(b.resolved_at) if b.resolved_at else None,
+                "escalated": b.escalated,
+                "escalated_to": b.escalated_to.name if b.escalated_to else None,
+                "resolution_data": b.resolution_data or {},
+                "hours_open": round(b.hours_open, 1),
+                "created_at": str(b.created_at),
+                "content_type": b.content_type.model,
+                "object_id": b.object_id,
+            })
+
+        return response.Response({"count": len(result), "badges": result})
+
+
+class AuditScanTriggerView(APIView):
+    """POST /api/v1/ai-agents/audit/domains/{domain}/scan/
+
+    Domain can be one of the 6 real audit domains, or 'all' (which launches
+    individual scans for every domain, each with its own AuditScanRecord).
+
+    When domain='all', the response includes ``scan_ids`` (plural) — an object
+    keyed by domain key, each mapping to its own AuditScanRecord.pk.  The
+    frontend polls ``/audit/scans/{scan_id}/progress/`` per domain.
+    """
+
+    def post(self, request, domain=None):
+        if domain is None:
+            domain = request.data.get("domain", "")
+        incremental_param = request.data.get("incremental", False)
+
+        from ai_agents.tasks import run_audit_scan_task
+        from ai_agents.models import AuditScanRecord
+        from ai_agents.services.audit_rules import get_all_domains
+
+        valid_domains = set(get_all_domains())
+        if domain and domain not in valid_domains and domain not in ("", "all"):
+            return response.Response(
+                {"error": f"Invalid domain: {domain}. Valid: {sorted(valid_domains)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # ── "all" — launch per-domain scans ────────────────────────
+        if domain in (None, "", "all"):
+            scan_ids = {}
+            scan_record_ids = []
+            for d in sorted(valid_domains):
+                record = AuditScanRecord.objects.create(
+                    domain=d,
+                    status="pending",
+                    is_initial=not incremental_param,
+                )
+                scan_ids[d] = record.pk
+                scan_record_ids.append(record.pk)
+
+            task_result = run_audit_scan_task.delay(
+                domain=None,
+                incremental=incremental_param,
+                scan_record_ids=scan_record_ids,
+            )
+            # Store the celery_task_id on every record
+            AuditScanRecord.objects.filter(
+                pk__in=scan_record_ids,
+            ).update(celery_task_id=task_result.id)
+
+            return response.Response({
+                "scan_ids": scan_ids,
+                "celery_task_id": task_result.id,
+                "status": "started",
+                "domain": "all",
+                "incremental": incremental_param,
+            })
+
+        # ── Single domain ──────────────────────────────────────────
+        record = AuditScanRecord.objects.create(
+            domain=domain,
+            status="pending",
+            is_initial=not incremental_param,
+        )
+
+        task_result = run_audit_scan_task.delay(
+            domain=domain, incremental=incremental_param, scan_record_ids=[record.pk],
+        )
+        record.celery_task_id = task_result.id
+        record.save(update_fields=["celery_task_id"])
+
+        return response.Response({
+            "scan_id": record.pk,
+            "celery_task_id": task_result.id,
+            "status": "started",
+            "domain": domain,
+            "incremental": incremental_param,
+        })
+
+
+class AuditScanProgressView(APIView):
+    """GET /api/v1/ai-agents/audit/scans/{scan_id}/progress/"""
+
+    def get(self, request, scan_id=None):
+        from ai_agents.models import AuditScanRecord
+
+        try:
+            record = AuditScanRecord.objects.get(pk=scan_id)
+        except (AuditScanRecord.DoesNotExist, ValueError):
+            record = AuditScanRecord.objects.filter(celery_task_id=str(scan_id)).first()
+            if record is None:
+                return response.Response(
+                    {"error": f"Scan {scan_id} not found"},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+        percentage = 0
+        if record.total_objects_evaluated > 0:
+            percentage = round(
+                (record.current_progress / record.total_objects_evaluated) * 100, 1,
+            )
+
+        return response.Response({
+            "scan_id": record.pk,
+            "domain": record.domain,
+            "status": record.status,
+            "current_progress": record.current_progress,
+            "total_objects_evaluated": record.total_objects_evaluated,
+            "percentage": min(percentage, 100),
+            "badges_created": record.badges_created,
+            "badges_skipped": record.badges_skipped,
+            "started_at": str(record.started_at) if record.started_at else None,
+            "completed_at": str(record.completed_at) if record.completed_at else None,
+            "error_message": record.error_message,
+        })

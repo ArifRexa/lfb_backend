@@ -374,10 +374,50 @@ CELERY_BEAT_SCHEDULE = {
         "task": "integration.generate_daily_agenda",
         "schedule": crontab(hour=8, minute=0, day_of_week="2-5"),  # Tue-Fri 8 AM
     },
+    # Audit: Weekly recurring scan every Monday at 6:00 AM CT
+    "weekly-audit-scan": {
+        "task": "ai_agents.run_audit_scan",
+        "schedule": crontab(hour=6, minute=0, day_of_week=1),
+        "kwargs": {"domain": None, "incremental": True},
+    },
+    # Audit: Hourly escalation check for audit badges (Day 10/20 logic)
+    "check-audit-escalations": {
+        "task": "ai_agents.check_audit_escalations",
+        "schedule": crontab(minute=30),  # Every hour at :30
+    },
+    # Audit: Pattern detection — weekly after scan
+    "detect-audit-patterns": {
+        "task": "ai_agents.detect_audit_patterns",
+        "schedule": crontab(hour=6, minute=30, day_of_week=1),  # Monday 6:30 AM
+    },
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
 BADGE_RULES_DISABLED = env.list("BADGE_RULES_DISABLED", default=[])
+
+# ---------------------------------------------------------------------------
+# Audit System Configuration
+# ---------------------------------------------------------------------------
+# Primary triage user — all ambiguous / former-employee issues route here.
+# Set the AUDITOR_USER_EMAIL env var with the email of the triage user (Bose).
+AUDIT_TRIAGE_USER_EMAIL = env("AUDITOR_USER_EMAIL", default="")
+# Secondary escalation target — only reached when Bose manually escalates (Day 20).
+AUDIT_ESCALATION_USER_EMAIL = env("AUDIT_ESCALATION_USER_EMAIL", default="")
+# Per-domain user overrides — set email instead of ID for each role.
+# Fall back to role-based OWNER_ROLE_MAP if unset.
+AUDIT_INVOICE_USER_EMAIL = env("AUDIT_INVOICE_USER_EMAIL", default="")
+AUDIT_PO_USER_EMAIL = env("AUDIT_PO_USER_EMAIL", default="")
+AUDIT_CLIENT_USER_EMAIL = env("AUDIT_CLIENT_USER_EMAIL", default="")
+AUDIT_PROJECT_USER_EMAIL = env("AUDIT_PROJECT_USER_EMAIL", default="")
+AUDIT_VENDOR_USER_EMAIL = env("AUDIT_VENDOR_USER_EMAIL", default="")
+# Comma-separated list of former-employee emails that must always route to the
+# triage user regardless of is_active status (e.g. "sophia@example.com,alumni@example.com").
+AUDIT_FORMER_EMPLOYEE_EMAILS = env.list("AUDIT_FORMER_EMPLOYEE_EMAILS", default=[])
+# Pattern detection threshold: 10+ unresolved + zero progress in 7 days
+AUDIT_PATTERN_THRESHOLD = env.int("AUDIT_PATTERN_THRESHOLD", default=10)
+AUDIT_PATTERN_DAYS = env.int("AUDIT_PATTERN_DAYS", default=7)
+# Slack channel for weekly audit scan notifications
+AUDIT_SLACK_CHANNEL = env.str("AUDIT_SLACK_CHANNEL", default="general")
 
 LOGGING = {
     "version": 1,
