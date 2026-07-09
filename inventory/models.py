@@ -375,9 +375,10 @@ class Product(ModelMixin):
     class Meta:
         ordering = ["order", "name"]
 
-    def clean_client(self):
-        if self.client and not self.company:
-            self.company = self.client.company
+    def clean_client(self, value: ClientUser | None):
+        if value and not self.company:
+            self.company = value.company
+        return value
 
     def save(self, *args, **kwargs):
         self._validate_additional_info()

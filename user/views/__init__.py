@@ -1,12 +1,13 @@
 from django.db.models import F
-from django.db.models.functions import Concat
+from django.db.models.functions import Concat, Lower
 from django.db.models.functions.text import Value
-from django.db.models.functions import Lower
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from django.views.decorators.vary import vary_on_headers
+from rest_framework import decorators, parsers, response
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
+
 from app.utils.views import BaseModelViewSet
 from user.constants import UserRoleChoices
 from user.filters import UserFilterSet
@@ -19,7 +20,6 @@ from user.serializers import (
     UserImageUploadSerializer,
     UserSerializer,
 )
-from rest_framework import decorators, parsers, response
 
 
 class UserViewSet(BaseModelViewSet):
@@ -131,22 +131,21 @@ class UserViewSet(BaseModelViewSet):
         qs = self.filter_queryset(
             User.objects.prefetch_related("client_profile")
             .filter(superior=None, role=UserRoleChoices.CLIENT)
-            .annotate(company_name=F("client_profile__company_name"))
             .order_by(Lower("name"), "id")
-            .values(
+            .only(
                 "id",
                 "name",
                 "image",
                 "email",
                 "username",
                 "role",
-                "company_name",
                 "is_shopify_inventory",
                 "shopify_store_code",
                 "tax_value",
                 "tax_type",
                 "service_markup_value",
                 "service_markup_type",
+                "company",
             )
         )
         qs = self.filter_queryset(qs)
