@@ -959,7 +959,7 @@ def scan_email_badges_task(self):
     bind=True,
     max_retries=1,
 )
-def run_audit_scan_task(self, domain=None, incremental=False, scan_record_id=None):
+def run_audit_scan_task(self, domain=None, incremental=False, scan_record_ids=None):
     """
     On-demand or weekly audit scan task.
 
@@ -969,7 +969,8 @@ def run_audit_scan_task(self, domain=None, incremental=False, scan_record_id=Non
     domain: one of tasks_and_time, projects, invoices_and_billing, orders_and_pos,
             clients, vendors, or None for all
     incremental: if True, only scans objects updated since the last completed scan
-    scan_record_id: pk of a pre-created AuditScanRecord to update (from the view)
+    scan_record_ids: list of pre-created AuditScanRecord pk values. When domain
+            is a single key, this should be a single-element list.
     """
     from ai_agents.services.audit_rules import (
         AuditRulesEngine,
@@ -988,13 +989,16 @@ def run_audit_scan_task(self, domain=None, incremental=False, scan_record_id=Non
     total_created = 0
     total_skipped = 0
 
-    for d in domains_to_scan:
+    for idx, d in enumerate(domains_to_scan):
+        # Resolve the pre-created record for this domain
+        record_id = None
+        if scan_record_ids and idx < len(scan_record_ids):
+            record_id = scan_record_ids[idx]
+
         try:
             result = engine.run_domain_scan(
-                d, incremental=incremental, scan_record_id=scan_record_id,
+                d, incremental=incremental, scan_record_id=record_id,
             )
-            if scan_record_id and self.request.id:
-                _update_scan_record(scan_record_id, self.request.id)
             results[d] = result
             total_created += result.get("created", 0)
             total_skipped += result.get("skipped", 0)
@@ -1005,8 +1009,8 @@ def run_audit_scan_task(self, domain=None, incremental=False, scan_record_id=Non
         except Exception:
             logger.exception("Audit scan failed for domain=%s", d)
             results[d] = {"domain": d, "status": "failed"}
-            if scan_record_id:
-                _mark_scan_failed(scan_record_id, d)
+            if record_id:
+                _mark_scan_failed(record_id, d)
 
     # Cross-task rule: timer overlap detection
     if domain is None or domain == "tasks_and_time":
@@ -1026,13 +1030,6 @@ def run_audit_scan_task(self, domain=None, incremental=False, scan_record_id=Non
         "total_skipped": total_skipped,
         "results": results,
     }
-
-
-def _update_scan_record(scan_record_id, celery_task_id):
-    from ai_agents.models import AuditScanRecord
-    AuditScanRecord.objects.filter(pk=scan_record_id).update(
-        celery_task_id=celery_task_id,
-    )
 
 
 def _mark_scan_failed(scan_record_id, domain):
