@@ -33,6 +33,14 @@ def _get_jacqueline_user() -> User | None:
     return User.objects.filter(email="jacqueline@wearelfb.com", is_active=True).first()
 
 
+def _get_jana_user() -> User | None:
+    return User.objects.filter(email="jana@wearelfb.com", is_active=True).first()
+
+
+def _get_katie_user() -> User | None:
+    return User.objects.filter(email="katie@wearelfb.com", is_active=True).first()
+
+
 @receiver(post_save, sender="purchase_order.Order")
 def create_task_to_process_po(sender, instance: Order, **kwargs):
     """
@@ -46,6 +54,35 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
         return
 
     if instance.is_blind_shipping:
+        content_type = ContentType.objects.get_for_model(instance)
+
+        if instance.status == OrderStatusChoices.RETURNED:
+            routed_users = [u for u in (_get_katie_user(), _get_jana_user()) if u]
+            if not routed_users:
+                return
+
+            if Badge.objects.filter(
+                content_type=content_type,
+                object_id=instance.pk,
+                rule_key="drop_ship_failure",
+                resolved_at__isnull=True,
+            ).exists():
+                return
+
+            badge = Badge.objects.create(
+                badge_type=BadgeType.BLOCKING,
+                content_type=content_type,
+                object_id=instance.pk,
+                description=(
+                    f"Drop-ship PO #{instance.code} returned. "
+                    "Action required: reship or cancel/refund."
+                ),
+                rule_key="drop_ship_failure",
+                owner=routed_users[0],
+            )
+            badge.routed_to.set(routed_users)
+            return
+
         if instance.status not in BLIND_SHIPPING_BILLING_STATUSES:
             return
 
@@ -55,7 +92,6 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
 
         vendor_cost = instance.total
         markup_amount = vendor_cost * Decimal("1.40")
-        content_type = ContentType.objects.get_for_model(instance)
 
         if Badge.objects.filter(
             content_type=content_type,
