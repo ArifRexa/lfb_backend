@@ -29,7 +29,11 @@ def build_restock_email(
     """Build the client restock email from one store's extracted sales data."""
     client_email = client.email
     # Temporary test recipient; comment out this next line when going live.
-    client_email = "mdeaqubmia@gmail.com"
+    # client_email = "mdeaqubmia@gmail.com"
+    client_email = (
+        getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", "")
+        or client.email
+    )
 
     client_name = client.name or client.email.split("@", 1)[0]
     total_units = sum(
