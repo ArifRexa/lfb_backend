@@ -1,26 +1,21 @@
-from calendar import month_abbr, month_name
-from collections import defaultdict
-from datetime import timedelta
-from decimal import Decimal
 import io
 import json
 import logging
 import os
 import re
+from calendar import month_abbr, month_name
+from collections import defaultdict
+from datetime import timedelta
+from decimal import Decimal
 from urllib.parse import urljoin
-from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 
-
-from django.contrib.postgres.aggregates import ArrayAgg
 from django.contrib.postgres.aggregates import ArrayAgg, JSONBAgg
-from user.constants import UserRoleChoices
-from user.models import ClientUser, User
-
 from django.core.cache import cache
 from django.db import transaction
-from django.http import HttpResponse
 from django.db.models import (
     Case,
+    CharField,
+    Count,
     DateField,
     DateTimeField,
     DecimalField,
@@ -33,51 +28,44 @@ from django.db.models import (
     OuterRef,
     Prefetch,
     Q,
+    QuerySet,
     Subquery,
     Sum,
-    Count,
     Value,
     When,
-    QuerySet,
-    CharField,
 )
 from django.db.models.functions import (
+    Cast,
     Coalesce,
+    Concat,
     Extract,
     JSONObject,
     LPad,
     Round,
-    Concat,
-    Cast,
 )
+from django.http import HttpResponse
 from django.shortcuts import redirect
 from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from quickbooks.exceptions import QuickbooksException
-from rest_framework import decorators, generics, parsers, response, status, viewsets
-from rest_framework import decorators, status, viewsets
-from rest_framework import response
-from rest_framework.exceptions import ValidationError
-from rest_framework.parsers import JSONParser
-from rest_framework.parsers import JSONParser
-from rest_framework.response import Response
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
+from quickbooks.exceptions import QuickbooksException
+from rest_framework import decorators, generics, parsers, response, status, viewsets
+from rest_framework.exceptions import ValidationError
+from rest_framework.parsers import JSONParser
+from rest_framework.response import Response
 from styleframe import StyleFrame
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
+from app.utils.mixins.idempotency import IdempotencyMixin, idempotent
 from app.utils.pagination import (
     DummyPagination,
     StandardPagination,
 )
 from app.utils.parsers import CloudEventsJSONParser
-from app.utils.parsers import CloudEventsJSONParser
-from app.utils.views import BaseModelViewSet
-from app.utils.views import BaseListView, BaseModelViewSet
-from app.utils.mixins.idempotency import IdempotencyMixin, idempotent
-from rest_framework.response import Response
+from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from billing.constants import BillStatusChoices
 from billing.filters import (
     BillableProjectFilterSet,
@@ -85,7 +73,6 @@ from billing.filters import (
     InvoiceAssetFilterSet,
     InvoiceFilterSet,
     PayableBillFilterSet,
-    InvoiceFilterSet,
 )
 from billing.integrations.quickbooks import (
     attach_invoice_assets_to_qbo,
@@ -115,11 +102,13 @@ from billing.serializers import (
     InvoicePaymentSerializer,
     InvoiceSerializer,
     InvoiceUpdateStatusSerializer,
-    POItemServiceLinkSerializer,
     PayableBillSerializer,
+    POItemServiceLinkSerializer,
 )
 from client.models import OrderItem
 from project.constants import ProjectProposalStatusChoices, ProjectStatusChoices
+from project.models import Project
+from project.models.task import Task, TimeTracker
 from project.pdf_branding import (
     LFB_COMPANY_ADDRESS,
     LFB_COMPANY_EMAIL,
@@ -129,18 +118,22 @@ from project.pdf_branding import (
     format_lfb_readable_datetime,
     lfb_logo_data_uri,
 )
-from project.models import Project
-from project.models.task import Task, TimeTracker
 from purchase_order.constants import VendorTypeChoices
 from purchase_order.models import (
-    OrderItem as POItem,
-    OrderItem as PurchaseOrderItem,
-    OrderVendorService,
     Order as POOrder,
 )
+from purchase_order.models import (
+    OrderItem as POItem,
+)
+from purchase_order.models import (
+    OrderItem as PurchaseOrderItem,
+)
+from purchase_order.models import (
+    OrderVendorService,
+)
 from purchase_order.views.order import OrderVendorServiceSerializer
-from django.contrib.postgres.aggregates import ArrayAgg
-
+from user.constants import UserRoleChoices
+from user.models import ClientUser, User
 
 INVOICE_REPORT_EXPORT_COLUMNS = [
     "client_id",
@@ -552,8 +545,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             total=Coalesce(Sum("total_amount"), Decimal("0.00"))
         )["total"]
         recent_paid_invoice_ids = (
-            base_queryset
-            .filter(paid_at__isnull=False)
+            base_queryset.filter(paid_at__isnull=False)
             .order_by("-paid_at", "-id")
             .values("id")[:4]
         )
@@ -571,8 +563,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             "updated_at",
         ]
         queryset = (
-            base_queryset
-            .filter(
+            base_queryset.filter(
                 Q(paid_at__isnull=True) | Q(id__in=Subquery(recent_paid_invoice_ids))
             )
             .annotate(
@@ -1130,6 +1121,13 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     ),
                     2,
                 ),
+                total_subtask_elapsed_hour=Round(
+                    ExpressionWrapper(
+                        Extract("total_subtask_elapsed_time", "epoch") / 3600.0,
+                        output_field=FloatField(),
+                    ),
+                    2,
+                ),
                 co_items_total=Subquery(
                     POItem.objects.filter(
                         client_order_item__order_id=OuterRef("customer_order_id"),
@@ -1200,6 +1198,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 time_tracking=JSONObject(
                     hourly_rate=F("project__hourly_rate"),
                     elapsed_hours=F("total_elapsed_hour"),
+                    elapsed_subtasks_hours=F("total_subtask_elapsed_hour"),
                 ),
                 _purchase_order=Case(
                     When(
@@ -1307,6 +1306,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 "due": total_amount - paid,
             }
         )
+
 
 class InvoiceAssetViewSet(BaseModelViewSet):
     queryset = InvoiceAsset.objects.all()
@@ -2225,9 +2225,7 @@ class InvoiceReportView(viewsets.GenericViewSet, ExportMixin):
             )
             for month_key in months:
                 month_periods = [
-                    period
-                    for period in periods
-                    if (period[0], period[1]) == month_key
+                    period for period in periods if (period[0], period[1]) == month_key
                 ]
                 headers, data_rows = cls._get_invoice_report_pivot_sheet_data(
                     clients,
@@ -2675,10 +2673,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
     def _add_sales_report_table(ws, startrow, nrows, ncols, display_name):
         min_row = startrow + 1
         max_row = startrow + nrows
-        ref = (
-            f"{get_column_letter(1)}{min_row}:"
-            f"{get_column_letter(ncols)}{max_row}"
-        )
+        ref = f"{get_column_letter(1)}{min_row}:{get_column_letter(ncols)}{max_row}"
         table = Table(displayName=display_name, ref=ref)
         table.tableStyleInfo = SALES_REPORT_TABLE_STYLE
         ws.add_table(table)
@@ -2688,9 +2683,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         for offset in range(2, nrows + 1):
             row = startrow + offset
             if ws.cell(row=row, column=1).value == "total_invoice_amount":
-                ws.cell(row=row, column=2).number_format = (
-                    SALES_REPORT_CURRENCY_FORMAT
-                )
+                ws.cell(row=row, column=2).number_format = SALES_REPORT_CURRENCY_FORMAT
 
     @staticmethod
     def _autofit_sales_report_columns(ws, max_width=60):
