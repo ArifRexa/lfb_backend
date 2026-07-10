@@ -1,8 +1,8 @@
 from __future__ import annotations
 
+import os
 from urllib.parse import urlencode
 
-from django.conf import settings
 from django.core import signing
 from django.db.models import Q
 from django.utils import timezone
@@ -17,6 +17,10 @@ RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
 RESTOCK_ACTION_MAX_AGE = 60 * 60 * 24 * 7
 
 
+def _get_frontend_url() -> str:
+    return os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+
+
 def build_restock_action_token(restock_suggestion, action: str) -> str:
     return signing.dumps(
         {
@@ -29,14 +33,21 @@ def build_restock_action_token(restock_suggestion, action: str) -> str:
 
 
 def build_restock_action_url(restock_suggestion, action: str) -> str:
-    frontend_url = settings.FRONTEND_URL.rstrip("/")
-    token = build_restock_action_token(restock_suggestion, action)
-    query = urlencode({"action": action, "token": token})
-    return f"{frontend_url}/client/restock-suggestions/?{query}"
+    frontend_url = _get_frontend_url()
+    query = urlencode({"action": action})
+    return (
+        f"{frontend_url}/client/restock-suggestions/"
+        f"{restock_suggestion.id}/?{query}"
+    )
 
 
 def build_restock_approval_url(restock_suggestion) -> str:
-    return build_restock_action_url(restock_suggestion, "approve")
+    frontend_url = _get_frontend_url()
+    query = urlencode({"action": "approved"})
+    return (
+        f"{frontend_url}/client/restock-suggestions/"
+        f"{restock_suggestion.id}/?{query}"
+    )
 
 
 def build_restock_edit_url(restock_suggestion) -> str:
