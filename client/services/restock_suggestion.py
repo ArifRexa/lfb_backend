@@ -1,12 +1,16 @@
 from __future__ import annotations
-from inventory.models import Product
-from client.models import RestockSuggestion
+
 from urllib.parse import urlencode
 
 from django.conf import settings
 from django.core import signing
+from django.db.models import Q
 from django.utils import timezone
-from client.models import Order as COrder, OrderItem as COItem
+
+from client.models import Order as COrder
+from client.models import OrderItem as COItem
+from client.models import RestockSuggestion
+from inventory.models import Product
 
 # Keep the original salt so approval links from already-sent emails remain valid.
 RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
@@ -76,7 +80,7 @@ def create_co_order_from_restock_suggestion(
     restock_suggestion: RestockSuggestion,
 ) -> COrder | None:
     # convert the restock suggestion to a co order
-    
+
     rows = restock_suggestion.items
     product_ids = {row["product_id"] for row in rows if row.get("product_id")}
     toast_ids = {
@@ -89,12 +93,14 @@ def create_co_order_from_restock_suggestion(
     products_by_toast_id = {
         product.additional_info["toast_product_identifier"]: product
         for product in Product.objects.filter(
-            client_id=restock_suggestion.client_id, # type: ignore
+            Q(client_id=restock_suggestion.client_id)
+            | Q(company__users=restock_suggestion.client_id)
+        ).filter(
             additional_info__toast_product_identifier__in=toast_ids,
         )
     }
 
-    resolved = [] #[{'toast_product_identifier': 'Classic T-Shirt','product_id': 1,'quantity_sold': 12,'quantity_suggested': 12,'product': <Product: Clean Up Cap - 4700>}]
+    resolved = []  # [{'toast_product_identifier': 'Classic T-Shirt','product_id': 1,'quantity_sold': 12,'quantity_suggested': 12,'product': <Product: Clean Up Cap - 4700>}]
     for row in rows:
         product = None
         if row.get("product_id"):
@@ -107,7 +113,7 @@ def create_co_order_from_restock_suggestion(
     if not resolved:
         return None
 
-    #TODO: Should I create a project for the co order? or should I use the existing project?
+    # TODO: Should I create a project for the co order? or should I use the existing project?
     corder = COrder(
         client=restock_suggestion.client,
         order_date=timezone.now(),
@@ -117,10 +123,9 @@ def create_co_order_from_restock_suggestion(
         co_item = COItem(
             order=corder,
             product=i["product"],
-            quantity=i.get('quantity_accepted', 0),
+            quantity=i.get("quantity_accepted", 0),
         )
         co_items.append(co_item)
-
 
     corder.save()
     COItem.objects.bulk_create(co_items)
