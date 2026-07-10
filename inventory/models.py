@@ -304,6 +304,7 @@ class Product(ModelMixin):
         db_index=True,
         help_text="Display order for variants under a parent product.",
     )
+    color = models.CharField(max_length=255, default="", blank=True, db_index=True)
     image = models.ImageField(upload_to="inventory/products", null=True, blank=True)
     sku = models.CharField(
         max_length=512,

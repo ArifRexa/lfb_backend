@@ -86,6 +86,7 @@ class MiniProductSerializer(BaseModelSerializer):
             "inventory_locations",
             "category",
             "unit_weight",
+            "color",
         ]
 
     def to_representation(self, instance):
@@ -116,6 +117,7 @@ class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
             "unit_cost",
             "sku",
             "category",
+            "color",
         ]
 
 
@@ -372,6 +374,7 @@ class ProductSerializer(ProductVariantSerializer):
                     "sku": validated_data.get("sku"),
                     "unit_price": validated_data.get("unit_price"),
                     "unit_cost": validated_data.get("unit_cost"),
+                    "color": validated_data.get("color"),
                 }
             ]
 
@@ -564,6 +567,7 @@ class ListProductSerializer(BaseModelSerializer):
             "count_variant",
             "total_quantity",
             "unit_weight",
+            "color",
         ]
         model = Product
 
@@ -590,13 +594,14 @@ class ProductOnlyMiniSerializer(BaseModelSerializer):
             "category",
             "supplier",
             "unit_weight",
+            "color",
         ]
 
 
 class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Product
-        fields = ["id", "name", "sku", "image", "unit_weight"]
+        fields = ["id", "name", "sku", "image", "unit_weight", "color"]
 
 
 class FinishedProductSerializer(ProductVariantSerializer):
