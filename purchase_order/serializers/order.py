@@ -115,7 +115,8 @@ class OrderSerializer(BaseModelSerializer):
         ref_name = "purchase_order"
 
     def _upsert_items(self, instance: Order, items_data: list[dict[str, Any]]) -> None:
-
+        if not items_data:
+            return
         if items_data == []:
             instance.items.all().delete()
             return
