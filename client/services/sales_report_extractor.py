@@ -38,6 +38,8 @@ STORE_MAP = OrderedDict(
         ("13", "Huntsville"),
         ("14", "Austin - Domain"),
         ("15", "Chicago - Wrigleyville"),
+        ("16", "East Nashville"),
+        ("17", "Plano"),
     ]
 )
 
