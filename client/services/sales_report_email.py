@@ -31,7 +31,7 @@ def build_restock_email(
     # Temporary test recipient; comment out this next line when going live.
     # client_email = "mdeaqubmia@gmail.com"
     client_email = (
-        getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", "mdeaqubmia@gmail.com")
+        getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", "")
         or client.email
     )
 
