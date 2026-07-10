@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import csv
+import io
 import re
 from collections import OrderedDict
+from datetime import date
 from pathlib import Path
 from typing import BinaryIO
 from uuid import uuid4
@@ -18,7 +21,6 @@ from client.models import AdditionalStoreInfo, RestockSuggestion
 from client.services.sales_report_email import send_sales_report_restock_emails
 from user.constants import UserRoleChoices
 from user.models import User
-
 
 STORE_MAP = OrderedDict(
     [
@@ -41,6 +43,8 @@ STORE_MAP = OrderedDict(
 
 WEEKLY_SHEET_PATTERN = re.compile(r"^[A-Za-z]+ \d{4} W\d+$")
 DATE_SHEET_PATTERN = re.compile(r"^\d{1,2}\s*-\s*\d{1,2}\s*-\s*\d{4}$")
+ISO_DATE_PATTERN = re.compile(r"(20\d{2})[-_](\d{1,2})[-_](\d{1,2})")
+US_DATE_PATTERN = re.compile(r"(\d{1,2})\s*-\s*(\d{1,2})\s*-\s*(20\d{2})")
 
 
 class SalesReportFormatError(ValueError):
@@ -95,6 +99,15 @@ def find_latest_week_and_date_sheets(
 
 
 def extract_sales_report(file_object: BinaryIO) -> dict:
+    """Extract sales report data from supported XLSX or CSV uploads."""
+    file_name = getattr(file_object, "name", "")
+    if Path(file_name).suffix.lower() == ".csv":
+        return _extract_csv_sales_report(file_object)
+
+    return _extract_xlsx_sales_report(file_object)
+
+
+def _extract_xlsx_sales_report(file_object: BinaryIO) -> dict:
     """Extract the same week/store/item structure produced by pg.ipynb cell 11."""
     try:
         workbook = load_workbook(file_object, read_only=True, data_only=True)
@@ -116,54 +129,48 @@ def extract_sales_report(file_object: BinaryIO) -> dict:
         rows = worksheet.iter_rows(values_only=True)
         headers = list(next(rows, ()))
 
-        if "ItemName" not in headers:
-            raise SalesReportFormatError(
-                f"Sheet '{date_sheet_name}' must contain an ItemName column."
-            )
-
-        item_name_index = headers.index("ItemName")
-        quantity_columns = {
-            store_name: headers.index(f"{store_id}_Qty")
-            for store_id, store_name in STORE_MAP.items()
-            if f"{store_id}_Qty" in headers
-        }
-        if not quantity_columns:
-            raise SalesReportFormatError(
-                f"Sheet '{date_sheet_name}' does not contain any supported store quantity columns."
-            )
-
-        store_items = {store_name: OrderedDict() for store_name in quantity_columns}
-        for row in rows:
-            item_name = _cell_value(row, item_name_index)
-            if item_name is None or str(item_name).strip() == "":
-                continue
-
-            for store_name, quantity_index in quantity_columns.items():
-                quantity = _normalize_quantity(_cell_value(row, quantity_index))
-                if quantity is None or quantity <= 0:
-                    continue
-                store_items[store_name][str(item_name)] = quantity
-
-        week_key = normalize_week_name(weekly_sheet_name)
-        result = OrderedDict(
-            [
-                (
-                    week_key,
-                    OrderedDict(
-                        (store_name, items)
-                        for store_name, items in store_items.items()
-                        if items
-                    ),
-                )
-            ]
+        store_items = _extract_store_items_from_rows(
+            headers,
+            rows,
+            source_name=f"Sheet '{date_sheet_name}'",
         )
-        return {
-            "week_sheet": weekly_sheet_name,
-            "date_sheet": date_sheet_name,
-            "data": [result],
-        }
+        return _build_extracted_payload(weekly_sheet_name, date_sheet_name, store_items)
     finally:
         workbook.close()
+
+
+def _extract_csv_sales_report(file_object: BinaryIO) -> dict:
+    csv_text = _read_uploaded_text(file_object)
+    if not csv_text.strip():
+        raise SalesReportFormatError("The uploaded CSV file is empty.")
+
+    delimiter = _detect_csv_delimiter(csv_text)
+    try:
+        parsed_rows = list(csv.reader(io.StringIO(csv_text), delimiter=delimiter))
+    except csv.Error as exc:
+        raise SalesReportFormatError(
+            "The uploaded file is not a valid CSV file."
+        ) from exc
+
+    header_index = next(
+        (
+            index
+            for index, row in enumerate(parsed_rows)
+            if any(str(cell).strip() == "ItemName" for cell in row)
+        ),
+        None,
+    )
+    if header_index is None:
+        raise SalesReportFormatError("The CSV file must contain an ItemName column.")
+
+    headers = parsed_rows[header_index]
+    rows = parsed_rows[header_index + 1 :]
+    source_name = f"CSV '{Path(getattr(file_object, 'name', 'sales-report.csv')).name}'"
+    store_items = _extract_store_items_from_rows(headers, rows, source_name=source_name)
+    weekly_sheet_name, date_sheet_name = _csv_report_period(
+        getattr(file_object, "name", "")
+    )
+    return _build_extracted_payload(weekly_sheet_name, date_sheet_name, store_items)
 
 
 def save_sales_report(uploaded_file) -> dict[str, str]:
@@ -325,6 +332,125 @@ def normalize_sales_history(value) -> dict:
     return dict(value)
 
 
+def _extract_store_items_from_rows(headers, rows, source_name: str) -> OrderedDict:
+    normalized_headers = [
+        "" if header is None else str(header).strip() for header in headers
+    ]
+
+    if "ItemName" not in normalized_headers:
+        raise SalesReportFormatError(f"{source_name} must contain an ItemName column.")
+
+    item_name_index = normalized_headers.index("ItemName")
+    quantity_columns = {
+        store_name: normalized_headers.index(f"{store_id}_Qty")
+        for store_id, store_name in STORE_MAP.items()
+        if f"{store_id}_Qty" in normalized_headers
+    }
+    if not quantity_columns:
+        raise SalesReportFormatError(
+            f"{source_name} does not contain any supported store quantity columns."
+        )
+
+    store_items = OrderedDict(
+        (store_name, OrderedDict()) for store_name in quantity_columns
+    )
+    for row in rows:
+        item_name = _cell_value(row, item_name_index)
+        if item_name is None or str(item_name).strip() == "":
+            continue
+
+        for store_name, quantity_index in quantity_columns.items():
+            quantity = _normalize_quantity(_cell_value(row, quantity_index))
+            if quantity is None or quantity <= 0:
+                continue
+            store_items[store_name][str(item_name).strip()] = quantity
+
+    return store_items
+
+
+def _build_extracted_payload(
+    weekly_sheet_name: str,
+    date_sheet_name: str,
+    store_items: OrderedDict,
+) -> dict:
+    week_key = normalize_week_name(weekly_sheet_name)
+    result = OrderedDict(
+        [
+            (
+                week_key,
+                OrderedDict(
+                    (store_name, items)
+                    for store_name, items in store_items.items()
+                    if items
+                ),
+            )
+        ]
+    )
+    return {
+        "week_sheet": weekly_sheet_name,
+        "date_sheet": date_sheet_name,
+        "data": [result],
+    }
+
+
+def _read_uploaded_text(file_object: BinaryIO) -> str:
+    try:
+        file_object.seek(0)
+    except (AttributeError, OSError):
+        pass
+
+    content = file_object.read()
+    if isinstance(content, str):
+        return content
+
+    for encoding in ("utf-8-sig", "utf-8", "latin-1"):
+        try:
+            return content.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+
+    raise SalesReportFormatError("The uploaded CSV file could not be decoded.")
+
+
+def _detect_csv_delimiter(csv_text: str) -> str:
+    sample = csv_text[:2048]
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",\t;").delimiter
+    except csv.Error:
+        return "\t" if "\t" in sample.splitlines()[0] else ","
+
+
+def _csv_report_period(file_name: str) -> tuple[str, str]:
+    report_date = _extract_date_from_text(file_name)
+    if report_date is None:
+        return "CSV Upload", "CSV Upload"
+
+    week_number = ((report_date.day - 1) // 7) + 1
+    week_sheet_name = f"{report_date.strftime('%B')} {report_date.year} W{week_number}"
+    date_sheet_name = f"{report_date.month} - {report_date.day} - {report_date.year}"
+    return week_sheet_name, date_sheet_name
+
+
+def _extract_date_from_text(text: str) -> date | None:
+    iso_match = ISO_DATE_PATTERN.search(text)
+    if iso_match:
+        year, month, day = map(int, iso_match.groups())
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+
+    us_match = US_DATE_PATTERN.search(text)
+    if us_match:
+        month, day, year = map(int, us_match.groups())
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+
+    return None
+
+
 def _cell_value(row: tuple, index: int):
     return row[index] if index < len(row) else None
 
@@ -332,6 +458,14 @@ def _cell_value(row: tuple, index: int):
 def _normalize_quantity(value):
     if value is None or isinstance(value, bool):
         return None
+    if isinstance(value, str):
+        value = value.strip().replace(",", "")
+        if value == "":
+            return None
+        try:
+            value = float(value)
+        except ValueError:
+            return None
     if not isinstance(value, (int, float)):
         return None
     if isinstance(value, float) and value.is_integer():
