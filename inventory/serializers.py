@@ -340,7 +340,7 @@ class ProductSerializer(ProductVariantSerializer):
 
     class Meta:
         model = Product
-        exclude = ["shopify_integration", "parent"]
+        fields = "__all__"
         read_only_fields = ["quantity", "location_qty_mismatch"]
 
     def get_quantity(self, instance):
