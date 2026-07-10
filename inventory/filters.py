@@ -1,9 +1,11 @@
 import re
+
 from django.db.models import F, Q
+from django.db.models.expressions import RawSQL
 from django_filters import filters
+
 from app.utils.filters import BaseModelFilterSet
 from inventory.models import FinishedProduct, InventoryLocation, Product, StockMovement
-from django.db.models.expressions import RawSQL
 
 
 class ProductFilterSet(BaseModelFilterSet):
@@ -72,7 +74,9 @@ class ProductVariantFilterSet(BaseModelFilterSet):
             return queryset
         # Support both comma-separated and space-separated values:
         # "black,red", "black red", or mixed forms.
-        colors = [item.strip().lower() for item in re.split(r"[,\s]+", value) if item.strip()]
+        colors = [
+            item.strip().lower() for item in re.split(r"[,\s]+", value) if item.strip()
+        ]
         if not colors:
             return queryset
         table_name = queryset.model._meta.db_table
@@ -89,10 +93,16 @@ class ProductVariantFilterSet(BaseModelFilterSet):
 
 
 class FinishedProductFilterSet(BaseModelFilterSet):
+    def filter_client(self, queryset, name, value):
+        if value:
+            # either the item belongs to the  client or the any of the company's products
+            return queryset.filter(Q(client=value) | Q(company__users=value))
+
+    client = filters.NumberFilter(method="filter_client")
 
     class Meta:
         model = FinishedProduct
-        fields = ["parent",'client']
+        fields = ["parent", "client"]
 
 
 class InventoryLocationFilterSet(BaseModelFilterSet):

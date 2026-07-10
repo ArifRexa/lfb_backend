@@ -1,22 +1,29 @@
-from inventory.serializers import FinishedProductSerializer
 import logging
+
 from django.core.cache import cache
+from django.db import transaction
+from django.db.models import F, IntegerField, Q, Sum, Value
+from django.db.models.aggregates import Count
 from django.db.models.functions import Coalesce
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
-from django.db.models.aggregates import Count
-from django.db import transaction
-from django.db.models import F, Q, IntegerField, Sum, Value
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import response
+from rest_framework import decorators, response, status
+from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.exceptions import APIException
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from urllib3 import util
+
 from app.utils.pagination import (
     ProductVariantCursorPagination,
     StandardCursorPagination,
     StandardPagination,
 )
+from app.utils.views import BaseModelViewSet
 from inventory.filters import (
     FinishedProductFilterSet,
     InventoryLocationFilterSet,
@@ -24,35 +31,33 @@ from inventory.filters import (
     ProductVariantFilterSet,
     StockMovementFilterSet,
 )
-from inventory.integration.shopify import get_access_token, list_shopify_locations
-
-from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
-from app.utils.views import BaseModelViewSet
-from inventory.models import InventoryLocation, Location, Product, StockMovement, FinishedProduct
+from inventory.integration.shopify import (
+    fetch_product_for_inventory_item,
+    get_access_token,
+    list_shopify_locations,
+    sync_product_with_variants,
+)
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    Location,
+    Product,
+    StockMovement,
+)
 from inventory.serializers import (
+    FinishedProductSerializer,
     InventoryLocationSerializer,
     ListProductSerializer,
     LocationSerializer,
     ProductSerializer,
     ProductVariantOrderRowSerializer,
-    StockMovementSerializer,
     ProductVariantSerializer,
+    StockMovementSerializer,
 )
-from user.models import ClientUser
-from rest_framework import decorators, status
-from rest_framework.permissions import AllowAny
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
-from inventory.integration.shopify import (
-    fetch_product_for_inventory_item,
-    sync_product_with_variants,
-)
-from urllib3 import util
 from purchase_order.integrations.ssactivewear import (
     get_product_info_from_url as get_sns_product_info_from_url,
 )
+from user.models import ClientUser
 
 logger = logging.getLogger(__name__)
 
@@ -409,8 +414,8 @@ def generate_store_reorder(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    from user.models import User
     from inventory.services.reorder import ReorderService
+    from user.models import User
 
     try:
         client_user = User.objects.get(pk=client_id)
@@ -608,8 +613,8 @@ class ShopifyInventoryWebhookView(APIView):
 
 class FinishedProductViewSet(BaseModelViewSet):
     serializer_class = FinishedProductSerializer
-    queryset = FinishedProduct.objects.prefetch_related(
-        "inventory_locations"
-    ).order_by("name")
+    queryset = FinishedProduct.objects.prefetch_related("inventory_locations").order_by(
+        "name"
+    )
     filterset_class = FinishedProductFilterSet
-    search_fields = ["name", "sku", "design_name"]
+    search_fields = ["name", "sku", "id"]

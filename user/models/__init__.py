@@ -1,12 +1,15 @@
 from typing import Any
+
 from django.contrib.auth.base_user import AbstractBaseUser
-from django.contrib.auth.validators import UnicodeUsernameValidator
-from django.db import models
 from django.contrib.auth.models import PermissionsMixin
+from django.contrib.auth.models import UserManager as UserManager_
+from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import models
+from django.utils.translation import gettext_lazy as _
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
-from django.utils.translation import gettext_lazy as _
+
 from app.utils import convert_to_webp
 from app.utils.mixins.models import ModelMixin
 from client.constants import ClientBillingTypeChoices
@@ -18,7 +21,6 @@ from user.constants import (
 )
 from user.schemas import UserAdditionalInfo
 from user.validators import validate_additional_roles
-from django.contrib.auth.models import UserManager as UserManager_
 
 
 class UserManager(UserManager_):
