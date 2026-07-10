@@ -252,6 +252,16 @@ class FinishedProductManager(ModelManager):
     def get_queryset(self):
         return super().get_queryset().filter(variant_type=VariantTypeChoices.FINISHED)
 
+    def bulk_create(
+        self,
+        objs: Iterable,
+        *args,
+        **kwargs,
+    ):
+        for obj in objs:
+            obj.variant_type = VariantTypeChoices.FINISHED
+        return super().bulk_create(objs, *args, **kwargs)
+
 
 class Product(ModelMixin):
     _old_quantity = None

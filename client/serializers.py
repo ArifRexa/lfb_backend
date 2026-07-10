@@ -1,10 +1,12 @@
 from typing import Any
+
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count, Q
 from rest_framework import serializers
 
 from app.utils.serializers import BaseModelSerializer
+from client.constants import ShipmentStatusChoices
 from client.models import (
     BrandKit,
     Company,
@@ -14,13 +16,12 @@ from client.models import (
     Shipment,
     ShipmentItem,
 )
-from client.constants import ShipmentStatusChoices
-from inventory.serializers import MiniProductSerializer
-from user.serializers import UserBasicInfoSerializer, AddressSerializer
 from integration.serializers.gmail import GmailEmailDetailSerializer
-from project.serializers.project import ProjectMiniSerializer, ProjectSerializer
-from project.models import Project, Task
+from inventory.serializers import MiniProductSerializer
 from project.constants import TaskStatusChoices
+from project.models import Project, Task
+from project.serializers.project import ProjectMiniSerializer, ProjectSerializer
+from user.serializers import AddressSerializer, UserBasicInfoSerializer
 
 User = get_user_model()
 
