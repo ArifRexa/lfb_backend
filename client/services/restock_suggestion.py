@@ -36,7 +36,11 @@ def build_restock_action_url(restock_suggestion, action: str) -> str:
 
 
 def build_restock_approval_url(restock_suggestion) -> str:
-    return build_restock_action_url(restock_suggestion, "approve")
+    frontend_url = settings.FRONTEND_URL.rstrip("/")
+    return (
+        f"{frontend_url}/client/restock-suggestions/"
+        f"{restock_suggestion.id}/"
+    )
 
 
 def build_restock_edit_url(restock_suggestion) -> str:
