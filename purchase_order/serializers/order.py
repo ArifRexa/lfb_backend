@@ -144,7 +144,8 @@ class OrderSerializer(BaseModelSerializer):
     def _upsert_vendor_services(
         self, instance: Order, vendor_services_data: list[dict[str, Any]]
     ) -> None:
-
+        if not vendor_services_data:
+            return
         if vendor_services_data == []:
             instance.vendor_services.all().delete()
             return
