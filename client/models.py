@@ -1133,19 +1133,23 @@ class RestockSuggestion(ModelMixin):
             setattr(self, f"{value}_at", timezone.now())
         return value
 
+    @staticmethod
+    def _default_accepted_quantities(items):
+        accepted_items = []
+        for entry in items or []:
+            item = dict(entry)
+            if item.get("quantity_accepted") is None:
+                item["quantity_accepted"] = item.get("quantity_suggested")
+            accepted_items.append(item)
+        return accepted_items
+
     def on_status_approved(self):
         from client.services.restock_suggestion import (
             create_co_order_from_restock_suggestion,
         )
 
         update_fields = ["items"]
-        accepted_items = []
-
-        for entry in self.items:
-            item = dict(entry)
-            if item.get("quantity_accepted") is None:
-                item["quantity_accepted"] = item.get("quantity_suggested")
-            accepted_items.append(item)
+        self.items = self._default_accepted_quantities(self.items)
 
         co = create_co_order_from_restock_suggestion(self)
         if co:
@@ -1154,6 +1158,8 @@ class RestockSuggestion(ModelMixin):
         self.save(update_fields=update_fields)
 
     def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.items = self._default_accepted_quantities(self.items)
         super().save(*args, **kwargs)
         old_status, self._old_status = self._old_status, self.status
         if old_status != self.status and hasattr(self, f"on_status_{self.status}"):

@@ -3,9 +3,11 @@ from __future__ import annotations
 import os
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.core import signing
 from django.db.models import Q
 from django.utils import timezone
+from environs import Env
 
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
@@ -16,9 +18,24 @@ from inventory.models import Product
 RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
 RESTOCK_ACTION_MAX_AGE = 60 * 60 * 24 * 7
 
+env = Env()
+env.read_env()
+
 
 def _get_frontend_url() -> str:
-    return os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+    frontend_url = (
+        os.getenv("FRONTEND_URL")
+        or os.getenv("FRONTENT_URL")
+        or env.str("FRONTEND_URL", "")
+        or env.str("FRONTENT_URL", "")
+        or getattr(settings, "FRONTEND_URL", "")
+        or "http://localhost:5173"
+    ).strip()
+
+    frontend_url = frontend_url.rstrip("/")
+    if frontend_url and "://" not in frontend_url:
+        frontend_url = f"https://{frontend_url}"
+    return frontend_url
 
 
 def build_restock_action_token(restock_suggestion, action: str) -> str:
