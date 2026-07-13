@@ -13,12 +13,14 @@ from zipfile import BadZipFile
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 from django.db import transaction
+from django.db.models import Q
 from django.utils.text import get_valid_filename
 from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
 from client.models import AdditionalStoreInfo, RestockSuggestion
 from client.services.sales_report_email import send_sales_report_restock_emails
+from inventory.models import Product
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -266,16 +268,7 @@ def persist_sales_report(extracted: dict) -> dict:
 
         restock_suggestion = RestockSuggestion.objects.create(
             client=client,
-            items=[
-                {
-                    "product_name": str(product_name),
-                    "product_id": None,
-                    "quantity_sold": quantity,
-                    "quantity_suggested": quantity,
-                    "quantity_accepted": None,
-                }
-                for product_name, quantity in items.items()
-            ],
+            items=_build_restock_items(client, items),
         )
 
         matched_excel_names.add(excel_store_name)
@@ -316,6 +309,44 @@ def persist_sales_report(extracted: dict) -> dict:
             store_name for store_name in stores if store_name not in matched_excel_names
         ],
     }
+
+
+def _build_restock_items(client: User, items: dict) -> list[dict]:
+    products_by_toast_identifier = {}
+    products = (
+        Product.objects.filter(
+            Q(client_id=client.id) | Q(company__users=client.id),
+            additional_info__toast_product_identifier__isnull=False,
+        )
+        .only("id", "additional_info")
+        .distinct()
+    )
+    for product in products:
+        additional_info = product.additional_info or {}
+        toast_identifier = additional_info.get("toast_product_identifier")
+        if not isinstance(toast_identifier, str) or not toast_identifier.strip():
+            continue
+        products_by_toast_identifier[toast_identifier.strip().casefold()] = (
+            product,
+            toast_identifier.strip(),
+        )
+
+    restock_items = []
+    for product_name, quantity in items.items():
+        product_name = str(product_name).strip()
+        match = products_by_toast_identifier.get(product_name.casefold())
+        restock_item = {
+            "product_name": product_name,
+            "product_id": match[0].id if match else None,
+            "quantity_sold": quantity,
+            "quantity_suggested": quantity,
+            "quantity_accepted": quantity,
+        }
+        if match:
+            restock_item["toast_product_identifier"] = match[1]
+        restock_items.append(restock_item)
+
+    return restock_items
 
 
 def normalize_sales_history(value) -> dict:

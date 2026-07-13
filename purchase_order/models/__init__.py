@@ -1,11 +1,12 @@
+from .followup import VendorFollowup, VendorFollowUpAction
 from .order import Order, OrderItem, OrderVendorService
+from .receive_shipment import ReceiveShipment
 from .vendor import (
-    Vendor,
     PricingGroup,
+    Vendor,
     VendorService,
     VendorServicePricing,
 )
-from .followup import VendorFollowup, VendorFollowUpAction
 
 __all__ = [
     "Order",
@@ -17,4 +18,5 @@ __all__ = [
     "VendorServicePricing",
     "VendorFollowup",
     "VendorFollowUpAction",
+    "ReceiveShipment",
 ]

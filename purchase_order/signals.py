@@ -42,7 +42,7 @@ def _get_katie_user() -> User | None:
 
 
 @receiver(post_save, sender="purchase_order.Order")
-def create_task_to_process_po(sender, instance: Order, **kwargs):
+def create_task_to_process_po(sender, instance: Order, created: bool, **kwargs):
     """
     Create a task to process the delivery of the PO.
     The task will be assigned to the user who has the permission to process the PO delivery.
@@ -50,12 +50,62 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
     The task will be created with the status "PENDING".
     """
 
-    if instance.processed_at:
+    if (
+        not instance.task
+        or instance.status != OrderStatusChoices.DELIVERED
+        or instance.is_blind_shipping
+        or instance.processed_at
+    ):
+        # Warehouse task is only for delivered non-blind POs with a parent task.
         return
 
-    if instance.is_blind_shipping:
-        content_type = ContentType.objects.get_for_model(instance)
+    Task.objects.create(
+        project=instance.task.project,
+        name=f"Process Delivery for PO {instance.code}",
+        description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
+        status=TaskStatusChoices.PENDING,
+        assignee=_get_user_to_process_po_delivery(),
+        purchase_order=instance,
+    )
 
+
+@receiver(post_save, sender="purchase_order.Order")
+def update_co_status_to_po_received_at_warehouse(sender, instance: Order, **kwargs):
+    """
+    When a PO is marked processed, check every linked customer order. If all of its
+    POs are processed, move the CO to PO_RECEIVED.
+    """
+    if instance.status == OrderStatusChoices.PROCESSED:
+        for co_id in get_customer_order_ids_for_po(instance):
+            set_customer_order_po_received_if_all_pos_processed(co_id)
+
+
+@receiver(post_save, sender="purchase_order.Order")
+def create_task_to_track_blind_shipment(
+    sender, instance: Order, created: bool, **kwargs
+):
+    """
+    Creation of a monitoring task for Jana when a blind ship order is detected.
+
+    Create a task format: 'Track blind shipment for {PO} — vendor is shipping directly to {location}.'.
+    Ensure task is assigned to Jana.
+    """
+    if created and instance.is_blind_shipping:
+        task = Task.objects.create(
+            project=instance.task.project,
+            name=f"Track blind shipment for {instance.name or f'#PO-{instance.code}'} — vendor is shipping directly to {instance.ship_to_address.name}.",
+            description=f"Track blind shipment for {instance.name or f'#PO-{instance.code}'} — vendor is shipping directly to {instance.ship_to_address.name}.",
+            status=TaskStatusChoices.PENDING,
+            assignee=_get_jana_user(),
+            purchase_order=instance,
+        )
+        return task
+
+
+@receiver(post_save, sender="purchase_order.Order")
+def create_badge_for_returned_blind_shipment(sender, instance: Order, **kwargs):
+    if instance.is_blind_shipping and instance.status == OrderStatusChoices.RETURNED:
+        content_type = ContentType.objects.get_for_model(instance)
         if instance.status == OrderStatusChoices.RETURNED:
             routed_users = [u for u in (_get_katie_user(), _get_jana_user()) if u]
             if not routed_users:
@@ -101,7 +151,7 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
         ).exists():
             return
 
-        Badge.objects.create(
+        badge = Badge.objects.create(
             badge_type=BadgeType.WARNING,
             content_type=content_type,
             object_id=instance.pk,
@@ -112,28 +162,4 @@ def create_task_to_process_po(sender, instance: Order, **kwargs):
             rule_key="blind_shipping_billing",
             owner=jacqueline,
         )
-        return
-
-    if not instance.task or instance.status != OrderStatusChoices.DELIVERED:
-        # Warehouse task is only for delivered non-blind POs with a parent task.
-        return
-
-    Task.objects.create(
-        project=instance.task.project,
-        name=f"Process Delivery for PO {instance.code}",
-        description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
-        status=TaskStatusChoices.PENDING,
-        assignee=_get_user_to_process_po_delivery(),
-        purchase_order=instance,
-    )
-
-
-@receiver(post_save, sender="purchase_order.Order")
-def update_co_status_to_po_received_at_warehouse(sender, instance: Order, **kwargs):
-    """
-    When a PO is marked processed, check every linked customer order. If all of its
-    POs are processed, move the CO to PO_RECEIVED.
-    """
-    if instance.status == OrderStatusChoices.PROCESSED:
-        for co_id in get_customer_order_ids_for_po(instance):
-            set_customer_order_po_received_if_all_pos_processed(co_id)
+        return badge
