@@ -66,7 +66,9 @@ class ProposalTemplateAdmin(admin.ModelAdmin):
 class ProposalAdmin(admin.ModelAdmin):
     list_display = [
         "id",
+        "title",
         "quote",
+        "client",
         "client_email",
         "status",
         "expiry_date",
@@ -75,7 +77,7 @@ class ProposalAdmin(admin.ModelAdmin):
         "created_at",
     ]
     list_filter = ["status"]
-    search_fields = ["client_email", "quote__code", "public_token"]
+    search_fields = ["title", "client_email", "quote__code", "public_token"]
     readonly_fields = [
         "public_token",
         "password_encrypted",
@@ -87,5 +89,5 @@ class ProposalAdmin(admin.ModelAdmin):
         "created_at",
         "updated_at",
     ]
-    raw_id_fields = ["quote"]
-    list_select_related = ["quote"]
+    raw_id_fields = ["quote", "client"]
+    list_select_related = ["quote", "client"]

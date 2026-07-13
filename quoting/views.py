@@ -430,10 +430,10 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
     ),
 )
 class ProposalViewSet(viewsets.ModelViewSet):
-    queryset = Proposal.objects.select_related("quote", "quote__client")
+    queryset = Proposal.objects.select_related("quote", "quote__client", "client")
     filter_backends = [DjangoFilterBackend, OrderingFilter, SearchFilter]
-    filterset_fields = ["quote", "status"]
-    search_fields = ["client_email", "id", "status"]
+    filterset_fields = ["quote", "status", "client"]
+    search_fields = ["client_email", "title", "id", "status"]
     ordering_fields = [
         "id",
         "client_email",
@@ -570,7 +570,7 @@ class ProposalViewSet(viewsets.ModelViewSet):
     ),
 )
 class PublicProposalViewSet(viewsets.ModelViewSet):
-    queryset = Proposal.objects.select_related("quote", "quote__client")
+    queryset = Proposal.objects.select_related("quote", "quote__client", "client")
     serializer_class = ProposalSerializer
     lookup_field = "public_token"
     lookup_url_kwarg = "public_token"
@@ -616,19 +616,20 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                 if action == "approve":
                     proposal.mark_approved()
                     proposal.save()
-                    # Fan-out: create CO + POs atomically (runs inside this same transaction)
-                    from quoting.services.fanout import ProposalApprovalFanOut
-                    import logging as _logging
-                    fan_result = ProposalApprovalFanOut.execute(proposal)
-                    if not fan_result.get("success"):
-                        _logging.getLogger(__name__).warning(
-                            "Proposal %s approved but fan-out failed: %s",
-                            proposal.pk, fan_result.get("error"),
-                        )
-                    else:
-                        # QuoteConverter set proposal.status=converted on a fresh DB instance;
-                        # refresh so the response reflects the final state.
-                        proposal.refresh_from_db()
+                    if proposal.quote_id is not None:
+                        # Fan-out: create CO + POs atomically (runs inside this same transaction)
+                        from quoting.services.fanout import ProposalApprovalFanOut
+                        import logging as _logging
+                        fan_result = ProposalApprovalFanOut.execute(proposal)
+                        if not fan_result.get("success"):
+                            _logging.getLogger(__name__).warning(
+                                "Proposal %s approved but fan-out failed: %s",
+                                proposal.pk, fan_result.get("error"),
+                            )
+                        else:
+                            # QuoteConverter set proposal.status=converted on a fresh DB instance;
+                            # refresh so the response reflects the final state.
+                            proposal.refresh_from_db()
                 elif action == "reject":
                     proposal.mark_rejected()
                     proposal.save()
