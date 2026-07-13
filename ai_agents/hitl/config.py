@@ -263,6 +263,7 @@ TOOLS_AUTO_APPROVE = [
     "get_client_inventory",
     "get_task_progress",
     "get_recent_activity",
+    "export_project_summary",
     # Read/analysis tools whose verb prefix isn't in READ_PREFIXES — listed
     # explicitly so the fail-closed default doesn't force needless approvals.
     "browse_lfb_portfolio",          # browses portfolio, no writes

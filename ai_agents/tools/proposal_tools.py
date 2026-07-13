@@ -223,6 +223,9 @@ class GetProposalDetailsTool(BaseTool):
         """Return details for a quoting.models.Proposal (Quote-based)."""
         from quoting.models import Quote
 
+        if denied := _proposal_access_denied(qp):
+            return denied
+
         quote = qp.quote
         client = quote.client
 
