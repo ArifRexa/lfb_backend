@@ -340,7 +340,7 @@ def _build_restock_items(client: User, items: dict) -> list[dict]:
             "product_id": match[0].id if match else None,
             "quantity_sold": quantity,
             "quantity_suggested": quantity,
-            "quantity_accepted": None,
+            "quantity_accepted": quantity,
         }
         if match:
             restock_item["toast_product_identifier"] = match[1]
