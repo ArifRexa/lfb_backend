@@ -242,18 +242,17 @@ def build_restock_email(
               <tr>
                 <td class="pad" style="padding:36px 48px 0;">
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-                    <td class="action-cell" width="34%" bgcolor="#EFEDE8" style="background:#EFEDE8;">
+                    <td class="action-cell" width="50%" bgcolor="#EFEDE8" style="background:#EFEDE8;">
                       <a class="btn" href="{escape(approve_url, quote=True)}" style="display:block;padding:16px 8px;font-family:{DISPLAY_FONT};font-size:10px;letter-spacing:1.5px;color:#171716;text-align:center;">APPROVE RESTOCK</a>
                     </td>
                     <td class="action-gap" width="10" style="font-size:0;line-height:0;">&nbsp;</td>
-                    <td class="action-cell" width="33%" style="border:1px solid #3C3A36;">
+                    <td class="action-cell" width="50%" style="border:1px solid #3C3A36;">
                       <a class="btn" href="{escape(edit_url, quote=True)}" style="display:block;padding:15px 8px;font-family:{DISPLAY_FONT};font-size:10px;letter-spacing:1.5px;color:#EFEDE8;text-align:center;">EDIT ORDER</a>
                     </td>
-                    <td class="action-gap" width="10" style="font-size:0;line-height:0;">&nbsp;</td>
-                    <td class="action-cell" width="33%" style="border:1px solid #5A2A20;">
-                      <a class="btn" href="{escape(reject_url, quote=True)}" style="display:block;padding:15px 8px;font-family:{DISPLAY_FONT};font-size:10px;letter-spacing:1.5px;color:#FF6A48;text-align:center;">CANCEL</a>
-                    </td>
                   </tr></table>
+                  <div style="font-family:{BODY_FONT};font-size:13px;line-height:1.65;color:#6A655C;padding-top:18px;text-align:center;">
+                    <a href="{escape(reject_url, quote=True)}" style="color:#A8A399;text-decoration:underline;">No, thanks. I&rsquo;ll pass this week</a>
+                  </div>
                   <div style="font-family:{DISPLAY_FONT};font-size:13px;line-height:1.65;color:#6A655C;padding-top:20px;">
                     Approving ships the recommended quantities. Edit lets you adjust them before submitting. No login required.
                   </div>
