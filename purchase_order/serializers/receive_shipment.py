@@ -4,7 +4,12 @@ from rest_framework import serializers
 
 from app.schemas import PackageSchema
 from app.utils.serializers import BaseModelSerializer
+from inventory.constants import MovementTypeChoices
+from inventory.models import StockMovement
+from purchase_order.constants import OrderStatusChoices
+from purchase_order.models import OrderItem
 from purchase_order.models.receive_shipment import ReceiveShipment, ReceiveShipmentItem
+from user.models import User
 
 
 class PackageSerializer(serializers.Serializer):
@@ -33,6 +38,71 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         model = ReceiveShipment
         fields = "__all__"
 
+    def _create_stock_movements(
+        self,
+        items: list[ReceiveShipmentItem],
+    ):
+        from inventory.serializers import StockMovementSerializer
+
+        staff = self.instance.staff
+        purchase_order = self.instance.purchase_order
+
+        to_create_stock_movements: list[StockMovement] = []
+
+        product_deltas: dict[int, int] = {}
+
+        for item in items:
+            product = item.purchase_order_item.product
+            product_deltas[product.id] = (
+                product_deltas.get(product.id, 0) + item.quantity
+            )
+
+        for k, v in product_deltas.items():
+            stock_movement_data = {
+                "product": product,
+                "quantity_delta": v,
+                "staff": staff,
+                "movement_type": MovementTypeChoices.SHIPMENT_IN,
+                "location_changes": [
+                    {
+                        "location": item.inventory_location.id,
+                        "quantity_delta": v,
+                    }
+                ],
+            }
+            stock_movement_instance = (
+                StockMovementSerializer().get_stock_movement_instance(
+                    validated_data=stock_movement_data
+                )
+            )
+            to_create_stock_movements.append(stock_movement_instance)
+
+        if purchase_order and product_deltas:
+            to_update_items: list[OrderItem] = []
+            for order_item in OrderItem.objects.filter(
+                order=purchase_order, product_id__in=product_deltas.keys()
+            ):
+                delta = product_deltas.get(order_item.product_id, 0)
+                if not delta:
+                    continue
+                order_item.received_quantity = order_item.received_quantity + delta
+                to_update_items.append(order_item)
+            if to_update_items:
+                OrderItem.objects.bulk_update(
+                    to_update_items, fields=["received_quantity", "updated_at"]
+                )
+        created_stock_movements = StockMovement.objects.bulk_create(
+            to_create_stock_movements
+        )
+        if purchase_order:
+            is_fully_received = not OrderItem.objects.filter(
+                order=purchase_order, received_quantity__lt=F("quantity")
+            ).exists()
+            if is_fully_received:
+                purchase_order.status = OrderStatusChoices.PROCESSED
+                purchase_order.save(update_fields=["status"])
+        return created_stock_movements
+
     def _upsert_items(self, items: list[ReceiveShipmentItem]):
         if items is None:
             return
@@ -45,7 +115,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         to_update = []
 
         for item in items:
-            if item.id in existing_items:
+            if item.pk in existing_items:
                 to_update.append(item)
             else:
                 to_create.append(item)
@@ -56,7 +126,6 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
             [
                 "quantity",
                 "packages",
-                "product",
                 "inventory_location",
                 "purchase_order_item",
             ],
@@ -67,14 +136,17 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
 
     def create(self, validated_data: dict[str, Any]):
         items = validated_data.pop("items", [])
-        shipment = super().create(validated_data)
+        receive_shipment = super().create(validated_data)
+        self.instance = receive_shipment
         self._upsert_items(items)
-        return shipment
+        self._create_stock_movements(items)
+        return receive_shipment
 
     def update(
         self, instance: ReceiveShipment, validated_data: dict[str, Any]
     ) -> ReceiveShipment:
         items = validated_data.pop("items", [])
-        shipment = super().update(instance, validated_data)
+        receive_shipment = super().update(instance, validated_data)
         self._upsert_items(items)
-        return shipment
+        self._create_stock_movements(items)
+        return receive_shipment

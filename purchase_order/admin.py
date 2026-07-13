@@ -65,7 +65,7 @@ class ReceiveShipmentItemInline(admin.TabularInline):
     model = ReceiveShipmentItem
     form = ReceiveShipmentItemInlineForm
     extra = 0
-    autocomplete_fields = ["purchase_order_item", "product"]
+    autocomplete_fields = ["purchase_order_item"]
 
     def formfield_for_dbfield(self, db_field, request, **kwargs):
         if db_field.name == "packages":

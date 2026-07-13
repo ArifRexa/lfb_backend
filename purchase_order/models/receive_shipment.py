@@ -68,15 +68,8 @@ class ReceiveShipmentItem(ModelMixin):
         null=True,
         blank=True,
     )
-    product = models.ForeignKey(
-        Product,
-        on_delete=models.CASCADE,
-        related_name="receive_shipment_items",
-        null=True,
-        blank=True,
-    )
     quantity = models.IntegerField(
-        help_text="The quantity of the product received",
+        help_text="The quantity of the order item product received",
     )
 
     packages = ArrayField(
@@ -85,7 +78,3 @@ class ReceiveShipmentItem(ModelMixin):
         help_text="The packages in the shipment",
         base_field=SchemaField(schema=PackageSchema),
     )
-
-    def clean_product(self, value: Product):
-        if value is None and self.purchase_order_item:
-            self.product = self.purchase_order_item.product
