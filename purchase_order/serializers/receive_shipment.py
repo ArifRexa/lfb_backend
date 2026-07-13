@@ -62,9 +62,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
             badge = Badge(
                 badge_type=BadgeType.WARNING,
                 description=f"Weight check incomplete — {len(no_weight_products)} products have no recorded weight.",
-                owner=User.objects.filter(
-                    user_role=UserRoleChoices.PRODUCTION_LEAD
-                ).first(),
+                owner=User.objects.filter(role=UserRoleChoices.PRODUCTION_LEAD).first(),
                 additional_info={
                     "product_ids": [product.pk for product in no_weight_products],
                 },
