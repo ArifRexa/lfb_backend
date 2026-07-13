@@ -8,6 +8,7 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from client.constants import ShipmentStatusChoices
 from client.models import (
+    AdditionalStoreInfo,
     BrandKit,
     Company,
     Order,
@@ -15,6 +16,12 @@ from client.models import (
     RestockSuggestion,
     Shipment,
     ShipmentItem,
+)
+from client.services.sales_report_extractor import (
+    SalesReportFormatError,
+    extract_sales_report,
+    persist_sales_report,
+    save_sales_report,
 )
 from integration.serializers.gmail import GmailEmailDetailSerializer
 from inventory.serializers import MiniProductSerializer
@@ -24,6 +31,58 @@ from project.serializers.project import ProjectMiniSerializer, ProjectSerializer
 from user.serializers import AddressSerializer, UserBasicInfoSerializer
 
 User = get_user_model()
+
+
+class AdditionalStoreInfoSerializer(serializers.ModelSerializer):
+    client_id = serializers.IntegerField(read_only=True)
+    client_name = serializers.CharField(source="client.name", read_only=True)
+    client_email = serializers.EmailField(source="client.email", read_only=True)
+
+    class Meta:
+        model = AdditionalStoreInfo
+        fields = [
+            "id",
+            "client_id",
+            "client_name",
+            "client_email",
+            "store_name",
+            "last_week_sells_info",
+            "updated_at",
+        ]
+
+
+class SalesReportUploadSerializer(serializers.Serializer):
+    file = serializers.FileField(
+        required=True,
+        help_text="Hattie B's sales report in .xlsx or .csv format.",
+    )
+
+    def validate_file(self, value):
+        if not value.name.lower().endswith((".xlsx", ".csv")):
+            raise serializers.ValidationError(
+                "File must have an .xlsx or .csv extension."
+            )
+        if value.size > 10 * 1024 * 1024:
+            raise serializers.ValidationError("File size must not exceed 10 MB.")
+        return value
+
+    def create(self, validated_data):
+        uploaded_file = validated_data["file"]
+
+        try:
+            extracted = extract_sales_report(uploaded_file)
+        except SalesReportFormatError as exc:
+            raise serializers.ValidationError({"file": str(exc)}) from exc
+
+        try:
+            with transaction.atomic():
+                database_result = persist_sales_report(extracted)
+                uploaded_file.seek(0)
+                saved_file = save_sales_report(uploaded_file)
+        except SalesReportFormatError as exc:
+            raise serializers.ValidationError({"file": str(exc)}) from exc
+
+        return {"file": saved_file, "database": database_result, **extracted}
 
 
 class BrandKitSerializer(BaseModelSerializer):
