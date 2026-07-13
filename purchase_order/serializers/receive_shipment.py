@@ -1,14 +1,17 @@
 from typing import Any
 
+from django.contrib.contenttypes.models import ContentType
 from rest_framework import serializers
 
+from ai_agents.models import Badge, BadgeResolutionMethod, BadgeType
 from app.schemas import PackageSchema
 from app.utils.serializers import BaseModelSerializer
-from inventory.constants import MovementTypeChoices
-from inventory.models import StockMovement
+from inventory.constants import MovementTypeChoices, VariantTypeChoices
+from inventory.models import Product, StockMovement
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models import OrderItem
 from purchase_order.models.receive_shipment import ReceiveShipment, ReceiveShipmentItem
+from user.constants import UserRoleChoices
 from user.models import User
 
 
@@ -37,6 +40,42 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
     class Meta:
         model = ReceiveShipment
         fields = "__all__"
+
+    def _create_non_weight_badge_for_products(self, items: list[ReceiveShipmentItem]):
+        """
+        create badge for each product that has no weight
+        assigned to the production lead
+        """
+        no_weight_products: set[Product] = set()
+        for item in items:
+            # for finished products, we need to check the parent product
+            weighted_product = (
+                item.purchase_order_item.product.parent
+                if item.purchase_order_item.product.variant_type
+                == VariantTypeChoices.FINISHED
+                else item.purchase_order_item.product
+            )
+            if weighted_product.unit_weight is None:
+                no_weight_products.add(weighted_product)
+
+        if no_weight_products:
+            badge = Badge(
+                badge_type=BadgeType.WARNING,
+                description=f"Weight check incomplete — {len(no_weight_products)} products have no recorded weight.",
+                owner=User.objects.filter(
+                    user_role=UserRoleChoices.PRODUCTION_LEAD
+                ).first(),
+                additional_info={
+                    "product_ids": [product.pk for product in no_weight_products],
+                },
+                content_type=ContentType.objects.get_for_model(Product),
+                object_id=no_weight_products.pop().pk,
+                resolution_method=BadgeResolutionMethod.HUMAN,
+                resolution_note="Please record the weight of the products.",
+                rule_key="inventory_no_weight",
+            )
+            badge.save()
+            return badge
 
     def _create_stock_movements(
         self,
@@ -140,6 +179,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         self.instance = receive_shipment
         self._upsert_items(items)
         self._create_stock_movements(items)
+        self._create_non_weight_badge_for_products(items)
         return receive_shipment
 
     def update(
