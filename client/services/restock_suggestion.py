@@ -18,7 +18,7 @@ RESTOCK_ACTION_MAX_AGE = 60 * 60 * 24 * 7
 
 
 def _get_frontend_url() -> str:
-    return os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+    return os.getenv("FRONTENT_URL", "http://localhost:5173").rstrip("/")
 
 
 def build_restock_action_token(restock_suggestion, action: str) -> str:
