@@ -1,78 +1,29 @@
 from __future__ import annotations
 
-from django.db import transaction
-from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import OpenApiResponse, extend_schema
-from rest_framework import serializers, status
-from rest_framework.exceptions import PermissionDenied
+from rest_framework import status
+from rest_framework.decorators import action
+from rest_framework.exceptions import MethodNotAllowed, PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
+from app.utils.views import BaseModelViewSet
 from client.models import AdditionalStoreInfo
-from client.services.sales_report_extractor import (
-    SalesReportFormatError,
-    extract_sales_report,
-    persist_sales_report,
-    save_sales_report,
+from client.serializers import (
+    AdditionalStoreInfoSerializer,
+    SalesReportUploadSerializer,
 )
 from user.constants import UserRoleChoices
 
 
-class AdditionalStoreInfoSerializer(serializers.ModelSerializer):
-    client_id = serializers.IntegerField(read_only=True)
-    client_name = serializers.CharField(source="client.name", read_only=True)
-    client_email = serializers.EmailField(source="client.email", read_only=True)
-
-    class Meta:
-        model = AdditionalStoreInfo
-        fields = [
-            "id",
-            "client_id",
-            "client_name",
-            "client_email",
-            "store_name",
-            "last_week_sells_info",
-            "updated_at",
-        ]
-
-
-class SalesReportUploadSerializer(serializers.Serializer):
-    file = serializers.FileField(
-        required=True,
-        help_text="Hattie B's sales report in .xlsx or .csv format.",
-    )
-
-    def validate_file(self, value):
-        if not value.name.lower().endswith((".xlsx", ".csv")):
-            raise serializers.ValidationError(
-                "File must have an .xlsx or .csv extension."
-            )
-        if value.size > 10 * 1024 * 1024:
-            raise serializers.ValidationError("File size must not exceed 10 MB.")
-        return value
-
-    def create(self, validated_data):
-        uploaded_file = validated_data["file"]
-
-        try:
-            extracted = extract_sales_report(uploaded_file)
-        except SalesReportFormatError as exc:
-            raise serializers.ValidationError({"file": str(exc)}) from exc
-
-        try:
-            with transaction.atomic():
-                database_result = persist_sales_report(extracted)
-                uploaded_file.seek(0)
-                saved_file = save_sales_report(uploaded_file)
-        except SalesReportFormatError as exc:
-            raise serializers.ValidationError({"file": str(exc)}) from exc
-
-        return {"file": saved_file, "database": database_result, **extracted}
-
-
-class SalesReportExtractView(APIView):
+class SalesReportViewSet(BaseModelViewSet):
+    queryset = AdditionalStoreInfo.objects.none()
+    serializer_class = SalesReportUploadSerializer
+    http_method_names = ["post", "head", "options"]
     parser_classes = [MultiPartParser, FormParser]
+
+    def create(self, request, *args, **kwargs):
+        raise MethodNotAllowed(request.method)
 
     @extend_schema(
         summary="Upload and extract a sales report",
@@ -92,14 +43,25 @@ class SalesReportExtractView(APIView):
         },
         tags=["Client - Sales Reports"],
     )
-    def post(self, request):
-        serializer = SalesReportUploadSerializer(data=request.data)
+    @action(detail=False, methods=["post"], url_path="extract")
+    def extract(self, request):
+        serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         result = serializer.save()
         return Response(result, status=status.HTTP_200_OK)
 
 
-class ClientAdditionalStoreInfoView(APIView):
+class ClientAdditionalStoreInfoViewSet(BaseModelViewSet):
+    queryset = AdditionalStoreInfo.objects.select_related("client")
+    serializer_class = AdditionalStoreInfoSerializer
+    lookup_field = "client_id"
+    lookup_url_kwarg = "client_id"
+    lookup_value_regex = r"\d+"
+    http_method_names = ["get", "head", "options"]
+
+    def list(self, request, *args, **kwargs):
+        raise MethodNotAllowed(request.method)
+
     @extend_schema(
         summary="Get a client's additional store information",
         description=(
@@ -113,14 +75,11 @@ class ClientAdditionalStoreInfoView(APIView):
         },
         tags=["Client - Sales Reports"],
     )
-    def get(self, request, client_id: int):
+    def retrieve(self, request, *args, **kwargs):
+        client_id = int(kwargs["client_id"])
         if request.user.role == UserRoleChoices.CLIENT and request.user.id != client_id:
             raise PermissionDenied(
                 "Client users can only access their own additional store information."
             )
 
-        store_info = get_object_or_404(
-            AdditionalStoreInfo.objects.select_related("client"),
-            client_id=client_id,
-        )
-        return Response(AdditionalStoreInfoSerializer(store_info).data)
+        return super().retrieve(request, *args, **kwargs)
