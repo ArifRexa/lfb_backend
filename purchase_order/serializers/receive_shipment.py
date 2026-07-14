@@ -61,21 +61,24 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
                 no_weight_products.add(weighted_product)
 
         if no_weight_products:
+            owner = User.objects.filter(role=UserRoleChoices.PRODUCTION_LEAD).first()
+            to_create_badges: list[Badge] = []
+            # for product in no_weight_products:
             badge = Badge(
                 badge_type=BadgeType.WARNING,
                 description=f"Weight check incomplete — {len(no_weight_products)} products have no recorded weight.",
-                owner=User.objects.filter(role=UserRoleChoices.PRODUCTION_LEAD).first(),
-                additional_info={
-                    "product_ids": [product.pk for product in no_weight_products],
-                },
+                owner=owner,
+                # additional_info={
+                #     "product_ids": [product.pk for product in no_weight_products],
+                # },
                 content_type=ContentType.objects.get_for_model(Product),
                 object_id=no_weight_products.pop().pk,
                 resolution_method=BadgeResolutionMethod.HUMAN,
                 resolution_note="Please record the weight of the products.",
                 rule_key="inventory_no_weight",
             )
-            badge.save()
-            return badge
+            to_create_badges.append(badge)
+            return Badge.objects.bulk_create(to_create_badges)
 
     def _create_stock_movements(self, items):
         from inventory.serializers import StockMovementSerializer
