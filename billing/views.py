@@ -510,24 +510,32 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     idempotent_actions = ["create"]  # only create action is idempotent.
 
     def get_queryset(self):
+        qs = super().get_queryset()
+
+        user = self.request.user
+
+        if user and user.role == UserRoleChoices.CLIENT:
+            qs = qs.filter(client=user)
+        elif user and user.role in [
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            qs = qs.filter(client__company=user.company)
+
         if self.action not in ["list", "cross_due_date"]:
-            return (
-                super()
-                .get_queryset()
-                .prefetch_related(
-                    "task_lines",
-                    "project_tracker_lines",
-                    "vendor_service_lines",
-                    "additional_fee_lines",
-                    Prefetch(
-                        "product_lines",
-                        queryset=InvoiceProductLineItem.objects.filter(
-                            parent__isnull=True
-                        ).prefetch_related("sub_lines"),
-                    ),
-                )
+            return qs.prefetch_related(
+                "task_lines",
+                "project_tracker_lines",
+                "vendor_service_lines",
+                "additional_fee_lines",
+                Prefetch(
+                    "product_lines",
+                    queryset=InvoiceProductLineItem.objects.filter(
+                        parent__isnull=True
+                    ).prefetch_related("sub_lines"),
+                ),
             )
-        return super().get_queryset()
+        return qs
 
     @decorators.action(
         methods=["get"],

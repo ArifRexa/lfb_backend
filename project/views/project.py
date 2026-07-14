@@ -2,13 +2,15 @@ import os
 import tempfile
 import traceback
 from pathlib import Path
+
+from django.db import transaction
 from django.db.models import (
-    DecimalField,
-    F,
-    Q,
     Count,
+    DecimalField,
     ExpressionWrapper,
+    F,
     FloatField,
+    Q,
     Sum,
     Value,
 )
@@ -21,18 +23,16 @@ from django.db.models.functions import (
     Round,
 )
 from django.http import JsonResponse
-
+from django.utils import timezone
 from django.utils.timezone import timedelta
 from django_filters.rest_framework import DjangoFilterBackend
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse, extend_schema
-from rest_framework import decorators, response, status
-from rest_framework import parsers
+from rest_framework import decorators, parsers, response, status
 from rest_framework.parsers import MultiPartParser
-from django.utils import timezone
-from django.db import transaction
 from rest_framework.response import Response
 
+from ai_agents.agents import generate_tasks_for_project
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
 from app.utils.filters import (
     AudienceFilter,
@@ -40,9 +40,8 @@ from app.utils.filters import (
     ProximityOrderingFilter,
 )
 from app.utils.views import AudienceFilterFn, BaseModelViewSet, ExportMixin
-from library.serializers import AssetSerializer
-from ai_agents.agents import generate_tasks_for_project
 from client.constants import OrderStatusChoices
+from library.serializers import AssetSerializer
 from project.constants import (
     ProductionStageChoices,
     ProjectStatusChoices,
@@ -62,20 +61,19 @@ from project.models import (
     ProjectStatusTracking,
     Task,
 )
-
 from project.models.project import ArchivedProject, ProjectAdditionalFee
 from project.serializers import (
     MerchandiseOrderSerializer,
+    ProjectAdditionalFeeSerializer,
     ProjectAssetSerializer,
     ProjectCalendarSerializer,
     ProjectMiniSerializer,
+    ProjectOrderRowSerializer,
     ProjectProposalSerializer,
     ProjectSerializer,
     ProjectStatusTrackingSerializer,
     ProjectStatusUpdateSerializer,
     TaskSerializer,
-    ProjectAdditionalFeeSerializer,
-    ProjectOrderRowSerializer,
 )
 from project.serializers.project import (
     ProjectClientAttentionQuoteSerializer,
@@ -84,10 +82,10 @@ from project.serializers.project import (
     ProjectNeedAttentionOfClientSerializer,
     UploadAsanaProjectSerializer,
 )
+from project.services.calendar_service import ProjectCalendarService
+from project.views.task import role_audience_lookups as tasks_role_audience_lookups
 from quoting.models import Quote, QuoteStatusChoices
 from user.constants import UserRoleChoices
-from project.views.task import role_audience_lookups as tasks_role_audience_lookups
-from project.services.calendar_service import ProjectCalendarService
 
 
 def tasks_filtered_for_user(user):
@@ -214,6 +212,16 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
     def get_queryset(self):
         qs = super().get_queryset()
         request = self.request
+        user = self.request.user
+
+        if user and user.role == UserRoleChoices.CLIENT:
+            qs = qs.filter(client=user)
+        elif user and user.role in [
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            qs = qs.filter(client__company=user.company)
+
         count_action_required_annotations_for_role = {
             UserRoleChoices.CLIENT: Count(
                 "tasks",
@@ -788,7 +796,9 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
 
         return Response(response_serializer.data, status=status.HTTP_200_OK)
 
-    @decorators.action(detail=True, methods=["get"], url_path="next-milestone-banner-task")
+    @decorators.action(
+        detail=True, methods=["get"], url_path="next-milestone-banner-task"
+    )
     def nextMilestoneBannerTask(self, request, pk=None):
         project = self.get_object()
         next_milestone = (

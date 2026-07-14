@@ -1,11 +1,8 @@
+import operator
+from functools import reduce
 from typing import Callable
 
 from django import forms
-from rest_framework.filters import OrderingFilter, SearchFilter as SearchFilter_
-from django_filters import filters as django_filters
-from django_filters import rest_framework as dj_filters
-from app.utils.mixins.models import NameModelMixin
-from rest_framework.filters import BaseFilterBackend
 from django.db.models import (
     Case,
     DateField,
@@ -19,8 +16,12 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Abs, Extract, Now
-from functools import reduce
-import operator
+from django_filters import filters as django_filters
+from django_filters import rest_framework as dj_filters
+from rest_framework.filters import BaseFilterBackend, OrderingFilter
+from rest_framework.filters import SearchFilter as SearchFilter_
+
+from app.utils.mixins.models import NameModelMixin
 
 
 class BaseModelFilterSet(dj_filters.FilterSet):
