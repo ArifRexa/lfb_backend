@@ -18,7 +18,7 @@ from django.db.models import Q
 
 logger = logging.getLogger(__name__)
 from ai_agents.utils import clean_html
-from ai_agents.tools._scope import scope_queryset_for_user, client_owns
+from ai_agents.tools._scope import scope_queryset_for_user, client_owns, get_acting_user
 from project.models import Task, Project, TaskComment
 from project.constants import TaskStatusChoices
 from user.models import User
@@ -1216,11 +1216,23 @@ class SearchTasksInput(BaseModel):
     """Input schema for SearchTasksTool."""
 
     query: str = Field(
-        description="Search query - can be task name, project name, or project code"
+        default="",
+        description=(
+            "Search query - task name, project name, or project code. "
+            "Pass empty string with assigned_to_me=True for 'show me my tasks'."
+        ),
     )
     status_filter: Optional[str] = Field(
         default=None,
         description="Filter by status: awaiting_approval, pending, in_progress, paused, completed, etc.",
+    )
+    assigned_to_me: bool = Field(
+        default=False,
+        description="If True, only return tasks assigned to the acting user.",
+    )
+    due_this_week: bool = Field(
+        default=False,
+        description="If True, only return tasks due in the current calendar week (Mon–Sun).",
     )
     limit: int = Field(
         default=10, description="Maximum results to return (default 10, max 20)"
@@ -1237,38 +1249,76 @@ class SearchTasksTool(BaseTool):
     description: str = """
     Search for tasks by name, project name, or project code.
     Returns a limited list of matching tasks (max 10-20).
+    For "show me my tasks": pass query='' and assigned_to_me=True.
+    For "tasks due this week": pass due_this_week=True (calendar Mon–Sun).
     Use specific filters to narrow results.
     """
     args_schema: Type[BaseModel] = SearchTasksInput
 
     def _run(
-        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+        self,
+        query: str = "",
+        status_filter: Optional[str] = None,
+        assigned_to_me: bool = False,
+        due_this_week: bool = False,
+        limit: int = 10,
     ) -> Dict[str, Any]:
-        return self._search_tasks_sync(query, status_filter, min(limit, 20))
+        return self._search_tasks_sync(
+            query, status_filter, assigned_to_me, due_this_week, min(limit, 20)
+        )
 
     async def _arun(
-        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+        self,
+        query: str = "",
+        status_filter: Optional[str] = None,
+        assigned_to_me: bool = False,
+        due_this_week: bool = False,
+        limit: int = 10,
     ) -> Dict[str, Any]:
         return await sync_to_async(self._search_tasks_sync)(
-            query, status_filter, min(limit, 20)
+            query, status_filter, assigned_to_me, due_this_week, min(limit, 20)
         )
 
     def _search_tasks_sync(
-        self, query: str, status_filter: Optional[str] = None, limit: int = 10
+        self,
+        query: str = "",
+        status_filter: Optional[str] = None,
+        assigned_to_me: bool = False,
+        due_this_week: bool = False,
+        limit: int = 10,
     ) -> Dict[str, Any]:
         """Execute task search - returns concise results."""
+        from datetime import timedelta
+        from django.utils import timezone
+
         queryset = Task.objects.select_related("project", "assignee").filter(
             parent__isnull=True  # Only parent tasks
         )
         queryset = scope_queryset_for_user(queryset, client_path="project__client")
 
-        # Build search query
-        search_q = (
-            Q(name__icontains=query)
-            | Q(project__name__icontains=query)
-            | Q(project__code__icontains=query)
-        )
-        queryset = queryset.filter(search_q)
+        q = (query or "").strip()
+        if q:
+            search_q = (
+                Q(name__icontains=q)
+                | Q(project__name__icontains=q)
+                | Q(project__code__icontains=q)
+            )
+            queryset = queryset.filter(search_q)
+
+        if assigned_to_me:
+            acting = get_acting_user()
+            if acting is None:
+                return {"error": "No acting user — cannot filter assigned_to_me."}
+            queryset = queryset.filter(assignee_id=acting.id)
+
+        if due_this_week:
+            today = timezone.now().date()
+            week_start = today - timedelta(days=today.weekday())
+            week_end = week_start + timedelta(days=6)
+            queryset = queryset.filter(
+                due_at__date__gte=week_start,
+                due_at__date__lte=week_end,
+            )
 
         if status_filter:
             queryset = queryset.filter(status=status_filter)
@@ -1286,14 +1336,22 @@ class SearchTasksTool(BaseTool):
                     "project_name": task.project.name[:30] if task.project else None,
                     "project_code": task.project.code if task.project else None,
                     "assignee": task.assignee.name if task.assignee else None,
+                    "due_at": str(task.due_at.date()) if task.due_at else None,
                 }
             )
 
         if not tasks:
-            return {"message": f"No tasks found matching '{query}'", "count": 0}
+            label = q or (
+                "my tasks" if assigned_to_me else
+                "tasks due this week" if due_this_week else
+                "tasks"
+            )
+            return {"message": f"No tasks found matching '{label}'", "count": 0}
 
         return {
-            "query": query,
+            "query": q,
+            "assigned_to_me": assigned_to_me,
+            "due_this_week": due_this_week,
             "total_matches": total_count,
             "showing": len(tasks),
             "tasks": tasks,
