@@ -1,5 +1,5 @@
-from rest_framework.routers import DefaultRouter
 from django.urls import path
+from rest_framework.routers import DefaultRouter
 
 from client.views import (
     ActionRequiredTaskViewSet,
@@ -8,15 +8,15 @@ from client.views import (
     CompanyViewSet,
     OrderItemViewSet,
     OrderViewSet,
-    ShippingReportViewSet,
     ShipmentViewSet,
+    ShippingReportViewSet,
     ShipStationTrackingWebhookView,
 )
+from client.views.restock_suggestion import RestockSuggestionViewSet
 from client.views.sales_report import (
     ClientAdditionalStoreInfoViewSet,
     SalesReportViewSet,
 )
-from client.views.restock_suggestion import RestockSuggestionViewSet
 
 app_name = "client"
 

@@ -39,6 +39,7 @@ class InventoryClientSerializer(BaseModelSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "image",
             "email",
             "company_name",
@@ -80,6 +81,7 @@ class MiniProductSerializer(BaseModelSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "unit_price",
             "unit_cost",
             "sku",
@@ -113,6 +115,7 @@ class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "unit_price",
             "unit_cost",
             "sku",
@@ -559,6 +562,7 @@ class ListProductSerializer(BaseModelSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "category",
             "supplier",
             "storefront_url",
@@ -588,6 +592,7 @@ class ProductOnlyMiniSerializer(BaseModelSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "sku",
             "image",
             "brand",
@@ -601,7 +606,7 @@ class ProductOnlyMiniSerializer(BaseModelSerializer):
 class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Product
-        fields = ["id", "name", "sku", "image", "unit_weight", "color"]
+        fields = ["id", "name", "display_name", "sku", "image", "unit_weight", "color"]
 
 
 class FinishedProductSerializer(ProductVariantSerializer):

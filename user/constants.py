@@ -16,6 +16,8 @@ class UserRoleChoices(TextChoices):
     WAREHOUSE = "warehouse", "Warehouse"
     OTHER = "other", "Other"
     CLIENT = "client", "Client"
+    COMPANY_ADMIN = "company_admin", "Company Admin"
+    COMPANY_MANAGER = "company_manager", "Company Manager"
 
     @classmethod
     def get_reporting_role(cls, role):

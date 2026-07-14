@@ -1,4 +1,3 @@
-from project.models import Project
 from django.contrib.auth import get_user_model
 from django.db.models import F, Q
 from django_filters import rest_framework as filters
@@ -12,6 +11,8 @@ from client.models import (
     RestockSuggestion,
     Shipment,
 )
+from project.models import Project
+from user.constants import UserRoleChoices
 from user.models import ClientUser
 
 User = get_user_model()

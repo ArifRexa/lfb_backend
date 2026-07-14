@@ -2,6 +2,7 @@ from django.db.models import Q
 from django_filters import rest_framework as dj_filters
 
 from app.utils.filters import BaseModelFilterSet
+from purchase_order.constants import OrderStatusChoices
 from purchase_order.models import OrderVendorService, Vendor
 from purchase_order.models.order import Order
 from purchase_order.models.vendor import VendorService
@@ -20,13 +21,11 @@ class OrderFilterSet(BaseModelFilterSet):
     customer_order = dj_filters.NumberFilter(method="filter_customer_order")
     order_date = dj_filters.DateFromToRangeFilter(field_name="order_date")
     due_date = dj_filters.DateFromToRangeFilter(field_name="due_date")
+    status = dj_filters.MultipleChoiceFilter(choices=OrderStatusChoices.choices)
 
     class Meta:
         model = Order
         fields = [
-            # "client",
-            # "project",
-            "status",
             "vendor",
         ]
 

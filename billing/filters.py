@@ -3,15 +3,16 @@ Filters for billing app.
 """
 
 import django_filters
+from django.contrib.postgres.aggregates import ArrayAgg
+from django.db import models
+from django.db.models import Case, Exists, F, OuterRef, Q, Sum, When
 from django_filters import rest_framework as filters
+
 from app.utils.filters import BaseModelFilterSet
 from billing.constants import BillStatusChoices
 from billing.models import Bill, InvoiceAsset, PayableBill
 from project.constants import ProjectStatusChoices
 from project.models import Project, Task
-from django.db.models import Exists, OuterRef, Q, Sum, Case, When, F
-from django.contrib.postgres.aggregates import ArrayAgg
-from django.db import models
 
 
 class InvoiceFilterSet(BaseModelFilterSet):
@@ -21,10 +22,19 @@ class InvoiceFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = Bill
-        fields = ["client", "project", "order", "status", "is_mailed","bill_date", "due_date", "created_at"]
+        fields = [
+            "client",
+            "project",
+            "order",
+            "status",
+            "is_mailed",
+            "bill_date",
+            "due_date",
+            "created_at",
+        ]
         filter_overrides = {
             models.DateField: {
-                'filter_class': django_filters.DateFromToRangeFilter,
+                "filter_class": django_filters.DateFromToRangeFilter,
             },
         }
 
