@@ -97,28 +97,6 @@ class CompanySerializer(BaseModelSerializer):
         fields = "__all__"
 
 
-class RestockSuggestionSerializer(BaseModelSerializer):
-    client_name = serializers.CharField(source="client.name", read_only=True)
-    client_email = serializers.EmailField(source="client.email", read_only=True)
-    items = serializers.ListField(child=serializers.DictField())
-
-    class Meta:
-        model = RestockSuggestion
-        fields = "__all__"
-        read_only_fields = [
-            "pending_at",
-            "review_at",
-            "approved_at",
-            "rejected_at",
-            "email_sent_at",
-            "approved_with_edits_at",
-        ]
-
-    @transaction.atomic
-    def update(self, instance, validated_data):
-        return super().update(instance, validated_data)
-
-
 class ClientProfilePublicSerializer(serializers.ModelSerializer):
     """Public serializer for Client Users - queries from User model with CLIENT role."""
 
@@ -617,3 +595,27 @@ class ShipmentMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Shipment
         fields = ["id", "tracking_number", "status", "ship_via"]
+
+
+class RestockSuggestionSerializer(BaseModelSerializer):
+    client_name = serializers.CharField(source="client.name", read_only=True)
+    client_email = serializers.EmailField(source="client.email", read_only=True)
+    items = serializers.ListField(child=serializers.DictField())
+
+    representor_serializers = {"customer_order": OrderMiniSerializer}
+
+    class Meta:
+        model = RestockSuggestion
+        fields = "__all__"
+        read_only_fields = [
+            "pending_at",
+            "review_at",
+            "approved_at",
+            "rejected_at",
+            "email_sent_at",
+            "approved_with_edits_at",
+        ]
+
+    @transaction.atomic
+    def update(self, instance, validated_data):
+        return super().update(instance, validated_data)
