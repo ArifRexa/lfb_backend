@@ -1,53 +1,52 @@
 from decimal import Decimal
-from rest_framework import viewsets, status
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework.filters import SearchFilter, OrderingFilter
-from django.core.exceptions import ValidationError
-from rest_framework import serializers
-from drf_spectacular.utils import (
-    extend_schema,
-    extend_schema_view,
-    inline_serializer,
-    OpenApiParameter,
-    OpenApiResponse,
-)
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
-from rest_framework.permissions import AllowAny
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from rest_framework.views import APIView
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+    inline_serializer,
+)
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.filters import OrderingFilter, SearchFilter
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
 from quoting.models import (
-    Quote,
-    QuoteLineItem,
-    QuoteServiceLine,
     PricingRule,
-    ShippingMarkupRule,
-    QuoteStatusChoices,
     Proposal,
     ProposalStatusChoices,
     ProposalTemplate,
+    Quote,
+    QuoteLineItem,
+    QuoteServiceLine,
+    QuoteStatusChoices,
+    ShippingMarkupRule,
 )
 from quoting.serializers import (
-    QuoteSerializer,
-    QuoteListSerializer,
-    QuoteLineItemSerializer,
-    QuoteServiceLineSerializer,
-    PricingRuleSerializer,
-    ShippingMarkupRuleSerializer,
     PriceCalcRequestSerializer,
-    ShippingCalcRequestSerializer,
-    ProposalSerializer,
+    PricingRuleSerializer,
     ProposalListSerializer,
-    ProposalRevisionSerializer,
     ProposalPasswordVerifySerializer,
-    ProposalTemplateSerializer,
+    ProposalRevisionSerializer,
+    ProposalSerializer,
     ProposalTemplateListSerializer,
+    ProposalTemplateSerializer,
+    QuoteLineItemSerializer,
+    QuoteListSerializer,
+    QuoteSerializer,
+    QuoteServiceLineSerializer,
+    ShippingCalcRequestSerializer,
+    ShippingMarkupRuleSerializer,
 )
 from quoting.services.pricing_engine import QuoteConverter
 from quoting.tasks import send_proposal_email_task
@@ -617,8 +616,9 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                     proposal.mark_approved()
                     proposal.save()
                     # Fan-out: create CO + POs atomically (runs inside this same transaction)
-                    from quoting.services.fanout import ProposalApprovalFanOut
                     import logging as _logging
+
+                    from quoting.services.fanout import ProposalApprovalFanOut
                     fan_result = ProposalApprovalFanOut.execute(proposal)
                     if not fan_result.get("success"):
                         _logging.getLogger(__name__).warning(

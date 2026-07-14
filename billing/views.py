@@ -514,13 +514,18 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
 
         user = self.request.user
 
+        # for client and company roles, we restrict the queryset to the client or company of the user
+
         if user and user.role == UserRoleChoices.CLIENT:
             qs = qs.filter(client=user)
         elif user and user.role in [
             UserRoleChoices.COMPANY_ADMIN,
             UserRoleChoices.COMPANY_MANAGER,
         ]:
-            qs = qs.filter(client__company=user.company)
+            if user.company:
+                qs = qs.filter(client__company=user.company)
+            else:
+                qs = qs.filter(client=user)
 
         if self.action not in ["list", "cross_due_date"]:
             return qs.prefetch_related(

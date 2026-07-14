@@ -220,7 +220,10 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
             UserRoleChoices.COMPANY_ADMIN,
             UserRoleChoices.COMPANY_MANAGER,
         ]:
-            qs = qs.filter(client__company=user.company)
+            if user.company:
+                qs = qs.filter(client__company=user.company)
+            else:
+                qs = qs.filter(client=user)
 
         count_action_required_annotations_for_role = {
             UserRoleChoices.CLIENT: Count(
