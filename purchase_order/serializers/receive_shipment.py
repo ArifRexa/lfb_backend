@@ -1,6 +1,7 @@
 from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
+from django.db.models import F
 from rest_framework import serializers
 
 from ai_agents.models import Badge, BadgeResolutionMethod, BadgeType
@@ -31,7 +32,7 @@ class ReceiveShipmentItemSerializer(BaseModelSerializer):
 
     class Meta:
         model = ReceiveShipmentItem
-        fields = "__all__"
+        exclude = ["shipment"]
 
 
 class ReceiveShipmentSerializer(BaseModelSerializer):
@@ -152,6 +153,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         to_update = []
 
         for item in items:
+            item.shipment = self.instance
             if item.pk in existing_items:
                 to_update.append(item)
             else:
@@ -165,6 +167,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
                 "packages",
                 "inventory_location",
                 "purchase_order_item",
+                "shipment",
             ],
         )
         ReceiveShipmentItem.objects.filter(id__in=existing_items.keys()).delete()
