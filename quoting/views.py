@@ -96,6 +96,30 @@ from quoting.tasks import send_proposal_email_task
         request=None,
         responses={201: QuoteSerializer},
     ),
+    suggested_template=extend_schema(
+        operation_id="quote_suggested_template",
+        summary="Suggest proposal template for a quote",
+        description=(
+            "Auto-suggests Merchandise / Service / Mixed based on quote line items "
+            "and service lines, then returns the best matching ProposalTemplate."
+        ),
+        responses={
+            200: inline_serializer(
+                name="QuoteSuggestedTemplateResponse",
+                fields={
+                    "investment_type": serializers.CharField(),
+                    "suggested_template_id": serializers.IntegerField(allow_null=True),
+                    "suggested_template_name": serializers.CharField(allow_null=True),
+                    "suggested_template_type": serializers.CharField(allow_null=True),
+                    "suggested_template_description": serializers.CharField(
+                        allow_null=True
+                    ),
+                    "line_items_count": serializers.IntegerField(),
+                    "service_lines_count": serializers.IntegerField(),
+                },
+            ),
+        },
+    ),
 )
 class QuoteViewSet(viewsets.ModelViewSet):
     queryset = Quote.objects.select_related(
@@ -209,6 +233,33 @@ class QuoteViewSet(viewsets.ModelViewSet):
             sl.save()
         new_quote.recalculate_totals()
         return Response(QuoteSerializer(new_quote).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get"], url_path="suggested-template")
+    def suggested_template(self, request, pk=None):
+        from quoting.services.proposal_builder import (
+            determine_investment_section_type,
+            pick_template_for_quote,
+        )
+
+        quote = self.get_object()
+        investment_type = determine_investment_section_type(quote)
+        template = pick_template_for_quote(quote)
+
+        return Response(
+            {
+                "investment_type": investment_type,
+                "suggested_template_id": template.id if template else None,
+                "suggested_template_name": template.name if template else None,
+                "suggested_template_type": (
+                    template.template_type if template else None
+                ),
+                "suggested_template_description": (
+                    template.description if template else None
+                ),
+                "line_items_count": quote.line_items.count(),
+                "service_lines_count": quote.service_lines.count(),
+            }
+        )
 
     @extend_schema(
         operation_id="quote_calculate_price",
