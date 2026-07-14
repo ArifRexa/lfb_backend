@@ -1,13 +1,13 @@
-from user.models import User
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from client.constants import OrderStatusChoices
+from client.constants import OrderStatusChoices, ShipmentStatusChoices
 from client.integrations.shipstation import create_shipstation_order_for_shipment
-from client.models import Order
+from client.models import Order, Shipment
 from client.services.shipment_creation import create_pending_shipment_for_customer_order
 from project.constants import TaskStatusChoices
 from project.models import Task
+from user.models import User
 
 
 def _get_user_to_process_shipment() -> User | None:
@@ -40,3 +40,20 @@ def create_shipment_for_customer_order_on_po_received(
         shipment=shipment,
         assignee=_get_user_to_process_shipment(),
     )
+
+
+@receiver(post_save, sender=Shipment)
+def send_shipping_confirmation_email_and_notification_to_customer(
+    sender, instance: Shipment, **kwargs
+):
+    if instance.status != instance._old_status:
+        if (
+            instance.status == ShipmentStatusChoices.ACCEPTED
+            and not instance.accepted_at
+        ):
+            pass
+        if (
+            instance.status == ShipmentStatusChoices.IN_TRANSIT
+            and not instance.in_transit_at
+        ):
+            pass

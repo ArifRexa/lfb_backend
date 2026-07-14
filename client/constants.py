@@ -18,7 +18,10 @@ class OrderStatusChoices(models.TextChoices):
 class ShipmentStatusChoices(models.TextChoices):
     PENDING = "pending", "Pending"
     PLACED = "placed", "Placed"
-    ACCEPTED = "accepted", "Accepted"
+    ACCEPTED = (
+        "accepted",
+        "Accepted",
+    )  # shipment is accepted by the shipping company/shipstation (equivalent to Shipped)
     IN_TRANSIT = "in_transit", "In Transit"
     OUT_FOR_DELIVERY = "out_for_delivery", "Out for Delivery"
     DELIVERED = "delivered", "Delivered"

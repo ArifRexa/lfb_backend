@@ -1,4 +1,3 @@
-from user.models import Address
 import json
 import logging
 import os
@@ -10,6 +9,7 @@ from django.conf import settings
 
 from client.constants import ShipmentStatusChoices
 from client.models import Shipment
+from user.models import Address
 
 logger = logging.getLogger(__name__)
 SHIPSTATION_API_URL = "https://api.shipstation.com"
