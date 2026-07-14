@@ -4,9 +4,8 @@ from django.db import models
 from app.schemas import PackageSchema
 from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelMixin
-from client.models import OrderItem
 from inventory.models import InventoryLocation, Product
-from purchase_order.models.order import Order
+from purchase_order.models.order import Order, OrderItem
 
 
 class ReceiveShipment(ModelMixin):

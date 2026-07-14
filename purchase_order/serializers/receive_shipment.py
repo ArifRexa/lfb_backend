@@ -2,6 +2,7 @@ from typing import Any
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import F
+from django.db.transaction import atomic
 from rest_framework import serializers
 
 from ai_agents.models import Badge, BadgeResolutionMethod, BadgeType
@@ -42,7 +43,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         model = ReceiveShipment
         fields = "__all__"
 
-    def _create_non_weight_badge_for_products(self, items: list[ReceiveShipmentItem]):
+    def _create_non_weight_badge_for_products(self, items):
         """
         create badge for each product that has no weight
         assigned to the production lead
@@ -51,10 +52,10 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         for item in items:
             # for finished products, we need to check the parent product
             weighted_product = (
-                item.purchase_order_item.product.parent
-                if item.purchase_order_item.product.variant_type
+                item.get("purchase_order_item").product.parent
+                if item.get("purchase_order_item").product.variant_type
                 == VariantTypeChoices.FINISHED
-                else item.purchase_order_item.product
+                else item.get("purchase_order_item").product
             )
             if weighted_product.unit_weight is None:
                 no_weight_products.add(weighted_product)
@@ -76,10 +77,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
             badge.save()
             return badge
 
-    def _create_stock_movements(
-        self,
-        items: list[ReceiveShipmentItem],
-    ):
+    def _create_stock_movements(self, items):
         from inventory.serializers import StockMovementSerializer
 
         staff = self.instance.staff
@@ -90,9 +88,9 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         product_deltas: dict[int, int] = {}
 
         for item in items:
-            product = item.purchase_order_item.product
-            product_deltas[product.id] = (
-                product_deltas.get(product.id, 0) + item.quantity
+            product = item.get("purchase_order_item").product
+            product_deltas[product.id] = product_deltas.get(product.id, 0) + item.get(
+                "quantity"
             )
 
         for k, v in product_deltas.items():
@@ -103,7 +101,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
                 "movement_type": MovementTypeChoices.SHIPMENT_IN,
                 "location_changes": [
                     {
-                        "location": item.inventory_location.id,
+                        "location": item.get("inventory_location").location,
                         "quantity_delta": v,
                     }
                 ],
@@ -141,7 +139,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
                 purchase_order.save(update_fields=["status"])
         return created_stock_movements
 
-    def _upsert_items(self, items: list[ReceiveShipmentItem]):
+    def _upsert_items(self, items: list):
         if items is None:
             return
         if self.instance and items == []:
@@ -153,11 +151,16 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         to_update = []
 
         for item in items:
-            item.shipment = self.instance
-            if item.pk in existing_items:
-                to_update.append(item)
+            if item.get("id") in existing_items:
+                to_update.append(
+                    ReceiveShipmentItem(
+                        id=item.get("id"), **item | {"shipment": self.instance}
+                    )
+                )
             else:
-                to_create.append(item)
+                to_create.append(
+                    ReceiveShipmentItem(**item | {"shipment": self.instance})
+                )
 
         ReceiveShipmentItem.objects.bulk_create(to_create)
         ReceiveShipmentItem.objects.bulk_update(
@@ -174,6 +177,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
 
         return to_create + to_update
 
+    @atomic
     def create(self, validated_data: dict[str, Any]):
         items = validated_data.pop("items", [])
         receive_shipment = super().create(validated_data)
@@ -183,6 +187,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         self._create_non_weight_badge_for_products(items)
         return receive_shipment
 
+    @atomic
     def update(
         self, instance: ReceiveShipment, validated_data: dict[str, Any]
     ) -> ReceiveShipment:
