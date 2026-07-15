@@ -1,4 +1,4 @@
-from app.utils.serializers import BaseModelSerializer
+from app.utils.serializers import BaseModelSerializer, ContentTypeByNameSerializer
 from report.models import (
     WeeklyStatusReport,
     WeeklyStatusReportItem,
@@ -7,6 +7,8 @@ from report.models import (
 
 
 class WeeklyStatusReportItemSerializer(BaseModelSerializer):
+    content_type = ContentTypeByNameSerializer()
+
     class Meta:
         model = WeeklyStatusReportItem
         fields = "__all__"

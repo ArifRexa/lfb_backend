@@ -3,13 +3,17 @@ from django.db import models
 from django.utils import timezone
 
 from app.utils.mixins.models import ModelMixin
-from report.constants import WeeklyStatusReportStatusChoices
 from user.constants import UserRoleChoices
 
 
 # Create your models here.
 class WeeklyStatusReport(ModelMixin):
     _old_status = ""
+
+    class WeeklyStatusReportStatusChoices(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        UNDER_REVIEW = "under_review", "Under Review"
+        FINALIZED = "finalized", "Finalized"
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -37,9 +41,10 @@ class WeeklyStatusReport(ModelMixin):
     auto_moved_data = models.JSONField(default=dict, blank=True, null=True)
     auto_ahead_data = models.JSONField(default=dict, blank=True, null=True)
 
-    def clean_status(self):
-        if self._old_status != self.status and not getattr(self, f"{self.status}_at"):
+    def clean_status(self, value):
+        if self._old_status != value and not getattr(self, f"{value}_at"):
             setattr(self, f"{self.status}_at", timezone.now())
+        return value
 
 
 class WeeklyStatusReportSection(ModelMixin):
