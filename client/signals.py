@@ -1,13 +1,30 @@
+import logging
+from typing import Any
+
 from django.db.models.signals import post_save
 from django.dispatch import receiver
 
-from client.constants import OrderStatusChoices, ShipmentStatusChoices
+from client.constants import (
+    OrderStatusChoices,
+    ShipmentStatusChoices,
+)
 from client.integrations.shipstation import create_shipstation_order_for_shipment
-from client.models import Order, Shipment
+from client.models import (
+    ClientMembership,
+    ClientProfile,
+    ClientTeamRoleChoices,
+    OnboardingChecklist,
+    Order,
+    Shipment,
+    default_onboarding_steps,
+    default_permissions_for,
+)
 from client.services.shipment_creation import create_pending_shipment_for_customer_order
 from project.constants import TaskStatusChoices
 from project.models import Task
 from user.models import User
+
+logger = logging.getLogger(__name__)
 
 
 def _get_user_to_process_shipment() -> User | None:
@@ -40,6 +57,87 @@ def create_shipment_for_customer_order_on_po_received(
         shipment=shipment,
         assignee=_get_user_to_process_shipment(),
     )
+
+
+@receiver(post_save, sender=ClientProfile)
+def seed_onboarding_checklist(
+    sender: Any,
+    instance: ClientProfile,
+    created: bool,
+    *args: Any,
+    **kwargs: Any,
+):
+    """Seed one OnboardingChecklist row when a ClientProfile is first created."""
+    if not created:
+        return
+    try:
+        OnboardingChecklist.objects.get_or_create(
+            client=instance,
+            defaults={
+                "steps": default_onboarding_steps(is_one_off=instance.is_one_off)
+            },
+        )
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.error(
+            "Failed to seed OnboardingChecklist for client %s: %s", instance.pk, exc
+        )
+
+
+@receiver(post_save, sender=ClientProfile)
+def seed_owner_membership(
+    sender: Any,
+    instance: ClientProfile,
+    created: bool,
+    *args: Any,
+    **kwargs: Any,
+):
+    """Give the ClientProfile's linked User an Owner ClientMembership.
+
+    Phase 2 tenancy: every CLIENT User needs a membership row. The owner
+    user gets Owner role by default. Idempotent so re-saves don't create
+    duplicates.
+    """
+    if not created:
+        return
+    try:
+        ClientMembership.objects.get_or_create(
+            client=instance,
+            user=instance.user,
+            defaults={
+                "role": ClientTeamRoleChoices.OWNER,
+                "permissions": default_permissions_for(ClientTeamRoleChoices.OWNER),
+            },
+        )
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.error(
+            "Failed to seed Owner membership for client %s: %s", instance.pk, exc
+        )
+
+
+@receiver(post_save, sender=Order)
+def auto_complete_first_order_step(
+    sender: Any,
+    instance: Order,
+    created: bool,
+    *args: Any,
+    **kwargs: Any,
+):
+    """Auto-mark 'first_order' step done when a client's first Order is created."""
+    if not created or not instance.client:
+        return
+    try:
+        profile = getattr(instance.client, "client_profile", None)
+        if not profile:
+            return
+        checklist = getattr(profile, "onboarding", None)
+        if not checklist or checklist.is_complete:
+            return
+        if checklist.mark_step_done("first_order"):
+            checklist.save(
+                update_fields=["steps", "is_complete", "completed_at", "updated_at"]
+            )
+    except Exception as exc:  # pragma: no cover — defensive
+        logger.error("Failed to auto-complete first_order step: %s", exc)
 
 
 @receiver(post_save, sender=Shipment)

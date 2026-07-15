@@ -13,6 +13,7 @@ from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion
 from inventory.models import Product
+from project.models import Project, Task
 
 # Keep the original salt so approval links from already-sent emails remain valid.
 RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
@@ -52,19 +53,13 @@ def build_restock_action_token(restock_suggestion, action: str) -> str:
 def build_restock_action_url(restock_suggestion, action: str) -> str:
     frontend_url = _get_frontend_url()
     query = urlencode({"action": action})
-    return (
-        f"{frontend_url}/client/restock-suggestions/"
-        f"{restock_suggestion.id}/?{query}"
-    )
+    return f"{frontend_url}/client/restock-suggestions/{restock_suggestion.id}/?{query}"
 
 
 def build_restock_approval_url(restock_suggestion) -> str:
     frontend_url = _get_frontend_url()
     query = urlencode({"action": "approved"})
-    return (
-        f"{frontend_url}/client/restock-suggestions/"
-        f"{restock_suggestion.id}/?{query}"
-    )
+    return f"{frontend_url}/client/restock-suggestions/{restock_suggestion.id}/?{query}"
 
 
 def build_restock_edit_url(restock_suggestion) -> str:
@@ -141,10 +136,27 @@ def create_co_order_from_restock_suggestion(
     if not resolved:
         return None
 
-    # TODO: Should I create a project for the co order? or should I use the existing project?
+    restock_project = Project.objects.filter(
+        client=restock_suggestion.client,
+        name=f"Restock: {restock_suggestion.client.name}",
+    ).first()
+    if not restock_project:
+        restock_project = Project.objects.create(
+            client=restock_suggestion.client,
+            name=f"Restock: {restock_suggestion.client.name}",
+        )
+
+    task = Task.objects.create(
+        project=restock_project,
+        name=f"Restock: {restock_suggestion.client.name}-{restock_suggestion.date}",
+        description="",
+        assignee=restock_suggestion.client,
+    )
+
     corder = COrder(
         client=restock_suggestion.client,
         order_date=timezone.now(),
+        task=task,
     )
     co_items = []
     for i in resolved:
