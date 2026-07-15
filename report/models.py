@@ -42,7 +42,7 @@ class WeeklyStatusReport(ModelMixin):
             setattr(self, f"{self.status}_at", timezone.now())
 
 
-class WeeklyReportSection(ModelMixin):
+class WeeklyStatusReportSection(ModelMixin):
     class ReviewStatusChoices(models.TextChoices):
         PENDING = "pending", "Pending"
         REVIEWED = "reviewed", "Reviewed"
@@ -99,9 +99,9 @@ class WeeklyReportSection(ModelMixin):
     )
 
 
-class WeeklyReportItem(ModelMixin):
+class WeeklyStatusReportItem(ModelMixin):
     section = models.ForeignKey(
-        WeeklyReportSection, on_delete=models.CASCADE, related_name="items"
+        WeeklyStatusReportSection, on_delete=models.CASCADE, related_name="items"
     )
     details = models.TextField(blank=True, default="")
     content_type = models.ForeignKey(ContentType, on_delete=models.CASCADE)
