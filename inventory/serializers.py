@@ -23,10 +23,38 @@ from inventory.models import (
 )
 from inventory.tasks import sync_with_shopify
 from purchase_order.serializers.vendor import VendorMiniSerializer
+from user.constants import UserRoleChoices
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
 
 logger = logging.getLogger(__name__)
+
+
+class ClientProductNameSerializer(BaseModelSerializer):
+    def to_representation(self, instance):
+        """
+        If the user is a client, company admin, or company manager,
+        return the display name of the product.
+        Otherwise, return the name of the product.
+        """
+        data = super().to_representation(instance)
+
+        context = self.context
+        request = context.get("request")
+        user = request.user if hasattr(request, "user") else None
+
+        if (
+            user
+            and user.is_authenticated
+            and user.role
+            in [
+                UserRoleChoices.CLIENT,
+                UserRoleChoices.COMPANY_ADMIN,
+                UserRoleChoices.COMPANY_MANAGER,
+            ]
+        ):
+            data["name"] = instance.display_name or instance.name
+        return data
 
 
 class InventoryClientSerializer(BaseModelSerializer):
@@ -39,7 +67,6 @@ class InventoryClientSerializer(BaseModelSerializer):
         fields = [
             "id",
             "name",
-            "display_name",
             "image",
             "email",
             "company_name",
@@ -73,7 +100,7 @@ class InventoryLocationSerializer(BaseModelSerializer):
         extra_kwargs = {"product": {"required": False}}
 
 
-class MiniProductSerializer(BaseModelSerializer):
+class MiniProductSerializer(ClientProductNameSerializer):
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
 
     class Meta:
@@ -183,7 +210,7 @@ class ProductVariantOrderRowSerializer(serializers.Serializer):
     order = serializers.IntegerField(min_value=0, max_value=32767)
 
 
-class ProductVariantSerializer(BaseModelSerializer):
+class ProductVariantSerializer(ClientProductNameSerializer):
     id = serializers.IntegerField(required=False)
     location_qty_mismatch = serializers.IntegerField(read_only=True)
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
@@ -546,7 +573,7 @@ class ProductSerializer(ProductVariantSerializer):
         return instance
 
 
-class ListProductSerializer(BaseModelSerializer):
+class ListProductSerializer(ClientProductNameSerializer):
     # class ListProductVariantSerializer(BaseModelSerializer):
     #     class Meta:
     #         model = Product
@@ -576,7 +603,7 @@ class ListProductSerializer(BaseModelSerializer):
         model = Product
 
 
-class ListMiniProductSerializer(BaseModelSerializer):
+class ListMiniProductSerializer(ClientProductNameSerializer):
     supplier = VendorMiniSerializer(read_only=True)
 
     class Meta:
@@ -584,7 +611,7 @@ class ListMiniProductSerializer(BaseModelSerializer):
         model = Product
 
 
-class ProductOnlyMiniSerializer(BaseModelSerializer):
+class ProductOnlyMiniSerializer(ClientProductNameSerializer):
     representor_serializers = {"supplier": VendorMiniSerializer}
 
     class Meta:
@@ -603,7 +630,7 @@ class ProductOnlyMiniSerializer(BaseModelSerializer):
         ]
 
 
-class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
+class ProductVariantOnlyMiniSerializer(ClientProductNameSerializer):
     class Meta:
         model = Product
         fields = ["id", "name", "display_name", "sku", "image", "unit_weight", "color"]

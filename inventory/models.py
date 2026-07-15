@@ -294,7 +294,7 @@ class Product(ModelMixin):
     display_name = models.CharField(
         max_length=512,
         blank=True,
-        null=True,
+        default="",
         help_text="Display name for the product, for the Client's display purposes",
     )
     parent = models.ForeignKey(

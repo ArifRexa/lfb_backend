@@ -75,6 +75,7 @@ class ProductViewSet(BaseModelViewSet):
     search_fields = [
         "id",
         "name",
+        "display_name",
         "sku",
         "brand",
         "category",
@@ -90,11 +91,12 @@ class ProductViewSet(BaseModelViewSet):
     }
     ordering = ["name"]
 
-    def list(self, request: Request, *args, **kwargs) -> Response:
-        queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))
-        page = self.paginate_queryset(queryset)
-        serializer = self.get_serializer(page, many=True)
-        return self.get_paginated_response(serializer.data)
+    def get_queryset(self):
+        qs = super().get_queryset()
+
+        if self.action == "list":
+            qs = qs.filter(parent__isnull=True)
+        return qs
 
     @decorators.action(
         methods=["get"],

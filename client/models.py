@@ -69,6 +69,7 @@ class ClientProfile(ModelMixin):
 
 
 class AdditionalStoreInfo(ModelMixin):
+    # DEPRECATED
     store_name = models.CharField(max_length=255)
     client = models.OneToOneField(
         USER_MODEL,
