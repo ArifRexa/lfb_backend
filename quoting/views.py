@@ -50,6 +50,7 @@ from quoting.serializers import (
 )
 from quoting.services.pricing_engine import QuoteConverter
 from quoting.tasks import send_proposal_email_task
+from user.constants import UserRoleChoices
 
 
 @extend_schema_view(
@@ -143,6 +144,21 @@ class QuoteViewSet(viewsets.ModelViewSet):
         if self.action == "list":
             return QuoteListSerializer
         return QuoteSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        if user and user.role == UserRoleChoices.CLIENT:
+            qs = qs.filter(client=user)
+        elif user and user.role in [
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            if user.company:
+                qs = qs.filter(client__company=user.company)
+            else:
+                qs = qs.filter(client=user)
+        return qs
 
     @action(detail=True, methods=["post"])
     def send_to_client(self, request, pk=None):
@@ -498,6 +514,21 @@ class ProposalViewSet(viewsets.ModelViewSet):
             return ProposalListSerializer
         return ProposalSerializer
 
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        if user and user.role == UserRoleChoices.CLIENT:
+            qs = qs.filter(client=user)
+        elif user and user.role in [
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            if user.company:
+                qs = qs.filter(client__company=user.company)
+            else:
+                qs = qs.filter(client=user)
+        return qs
+
     @action(detail=True, methods=["post"], url_path="save_design")
     def save_design(self, request, pk=None):
         """
@@ -668,8 +699,9 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                     proposal.save()
                     if proposal.quote_id is not None:
                         # Fan-out: create CO + POs atomically (runs inside this same transaction)
-                        from quoting.services.fanout import ProposalApprovalFanOut
                         import logging as _logging
+
+                        from quoting.services.fanout import ProposalApprovalFanOut
                         fan_result = ProposalApprovalFanOut.execute(proposal)
                         if not fan_result.get("success"):
                             _logging.getLogger(__name__).warning(
