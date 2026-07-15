@@ -11,8 +11,103 @@ from inventory.integration.shopify import (
     sync_product_with_variants,
 )
 from inventory.models import InventoryLocation, Product, StockMovement, Location
+from inventory.serializers import ProductSerializer
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
+
+
+class ProductSerializerVariantUpsertTests(TestCase):
+    def setUp(self):
+        self.client_user = ClientUser.objects.create(
+            username="variant-client@example.com",
+            email="variant-client@example.com",
+            name="Variant Client",
+            role=UserRoleChoices.CLIENT,
+            password="test-pass",
+        )
+        self.parent = Product.objects.create(
+            client=self.client_user,
+            name="Parent",
+        )
+        self.location = Location.objects.create(name="Variant Warehouse")
+
+    def stock_movement(self, quantity):
+        return {
+            "movement_type": StockMovement.MovementTypeChoices.SHIPMENT,
+            "quantity_delta": quantity,
+            "location_changes": [
+                {
+                    "location": self.location,
+                    "quantity_delta": quantity,
+                }
+            ],
+        }
+
+    def test_update_upserts_variants_and_deletes_omitted_variants(self):
+        retained_variant = Product.objects.create(
+            parent=self.parent,
+            client=self.client_user,
+            name="Retained",
+        )
+        removed_variant = Product.objects.create(
+            parent=self.parent,
+            client=self.client_user,
+            name="Removed",
+        )
+
+        ProductSerializer().update(
+            self.parent,
+            {
+                "variants": [
+                    {
+                        "id": retained_variant.id,
+                        "name": "Updated",
+                        "stock_movement": self.stock_movement(3),
+                    },
+                    {
+                        "name": "Created",
+                        "stock_movement": self.stock_movement(2),
+                    },
+                ]
+            },
+        )
+
+        variants = self.parent.variants.order_by("name")
+        self.assertEqual(
+            list(variants.values_list("name", flat=True)),
+            ["Created", "Updated"],
+        )
+        self.assertFalse(Product.objects.filter(id=removed_variant.id).exists())
+        self.assertEqual(
+            InventoryLocation.objects.get(product=retained_variant).quantity,
+            3,
+        )
+        self.assertEqual(
+            InventoryLocation.objects.get(product=variants.get(name="Created")).quantity,
+            2,
+        )
+
+    def test_update_without_variants_leaves_existing_variants_unchanged(self):
+        variant = Product.objects.create(
+            parent=self.parent,
+            client=self.client_user,
+            name="Existing",
+        )
+
+        ProductSerializer().update(self.parent, {"name": "Renamed Parent"})
+
+        self.assertTrue(Product.objects.filter(id=variant.id).exists())
+
+    def test_update_with_empty_variants_deletes_all_variants(self):
+        Product.objects.create(
+            parent=self.parent,
+            client=self.client_user,
+            name="Existing",
+        )
+
+        ProductSerializer().update(self.parent, {"variants": []})
+
+        self.assertFalse(self.parent.variants.exists())
 
 
 class StockMovementModelTests(TestCase):
