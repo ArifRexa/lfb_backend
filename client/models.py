@@ -1040,6 +1040,7 @@ class RestockSuggestion(ModelMixin):
         null=True,
         blank=True,
         help_text="Pulling date of the restock suggestion. i.e. the CSV date of the toast sales report",
+        default=timezone.now,
     )
 
     pending_at = models.DateTimeField(auto_now_add=True)
