@@ -1,4 +1,4 @@
-from django.urls import re_path, include
+from django.urls import include, re_path
 
 from app.search import GlobalSearchView
 
@@ -46,5 +46,9 @@ urlpatterns = [
     re_path(
         r"v1/activity-log/",
         include("activity_log.urls", namespace="v1:activity_log"),
+    ),
+    re_path(
+        r"v1/report/",
+        include("report.urls", namespace="v1:report"),
     ),
 ]

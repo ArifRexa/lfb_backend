@@ -11,10 +11,11 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 """
 
 import os
-from pathlib import Path
 from datetime import timedelta
-from environs import Env
+from pathlib import Path
+
 from celery.schedules import crontab
+from environs import Env
 
 env = Env()
 env.read_env()
@@ -82,6 +83,7 @@ APPS = [
     "quoting",
     "social",
     "activity_log",
+    "report",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS
@@ -576,12 +578,14 @@ CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [{
-                "host": env.str("CHANNEL_REDIS_HOST", "localhost"),
-                "port": env.int("CHANNEL_REDIS_PORT", 6379),
-                "socket_connect_timeout": 10,
-                "socket_timeout": 60,
-            }],
+            "hosts": [
+                {
+                    "host": env.str("CHANNEL_REDIS_HOST", "localhost"),
+                    "port": env.int("CHANNEL_REDIS_PORT", 6379),
+                    "socket_connect_timeout": 10,
+                    "socket_timeout": 60,
+                }
+            ],
         },
     },
 }
