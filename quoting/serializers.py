@@ -597,8 +597,20 @@ class ProposalTemplateListSerializer(serializers.ModelSerializer):
 
 
 class ProposalSerializer(serializers.ModelSerializer):
-    quote = serializers.PrimaryKeyRelatedField(queryset=Quote.objects.all())
-    quote_code = serializers.CharField(source="quote.code", read_only=True)
+    quote = serializers.PrimaryKeyRelatedField(
+        queryset=Quote.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    quote_code = serializers.SerializerMethodField()
+    client = UserMiniSerializer(read_only=True)
+    client_id = serializers.PrimaryKeyRelatedField(
+        source="client",
+        queryset=User.objects.filter(role="client"),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
     password = serializers.CharField(
         write_only=True,
         required=False,
@@ -613,6 +625,9 @@ class ProposalSerializer(serializers.ModelSerializer):
             "public_token",
             "quote",
             "quote_code",
+            "client",
+            "client_id",
+            "title",
             "client_email",
             "html_design",
             "json_design",
@@ -641,13 +656,28 @@ class ProposalSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_quote_code(self, obj):
+        if obj.quote_id is None:
+            return None
+        return obj.quote.code
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance is not None:
-            self.fields["quote"].read_only = True
+            editable_statuses = (
+                ProposalStatusChoices.DRAFT,
+                ProposalStatusChoices.FAILED,
+            )
+            if (
+                self.instance.status not in editable_statuses
+                or self.instance.quote_id is not None
+            ):
+                self.fields["quote"].read_only = True
 
     def validate(self, attrs):
-        quote = attrs.get("quote") or (self.instance.quote if self.instance else None)
+        quote = attrs.get("quote")
+        if quote is None and self.instance is not None:
+            quote = self.instance.quote
         if self.instance is None and quote and Proposal.objects.filter(quote=quote).exists():
             raise serializers.ValidationError(
                 {"quote": "This quote already has a proposal."}
@@ -732,7 +762,7 @@ class ProposalPasswordVerifySerializer(serializers.Serializer):
 
 
 class ProposalListSerializer(serializers.ModelSerializer):
-    quote_code = serializers.CharField(source="quote.code", read_only=True)
+    quote_code = serializers.SerializerMethodField()
 
     class Meta:
         model = Proposal
@@ -740,6 +770,8 @@ class ProposalListSerializer(serializers.ModelSerializer):
             "id",
             "quote",
             "quote_code",
+            "client",
+            "title",
             "client_email",
             "status",
             "is_password_protected",
@@ -750,6 +782,11 @@ class ProposalListSerializer(serializers.ModelSerializer):
             "expiry_date",
             "created_at",
         ]
+
+    def get_quote_code(self, obj):
+        if obj.quote_id is None:
+            return None
+        return obj.quote.code
 
 
 class ProposalRevisionSerializer(serializers.Serializer):

@@ -25,7 +25,10 @@ def _proposal_password_notice_html(plain_password: str) -> str:
 
 
 def send_proposal_email(proposal: Proposal) -> None:
-    quote_label = proposal.quote.code or f"Quote #{proposal.quote_id}"
+    if proposal.quote_id is not None:
+        quote_label = proposal.quote.code or f"Quote #{proposal.quote_id}"
+    else:
+        quote_label = proposal.display_title
     subject = f"Proposal for {quote_label}"
 
     plain_body = "Please view this proposal in an HTML-capable email client."

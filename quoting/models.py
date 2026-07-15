@@ -671,7 +671,18 @@ class Proposal(ModelMixin):
         Quote,
         on_delete=models.CASCADE,
         related_name="proposal",
+        null=True,
+        blank=True,
     )
+    client = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        limit_choices_to={"role": "client"},
+        related_name="quoting_proposals",
+    )
+    title = models.CharField(max_length=500, blank=True, default="")
     client_email = models.EmailField()
     html_design = models.TextField(blank=True, default="")
     json_design = models.JSONField(null=True, blank=True)
@@ -702,6 +713,14 @@ class Proposal(ModelMixin):
 
     def __str__(self):
         return f"Proposal {self.pk} ({self.status}) — {self.client_email}"
+
+    @property
+    def display_title(self) -> str:
+        if self.title:
+            return self.title
+        if self.quote_id and self.quote.title:
+            return self.quote.title
+        return f"Proposal {self.pk}"
 
     @staticmethod
     def generate_password() -> str:
@@ -745,22 +764,25 @@ class Proposal(ModelMixin):
     def is_converted(self) -> bool:
         if self.status == ProposalStatusChoices.CONVERTED:
             return True
+        if self.quote_id is None:
+            return False
         return self.quote.status == QuoteStatusChoices.CONVERTED
 
     @property
     def is_expired(self) -> bool:
         if self.status == ProposalStatusChoices.EXPIRED:
             return True
-        quote = self.quote
-        if quote.status == QuoteStatusChoices.EXPIRED:
-            return True
-        if (
-            quote.expiry_date
-            and quote.expiry_date < timezone.now().date()
-            and quote.status
-            in (QuoteStatusChoices.SENT, QuoteStatusChoices.REVISION_REQUESTED)
-        ):
-            return True
+        if self.quote_id is not None:
+            quote = self.quote
+            if quote.status == QuoteStatusChoices.EXPIRED:
+                return True
+            if (
+                quote.expiry_date
+                and quote.expiry_date < timezone.now().date()
+                and quote.status
+                in (QuoteStatusChoices.SENT, QuoteStatusChoices.REVISION_REQUESTED)
+            ):
+                return True
         if (
             self.expiry_date
             and self.expiry_date < timezone.now()
@@ -805,6 +827,8 @@ class Proposal(ModelMixin):
         return self.status == ProposalStatusChoices.SENT
 
     def sync_quote_status(self):
+        if self.quote_id is None:
+            return
         quote_status = self.PROPOSAL_TO_QUOTE_STATUS.get(self.status)
         if quote_status is None:
             return
@@ -817,7 +841,9 @@ class Proposal(ModelMixin):
         quote.save()
 
     def _ensure_expiry_date(self):
-        if self.expiry_date is None and self.quote.expiry_date:
+        if self.expiry_date is not None or self.quote_id is None:
+            return
+        if self.quote.expiry_date:
             default_expiry = datetime.combine(self.quote.expiry_date, time.max)
             self.expiry_date = timezone.make_aware(
                 default_expiry, timezone.get_current_timezone()
