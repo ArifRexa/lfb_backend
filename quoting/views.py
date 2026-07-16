@@ -50,6 +50,7 @@ from quoting.serializers import (
 )
 from quoting.services.pricing_engine import QuoteConverter
 from quoting.tasks import send_proposal_email_task
+from user.constants import UserRoleChoices
 
 
 @extend_schema_view(
@@ -95,6 +96,30 @@ from quoting.tasks import send_proposal_email_task
         request=None,
         responses={201: QuoteSerializer},
     ),
+    suggested_template=extend_schema(
+        operation_id="quote_suggested_template",
+        summary="Suggest proposal template for a quote",
+        description=(
+            "Auto-suggests Merchandise / Service / Mixed based on quote line items "
+            "and service lines, then returns the best matching ProposalTemplate."
+        ),
+        responses={
+            200: inline_serializer(
+                name="QuoteSuggestedTemplateResponse",
+                fields={
+                    "investment_type": serializers.CharField(),
+                    "suggested_template_id": serializers.IntegerField(allow_null=True),
+                    "suggested_template_name": serializers.CharField(allow_null=True),
+                    "suggested_template_type": serializers.CharField(allow_null=True),
+                    "suggested_template_description": serializers.CharField(
+                        allow_null=True
+                    ),
+                    "line_items_count": serializers.IntegerField(),
+                    "service_lines_count": serializers.IntegerField(),
+                },
+            ),
+        },
+    ),
 )
 class QuoteViewSet(viewsets.ModelViewSet):
     queryset = Quote.objects.select_related(
@@ -119,6 +144,21 @@ class QuoteViewSet(viewsets.ModelViewSet):
         if self.action == "list":
             return QuoteListSerializer
         return QuoteSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        if user and user.role == UserRoleChoices.CLIENT:
+            qs = qs.filter(client=user)
+        elif user and user.role in [
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            if user.company:
+                qs = qs.filter(client__company=user.company)
+            else:
+                qs = qs.filter(client=user)
+        return qs
 
     @action(detail=True, methods=["post"])
     def send_to_client(self, request, pk=None):
@@ -208,6 +248,33 @@ class QuoteViewSet(viewsets.ModelViewSet):
             sl.save()
         new_quote.recalculate_totals()
         return Response(QuoteSerializer(new_quote).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get"], url_path="suggested-template")
+    def suggested_template(self, request, pk=None):
+        from quoting.services.proposal_builder import (
+            determine_investment_section_type,
+            pick_template_for_quote,
+        )
+
+        quote = self.get_object()
+        investment_type = determine_investment_section_type(quote)
+        template = pick_template_for_quote(quote)
+
+        return Response(
+            {
+                "investment_type": investment_type,
+                "suggested_template_id": template.id if template else None,
+                "suggested_template_name": template.name if template else None,
+                "suggested_template_type": (
+                    template.template_type if template else None
+                ),
+                "suggested_template_description": (
+                    template.description if template else None
+                ),
+                "line_items_count": quote.line_items.count(),
+                "service_lines_count": quote.service_lines.count(),
+            }
+        )
 
     @extend_schema(
         operation_id="quote_calculate_price",
@@ -429,10 +496,10 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
     ),
 )
 class ProposalViewSet(viewsets.ModelViewSet):
-    queryset = Proposal.objects.select_related("quote", "quote__client")
+    queryset = Proposal.objects.select_related("quote", "quote__client", "client")
     filter_backends = [DjangoFilterBackend, OrderingFilter, SearchFilter]
-    filterset_fields = ["quote", "status"]
-    search_fields = ["client_email", "id", "status"]
+    filterset_fields = ["quote", "status", "client"]
+    search_fields = ["client_email", "title", "id", "status"]
     ordering_fields = [
         "id",
         "client_email",
@@ -446,6 +513,21 @@ class ProposalViewSet(viewsets.ModelViewSet):
         if self.action == "list":
             return ProposalListSerializer
         return ProposalSerializer
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        if user and user.role == UserRoleChoices.CLIENT:
+            qs = qs.filter(client=user)
+        elif user and user.role in [
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            if user.company:
+                qs = qs.filter(client__company=user.company)
+            else:
+                qs = qs.filter(client=user)
+        return qs
 
     @action(detail=True, methods=["post"], url_path="save_design")
     def save_design(self, request, pk=None):
@@ -569,7 +651,7 @@ class ProposalViewSet(viewsets.ModelViewSet):
     ),
 )
 class PublicProposalViewSet(viewsets.ModelViewSet):
-    queryset = Proposal.objects.select_related("quote", "quote__client")
+    queryset = Proposal.objects.select_related("quote", "quote__client", "client")
     serializer_class = ProposalSerializer
     lookup_field = "public_token"
     lookup_url_kwarg = "public_token"
@@ -615,20 +697,21 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                 if action == "approve":
                     proposal.mark_approved()
                     proposal.save()
-                    # Fan-out: create CO + POs atomically (runs inside this same transaction)
-                    import logging as _logging
+                    if proposal.quote_id is not None:
+                        # Fan-out: create CO + POs atomically (runs inside this same transaction)
+                        import logging as _logging
 
-                    from quoting.services.fanout import ProposalApprovalFanOut
-                    fan_result = ProposalApprovalFanOut.execute(proposal)
-                    if not fan_result.get("success"):
-                        _logging.getLogger(__name__).warning(
-                            "Proposal %s approved but fan-out failed: %s",
-                            proposal.pk, fan_result.get("error"),
-                        )
-                    else:
-                        # QuoteConverter set proposal.status=converted on a fresh DB instance;
-                        # refresh so the response reflects the final state.
-                        proposal.refresh_from_db()
+                        from quoting.services.fanout import ProposalApprovalFanOut
+                        fan_result = ProposalApprovalFanOut.execute(proposal)
+                        if not fan_result.get("success"):
+                            _logging.getLogger(__name__).warning(
+                                "Proposal %s approved but fan-out failed: %s",
+                                proposal.pk, fan_result.get("error"),
+                            )
+                        else:
+                            # QuoteConverter set proposal.status=converted on a fresh DB instance;
+                            # refresh so the response reflects the final state.
+                            proposal.refresh_from_db()
                 elif action == "reject":
                     proposal.mark_rejected()
                     proposal.save()

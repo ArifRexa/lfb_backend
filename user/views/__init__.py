@@ -35,7 +35,7 @@ class UserViewSet(BaseModelViewSet):
     filterset_class = UserFilterSet
     ordering_fields = [
         "username",
-        "user_full_name",
+        "name",
         "phone",
         "email",
         "dob",
@@ -43,9 +43,11 @@ class UserViewSet(BaseModelViewSet):
         "user_role",
         "last_login",
         "date_joined",
+        "company__name"
     ]
     ordering_field_map = {
-        "full_name": "user_full_name",
+        "name": "name",
+        "company_name": "company__name",
         "user_role_display": "user_role",
     }
     ordering = ["name"]

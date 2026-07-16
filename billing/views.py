@@ -489,7 +489,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     ordering_fields = [
         "id",
         "name",
-        "client",
+        "client__name",
         "total_amount",
         "bill_date",
         "status",
@@ -498,6 +498,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     ]
     ordering_field_map = {
         "code": "id",
+        "client": "client__name",
     }
     action_serializers = {
         "list": InvoiceListSerializer,
