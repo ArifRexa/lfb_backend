@@ -75,8 +75,14 @@ class OrderSerializer(BaseModelSerializer):
         return list(grouped.values())
 
     def validate_task(self, task):
-        if task and task.customer_order_id:
-            raise serializers.ValidationError("This task already has a customer order.")
+        if not task:
+            return task
+        if task.customer_order_id and (
+            self.instance is None or task.customer_order_id != self.instance.pk
+        ):
+            raise serializers.ValidationError(
+                "This task has already been linked to another order. Please link to a different task."
+            )
         return task
 
     def to_representation(self, instance):
@@ -115,60 +121,62 @@ class OrderSerializer(BaseModelSerializer):
 
         return data
 
+    def _upsert_items(self, instance: Order, items_data: list[dict[str, Any]]) -> None:
+        if not items_data:
+            return
+        if items_data == []:
+            instance.items.all().delete()
+            return
+
+        existing_items = instance.items.in_bulk()
+        to_update_items = []
+        to_create_items = []
+
+        for item in items_data:
+            if existing_item := existing_items.pop(item.get("id"), None):
+                for key, value in item.items():
+                    if key == "id":
+                        continue
+                    setattr(existing_item, key, value)
+                to_update_items.append(existing_item)
+            else:
+                to_create_items.append(OrderItem(**item | {"order": instance}))
+
+        OrderItem.objects.bulk_create(to_create_items)
+        OrderItem.objects.bulk_update(
+            to_update_items,
+            fields=[
+                "product_id",
+                "color",
+                "quantity",
+                "unit_cost",
+                "delivered_quantity",
+            ],
+        )
+        OrderItem.objects.filter(id__in=existing_items.keys()).delete()
+
     @transaction.atomic
     def create(self, validated_data):
         items_data = validated_data.pop("items", [])
         task = validated_data.get("task")
 
         order = Order.objects.create(**validated_data)
-        OrderItem.objects.bulk_create(
-            [OrderItem(**item | {"order": order}) for item in items_data]
-        )
+        self._upsert_items(order, items_data)
 
         if task:
             Task.objects.filter(pk=task.pk).update(customer_order=order)
 
         return order
 
+    @transaction.atomic
     def update(self, instance, validated_data):
         items_data = validated_data.pop("items", None)
+        task = validated_data.get("task")
         instance = super().update(instance, validated_data)
+        self._upsert_items(instance, items_data)
 
-        if items_data is None:
-            return instance  # return the updated instance if items not provided
-        if items_data == []:
-            OrderItem.objects.filter(
-                order=instance
-            ).delete()  # delete all items if empty list provided
-            return instance
-
-        existing_items: dict[int, OrderItem] = instance.items.in_bulk()
-        to_update: list[OrderItem] = []
-        to_create: list[OrderItem] = []
-
-        for item in items_data:
-            if existing_item := next(
-                filter(
-                    lambda x: (
-                        x.product_id == item.get("product_id")
-                        and x.color == item.get("color")
-                    ),
-                    existing_items.values(),
-                ),
-                None,
-            ):
-                existing_item.unit_cost = item.get("unit_cost")
-                existing_item.quantity = item.get("quantity")
-                existing_item.delivered_quantity = item.get("delivered_quantity") or 0
-                to_update.append(existing_item)
-                existing_items.pop(existing_item.id)
-            else:
-                to_create.append(OrderItem(**item | {"order": instance}))
-        OrderItem.objects.bulk_create(to_create)
-        OrderItem.objects.bulk_update(
-            to_update, fields=["unit_cost", "quantity", "delivered_quantity"]
-        )
-        OrderItem.objects.filter(id__in=existing_items.keys()).delete()
+        if task and task.customer_order_id != instance.pk:
+            Task.objects.filter(pk=task.pk).update(customer_order=instance)
         return instance
 
 
