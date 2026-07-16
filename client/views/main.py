@@ -149,6 +149,15 @@ class OrderViewSet(BaseModelViewSet):
                 qs = qs.filter(client=user)
         return qs
 
+    def perform_create(self, serializer):
+        if self.request.user and getattr(self.request.user, "role", None) in [
+            UserRoleChoices.CLIENT,
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            return serializer.save(client=self.request.user)
+        return super().perform_create(serializer)
+
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
         queryset = self.filter_queryset(self.get_queryset()).annotate(
