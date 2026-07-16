@@ -9,6 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 from environs import Env
 
+from client.constants import RESTOCK_LINK_MAX_AGE_SECONDS
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion
@@ -17,7 +18,7 @@ from project.models import Project, Task
 
 # Keep the original salt so approval links from already-sent emails remain valid.
 RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
-RESTOCK_ACTION_MAX_AGE = 60 * 60 * 24 * 7
+RESTOCK_ACTION_MAX_AGE = RESTOCK_LINK_MAX_AGE_SECONDS
 
 env = Env()
 env.read_env()
@@ -53,13 +54,13 @@ def build_restock_action_token(restock_suggestion, action: str) -> str:
 def build_restock_action_url(restock_suggestion, action: str) -> str:
     frontend_url = _get_frontend_url()
     query = urlencode({"action": action})
-    return f"{frontend_url}/client/restock-suggestions/{restock_suggestion.id}/?{query}"
+    return (
+        f"{frontend_url}/restock-suggestion/{restock_suggestion.public_token}/?{query}"
+    )
 
 
 def build_restock_approval_url(restock_suggestion) -> str:
-    frontend_url = _get_frontend_url()
-    query = urlencode({"action": "approved"})
-    return f"{frontend_url}/client/restock-suggestions/{restock_suggestion.id}/?{query}"
+    return build_restock_action_url(restock_suggestion, "approve")
 
 
 def build_restock_edit_url(restock_suggestion) -> str:
