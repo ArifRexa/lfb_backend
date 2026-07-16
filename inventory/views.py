@@ -57,6 +57,7 @@ from inventory.serializers import (
 from purchase_order.integrations.ssactivewear import (
     get_product_info_from_url as get_sns_product_info_from_url,
 )
+from user.constants import UserRoleChoices
 from user.models import ClientUser
 
 logger = logging.getLogger(__name__)
@@ -620,3 +621,18 @@ class FinishedProductViewSet(BaseModelViewSet):
     )
     filterset_class = FinishedProductFilterSet
     search_fields = ["name", "sku", "id"]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+
+        user = self.request.user
+
+        # for client and company roles, we restrict the queryset to the client or company of the user
+
+        if user and getattr(user, "role", None) in [
+            UserRoleChoices.CLIENT,
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            qs = qs.filter(Q(client=user) | Q(company=user.company))
+        return qs

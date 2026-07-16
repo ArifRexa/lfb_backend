@@ -517,9 +517,9 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
 
         # for client and company roles, we restrict the queryset to the client or company of the user
 
-        if user and user.role == UserRoleChoices.CLIENT:
+        if user and getattr(user, "role", None) == UserRoleChoices.CLIENT:
             qs = qs.filter(client=user)
-        elif user and user.role in [
+        elif user and getattr(user, "role", None) in [
             UserRoleChoices.COMPANY_ADMIN,
             UserRoleChoices.COMPANY_MANAGER,
         ]:
