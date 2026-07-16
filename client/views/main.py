@@ -44,6 +44,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ViewSet
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
+from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from client.constants import ShipmentStatusChoices
@@ -133,21 +134,7 @@ class OrderViewSet(BaseModelViewSet):
         .all()
     )
     filterset_class = OrderFilterSet
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if user and user.role == UserRoleChoices.CLIENT:
-            qs = qs.filter(client=user)
-        elif user and user.role in [
-            UserRoleChoices.COMPANY_ADMIN,
-            UserRoleChoices.COMPANY_MANAGER,
-        ]:
-            if user.company:
-                qs = qs.filter(client__company=user.company)
-            else:
-                qs = qs.filter(client=user)
-        return qs
+    audience_lookups = client_company_audience_lookups("client")
 
     def perform_create(self, serializer):
         if self.request.user and getattr(self.request.user, "role", None) in [
@@ -895,21 +882,7 @@ class ShipmentViewSet(BaseModelViewSet):
         "order",
     ]
     filterset_class = ShipmentFilterSet
-
-    def get_queryset(self):
-        qs = super().get_queryset()
-        user = self.request.user
-        if user and user.role == UserRoleChoices.CLIENT:
-            qs = qs.filter(client=user)
-        elif user and user.role in [
-            UserRoleChoices.COMPANY_ADMIN,
-            UserRoleChoices.COMPANY_MANAGER,
-        ]:
-            if user.company:
-                qs = qs.filter(client__company=user.company)
-            else:
-                qs = qs.filter(client=user)
-        return qs
+    audience_lookups = client_company_audience_lookups("client")
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(
