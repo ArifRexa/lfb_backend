@@ -23,6 +23,7 @@ from project.constants import (
     TaskStatusChoices,
 )
 from project.models import Project, ProjectProposal, Task, TaskAsset
+from project.task_vertical import VERTICAL_FILTER_CHOICES
 from project.models.catalog import DecorationMethod, MerchItem, WorkType
 from project.models.project import ProjectAdditionalFee
 from project.models.task import Section, TimeTracker
@@ -164,14 +165,7 @@ class TaskFilterSet(BaseModelFilterSet):
     exclude_billed_items = filters.BooleanFilter(method="filter_exclude_billed_items")
 
     vertical = filters.MultipleChoiceFilter(
-        choices=(
-            ("unassigned", "Unassigned"),
-            ("design", "Design"),
-            ("production", "Production"),
-            ("photography", "Photography"),
-            ("warehouse", "Warehouse"),
-            ("other", "Other"),
-        ),
+        choices=VERTICAL_FILTER_CHOICES,
         method="filter_by_vertical",
     )
     exclude_outdated = filters.BooleanFilter(
@@ -240,18 +234,9 @@ class TaskFilterSet(BaseModelFilterSet):
         return queryset
 
     def filter_by_vertical(self, queryset, name, value):
-        vertical_roles = {
-            "design": [UserRoleChoices.DESIGN_LEAD, UserRoleChoices.JR_DESIGNER],
-            "production": [
-                UserRoleChoices.PHOTOGRAPHER_LEAD,
-                UserRoleChoices.JR_PRODUCTION,
-            ],
-            "photography": [
-                UserRoleChoices.PHOTOGRAPHER_LEAD,
-                UserRoleChoices.JR_PHOTOGRAPHER,
-            ],
-            "warehouse": [UserRoleChoices.WAREHOUSE],
-        }
+        from project.task_vertical import all_mapped_vertical_roles, vertical_role_map
+
+        vertical_roles = vertical_role_map()
         if value:
             queryset = queryset.filter(completed_at__isnull=True)
             values = [v.strip() for v in value if v]
@@ -262,15 +247,7 @@ class TaskFilterSet(BaseModelFilterSet):
                 return queryset.filter(
                     assignee__isnull=False,
                 ).exclude(
-                    assignee__role__in=[
-                        UserRoleChoices.DESIGN_LEAD,
-                        UserRoleChoices.JR_DESIGNER,
-                        UserRoleChoices.PHOTOGRAPHER_LEAD,
-                        UserRoleChoices.JR_PRODUCTION,
-                        UserRoleChoices.PHOTOGRAPHER_LEAD,
-                        UserRoleChoices.JR_PHOTOGRAPHER,
-                        UserRoleChoices.WAREHOUSE,
-                    ],
+                    assignee__role__in=all_mapped_vertical_roles(),
                 )
             elif any(v in vertical_roles for v in values):
                 roles = []

@@ -829,6 +829,13 @@ class Badge(ModelMixin):
             models.Index(fields=["resolved_at"]),
             models.Index(fields=["rule_key", "content_type", "object_id"]),
         ]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["rule_key", "content_type", "object_id"],
+                condition=models.Q(resolved_at__isnull=True),
+                name="unique_open_badge_per_rule_object",
+            ),
+        ]
 
     def __str__(self):
         status = "OPEN" if not self.resolved_at else "RESOLVED"

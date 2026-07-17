@@ -2644,6 +2644,53 @@ def get_options_for_rule(rule_key: str, badge=None):
     Pass the badge instance to allow dynamic option expansion (e.g.
     unassigned vertical chips from the assignee's vertical_map).
     """
+    if badge is not None and rule_key.startswith("audit_"):
+        resolution_data = badge.resolution_data or {}
+        if resolution_data.get("needs_bose_decision"):
+            return [
+                {
+                    "key": "day20_fix_myself",
+                    "label": "Fix it myself",
+                    "handler": "day20_fix_myself",
+                    "args_schema": [],
+                },
+                {
+                    "key": "day20_forward",
+                    "label": "Forward to someone",
+                    "handler": "day20_forward",
+                    "args_schema": [
+                        {
+                            "name": "user_id",
+                            "type": "integer",
+                            "required": True,
+                            "label": "User ID",
+                        },
+                    ],
+                },
+                {
+                    "key": "day20_escalate_andy",
+                    "label": "Escalate to Andy",
+                    "handler": "day20_escalate_andy",
+                    "args_schema": [],
+                },
+            ]
+
+        if rule_key == "audit_pattern_stagnation":
+            return [
+                {
+                    "key": "pattern_follow_up",
+                    "label": "Follow up directly",
+                    "handler": "pattern_follow_up",
+                    "args_schema": [],
+                },
+                {
+                    "key": "pattern_escalate_to_andy",
+                    "label": "Escalate to Andy",
+                    "handler": "pattern_escalate_to_andy",
+                    "args_schema": [],
+                },
+            ]
+
     rule = get_rule(rule_key)
     if rule and rule.get("options"):
         return rule["options"]
