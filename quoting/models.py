@@ -928,3 +928,54 @@ class Proposal(ModelMixin):
         ):
             return f"Cannot {action} a proposal that has not been sent."
         return f"Cannot {action} proposal in '{self.status}' status."
+
+
+# ============================================================
+# Proposal Interview — Q&A intake for proposal generation
+# ============================================================
+
+
+class ProposalInterview(ModelMixin):
+    """
+    Stores answers from the 15-question proposal interview.
+    Created in one shot via submit — no draft/layer state.
+    """
+
+    quote = models.OneToOneField(
+        Quote,
+        on_delete=models.CASCADE,
+        related_name="proposal_interview",
+        null=True,
+        blank=True,
+    )
+    proposal = models.OneToOneField(
+        Proposal,
+        on_delete=models.SET_NULL,
+        related_name="proposal_interview",
+        null=True,
+        blank=True,
+    )
+    client = models.ForeignKey(
+        "user.User",
+        on_delete=models.CASCADE,
+        related_name="proposal_interviews",
+        limit_choices_to={"role": "client"},
+    )
+    title = models.CharField(max_length=500, blank=True, default="")
+    answers = models.JSONField(default=dict, blank=True)
+    primary_type = models.CharField(max_length=50, blank=True, default="")
+    generated_sections = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"ProposalInterview {self.pk} ({self.primary_type or 'unknown'})"
+
+    @property
+    def source(self) -> str:
+        return "quote" if self.quote_id else "standalone"
+
+    @property
+    def client_email(self) -> str:
+        return self.client.email if self.client else ""

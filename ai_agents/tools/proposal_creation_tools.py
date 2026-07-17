@@ -120,6 +120,10 @@ class GenerateProposalSectionsInput(BaseModel):
         default=None,
         description="Tone override. If omitted, rules-based tone is used.",
     )
+    interview_context: Optional[str] = Field(
+        default=None,
+        description="Full interview Q&A context text from ProposalInterview.",
+    )
 
 
 class GenerateProposalSectionsTool(BaseTool):
@@ -157,6 +161,7 @@ class GenerateProposalSectionsTool(BaseTool):
         why_now: Optional[str] = None,
         client_industry: Optional[str] = None,
         tone: Optional[str] = None,
+        interview_context: Optional[str] = None,
     ) -> Dict[str, Any]:
         from quoting.models import Quote
         from langchain_openai import ChatOpenAI
@@ -222,6 +227,10 @@ class GenerateProposalSectionsTool(BaseTool):
             prompt_parts.append(f"Why now: {why_now}")
         if client_industry:
             prompt_parts.append(f"Client industry: {client_industry}")
+        if interview_context:
+            prompt_parts.append(
+                f"Proposal interview answers (use these to shape every section):\n{interview_context}"
+            )
         prompt_parts.append(
             "\nReturn JSON with these keys. EACH section must be detailed and substantive:\n\n"
 

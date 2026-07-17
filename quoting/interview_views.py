@@ -1,0 +1,103 @@
+"""
+Proposal interview API views.
+"""
+
+from __future__ import annotations
+
+from django.shortcuts import get_object_or_404
+from drf_spectacular.utils import extend_schema
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from quoting.interview_schema import get_schema
+from quoting.models import ProposalInterview
+from quoting.serializers import (
+    ProposalInterviewDetailSerializer,
+    ProposalInterviewSubmitSerializer,
+    ProposalSerializer,
+)
+from quoting.services.proposal_interview import (
+    resolve_client_for_interview,
+    resolve_quote_for_interview,
+    submit_proposal_interview,
+)
+
+
+class ProposalInterviewSchemaView(APIView):
+    """GET /api/v1/quoting/proposal-interview-schema/"""
+
+    @extend_schema(
+        summary="Get proposal interview question schema",
+        responses={200: dict},
+    )
+    def get(self, request):
+        return Response(get_schema())
+
+
+class ProposalInterviewDetailView(APIView):
+    """GET /api/v1/quoting/proposal-interviews/{id}/"""
+
+    @extend_schema(
+        summary="Get proposal interview answers and generated sections",
+        responses={200: ProposalInterviewDetailSerializer, 404: dict},
+    )
+    def get(self, request, pk):
+        interview = get_object_or_404(
+            ProposalInterview.objects.select_related("quote", "proposal", "client"),
+            pk=pk,
+        )
+        return Response(
+            ProposalInterviewDetailSerializer(interview, context={"request": request}).data
+        )
+
+
+class ProposalInterviewSubmitView(APIView):
+    """POST /api/v1/quoting/proposal-interviews/submit/"""
+
+    @extend_schema(
+        summary="Submit proposal interview (one-shot)",
+        request=ProposalInterviewSubmitSerializer,
+        responses={201: dict, 200: dict, 400: dict},
+    )
+    def post(self, request):
+        """
+        One-shot submit: client/quote + all answers in one request.
+        Validates, generates AI sections, creates GrapesJS Proposal.
+        """
+        serializer = ProposalInterviewSubmitSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        try:
+            client = resolve_client_for_interview(
+                quote_id=data.get("quote_id"),
+                client_id=data.get("client_id"),
+                client_email=data.get("client_email") or "",
+                client_name=data.get("client_name") or "",
+            )
+            quote = resolve_quote_for_interview(data.get("quote_id"))
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        result = submit_proposal_interview(
+            client=client,
+            quote=quote,
+            title=data.get("title") or "",
+            answers=data["answers"],
+            template_id=data.get("template_id"),
+        )
+        if result.get("error"):
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+
+        proposal = result["proposal"]
+        return Response(
+            {
+                "interview_id": result.get("interview_id"),
+                "already_exists": result.get("already_exists", False),
+                "proposal": ProposalSerializer(
+                    proposal, context={"request": request}
+                ).data,
+            },
+            status=status.HTTP_201_CREATED if not result.get("already_exists") else status.HTTP_200_OK,
+        )
