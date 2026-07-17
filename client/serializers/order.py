@@ -14,6 +14,7 @@ User = get_user_model()
 
 
 class OrderItemSerializer(BaseModelSerializer):
+    id = serializers.IntegerField(required=False)
     order_code = serializers.CharField(read_only=True, source="order.code")
     representor_serializers = {"product": MiniProductSerializer}
 
@@ -51,28 +52,28 @@ class OrderSerializer(BaseModelSerializer):
     #         )
     #     return value
 
-    def validate_items(self, data: list):
-        grouped: dict[tuple, dict[str, Any]] = {}
-        for entry in data:
-            product = entry.get("product")
-            key = (
-                entry.get("id"),
-                getattr(product, "id", None),
-                entry.get("color"),
-                entry.get("unit_cost"),
-            )
-            if existing := grouped.get(key):
-                existing["quantity"] += entry["quantity"]
-                continue
-            grouped[key] = {
-                "id": key[0],
-                "product_id": key[1],
-                "color": key[2],
-                "unit_cost": key[3],
-                "quantity": entry["quantity"],
-                "delivered_quantity": entry.get("delivered_quantity", 0),
-            }
-        return list(grouped.values())
+    # def validate_items(self, data: list):
+    #     grouped: dict[tuple, dict[str, Any]] = {}
+    #     for entry in data:
+    #         product = entry.get("product")
+    #         key = (
+    #             entry.get("id"),
+    #             getattr(product, "id", None),
+    #             entry.get("color"),
+    #             entry.get("unit_cost"),
+    #         )
+    #         if existing := grouped.get(key):
+    #             existing["quantity"] += entry["quantity"]
+    #             continue
+    #         grouped[key] = {
+    #             "id": key[0],
+    #             "product_id": key[1],
+    #             "color": key[2],
+    #             "unit_cost": key[3],
+    #             "quantity": entry["quantity"],
+    #             "delivered_quantity": entry.get("delivered_quantity", 0),
+    #         }
+    #     return list(grouped.values())
 
     def validate_task(self, task):
         if not task:
