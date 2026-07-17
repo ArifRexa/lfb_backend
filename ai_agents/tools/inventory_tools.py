@@ -330,7 +330,8 @@ class GetInventoryProductDetailsTool(BaseTool):
                 "shopify_integration": loc.shopify_integration or None,
             })
 
-        total_qty = sum(l["quantity"] for l in locations)
+        # Parent products may hold stock on variants, not direct locations.
+        total_qty = product.quantity
         is_low_stock = (
             product.alert_on_quantity is not None
             and total_qty <= product.alert_on_quantity

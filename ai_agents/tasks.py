@@ -3,21 +3,22 @@ Celery tasks for AI agent execution.
 
 These tasks handle scheduled and on-demand execution of AI agents.
 """
+
 import logging
 import time
 
 from celery import shared_task
-from django.utils import timezone
 from django.db.models import Q
+from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
 
 @shared_task(
-    name='ai_agents.run_slack_project_task_agent',
+    name="ai_agents.run_slack_project_task_agent",
     bind=True,
     max_retries=3,
-    default_retry_delay=300  # 5 minutes
+    default_retry_delay=300,  # 5 minutes
 )
 def run_slack_project_task_agent_task(self):
     """
@@ -40,26 +41,27 @@ def run_slack_project_task_agent_task(self):
     try:
         logger.info("🤖 Starting Slack Project Task Agent for all active projects")
 
-        from project.models import Project
-        from integration.models.slack import ProjectSlackChannel, SlackMessage
         from ai_agents.agents.slack_project_task_agent import SlackProjectTaskAgent
+        from integration.models.slack import ProjectSlackChannel, SlackMessage
 
         # Get all active projects with Slack channel connections
         project_links = ProjectSlackChannel.objects.filter(
-            ~Q(project__status__in=['pending', 'completed', 'cancelled', 'archived']),
+            ~Q(project__status__in=["pending", "completed", "cancelled", "archived"]),
             slack_channel__is_monitoring=True,
             slack_channel__is_active=True,
-        ).select_related('project', 'slack_channel', 'slack_channel__account')
+        ).select_related("project", "slack_channel", "slack_channel__account")
 
         if not project_links.exists():
             logger.info("No active projects with Slack channels found")
             return {
                 "status": "success",
                 "message": "No active projects with Slack channels",
-                "projects_processed": 0
+                "projects_processed": 0,
             }
 
-        logger.info(f"Found {project_links.count()} active projects with Slack channels")
+        logger.info(
+            f"Found {project_links.count()} active projects with Slack channels"
+        )
 
         total_tasks_created = 0
         total_tasks_updated = 0
@@ -78,29 +80,37 @@ def run_slack_project_task_agent_task(self):
                 old_last_ts = slack_channel.last_message_ts
 
                 # Step 2: Fetch new messages from Slack API and save to database
-                from integration.services.slack_message_fetcher import SlackMessageFetcherService
                 import asyncio
+
+                from integration.services.slack_message_fetcher import (
+                    SlackMessageFetcherService,
+                )
 
                 try:
                     # Fetch and store messages from Slack
                     # This will update slack_channel.last_message_ts automatically
                     messages_fetched = asyncio.run(
                         SlackMessageFetcherService.fetch_and_store_channel_messages(
-                            channel=slack_channel,
-                            account=slack_channel.account
+                            channel=slack_channel, account=slack_channel.account
                         )
                     )
 
                     if messages_fetched > 0:
-                        logger.info(f"✅ Fetched {messages_fetched} new messages from Slack for project {project.name}")
+                        logger.info(
+                            f"✅ Fetched {messages_fetched} new messages from Slack for project {project.name}"
+                        )
                     else:
-                        logger.info(f"No new messages from Slack for project {project.name}")
+                        logger.info(
+                            f"No new messages from Slack for project {project.name}"
+                        )
                         continue
 
                 except Exception as fetch_error:
-                    logger.error(f"Failed to fetch Slack messages for project {project.name}: {str(fetch_error)}")
+                    logger.error(
+                        f"Failed to fetch Slack messages for project {project.name}: {str(fetch_error)}"
+                    )
                     continue
-        #
+                #
                 # Step 3: Reload the channel to get updated last_message_ts
                 slack_channel.refresh_from_db()
 
@@ -108,17 +118,16 @@ def run_slack_project_task_agent_task(self):
                 if old_last_ts:
                     # Get messages newer than the old timestamp
                     new_messages = SlackMessage.objects.filter(
-                        channel=slack_channel,
-                        message_ts__gt=old_last_ts
-                    ).order_by('message_ts')
+                        channel=slack_channel, message_ts__gt=old_last_ts
+                    ).order_by("message_ts")
                 else:
                     # First time - get recent messages (last 24 hours)
                     from datetime import timedelta
+
                     yesterday = timezone.now() - timedelta(hours=24)
                     new_messages = SlackMessage.objects.filter(
-                        channel=slack_channel,
-                        created_at__gte=yesterday
-                    ).order_by('message_ts')
+                        channel=slack_channel, created_at__gte=yesterday
+                    ).order_by("message_ts")
 
                 message_count = new_messages.count()
 
@@ -127,36 +136,49 @@ def run_slack_project_task_agent_task(self):
                     continue
 
                 projects_with_new_messages += 1
-                logger.info(f"📊 Analyzing {message_count} messages for project {project.name}")
+                logger.info(
+                    f"📊 Analyzing {message_count} messages for project {project.name}"
+                )
 
                 # Format messages for agent
                 formatted_messages = []
                 for msg in new_messages:
-                    formatted_messages.append({
-                        'user': msg.slack_user_name or msg.slack_user_id or 'Unknown',
-                        'text': msg.message_text or '',
-                        'timestamp': msg.message_ts,
-                        'thread_ts': msg.thread_ts,
-                        'is_thread_reply': bool(msg.thread_ts and msg.thread_ts != msg.message_ts),
-                    })
+                    formatted_messages.append(
+                        {
+                            "user": msg.slack_user_name
+                            or msg.slack_user_id
+                            or "Unknown",
+                            "text": msg.message_text or "",
+                            "timestamp": msg.message_ts,
+                            "thread_ts": msg.thread_ts,
+                            "is_thread_reply": bool(
+                                msg.thread_ts and msg.thread_ts != msg.message_ts
+                            ),
+                        }
+                    )
 
                 # Get existing tasks for this project
                 from project.models import Task
-                existing_tasks = Task.objects.filter(
-                    project=project
-                ).order_by('-created_at')
+
+                existing_tasks = Task.objects.filter(project=project).order_by(
+                    "-created_at"
+                )
 
                 formatted_tasks = []
                 for task in existing_tasks:
                     task_data = {
-                        'id': task.id,
-                        'name': task.name,
-                        'description': task.description,
-                        'status': task.status,
-                        'priority': task.priority,
-                        'is_ai_generated': task.is_ai_generated,
-                        'depends_on_task_id': task.depends_on.id if task.depends_on else None,
-                        'dependent_status': task.dependent_status if task.depends_on else None,
+                        "id": task.id,
+                        "name": task.name,
+                        "description": task.description,
+                        "status": task.status,
+                        "priority": task.priority,
+                        "is_ai_generated": task.is_ai_generated,
+                        "depends_on_task_id": task.depends_on.id
+                        if task.depends_on
+                        else None,
+                        "dependent_status": task.dependent_status
+                        if task.depends_on
+                        else None,
                     }
                     if task.depends_on:
                         depended_task = {
@@ -164,7 +186,7 @@ def run_slack_project_task_agent_task(self):
                             "name": task.depends_on.name,
                             "status": task.depends_on.status,
                         }
-                        task_data['depends_on_task'] = depended_task
+                        task_data["depends_on_task"] = depended_task
 
                     if task.parent:
                         parent_task = {
@@ -172,7 +194,7 @@ def run_slack_project_task_agent_task(self):
                             "name": task.parent.name,
                             "status": task.parent.status,
                         }
-                        task_data['parent_task'] = parent_task
+                        task_data["parent_task"] = parent_task
 
                     formatted_tasks.append(task_data)
 
@@ -186,10 +208,10 @@ def run_slack_project_task_agent_task(self):
                     slack_channel_name=slack_channel.channel_name,
                 )
 
-                if result.get('success'):
-                    metrics = result.get('metrics', {})
-                    tasks_created = metrics.get('tasks_created', 0)
-                    tasks_updated = metrics.get('tasks_updated', 0)
+                if result.get("success"):
+                    metrics = result.get("metrics", {})
+                    tasks_created = metrics.get("tasks_created", 0)
+                    tasks_updated = metrics.get("tasks_updated", 0)
 
                     total_tasks_created += tasks_created
                     total_tasks_updated += tasks_updated
@@ -203,10 +225,14 @@ def run_slack_project_task_agent_task(self):
                     # Note: last_message_ts is already updated by fetch_and_store_channel_messages()
 
                 else:
-                    logger.error(f"❌ Agent failed for project {project.name}: {result.get('error')}")
+                    logger.error(
+                        f"❌ Agent failed for project {project.name}: {result.get('error')}"
+                    )
 
             except Exception as e:
-                logger.error(f"Error processing project {project.name}: {str(e)}", exc_info=True)
+                logger.error(
+                    f"Error processing project {project.name}: {str(e)}", exc_info=True
+                )
                 continue
 
         # Final summary
@@ -228,25 +254,23 @@ def run_slack_project_task_agent_task(self):
         }
 
     except Exception as e:
-        logger.error(f"❌ Slack Project Task Agent task failed: {str(e)}", exc_info=True)
+        logger.error(
+            f"❌ Slack Project Task Agent task failed: {str(e)}", exc_info=True
+        )
 
         # Retry on failure
         try:
             self.retry(exc=e)
         except self.MaxRetriesExceededError:
             logger.error("Max retries exceeded for Slack Project Task Agent")
-            return {
-                "status": "failed",
-                "error": str(e),
-                "max_retries_exceeded": True
-            }
+            return {"status": "failed", "error": str(e), "max_retries_exceeded": True}
 
 
 @shared_task(
-    name='ai_agents.generate_product_order_from_project',
+    name="ai_agents.generate_product_order_from_project",
     bind=True,
     max_retries=2,
-    default_retry_delay=60  # 1 minute
+    default_retry_delay=60,  # 1 minute
 )
 def generate_product_order_from_project_task(self, project_id: int):
     """
@@ -280,25 +304,21 @@ def generate_product_order_from_project_task(self, project_id: int):
     try:
         logger.info(f"🛍️ Starting product order generation for project {project_id}")
 
-        from project.models import Project
         from ai_agents.agents.product_order_generator import ProductOrderGeneratorAgent
+        from project.models import Project
 
         # Wait longer for database transaction to commit
         time.sleep(10)
-        logger.info(f"⏰ Waited 10 seconds for database transaction to complete")
-
+        logger.info("⏰ Waited 10 seconds for database transaction to complete")
 
         # Fetch project
         try:
-            project = Project.objects.select_related(
-                'work_type',
-                'client'
-            ).prefetch_related(
-                'merch_items__merch_item',
-                'merch_items__decoration_method'
-            ).get(
-                id=project_id,
-                is_active=True
+            project = (
+                Project.objects.select_related("work_type", "client")
+                .prefetch_related(
+                    "merch_items__merch_item", "merch_items__decoration_method"
+                )
+                .get(id=project_id, is_active=True)
             )
             project.refresh_from_db()
         except Project.DoesNotExist:
@@ -310,15 +330,15 @@ def generate_product_order_from_project_task(self, project_id: int):
 
         # Build project data
         project_data = {
-            'id': project.id,
-            'name': project.name,
-            'code': project.code,
-            'description': project.description,
-            'brief': project.brief,
-            'work_type': {
-                'id': project.work_type.id if project.work_type else None,
-                'name': project.work_type.name if project.work_type else 'Unknown',
-            }
+            "id": project.id,
+            "name": project.name,
+            "code": project.code,
+            "description": project.description,
+            "brief": project.brief,
+            "work_type": {
+                "id": project.work_type.id if project.work_type else None,
+                "name": project.work_type.name if project.work_type else "Unknown",
+            },
         }
 
         # Get client ID
@@ -328,61 +348,77 @@ def generate_product_order_from_project_task(self, project_id: int):
         extraction_data = {}
         merch_items = project.merch_items.all()
         if merch_items.exists():
-            extraction_data['merchandise_items'] = []
+            extraction_data["merchandise_items"] = []
             for item in merch_items:
-                extraction_data['merchandise_items'].append({
-                    'item_name': item.merch_item.name if item.merch_item else 'Unknown',
-                    'quantity': None,  # Quantity not stored in ProjectMerchItem
-                    'sizes': item.sizes,
-                    'brand_preference': item.brand,
-                    'decoration_method': item.decoration_method.name if item.decoration_method else None,
-                })
+                extraction_data["merchandise_items"].append(
+                    {
+                        "item_name": item.merch_item.name
+                        if item.merch_item
+                        else "Unknown",
+                        "quantity": None,  # Quantity not stored in ProjectMerchItem
+                        "sizes": item.sizes,
+                        "brand_preference": item.brand,
+                        "decoration_method": item.decoration_method.name
+                        if item.decoration_method
+                        else None,
+                    }
+                )
 
         # Fetch chat messages from AI chatbot sessions (if any)
         chat_messages = []
         try:
-            from ai_agents.models import ChatSession, ChatMessage
+            from ai_agents.models import ChatMessage, ChatSession
 
             # Find sessions linked to this project
             sessions = ChatSession.objects.filter(
-                project=project,
-                is_active=True
-            ).prefetch_related('messages')
+                project=project, is_active=True
+            ).prefetch_related("messages")
 
             if sessions.exists():
-                logger.info(f"Found {sessions.count()} chat session(s) for project {project.code}")
+                logger.info(
+                    f"Found {sessions.count()} chat session(s) for project {project.code}"
+                )
 
                 # Get all messages from these sessions (only user and assistant, exclude tool/system)
                 messages_qs = ChatMessage.objects.filter(
-                    session__in=sessions,
-                    role__in=['user', 'assistant']
-                ).order_by('session__started_at', 'sequence_number')
+                    session__in=sessions, role__in=["user", "assistant"]
+                ).order_by("session__started_at", "sequence_number")
 
                 for msg in messages_qs:
-                    chat_messages.append({
-                        'role': msg.role,
-                        'content': msg.content,
-                        'timestamp': msg.timestamp.isoformat() if msg.timestamp else None,
-                    })
+                    chat_messages.append(
+                        {
+                            "role": msg.role,
+                            "content": msg.content,
+                            "timestamp": msg.timestamp.isoformat()
+                            if msg.timestamp
+                            else None,
+                        }
+                    )
 
-                logger.info(f"Retrieved {len(chat_messages)} chat messages (user/assistant only)")
+                logger.info(
+                    f"Retrieved {len(chat_messages)} chat messages (user/assistant only)"
+                )
             else:
                 logger.info(f"No chat sessions found for project {project.code}")
 
         except Exception as e:
-            logger.warning(f"Could not fetch chat messages for project {project.code}: {str(e)}")
+            logger.warning(
+                f"Could not fetch chat messages for project {project.code}: {str(e)}"
+            )
             # Continue without chat messages - not critical for order generation
 
         # Run agent
         logger.info(f"Running ProductOrderGeneratorAgent for project {project.code}")
-        logger.info(f"📝 Input parameters:")
+        logger.info("📝 Input parameters:")
         logger.info(f"   - project_id: {project_id}")
         logger.info(f"   - client_id: {client_id}")
         logger.info(f"   - chat_messages count: {len(chat_messages)}")
         logger.info(f"   - extraction_data: {extraction_data}")
 
         agent = ProductOrderGeneratorAgent()
-        logger.info(f"🤖 Agent initialized: model={agent.model_name}, temp={agent.temperature}")
+        logger.info(
+            f"🤖 Agent initialized: model={agent.model_name}, temp={agent.temperature}"
+        )
         logger.info(f"🔧 Tools available: {[tool.name for tool in agent.get_tools()]}")
 
         result = agent.run(
@@ -394,10 +430,14 @@ def generate_product_order_from_project_task(self, project_id: int):
         )
 
         logger.info(f"📊 Agent result: success={result.get('success')}")
-        logger.info(f"📊 Tool calls made: {result.get('metrics', {}).get('total_tool_calls', 0)}")
+        logger.info(
+            f"📊 Tool calls made: {result.get('metrics', {}).get('total_tool_calls', 0)}"
+        )
 
-        if result.get('success'):
-            logger.info(f"✅ Product order generation completed for project {project.code}")
+        if result.get("success"):
+            logger.info(
+                f"✅ Product order generation completed for project {project.code}"
+            )
             return {
                 "status": "success",
                 "project_id": project_id,
@@ -405,7 +445,9 @@ def generate_product_order_from_project_task(self, project_id: int):
                 "result": result,
             }
         else:
-            logger.warning(f"⚠️ Agent completed but may not have created order: {result.get('output', '')}")
+            logger.warning(
+                f"⚠️ Agent completed but may not have created order: {result.get('output', '')}"
+            )
             return {
                 "status": "partial",
                 "project_id": project_id,
@@ -414,22 +456,27 @@ def generate_product_order_from_project_task(self, project_id: int):
             }
 
     except Exception as e:
-        logger.error(f"❌ Product order generation failed for project {project_id}: {str(e)}", exc_info=True)
+        logger.error(
+            f"❌ Product order generation failed for project {project_id}: {str(e)}",
+            exc_info=True,
+        )
 
         # Retry on failure
         try:
             self.retry(exc=e)
         except self.MaxRetriesExceededError:
-            logger.error(f"Max retries exceeded for project order generation (project {project_id})")
+            logger.error(
+                f"Max retries exceeded for project order generation (project {project_id})"
+            )
             return {
                 "status": "failed",
                 "project_id": project_id,
                 "error": str(e),
-                "max_retries_exceeded": True
+                "max_retries_exceeded": True,
             }
 
 
-@shared_task(name='ai_agents.test_agent')
+@shared_task(name="ai_agents.test_agent")
 def test_agent_task():
     """
     Simple test task to verify AI agent setup is working.
@@ -439,15 +486,16 @@ def test_agent_task():
         result = test_agent_task.delay()
     """
     try:
-        from ai_agents.agents.slack_project_task_agent import SlackProjectTaskAgent
         from django.conf import settings
 
+        from ai_agents.agents.slack_project_task_agent import SlackProjectTaskAgent
+
         # Check OpenAI API key
-        api_key = getattr(settings, 'OPENAI_API_KEY', None)
+        api_key = getattr(settings, "OPENAI_API_KEY", None)
         if not api_key:
             return {
                 "status": "error",
-                "message": "OPENAI_API_KEY not configured in settings"
+                "message": "OPENAI_API_KEY not configured in settings",
             }
 
         # Try to initialize agent
@@ -462,10 +510,7 @@ def test_agent_task():
 
     except Exception as e:
         logger.error(f"Agent test failed: {str(e)}")
-        return {
-            "status": "error",
-            "message": str(e)
-        }
+        return {"status": "error", "message": str(e)}
 
 
 # =============================================================================
@@ -553,7 +598,8 @@ def evaluate_badges_for_object(
     except LookupError:
         logger.warning(
             "evaluate_badges_for_object: unknown model %s.%s",
-            app_label, model_name,
+            app_label,
+            model_name,
         )
         return {"status": "skipped", "reason": "unknown_model"}
 
@@ -595,6 +641,7 @@ def generate_daily_badge_digests(self):
     """
     from django.contrib.auth import get_user_model
     from django.utils import timezone
+
     from ai_agents.models import Badge
     from notification.constants import NotificationTypeChoices
     from notification.models import Notification
@@ -606,37 +653,48 @@ def generate_daily_badge_digests(self):
     # Gap 4: include users who are only in routed_to (not the badge owner),
     # so they also receive the morning digest.
     users_with_badges = User.objects.filter(
-        Q(owned_badges__resolved_at__isnull=True) |
-        Q(routed_badges__resolved_at__isnull=True),
+        Q(owned_badges__resolved_at__isnull=True)
+        | Q(routed_badges__resolved_at__isnull=True),
         is_active=True,
     ).distinct()
 
     delivered = 0
     for user in users_with_badges:
         # Badges this user owns or is routed to (excluding snoozed)
-        open_badges = list(Badge.objects.filter(
-            Q(owner=user) | Q(routed_to=user),
-            resolved_at__isnull=True,
-        ).filter(snooze_filter).distinct().select_related("content_type").order_by(
-            "-badge_type", "-created_at"
-        ))
+        open_badges = list(
+            Badge.objects.filter(
+                Q(owner=user) | Q(routed_to=user),
+                resolved_at__isnull=True,
+            )
+            .filter(snooze_filter)
+            .distinct()
+            .select_related("content_type")
+            .order_by("-badge_type", "-created_at")
+        )
 
         if not open_badges:
             continue
 
         # Also include badges escalated TO this user (snooze filter applies)
-        escalated_to_me = list(Badge.objects.filter(
-            escalated_to=user,
-            resolved_at__isnull=True,
-        ).filter(snooze_filter).exclude(owner=user).select_related("content_type"))
+        escalated_to_me = list(
+            Badge.objects.filter(
+                escalated_to=user,
+                resolved_at__isnull=True,
+            )
+            .filter(snooze_filter)
+            .exclude(owner=user)
+            .select_related("content_type")
+        )
 
-        needs_attention = [b for b in open_badges if b.badge_type in ("blocking", "warning")]
+        needs_attention = [
+            b for b in open_badges if b.badge_type in ("blocking", "warning")
+        ]
         needs_attention.extend(escalated_to_me)
         bravo_can_help = [b for b in open_badges if b.badge_type == "bravo"]
         low_priority = [b for b in open_badges if b.badge_type == "info"]
 
         # Build digest message
-        lines = [f"Good morning! Here's your badge digest:"]
+        lines = ["Good morning! Here's your badge digest:"]
         if needs_attention:
             lines.append(f"\nNeeds Attention ({len(needs_attention)}):")
             for b in needs_attention[:10]:
@@ -709,12 +767,15 @@ def check_badge_escalations(self):
             escalated_count += 1
             logger.info(
                 "Badge %s escalated from %s to %s",
-                badge.pk, badge.owner, manager,
+                badge.pk,
+                badge.owner,
+                manager,
             )
         else:
             logger.warning(
                 "Badge %s needs escalation but owner %s has no active superior",
-                badge.pk, badge.owner,
+                badge.pk,
+                badge.owner,
             )
 
     if escalated_count > 0:
@@ -760,7 +821,9 @@ def scan_proposal_aging_task(self):
 
     logger.info(
         "Proposal aging scan complete — evaluated=%d, created=%d, resolved=%d",
-        evaluated, created_total, resolved_total,
+        evaluated,
+        created_total,
+        resolved_total,
     )
     return {
         "evaluated": evaluated,
@@ -775,12 +838,14 @@ def scan_proposal_aging_task(self):
 # of model imports — circular-import safety.
 def _periodic_querysets():
     from billing.models import Bill
-    from client.models import ClientProfile, Order as ClientOrder, Shipment
+    from client.models import ClientProfile, Shipment
+    from client.models import Order as ClientOrder
     from inventory.models import Product
     from project.models import Project, ProjectProposal
     from project.models.opportunity import Opportunity
     from project.models.task import Task
-    from purchase_order.models import Order as PO, Vendor
+    from purchase_order.models import Order as PO
+    from purchase_order.models import Vendor
     from quoting.models import Quote
     from social.models import ConceptBatch, ContentItem, Shoot
 
@@ -805,8 +870,11 @@ def _periodic_querysets():
         ),
         "quote": Quote.objects.filter(
             status__in=[
-                "draft", "pending_review", "sent",
-                "revision_requested", "approved",
+                "draft",
+                "pending_review",
+                "sent",
+                "revision_requested",
+                "approved",
             ],
         ),
         "shipment": Shipment.objects.exclude(
@@ -832,9 +900,11 @@ def _periodic_querysets():
 
 
 def _email_badge_queryset():
-    from integration.models.gmail import GmailEmail
-    from django.utils import timezone
     from datetime import timedelta
+
+    from django.utils import timezone
+
+    from integration.models.gmail import GmailEmail
 
     cutoff = timezone.now() - timedelta(hours=72)
     return GmailEmail.objects.filter(
@@ -878,12 +948,14 @@ def scan_periodic_badges_task(self):
         for obj in qs.iterator():
             try:
                 created, resolved = engine.evaluate_object(
-                    obj, timing="periodic",
+                    obj,
+                    timing="periodic",
                 )
             except Exception:
                 logger.exception(
                     "Periodic badge scan failed for %s pk=%s",
-                    obj_type, getattr(obj, "pk", None),
+                    obj_type,
+                    getattr(obj, "pk", None),
                 )
                 continue
             evaluated += 1
@@ -900,7 +972,9 @@ def scan_periodic_badges_task(self):
 
     logger.info(
         "Periodic badge sweep complete — evaluated=%d, created=%d, resolved=%d",
-        total_evaluated, total_created, total_resolved,
+        total_evaluated,
+        total_created,
+        total_resolved,
     )
     return {
         "evaluated": total_evaluated,
@@ -935,7 +1009,8 @@ def scan_email_badges_task(self):
             created, resolved = engine.evaluate_object(email, timing="periodic")
         except Exception:
             logger.exception(
-                "Email badge scan failed for GmailEmail pk=%s", email.pk,
+                "Email badge scan failed for GmailEmail pk=%s",
+                email.pk,
             )
             continue
         evaluated += 1
@@ -944,7 +1019,9 @@ def scan_email_badges_task(self):
 
     logger.info(
         "Email badge sweep — evaluated=%d, created=%d, resolved=%d",
-        evaluated, created_n, resolved_n,
+        evaluated,
+        created_n,
+        resolved_n,
     )
     return {"evaluated": evaluated, "created": created_n, "resolved": resolved_n}
 
@@ -997,14 +1074,19 @@ def run_audit_scan_task(self, domain=None, incremental=False, scan_record_ids=No
 
         try:
             result = engine.run_domain_scan(
-                d, incremental=incremental, scan_record_id=record_id,
+                d,
+                incremental=incremental,
+                scan_record_id=record_id,
             )
             results[d] = result
             total_created += result.get("created", 0)
             total_skipped += result.get("skipped", 0)
             logger.info(
                 "Audit scan domain=%s status=%s created=%d skipped=%d",
-                d, result.get("status"), result.get("created"), result.get("skipped"),
+                d,
+                result.get("status"),
+                result.get("created"),
+                result.get("skipped"),
             )
         except Exception:
             logger.exception("Audit scan failed for domain=%s", d)
@@ -1033,8 +1115,10 @@ def run_audit_scan_task(self, domain=None, incremental=False, scan_record_ids=No
 
 
 def _mark_scan_failed(scan_record_id, domain):
-    from ai_agents.models import AuditScanRecord
     from django.utils import timezone
+
+    from ai_agents.models import AuditScanRecord
+
     AuditScanRecord.objects.filter(pk=scan_record_id).update(
         status="failed",
         error_message=f"Scan failed for domain {domain}",
@@ -1044,21 +1128,24 @@ def _mark_scan_failed(scan_record_id, domain):
 
 def _send_audit_slack_notification(results, total_created, total_skipped):
     """Send a Slack notification with audit scan results."""
+    from integration.models import SlackAccount, SlackChannel
     from integration.services.slack import SlackService
-    from integration.models import SlackChannel, SlackAccount
 
     if total_created == 0:
         text = "Weekly audit scan complete. No new issues found."
     else:
         breakdown = []
         from ai_agents.services.audit_rules import get_domain_label
+
         for domain, result in sorted(results.items()):
             if isinstance(result, dict):
                 created = result.get("created", 0)
                 skipped = result.get("skipped", 0)
                 if created > 0:
                     label = get_domain_label(domain)
-                    breakdown.append(f"  {label}: {created} new (skipped {skipped} verified)")
+                    breakdown.append(
+                        f"  {label}: {created} new (skipped {skipped} verified)"
+                    )
         summary = "\n".join(breakdown)
         text = (
             f"Weekly audit scan complete. {total_created} new issues found:\n"
@@ -1069,7 +1156,8 @@ def _send_audit_slack_notification(results, total_created, total_skipped):
     try:
         channel_name = getattr(
             __import__("django.conf", fromlist=["settings"]).settings,
-            "AUDIT_SLACK_CHANNEL", "general",
+            "AUDIT_SLACK_CHANNEL",
+            "general",
         )
         account = SlackAccount.objects.filter(is_active=True).first()
         if account is None:
@@ -1077,16 +1165,19 @@ def _send_audit_slack_notification(results, total_created, total_skipped):
             return
 
         channel = SlackChannel.objects.filter(
-            account=account, name__iexact=channel_name,
+            account=account,
+            name__iexact=channel_name,
         ).first()
         if channel is None:
             channel = SlackChannel.objects.filter(
-                account=account, name__icontains=channel_name,
+                account=account,
+                name__icontains=channel_name,
             ).first()
         if channel is None:
             logger.error(
                 "Audit Slack notification: channel '%s' not found for account %s",
-                channel_name, account.workspace_name,
+                channel_name,
+                account.workspace_name,
             )
             return
 
@@ -1115,14 +1206,18 @@ def check_audit_escalations_task(self):
       for Bose's MANUAL decision (not auto-escalated to Andy)
     """
     from datetime import timedelta
-    from ai_agents.models import Badge
-    from django.contrib.auth import get_user_model
+
     from django.conf import settings
+    from django.contrib.auth import get_user_model
+
+    from ai_agents.models import Badge
 
     User = get_user_model()
     triage_email = getattr(settings, "AUDIT_TRIAGE_USER_EMAIL", "")
     if not triage_email:
-        logger.warning("AUDIT_TRIAGE_USER_EMAIL not set — skipping audit escalation check")
+        logger.warning(
+            "AUDIT_TRIAGE_USER_EMAIL not set — skipping audit escalation check"
+        )
         return {"escalated": 0}
 
     try:
@@ -1139,12 +1234,16 @@ def check_audit_escalations_task(self):
     escalated_day20 = 0
 
     # Day 10: escalate to Bose (first escalation)
-    for badge in Badge.objects.filter(
-        rule_key__startswith="audit_",
-        resolved_at__isnull=True,
-        escalated=False,
-        created_at__lte=day_10_threshold,
-    ).select_related("owner").iterator():
+    for badge in (
+        Badge.objects.filter(
+            rule_key__startswith="audit_",
+            resolved_at__isnull=True,
+            escalated=False,
+            created_at__lte=day_10_threshold,
+        )
+        .select_related("owner")
+        .iterator()
+    ):
         badge.escalate(triage_user)
         badge.resolution_data = {"escalation_round": 1, "escalated_at_day": 10}
         badge.save(update_fields=["resolution_data"])
@@ -1154,28 +1253,37 @@ def check_audit_escalations_task(self):
     # Day 20: re-escalate to Bose for manual decision
     # Only applies to badges already escalated and still unresolved 10+ days
     # after first escalation (i.e., 20+ days since creation)
-    for badge in Badge.objects.filter(
-        rule_key__startswith="audit_",
-        resolved_at__isnull=True,
-        escalated=True,
-        escalated_at__lte=day_10_threshold,  # escalated 10+ days ago
-        created_at__lte=day_20_threshold,
-    ).select_related("owner").iterator():
+    for badge in (
+        Badge.objects.filter(
+            rule_key__startswith="audit_",
+            resolved_at__isnull=True,
+            escalated=True,
+            escalated_at__lte=day_10_threshold,  # escalated 10+ days ago
+            created_at__lte=day_20_threshold,
+        )
+        .select_related("owner")
+        .iterator()
+    ):
         if badge.escalated_to_id == triage_user.pk:
             existing_data = badge.resolution_data or {}
             if existing_data.get("escalation_round") == 1:
-                badge.resolution_data = {"escalation_round": 2, "needs_bose_decision": True}
+                badge.resolution_data = {
+                    "escalation_round": 2,
+                    "needs_bose_decision": True,
+                }
                 badge.save(update_fields=["resolution_data"])
                 escalated_day20 += 1
                 logger.info(
                     "Audit badge %s flagged for Day 20 Bose decision (owner=%s)",
-                    badge.pk, badge.owner.email if badge.owner else None,
+                    badge.pk,
+                    badge.owner.email if badge.owner else None,
                 )
 
     if escalated_day10 or escalated_day20:
         logger.info(
             "Audit escalation: %d Day-10, %d Day-20",
-            escalated_day10, escalated_day20,
+            escalated_day10,
+            escalated_day20,
         )
 
     return {"escalated_day10": escalated_day10, "escalated_day20": escalated_day20}
@@ -1196,11 +1304,13 @@ def detect_audit_patterns_task(self):
     Scheduled weekly via Celery beat or triggered after audit scans.
     """
     from datetime import timedelta
-    from django.contrib.contenttypes.models import ContentType
-    from ai_agents.models import Badge
-    from django.contrib.auth import get_user_model
+
     from django.conf import settings
+    from django.contrib.auth import get_user_model
+    from django.contrib.contenttypes.models import ContentType
     from django.db.models import Count
+
+    from ai_agents.models import Badge
 
     User = get_user_model()
     triage_email = getattr(settings, "AUDIT_TRIAGE_USER_EMAIL", "")
@@ -1218,12 +1328,18 @@ def detect_audit_patterns_task(self):
     cutoff = timezone.now() - timedelta(days=pattern_days)
 
     # Exclude Bose from pattern detection (she's the auditor, not the auditee)
-    unresolved = Badge.objects.filter(
-        rule_key__startswith="audit_",
-        resolved_at__isnull=True,
-    ).exclude(owner_id=triage_user.pk).values("owner_id").annotate(
-        cnt=Count("id"),
-    ).filter(cnt__gte=threshold)
+    unresolved = (
+        Badge.objects.filter(
+            rule_key__startswith="audit_",
+            resolved_at__isnull=True,
+        )
+        .exclude(owner_id=triage_user.pk)
+        .values("owner_id")
+        .annotate(
+            cnt=Count("id"),
+        )
+        .filter(cnt__gte=threshold)
+    )
 
     patterns_created = 0
     for row in unresolved:
@@ -1268,7 +1384,8 @@ def detect_audit_patterns_task(self):
             patterns_created += 1
             logger.info(
                 "Audit pattern badge created for user=%s (%d unresolved, zero progress)",
-                user.email, cnt,
+                user.email,
+                cnt,
             )
 
     return {"patterns_created": patterns_created}

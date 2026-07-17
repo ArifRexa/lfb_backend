@@ -14,11 +14,12 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.test import TestCase, override_settings
 from django.utils import timezone
+from rest_framework.test import force_authenticate
 
 from user.models import User
 from user.constants import UserRoleChoices
 from project.models.project import Project
-from project.models.task import Task
+from project.models.task import Task, TimeTracker
 from project.constants import TaskStatusChoices
 from purchase_order.models.order import Order as PO
 from purchase_order.models.vendor import Vendor
@@ -103,7 +104,13 @@ def _make_project(name="Test Project", status="pending", owner=None):
     )
 
 
-def _make_task(project, assignee=None, name="Test Task", status=TaskStatusChoices.PENDING):
+def _make_task(
+    project,
+    assignee=None,
+    name="Test Task",
+    status=TaskStatusChoices.PENDING,
+    **kwargs,
+):
     if assignee is None:
         assignee = _make_user("Assignee", role=UserRoleChoices.JR_DESIGNER)
     return Task.objects.create(
@@ -111,6 +118,7 @@ def _make_task(project, assignee=None, name="Test Task", status=TaskStatusChoice
         assignee=assignee,
         name=name,
         status=status,
+        **kwargs,
     )
 
 
@@ -244,11 +252,18 @@ class TestDetectionRules(TestCase):
         self.assertFalse(_check_completed_open_subtasks(parent))
 
     def test_rule_duplicate_task__true(self):
-        """Two tasks with similar names, same project+assignee → should flag."""
+        """Similar tasks for one assignee with overlapping dates should flag."""
         project = _make_project()
         assignee = _make_user("TestUser", role=UserRoleChoices.JR_DESIGNER)
-        t1 = _make_task(project, assignee, name="Design mockup for client")
-        t2 = _make_task(project, assignee, name="Design mockup for client v2")
+        start = timezone.now()
+        t1 = _make_task(
+            project, assignee, name="Design mockup for client",
+            start_at=start, due_at=start + timedelta(days=2),
+        )
+        _make_task(
+            project, assignee, name="Design mockup for client v2",
+            start_at=start + timedelta(days=1), due_at=start + timedelta(days=3),
+        )
         self.assertTrue(_check_duplicate_task(t1))
 
     def test_rule_duplicate_task__false(self):
@@ -257,6 +272,20 @@ class TestDetectionRules(TestCase):
         assignee = _make_user("TestUser", role=UserRoleChoices.JR_DESIGNER)
         t1 = _make_task(project, assignee, name="Design mockup")
         t2 = _make_task(project, assignee, name="Shipment tracking spreadsheet")
+        self.assertFalse(_check_duplicate_task(t1))
+
+    def test_rule_duplicate_task__false_non_overlapping_dates(self):
+        project = _make_project()
+        assignee = _make_user("TestUser", role=UserRoleChoices.JR_DESIGNER)
+        start = timezone.now()
+        t1 = _make_task(
+            project, assignee, name="Design mockup for client",
+            start_at=start, due_at=start + timedelta(days=1),
+        )
+        _make_task(
+            project, assignee, name="Design mockup for client v2",
+            start_at=start + timedelta(days=2), due_at=start + timedelta(days=3),
+        )
         self.assertFalse(_check_duplicate_task(t1))
 
     def test_rule_vague_task_name__true_short(self):
@@ -397,6 +426,14 @@ class TestDetectionRules(TestCase):
         bill = _make_bill(project=project)
         self.assertFalse(_check_invoice_no_project(bill))
 
+    def test_rule_orphan_invoice__true_when_positive_total_has_no_lines(self):
+        bill = _make_bill()
+        bill.subtotal = Decimal("100.00")
+        bill.save(update_fields=["subtotal", "updated_at"])
+        bill.refresh_from_db()
+        self.assertGreater(bill.total_amount, 0)
+        self.assertTrue(_check_orphan_invoice(bill))
+
     # ── POs (3 rules) ──────────────────────────────────────
 
     def test_rule_po_stale_pending__true(self):
@@ -420,6 +457,23 @@ class TestDetectionRules(TestCase):
         """PO created yesterday → should NOT flag."""
         po = _make_po()
         self.assertFalse(_check_po_stale_pending(po))
+
+    def test_rule_po_stale_pending__uses_last_update(self):
+        po = _make_po()
+        PO.objects.filter(pk=po.pk).update(
+            pending_at=timezone.now() - timedelta(days=70),
+            updated_at=timezone.now(),
+        )
+        po.refresh_from_db()
+        self.assertFalse(_check_po_stale_pending(po))
+
+    def test_rule_po_received_not_closed__status_based(self):
+        from purchase_order.constants import OrderStatusChoices
+
+        po = _make_po(status=OrderStatusChoices.DELIVERED)
+        self.assertTrue(_check_po_received_not_closed(po))
+        po.status = OrderStatusChoices.PROCESSED
+        self.assertFalse(_check_po_received_not_closed(po))
 
     # ── Clients (4 rules) ─────────────────────────────────
 
@@ -451,6 +505,13 @@ class TestDetectionRules(TestCase):
         """Client with a project → should NOT flag."""
         client = _make_client()
         project = _make_project()
+        project.client = client
+        project.save()
+        self.assertFalse(_check_client_no_projects(client))
+
+    def test_rule_client_no_projects__completed_project_still_counts(self):
+        client = _make_client()
+        project = _make_project(status="completed")
         project.client = client
         project.save()
         self.assertFalse(_check_client_no_projects(client))
@@ -842,7 +903,7 @@ class TestResolutionActions(TestCase):
         )
         resolve_close_po(badge, {})
         po.refresh_from_db()
-        self.assertEqual(po.status, OrderStatusChoices.DELIVERED)
+        self.assertEqual(po.status, OrderStatusChoices.PROCESSED)
 
     # ── Client ─────────────────────────────────────────────
 
@@ -1098,7 +1159,7 @@ class TestPatternDetection(TestCase):
                     content_type=self.ct_user,
                     object_id=slacker.pk,
                     description=f"Issue {i}",
-                    rule_key="audit_zero_time_completed",
+                    rule_key=f"audit_pattern_setup_{i}",
                     owner=slacker,
                 )
             self.assertGreaterEqual(
@@ -1137,7 +1198,7 @@ class TestPatternDetection(TestCase):
                     content_type=self.ct_user,
                     object_id=worker.pk,
                     description=f"Issue {i}",
-                    rule_key="audit_zero_time_completed",
+                    rule_key=f"audit_pattern_setup_{i}",
                     owner=worker,
                 )
             Badge.objects.create(
@@ -1145,7 +1206,7 @@ class TestPatternDetection(TestCase):
                 content_type=self.ct_user,
                 object_id=worker.pk,
                 description="Resolved recently",
-                rule_key="audit_zero_time_completed",
+                rule_key="audit_pattern_resolved_setup",
                 owner=worker,
                 resolved_at=timezone.now() - timedelta(days=2),
             )
@@ -1164,7 +1225,7 @@ class TestPatternDetection(TestCase):
                     content_type=self.ct_user,
                     object_id=self.bose.pk,
                     description=f"Bose issue {i}",
-                    rule_key="audit_zero_time_completed",
+                    rule_key=f"audit_pattern_setup_{i}",
                     owner=self.bose,
                 )
             from ai_agents.tasks import detect_audit_patterns_task
@@ -1598,6 +1659,12 @@ class TestGapCoverage(TestCase):
                     timer_elapsed=timedelta(hours=5),
                     is_active=True,
                 )
+                TimeTracker.objects.create(
+                    date=date.today(),
+                    user=user,
+                    task=t,
+                    total_duration=timedelta(hours=5),
+                )
             result = detect_timer_overlaps()
             self.assertGreaterEqual(len(result), 1,
                                     "User with 15h total should trigger overlap detection")
@@ -1621,73 +1688,78 @@ class TestGapCoverage(TestCase):
                 password="testpass",
                 role=UserRoleChoices.JR_DESIGNER,
             )
-            Task.objects.create(
+            task = Task.objects.create(
                 project=project, assignee=user,
                 name="Light task", status=TaskStatusChoices.IN_PROGRESS,
                 timer_elapsed=timedelta(hours=3), is_active=True,
+            )
+            TimeTracker.objects.create(
+                date=date.today(),
+                user=user,
+                task=task,
+                total_duration=timedelta(hours=3),
             )
             result = detect_timer_overlaps()
             self.assertEqual(len(result), 0,
                              "User with 3h total should NOT trigger overlap")
 
+    def test_timer_overlap__does_not_sum_across_calendar_days(self):
+        bose = _make_user("Bose", role=UserRoleChoices.ADMIN)
+        user = _make_user("SplitDay", role=UserRoleChoices.JR_DESIGNER)
+        project = _make_project()
+        with override_settings(AUDIT_TRIAGE_USER_EMAIL=bose.email):
+            for index, tracked_date in enumerate(
+                (date.today(), date.today() - timedelta(days=1))
+            ):
+                task = _make_task(project, user, name=f"Split day {index}")
+                TimeTracker.objects.create(
+                    date=tracked_date,
+                    user=user,
+                    task=task,
+                    total_duration=timedelta(hours=6),
+                )
+            self.assertEqual(detect_timer_overlaps(), [])
+
     # ── Unassigned Vertical — Pre-create Gate ───────────────
 
     def test_unassigned_vertical__single_vertical_auto_resolves(self):
-        """Assignee with single design role → auto-resolve, no badge needed."""
-        bose = User.objects.create_user(
-            email=f"uv_bose_{_uid()}@example.com",
-            username=f"uv_bose_{_uid()}",
-            name="Bose",
+        """Assignee with single design role → not flagged."""
+        assignee = User.objects.create_user(
+            email=f"single_v_{_uid()}@example.com",
+            username=f"single_v_{_uid()}",
+            name="Single Vertical Designer",
             password="testpass",
-            role=UserRoleChoices.ADMIN,
+            role=UserRoleChoices.JR_DESIGNER,
         )
-        with override_settings(AUDIT_TRIAGE_USER_EMAIL=bose.email):
-            assignee = User.objects.create_user(
-                email=f"single_v_{_uid()}@example.com",
-                username=f"single_v_{_uid()}",
-                name="Single Vertical Designer",
-                password="testpass",
-                role=UserRoleChoices.JR_DESIGNER,
-            )
-            project = _make_project()
-            task = _make_task(project, assignee=assignee)
-            engine = AuditRulesEngine()
-            should_create = engine._handle_unassigned_vertical(task)
-            self.assertFalse(should_create,
-                             "Single-role designer → auto-resolve, no badge")
+        project = _make_project()
+        task = _make_task(project, assignee=assignee)
+        self.assertFalse(
+            _check_unassigned_vertical(task),
+            "Single-role designer maps to one vertical and should not flag",
+        )
 
     def test_unassigned_vertical__multi_vertical_creates_badge(self):
-        """Admin role (zero verticals) → badge created with all-vertical chips."""
-        bose = User.objects.create_user(
-            email=f"mv_bose_{_uid()}@example.com",
-            username=f"mv_bose_{_uid()}",
-            name="Bose",
+        """Admin role (other vertical) → badge needed."""
+        admin_assignee = User.objects.create_user(
+            email=f"admin_asgn_{_uid()}@example.com",
+            username=f"admin_asgn_{_uid()}",
+            name="Admin User",
             password="testpass",
             role=UserRoleChoices.ADMIN,
         )
-        with override_settings(AUDIT_TRIAGE_USER_EMAIL=bose.email):
-            admin_assignee = User.objects.create_user(
-                email=f"admin_asgn_{_uid()}@example.com",
-                username=f"admin_asgn_{_uid()}",
-                name="Admin User",
-                password="testpass",
-                role=UserRoleChoices.ADMIN,
-            )
-            project = _make_project()
-            task = _make_task(project, assignee=admin_assignee)
-            engine = AuditRulesEngine()
-            should_create = engine._handle_unassigned_vertical(task)
-            self.assertTrue(should_create,
-                            "Admin role → zero verticals → badge needed")
+        project = _make_project()
+        task = _make_task(project, assignee=admin_assignee)
+        self.assertTrue(
+            _check_unassigned_vertical(task),
+            "Admin role maps to other vertical and should flag",
+        )
 
     def test_unassigned_vertical__no_assignee_creates_badge(self):
         """No assignee → badge needed."""
         project = _make_project()
         task = _make_task(project, assignee=None)
         task.assignee = None
-        engine = AuditRulesEngine()
-        should_create = engine._handle_unassigned_vertical(task)
-        self.assertTrue(should_create, "No assignee → badge needed")
+        self.assertTrue(_check_unassigned_vertical(task), "No assignee → badge needed")
 
     def test_unassigned_vertical__detection_logic__no_assignee(self):
         """Task with no assignee → 'unassigned' flag triggers."""
@@ -1711,8 +1783,8 @@ class TestGapCoverage(TestCase):
         self.assertTrue(_check_unassigned_vertical(task),
                         "Admin role maps to zero verticals → 'unassigned'")
 
-    def test_unassigned_vertical__detection_logic__designer_not_unassigned(self):
-        """Task assigned to designer → has a vertical → NOT flagged."""
+    def test_unassigned_vertical__designer_role_is_unambiguous(self):
+        """Designer assignee maps to a single vertical without persisting a field."""
         designer = User.objects.create_user(
             email=f"designer_{_uid()}@example.com",
             username=f"designer_{_uid()}",
@@ -1722,8 +1794,38 @@ class TestGapCoverage(TestCase):
         )
         project = _make_project()
         task = _make_task(project, assignee=designer)
-        self.assertFalse(_check_unassigned_vertical(task),
-                         "Designer has a vertical → should NOT flag")
+        self.assertFalse(
+            _check_unassigned_vertical(task),
+            "Designer role should not trigger unassigned-vertical audit",
+        )
+
+    def test_unassigned_vertical__dual_role_confirmed_via_badge(self):
+        """Lead photographer maps to multiple verticals until confirmed."""
+        from ai_agents.models import Badge, BadgeType
+
+        assignee = User.objects.create_user(
+            email=f"dual_v_{_uid()}@example.com",
+            username=f"dual_v_{_uid()}",
+            name="Dual Vertical Photographer",
+            password="testpass",
+            role=UserRoleChoices.PHOTOGRAPHER_LEAD,
+        )
+        project = _make_project()
+        task = _make_task(project, assignee=assignee)
+        self.assertTrue(_check_unassigned_vertical(task))
+
+        badge = Badge.objects.create(
+            badge_type=BadgeType.WARNING,
+            content_type=ContentType.objects.get_for_model(task),
+            object_id=task.pk,
+            description="Confirm vertical",
+            rule_key="audit_unassigned_vertical",
+            owner=_make_user("Bose", role=UserRoleChoices.ADMIN),
+            resolved_at=timezone.now(),
+            resolution_data={"action": "set_vertical", "vertical": "production"},
+        )
+        self.assertFalse(_check_unassigned_vertical(task))
+        self.assertIsNotNone(badge.pk)
 
     # ── Wrong Client — Flag Case ────────────────────────────
 
@@ -1970,7 +2072,7 @@ class TestAllDomainScan(TestCase):
 
         factory = RequestFactory()
         request = factory.get(f"/api/v1/ai-agents/audit/scans/{record.pk}/progress/")
-        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+        force_authenticate(request, user=self.bose)
 
         view = AuditScanProgressView.as_view()
         resp = view(request, scan_id=str(record.pk))
@@ -1996,7 +2098,7 @@ class TestAllDomainScan(TestCase):
 
         factory = RequestFactory()
         request = factory.get("/api/v1/ai-agents/audit/scans/99999/progress/")
-        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+        force_authenticate(request, user=self.bose)
 
         view = AuditScanProgressView.as_view()
         resp = view(request, scan_id="99999")
@@ -2020,7 +2122,7 @@ class TestAllDomainScan(TestCase):
 
         factory = RequestFactory()
         request = factory.get("/api/v1/ai-agents/audit/domains/summary/")
-        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+        force_authenticate(request, user=self.bose)
 
         view = AuditDomainSummaryView.as_view()
         resp = view(request)
@@ -2073,7 +2175,7 @@ class TestAllDomainScan(TestCase):
 
         factory = RequestFactory()
         request = factory.get("/api/v1/ai-agents/audit/burndown/")
-        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+        force_authenticate(request, user=self.bose)
 
         view = AuditBurndownView.as_view()
         resp = view(request)
@@ -2089,7 +2191,7 @@ class TestAllDomainScan(TestCase):
         request = factory.post("/api/v1/ai-agents/audit/domains/bogus/scan/",
                                {"domain": "bogus"},
                                content_type="application/json")
-        request.user = _make_user("testuser", role=UserRoleChoices.OWNER)
+        force_authenticate(request, user=self.bose)
 
         view = AuditScanTriggerView.as_view()
         resp = view(request, domain="bogus")

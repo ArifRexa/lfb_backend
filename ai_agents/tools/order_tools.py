@@ -649,9 +649,36 @@ class SearchOrdersInput(BaseModel):
     )
     status_filter: Optional[str] = Field(
         default=None,
-        description="Filter by status: pending, confirmed, in_progress, in_delivery, delivered, billed, paid, cancelled"
+        description=(
+            "Filter by status: pending, confirmed, in_progress, in_delivery, "
+            "incomplete, po_received, delivered, billed, paid, cancelled, returned. "
+            "Alias: 'open' = all non-terminal statuses (not delivered/billed/paid/"
+            "cancelled/returned)."
+        ),
     )
     limit: int = Field(default=10, description="Maximum results (default 10)")
+
+
+# Terminal / closed order statuses — "open" excludes these.
+_ORDER_CLOSED_STATUSES = frozenset(
+    {
+        "delivered",
+        "billed",
+        "paid",
+        "cancelled",
+        "returned",
+    }
+)
+_ORDER_OPEN_STATUSES = frozenset(
+    {
+        "pending",
+        "confirmed",
+        "in_progress",
+        "in_delivery",
+        "incomplete",
+        "po_received",
+    }
+)
 
 
 class SearchOrdersTool(BaseTool):
@@ -664,6 +691,8 @@ class SearchOrdersTool(BaseTool):
     description: str = """
     Search customer orders by CO code (e.g. CO-020), client name, client email, or project name.
     Pass client_id to get all orders for a specific client (use get_client_details first to resolve client_id).
+    For "open orders" use status_filter='open' (maps to pending/confirmed/in_progress/
+    in_delivery/incomplete/po_received — there is no literal 'open' status in the DB).
     Returns a list of matching orders with status, client, project, and item count.
     Read-only.
     """
@@ -710,7 +739,11 @@ class SearchOrdersTool(BaseTool):
             queryset = queryset.filter(search_q)
 
         if status_filter:
-            queryset = queryset.filter(status=status_filter)
+            normalized = status_filter.strip().lower()
+            if normalized == "open":
+                queryset = queryset.filter(status__in=_ORDER_OPEN_STATUSES)
+            else:
+                queryset = queryset.filter(status=normalized)
 
         total = queryset.count()
 

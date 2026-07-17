@@ -211,8 +211,12 @@ class MissingDataAuditTool(BaseTool):
         )
 
         no_client = active.filter(client__isnull=True)
-        no_assignee = active.filter(assignee__isnull=True)
-        no_due_date = active.filter(due_date__isnull=True)
+        no_assignee = active.annotate(_assignee_count=Count("assignees")).filter(
+            _assignee_count=0
+        )
+        no_due_date = active.filter(
+            desired_due_date__isnull=True, est_end_date__isnull=True
+        )
 
         return {
             "entity_type": "projects",

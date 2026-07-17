@@ -19,7 +19,7 @@ import logging
 from datetime import timedelta
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 logger = logging.getLogger(__name__)
@@ -166,7 +166,10 @@ def _get_data_owner(rule_key: str, obj):
         first_task = obj.tasks.select_related("assignee").first()
         if first_task and first_task.assignee and first_task.assignee.is_active:
             return first_task.assignee
-        return _get_triage_user()
+        explicit = _get_user_from_setting("AUDIT_PROJECT_USER_EMAIL")
+        if explicit:
+            return explicit
+        return _resolve_by_role(UserRoleChoices.OWNER) or _get_triage_user()
 
     return _get_triage_user()
 
@@ -232,20 +235,36 @@ def _check_completed_open_subtasks(task) -> bool:
 
 
 def _check_duplicate_task(task) -> bool:
+    return _duplicate_task_candidate(task) is not None
+
+
+def _duplicate_task_candidate(task):
+    """Return the other task in the canonical duplicate pair, if any."""
     if not task.project_id or not task.assignee_id:
-        return False
+        return None
     from project.models.task import Task
+
     similar = Task.objects.filter(
         project_id=task.project_id,
         assignee_id=task.assignee_id,
-    ).exclude(pk=task.pk).values_list("name", "id")
+        pk__gt=task.pk,
+    ).exclude(
+        status="archived",
+    )
     task_name_lower = task.name.strip().lower()
-    for name, other_id in similar:
-        other_lower = name.strip().lower()
+    task_start = task.start_at or task.created_at
+    task_end = task.due_at or task_start
+    for other in similar:
+        other_start = other.start_at or other.created_at
+        other_end = other.due_at or other_start
+        dates_overlap = task_start <= other_end and other_start <= task_end
+        if not dates_overlap:
+            continue
+        other_lower = other.name.strip().lower()
         similarity = _name_similarity(task_name_lower, other_lower)
         if similarity > 0.7:
-            return True
-    return False
+            return other
+    return None
 
 
 def _name_similarity(a: str, b: str) -> float:
@@ -266,39 +285,32 @@ def _check_vague_task_name(task) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Vertical resolution — role-based, mirrors TaskFilterSet.filter_by_vertical()
-# in project/filters.py.  No persisted Task.vertical column; vertical is
-# derived dynamically from the assignee's role.
+# Vertical resolution — derived from assignee role (see project.task_vertical).
 # ---------------------------------------------------------------------------
 
-VERTICAL_ROLE_MAP = {
-    "design": ["lead_designer", "jr_designer"],
-    "production": ["lead_photographer", "jr_production"],
-    "photography": ["lead_photographer", "jr_photographer"],
-    "warehouse": ["warehouse"],
-}
 
+def _vertical_confirmed_for_task(task) -> bool:
+    from ai_agents.models import Badge
+    from django.contrib.contenttypes.models import ContentType
 
-def _get_role_verticals(user):
-    """Return the set of vertical keys the user's primary role maps to.
-    A role can map to multiple verticals (e.g. lead_photographer → both
-    production and photography).  Returns empty set if no vertical
-    mapping applies (admin, owner, client, 'other', project manager, etc.)."""
-    if user is None or not user.role:
-        return set()
-    verticals = set()
-    for vert_key, role_list in VERTICAL_ROLE_MAP.items():
-        if user.role in role_list:
-            verticals.add(vert_key)
-    return verticals
+    ct = ContentType.objects.get_for_model(task)
+    return Badge.objects.filter(
+        content_type=ct,
+        object_id=task.pk,
+        rule_key="audit_unassigned_vertical",
+        resolved_at__isnull=False,
+        resolution_data__action="set_vertical",
+    ).exists()
 
 
 def _check_unassigned_vertical(task) -> bool:
-    """Task has no assignee or the assignee's role maps to zero verticals."""
-    assignee = getattr(task, "assignee", None)
-    if assignee is None:
-        return True
-    return len(_get_role_verticals(assignee)) == 0
+    """Task vertical is ambiguous under TaskFilterSet vertical classification."""
+    from project.task_vertical import task_has_unassigned_vertical
+
+    return task_has_unassigned_vertical(
+        task,
+        vertical_confirmed=_vertical_confirmed_for_task(task),
+    )
 
 
 
@@ -315,7 +327,7 @@ def _check_timer_overlap(task) -> bool:
 def _check_missing_billing_type(project) -> bool:
     if project.status in ("completed", "cancelled", "archived"):
         return False
-    return getattr(project, "billing_type", None) is None
+    return not getattr(project, "billing_type", None)
 
 
 def _check_missing_dates(project) -> bool:
@@ -382,8 +394,7 @@ def _check_invoice_stale_unpaid(bill) -> bool:
 
 def _check_orphan_invoice(bill) -> bool:
     total = getattr(bill, "total_amount", None)
-    if total is not None and total > 0:
-        return False
+    has_line_items = False
     for accessor in (
         "product_lines", "task_lines", "vendor_service_lines",
         "additional_fee_lines", "po_lines", "co_lines", "shipment_lines",
@@ -393,11 +404,11 @@ def _check_orphan_invoice(bill) -> bool:
         if rel is not None:
             try:
                 if rel.filter(is_active=True).exists():
-                    return False
+                    has_line_items = True
+                    break
             except Exception:
                 logger.exception("Failed to check %s on bill pk=%s", accessor, getattr(bill, "pk", None))
-                pass
-    return True
+    return not total or not has_line_items
 
 
 # ---------------------------------------------------------------------------
@@ -409,20 +420,12 @@ def _check_po_stale_pending(po) -> bool:
     from purchase_order.constants import OrderStatusChoices
     if po.status not in (OrderStatusChoices.PENDING, "placed"):
         return False
-    pending_at = getattr(po, "pending_at", None) or po.created_at
-    return _days_since(pending_at) >= 60
+    return _days_since(po.updated_at) >= 60
 
 
 def _check_po_received_not_closed(po) -> bool:
     from purchase_order.constants import OrderStatusChoices
-    from django.db.models import Sum
-    total_qty = po.items.aggregate(t=Sum("quantity"))["t"] or 0
-    received_qty = po.items.aggregate(t=Sum("received_quantity"))["t"] or 0
-    if total_qty == 0:
-        return False
-    return received_qty >= total_qty and po.status not in (
-        OrderStatusChoices.DELIVERED, "completed",
-    )
+    return po.status == OrderStatusChoices.DELIVERED
 
 
 def _check_po_amount_zero(po) -> bool:
@@ -473,9 +476,7 @@ def _check_client_duplicate(client_user) -> bool:
 
 def _check_client_no_projects(client_user) -> bool:
     from project.models.project import Project
-    return not Project.objects.filter(client=client_user).exclude(
-        status__in=["completed", "cancelled", "archived"],
-    ).exists()
+    return not Project.objects.filter(client=client_user).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -571,7 +572,8 @@ def _resolve_domain_configs():
                     "check": _check_duplicate_task,
                     "ambiguous": True,
                     "options": [
-                        {"key": "keep_a", "label": "They're duplicates — keep current, archive other", "handler": "resolve_duplicate", "args_schema": [{"name": "duplicate_of_id", "type": "integer", "required": True, "label": "Duplicate task ID to archive"}]},
+                        {"key": "keep_a", "label": "They're duplicates — keep this task", "handler": "resolve_duplicate", "args_schema": []},
+                        {"key": "keep_b", "label": "They're duplicates — keep the other task", "handler": "resolve_duplicate_keep_other", "args_schema": []},
                         {"key": "not_duplicates", "label": "Not duplicates — different work", "handler": "verify_not_duplicate", "args_schema": []},
                     ],
                 },
@@ -1007,7 +1009,7 @@ class AuditRulesEngine:
                 continue
 
             # Deduplication: skip if previously verified
-            if self._was_verified(ct, obj.pk, rule_key):
+            if self._was_verified(ct, obj, rule_key):
                 skipped += 1
                 continue
 
@@ -1033,6 +1035,11 @@ class AuditRulesEngine:
                         badge = self._create_badge(rule, ct, obj, owner)
                         if badge:
                             created += 1
+            except IntegrityError:
+                # A concurrent scan created the same open badge after our
+                # pre-check. The database uniqueness constraint is the final
+                # idempotency guard, so this attempt is a normal skip.
+                skipped += 1
             except Exception:
                 logger.exception("Failed to create badge for %s", rule_key)
 
@@ -1041,28 +1048,7 @@ class AuditRulesEngine:
     def _should_create_badge(self, rule, obj) -> bool:
         """Pre-create gate. Returns False if the condition should be auto-resolved
         without creating a badge."""
-        rule_key = rule.get("rule_key", "")
-
-        if rule_key == "audit_unassigned_vertical":
-            return self._handle_unassigned_vertical(obj)
-
         return True
-
-    def _handle_unassigned_vertical(self, task) -> bool:
-        """audit_unassigned_vertical pre-create logic:
-        - Assignee's role maps to a single vertical → auto-resolve, no badge (return False)
-        - Assignee's role maps to zero verticals → create badge with all-vertical chips (return True)
-        - No assignee → create badge (return True)
-        """
-        assignee = getattr(task, "assignee", None)
-        if assignee is None:
-            return True
-
-        verticals = _get_role_verticals(assignee)
-        if len(verticals) == 1:
-            return False  # single vertical — no badge needed
-
-        return True  # zero verticals — needs badge
 
     def _has_open_badge(self, ct, object_id, rule_key):
         from ai_agents.models import Badge
@@ -1073,16 +1059,31 @@ class AuditRulesEngine:
             resolved_at__isnull=True,
         ).exists()
 
-    def _was_verified(self, ct, object_id, rule_key):
+    def _was_verified(self, ct, obj, rule_key):
         """Check if a previously resolved badge was verified as not-an-issue."""
         from ai_agents.models import Badge
-        return Badge.objects.filter(
+
+        object_id = obj.pk if hasattr(obj, "pk") else obj
+        verified = Badge.objects.filter(
             content_type=ct,
             object_id=object_id,
             rule_key=rule_key,
             resolved_at__isnull=False,
             resolution_data__action__in=["data_is_correct", "not_duplicate"],
-        ).exists()
+        )
+        if rule_key == "audit_duplicate_task":
+            if not hasattr(obj, "pk"):
+                try:
+                    obj = ct.model_class().objects.get(pk=object_id)
+                except ct.model_class().DoesNotExist:
+                    return False
+            other = _duplicate_task_candidate(obj)
+            if other is None:
+                return False
+            verified = verified.filter(
+                resolution_data__pair_ids=sorted([obj.pk, other.pk])
+            )
+        return verified.exists()
 
     def _should_skip_returned_anomaly(self, ct, object_id, rule_key):
         """Check whether badge re-creation should be suppressed for a
@@ -1113,6 +1114,9 @@ class AuditRulesEngine:
             return False  # first time, don't skip
 
         action = (last_resolved.resolution_data or {}).get("action", "")
+        if rule_key == "audit_duplicate_task":
+            # Pair-specific verification is handled by _was_verified.
+            return False
         if action in ("data_is_correct", "not_duplicate"):
             return True  # user confirmed it's fine, don't re-flag
 
@@ -1135,6 +1139,14 @@ class AuditRulesEngine:
             rule_key=rule["rule_key"],
             owner=owner,
         )
+        if rule["rule_key"] == "audit_duplicate_task":
+            other = _duplicate_task_candidate(obj)
+            if other is None:
+                return None
+            badge.resolution_data = {
+                "duplicate_task_id": other.pk,
+                "pair_ids": sorted([obj.pk, other.pk]),
+            }
         badge.save()
         badge.routed_to.set([owner])
         logger.info(
@@ -1156,27 +1168,22 @@ def detect_timer_overlaps():
     Called from the scan task after individual rules are evaluated.
     """
     from django.contrib.auth import get_user_model
-    from project.models.task import Task
-    from project.constants import TaskStatusChoices
+    from project.models.task import TimeTracker
     from django.db.models import Sum
 
     User = get_user_model()
     results = []
 
-    active_tasks = Task.objects.filter(
-        is_active=True,
-    ).exclude(
-        status__in=[TaskStatusChoices.CANCELLED, TaskStatusChoices.ARCHIVED],
-    ).values("assignee_id").annotate(
-        total_elapsed=Sum("timer_elapsed"),
+    over_limit_days = TimeTracker.objects.values("user_id", "date").annotate(
+        total_elapsed=Sum("total_duration"),
     ).filter(total_elapsed__gt=timedelta(hours=10))
 
-    for row in active_tasks:
-        assignee_id = row["assignee_id"]
-        if assignee_id is None:
+    for row in over_limit_days:
+        user_id = row["user_id"]
+        if user_id is None:
             continue
         try:
-            owner = User.objects.get(pk=assignee_id, is_active=True)
+            owner = User.objects.get(pk=user_id, is_active=True)
         except User.DoesNotExist:
             continue
 
@@ -1184,43 +1191,63 @@ def detect_timer_overlaps():
         if triage is None:
             continue
 
-        tasks = Task.objects.filter(
-            assignee_id=assignee_id,
-            timer_elapsed__gt=timedelta(0),
-        ).order_by("-timer_elapsed")[:20]
+        trackers = list(
+            TimeTracker.objects.filter(user_id=user_id, date=row["date"])
+            .select_related("task")
+            .order_by("-total_duration")[:20]
+        )
+        if not trackers:
+            continue
 
         task_summary = [
-            {"id": t.pk, "name": t.name, "hours": round(t.timer_elapsed.total_seconds() / 3600, 2)}
-            for t in tasks
+            {
+                "id": tracker.task_id,
+                "name": tracker.task.name,
+                "hours": round(tracker.total_duration.total_seconds() / 3600, 2),
+            }
+            for tracker in trackers
         ]
         total_hours = round(row["total_elapsed"].total_seconds() / 3600, 2)
 
         try:
             from django.contrib.contenttypes.models import ContentType
-            owner_ct = ContentType.objects.get_for_model(owner)
+            tracker_ct = ContentType.objects.get_for_model(TimeTracker)
+            representative = trackers[0]
             from ai_agents.models import Badge
 
             if not Badge.objects.filter(
-                content_type=owner_ct,
-                object_id=owner.pk,
+                content_type=tracker_ct,
+                object_id=representative.pk,
                 rule_key="audit_timer_overlap",
                 resolved_at__isnull=True,
             ).exists():
                 badge = Badge(
                     badge_type="warning",
-                    content_type=owner_ct,
-                    object_id=owner.pk,
+                    content_type=tracker_ct,
+                    object_id=representative.pk,
                     description=(
-                        f"{owner.name} has {total_hours}h tracked across tasks. "
-                        f"Total across all tasks exceeds 10 hours."
+                        f"{owner.name} has {total_hours}h tracked on {row['date']}. "
+                        "The daily total exceeds 10 hours."
                     ),
                     rule_key="audit_timer_overlap",
                     owner=triage,
-                    resolution_data={"total_hours": total_hours, "tasks": task_summary},
+                    resolution_data={
+                        "user_id": owner.pk,
+                        "date": row["date"].isoformat(),
+                        "total_hours": total_hours,
+                        "tasks": task_summary,
+                    },
                 )
                 badge.save()
                 badge.routed_to.set([triage])
-                results.append({"owner": owner.email, "total_hours": total_hours, "tasks": task_summary})
+                results.append(
+                    {
+                        "owner": owner.email,
+                        "date": row["date"].isoformat(),
+                        "total_hours": total_hours,
+                        "tasks": task_summary,
+                    }
+                )
         except Exception:
             logger.exception("Failed to create timer_overlap badge for user %s", owner.email)
 
@@ -1267,6 +1294,20 @@ def get_audit_options_for_rule(rule_key: str, badge=None):
                 options = rule.get("options", [])
                 if rule_key == "audit_unassigned_vertical" and badge is not None:
                     options = _expand_vertical_chip_options(badge, options)
+                elif rule_key == "audit_invoice_status_mismatch" and badge is not None:
+                    from billing.constants import BillStatusChoices
+
+                    status = getattr(badge.parent_object, "status", None)
+                    relevant_key = (
+                        "set_paid_date"
+                        if status == BillStatusChoices.PAID
+                        else "set_sent_date"
+                    )
+                    options = [
+                        option
+                        for option in options
+                        if option["key"] in (relevant_key, "revert_status")
+                    ]
                 return options
     return []
 
@@ -1276,23 +1317,22 @@ def _expand_vertical_chip_options(badge, base_options):
 
     When the task assignee's role maps to zero verticals (admin, owner,
     'other', project manager, or no assignee), show all available verticals
-    as chips.  When the assignee's role maps to a single vertical, the
-    pre-create gate already auto-resolved — this path is not reached.
+    as chips.  When the assignee's role maps to multiple verticals, show only
+    the matching vertical chips.
 
     Keeps the forward_to_user option alongside chips.
     """
+    from project.task_vertical import get_task_vertical_keys, vertical_role_map
+
     parent_obj = getattr(badge, "parent_object", None)
     if parent_obj is None:
         return base_options
 
-    assignee = getattr(parent_obj, "assignee", None)
-    verticals = _get_role_verticals(assignee)
-
-    # If the assignee maps to exactly 1 vertical, the pre-create gate
-    # already handled it — use that single vertical as chip.
-    # If zero verticals, show ALL available verticals for manual choice.
-    if not verticals:
-        verticals = set(VERTICAL_ROLE_MAP.keys())
+    keys = get_task_vertical_keys(parent_obj)
+    if keys in (frozenset({"unassigned"}), frozenset({"other"})):
+        verticals = set(vertical_role_map().keys())
+    else:
+        verticals = set(keys)
 
     chips = []
     for vert_key in sorted(verticals):

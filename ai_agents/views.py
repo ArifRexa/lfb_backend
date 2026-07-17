@@ -6,11 +6,11 @@ Views for chat session management - only accessible to management roles.
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework import decorators, response, status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema, OpenApiParameter, OpenApiResponse
 
-from app.utils.views import BaseModelViewSet
+from app.utils.views import BaseListView, BaseModelViewSet
 from ai_agents.models import ActionItemBadge, Badge, BadgeType, ChatSession, ChatMessage, BusinessSession, BusinessMessage
 from ai_agents.serializers import (
     ActionItemBadgeAcceptSerializer,
@@ -23,6 +23,7 @@ from ai_agents.serializers import (
     BadgeEscalateSerializer,
     BadgeListSerializer,
     BadgeResolveSerializer,
+    AuditBadgeSerializer,
     ChatSessionListSerializer,
     ChatSessionDetailSerializer,
     ChatMessageSerializer,
@@ -449,16 +450,8 @@ class BadgeViewSet(BaseModelViewSet):
         qs = self._active_badge_qs()
 
         user = self.request.user
-        # Managers see all badges; others see only their own — including any
-        # badge they're routed to via the M2M (multi-user spec routes like
-        # "Routes to: Jana, Jacqueline").
-        if user.role in [
-            UserRoleChoices.SUPER_ADMIN,
-            UserRoleChoices.ADMIN,
-            UserRoleChoices.OWNER,
-            UserRoleChoices.PROJECT_MANAGER,
-        ]:
-            return qs
+        # The Badge Inbox is a personal work queue for every role. Company-wide
+        # audit visibility belongs to the management dashboard, not the inbox.
         return qs.filter(
             Q(owner=user) | Q(routed_to=user) | Q(escalated_to=user)
         ).distinct()
@@ -501,6 +494,16 @@ class BadgeViewSet(BaseModelViewSet):
     def resolve(self, request, pk=None):
         """Resolve a badge manually."""
         badge = self.get_object()
+        if badge.rule_key.startswith("audit_"):
+            return response.Response(
+                {
+                    "error": (
+                        "Audit badges must be resolved with one of their "
+                        "resolution_options or forwarded."
+                    ),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         if badge.is_resolved:
             return response.Response(
                 {"error": "Badge is already resolved"},
@@ -515,6 +518,7 @@ class BadgeViewSet(BaseModelViewSet):
         can_resolve = (
             badge.owner_id == user.id
             or badge.escalated_to_id == user.id
+            or badge.routed_to.filter(pk=user.pk).exists()
             or user.role in _manager_roles
         )
         if not can_resolve:
@@ -1199,11 +1203,39 @@ class SessionSystemMessageView(APIView):
 TOP_CLIENTS = {"hb", "msb", "mshb", "desert sky"}
 
 
+def _is_audit_triage_user(user):
+    from django.conf import settings
+
+    triage_email = getattr(settings, "AUDIT_TRIAGE_USER_EMAIL", "")
+    return bool(triage_email and user.email.lower() == triage_email.lower())
+
+
+class IsAuditDashboardUser(BasePermission):
+    """Limit the management dashboard to Bose and read-only viewer Andy."""
+
+    def has_permission(self, request, view):
+        from django.conf import settings
+
+        if not request.user or not request.user.is_authenticated:
+            return False
+        allowed_emails = {
+            email.lower()
+            for email in (
+                getattr(settings, "AUDIT_TRIAGE_USER_EMAIL", ""),
+                getattr(settings, "AUDIT_ESCALATION_USER_EMAIL", ""),
+            )
+            if email
+        }
+        return request.user.email.lower() in allowed_emails
+
+
 class AuditDomainSummaryView(APIView):
     """GET /api/v1/ai-agents/audit/domains/summary/
 
     Returns stats per domain: last scan, issues found, resolved, outstanding, forwarded.
     """
+
+    permission_classes = [IsAuditDashboardUser]
 
     def get(self, request):
         from ai_agents.services.audit_rules import get_all_domains, get_domain_label
@@ -1242,7 +1274,7 @@ class AuditDomainSummaryView(APIView):
         else:
             qs = qs.filter(resolved_at__isnull=True)
         if forwarded_only:
-            qs = qs.filter(escalated=True)
+            qs = qs.filter(resolution_data__action="forwarded")
         if fragment:
             q_filters = Q()
             for kw in fragment.split("|"):
@@ -1255,7 +1287,7 @@ class AuditDomainSummaryView(APIView):
         mapping = {
             "tasks_and_time": "audit_zero_time|audit_runaway|audit_stale_in_progress|audit_completed_open|audit_duplicate_task|audit_vague_task|audit_unassigned_vertical|audit_timer_overlap",
             "projects": "audit_missing_billing_type|audit_missing_dates|audit_stale_project|audit_project_no_tasks|audit_missing_work_type|audit_wrong_client",
-            "invoices_and_billing": "audit_invoice",
+            "invoices_and_billing": "audit_invoice|audit_orphan_invoice",
             "orders_and_pos": "audit_po",
             "clients": "audit_client",
             "vendors": "audit_vendor",
@@ -1265,6 +1297,8 @@ class AuditDomainSummaryView(APIView):
 
 class AuditBurndownView(APIView):
     """GET /api/v1/ai-agents/audit/burndown/?from=YYYY-MM-DD&to=YYYY-MM-DD"""
+
+    permission_classes = [IsAuditDashboardUser]
 
     def get(self, request):
         from datetime import date, timedelta
@@ -1365,29 +1399,49 @@ def _audit_badge_priority_sort_key(badge):
         for kw in ("zero_time", "billing", "invoice", "runaway", "overlap")
     )
     severity = 0 if is_severe else 1
-    age_key = -(badge.created_at.timestamp() if badge.created_at else 0)
+    age_key = badge.created_at.timestamp() if badge.created_at else 0
     return (tier + tier_boost, severity, age_key)
 
 
-class AuditBadgeListView(APIView):
+class AuditBadgeListView(BaseListView):
     """GET /api/v1/ai-agents/audit/badges/
 
-    Filters: owner_id, domain, status, priority_tier
+    Filters: owner_id, domain, status
     Sorted by priority: active → closed → archived, top clients first.
     """
 
-    def get(self, request):
-        owner_id = request.query_params.get("owner_id")
-        domain = request.query_params.get("domain")
-        status_filter = request.query_params.get("status", "open")
-        limit = int(request.query_params.get("limit", 50))
+    permission_classes = [IsAuditDashboardUser]
+    serializer_class = AuditBadgeSerializer
+
+    def _filtered_badges_queryset(self):
+        owner_id_param = self.request.query_params.get("owner_id")
+        domain = self.request.query_params.get("domain")
+        status_filter = self.request.query_params.get("status", "open")
 
         qs = Badge.objects.filter(
             rule_key__startswith="audit_",
-        ).select_related("owner", "content_type", "escalated_to").prefetch_related("routed_to")
+        ).select_related("owner", "content_type", "escalated_to").prefetch_related(
+            "routed_to",
+        )
 
-        if owner_id:
-            qs = qs.filter(Q(owner_id=int(owner_id)) | Q(routed_to__id=int(owner_id))).distinct()
+        if not _is_audit_triage_user(self.request.user):
+            qs = qs.filter(
+                Q(owner=self.request.user)
+                | Q(routed_to=self.request.user)
+                | Q(escalated_to=self.request.user)
+            ).distinct()
+
+        if owner_id_param not in (None, ""):
+            try:
+                owner_id = int(owner_id_param)
+            except (TypeError, ValueError):
+                return None, response.Response(
+                    {"error": "owner_id must be an integer"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            qs = qs.filter(
+                Q(owner_id=owner_id) | Q(routed_to__id=owner_id)
+            ).distinct()
 
         if domain:
             fragment = AuditDomainSummaryView._domain_to_rule_fragment(domain)
@@ -1402,35 +1456,23 @@ class AuditBadgeListView(APIView):
         elif status_filter == "resolved":
             qs = qs.filter(resolved_at__isnull=False)
 
-        badges = list(qs[:500])
+        return qs, None
+
+    def list(self, request, *args, **kwargs):
+        qs, error_response = self._filtered_badges_queryset()
+        if error_response is not None:
+            return error_response
+
+        badges = list(qs)
         badges.sort(key=_audit_badge_priority_sort_key)
-        badges = badges[:limit]
 
-        result = []
-        for b in badges:
-            result.append({
-                "id": b.id,
-                "badge_type": b.badge_type,
-                "rule_key": b.rule_key,
-                "description": b.description,
-                "owner_id": b.owner_id,
-                "owner_name": b.owner.name if b.owner else None,
-                "routed_to": [
-                    {"id": u.id, "name": u.name, "email": u.email}
-                    for u in b.routed_to.all()
-                ],
-                "resolved": b.is_resolved,
-                "resolved_at": str(b.resolved_at) if b.resolved_at else None,
-                "escalated": b.escalated,
-                "escalated_to": b.escalated_to.name if b.escalated_to else None,
-                "resolution_data": b.resolution_data or {},
-                "hours_open": round(b.hours_open, 1),
-                "created_at": str(b.created_at),
-                "content_type": b.content_type.model,
-                "object_id": b.object_id,
-            })
+        page = self.paginate_queryset(badges)
+        if page is not None:
+            serializer = self.get_serializer(page, many=True)
+            return self.get_paginated_response(serializer.data)
 
-        return response.Response({"count": len(result), "badges": result})
+        serializer = self.get_serializer(badges, many=True)
+        return response.Response(serializer.data)
 
 
 class AuditScanTriggerView(APIView):
@@ -1444,7 +1486,15 @@ class AuditScanTriggerView(APIView):
     frontend polls ``/audit/scans/{scan_id}/progress/`` per domain.
     """
 
+    permission_classes = [IsAuditDashboardUser]
+
     def post(self, request, domain=None):
+        if not _is_audit_triage_user(request.user):
+            return response.Response(
+                {"error": "Only the configured audit triage user can run scans."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         if domain is None:
             domain = request.data.get("domain", "")
         incremental_param = request.data.get("incremental", False)
@@ -1516,6 +1566,8 @@ class AuditScanTriggerView(APIView):
 class AuditScanProgressView(APIView):
     """GET /api/v1/ai-agents/audit/scans/{scan_id}/progress/"""
 
+    permission_classes = [IsAuditDashboardUser]
+
     def get(self, request, scan_id=None):
         from ai_agents.models import AuditScanRecord
 
@@ -1530,9 +1582,25 @@ class AuditScanProgressView(APIView):
                 )
 
         percentage = 0
+        estimated_time_remaining = None
         if record.total_objects_evaluated > 0:
             percentage = round(
                 (record.current_progress / record.total_objects_evaluated) * 100, 1,
+            )
+        if (
+            record.status == "running"
+            and record.started_at
+            and record.current_progress > 0
+            and record.total_objects_evaluated > record.current_progress
+        ):
+            elapsed_seconds = max(
+                (timezone.now() - record.started_at).total_seconds(),
+                0,
+            )
+            seconds_per_object = elapsed_seconds / record.current_progress
+            estimated_time_remaining = round(
+                seconds_per_object
+                * (record.total_objects_evaluated - record.current_progress)
             )
 
         return response.Response({
@@ -1542,6 +1610,7 @@ class AuditScanProgressView(APIView):
             "current_progress": record.current_progress,
             "total_objects_evaluated": record.total_objects_evaluated,
             "percentage": min(percentage, 100),
+            "estimated_time_remaining": estimated_time_remaining,
             "badges_created": record.badges_created,
             "badges_skipped": record.badges_skipped,
             "started_at": str(record.started_at) if record.started_at else None,

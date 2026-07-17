@@ -149,13 +149,18 @@ class GetWeeklyRiskTool(BaseTool):
         from project.constants import TaskStatusChoices, ProjectStatusChoices
 
         today = timezone.now().date()
-        week_end = today + timedelta(days=7)
+        # Calendar week (Mon–Sun) for "due this week" / "at risk this week".
+        week_start = today - timedelta(days=today.weekday())
+        week_end = week_start + timedelta(days=6)
 
-        result = {}
+        result = {
+            "week_start": str(week_start),
+            "week_end": str(week_end),
+        }
 
-        # 1. Tasks due this week not started
+        # 1. Tasks due this calendar week not started
         at_risk_tasks = Task.objects.select_related("project", "assignee").filter(
-            due_at__date__gte=today,
+            due_at__date__gte=week_start,
             due_at__date__lte=week_end,
             status=TaskStatusChoices.PENDING,
         )
@@ -171,9 +176,9 @@ class GetWeeklyRiskTool(BaseTool):
             })
         result["tasks_due_not_started"] = {"count": at_risk_tasks.count(), "items": tasks_list}
 
-        # 2. Projects with upcoming deadlines
+        # 2. Projects with deadlines in this calendar week
         projects_at_risk = Project.objects.select_related("client").filter(
-            desired_due_date__gte=today,
+            desired_due_date__gte=week_start,
             desired_due_date__lte=week_end,
         ).exclude(
             status__in=[ProjectStatusChoices.COMPLETED, ProjectStatusChoices.CANCELLED, ProjectStatusChoices.ARCHIVED]
@@ -353,12 +358,12 @@ class GetPersonalSummaryTool(BaseTool):
             "project": t.project.name if t.project else None,
         } for t in blocked[:5]]
 
-        # Active projects where user is assignee
+        # Active projects where user is an assignee (M2M, not assignee_id FK)
         active_projects = Project.objects.filter(
-            assignee_id=user_id
+            assignees__id=user_id
         ).exclude(
             status__in=[ProjectStatusChoices.COMPLETED, ProjectStatusChoices.CANCELLED, ProjectStatusChoices.ARCHIVED]
-        )
+        ).distinct()
         result["active_projects"] = [{
             "id": p.id, "name": p.name, "code": p.code, "status": p.status,
         } for p in active_projects[:10]]

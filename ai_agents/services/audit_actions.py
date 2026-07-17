@@ -107,7 +107,11 @@ def verify_data_correct(badge, args):
 
 def verify_not_duplicate(badge, args):
     """Mark this as verified not-a-duplicate."""
-    badge.resolution_data = {"action": "not_duplicate"}
+    existing = badge.resolution_data or {}
+    badge.resolution_data = {
+        "action": "not_duplicate",
+        "pair_ids": existing.get("pair_ids", []),
+    }
     badge.save(update_fields=["resolution_data"])
     return {"action": "verify_not_duplicate"}
 
@@ -178,7 +182,11 @@ def resolve_duplicate(badge, args):
     """Keep current task, archive the duplicate."""
     from project.constants import TaskStatusChoices
     from project.models.task import Task
-    dup_id = args["duplicate_of_id"]
+    dup_id = args.get("duplicate_of_id") or (badge.resolution_data or {}).get(
+        "duplicate_task_id"
+    )
+    if not dup_id:
+        raise ValueError("Duplicate task ID is required")
     try:
         dup = Task.objects.get(pk=dup_id)
         dup.status = TaskStatusChoices.ARCHIVED
@@ -190,12 +198,33 @@ def resolve_duplicate(badge, args):
         raise ValueError(f"Task {dup_id} not found")
 
 
+def resolve_duplicate_keep_other(badge, args):
+    """Keep the other task and archive the task attached to this badge."""
+    from project.constants import TaskStatusChoices
+
+    task = badge.parent_object
+    other_id = (badge.resolution_data or {}).get("duplicate_task_id")
+    if not other_id:
+        raise ValueError("Duplicate task ID is required")
+    task.status = TaskStatusChoices.ARCHIVED
+    task.save(update_fields=["status", "updated_at"])
+    badge.resolution_data = {
+        "action": "merged",
+        "merged_into_id": other_id,
+        "archived_id": task.pk,
+    }
+    badge.save(update_fields=["resolution_data"])
+    return {
+        "action": "resolve_duplicate_keep_other",
+        "task_id": other_id,
+        "archived_id": task.pk,
+    }
+
+
 def resolve_set_vertical(badge, args):
-    """Set the vertical on a task."""
+    """Record a user-confirmed vertical for an ambiguous task."""
     task = badge.parent_object
     vertical = args["vertical"]
-    task.vertical = vertical
-    task.save(update_fields=["vertical", "updated_at"])
     badge.resolution_data = {"action": "set_vertical", "vertical": vertical}
     badge.save(update_fields=["resolution_data"])
     return {"action": "resolve_set_vertical", "task_id": task.pk, "vertical": vertical}
@@ -318,13 +347,21 @@ def resolve_set_paid_at_now(badge, args):
 
 
 def resolve_revert_invoice_status(badge, args):
-    """Revert an invoice with mismatched status back to draft."""
+    """Revert an invoice to the status immediately before its mismatch."""
     from billing.constants import BillStatusChoices
     bill = badge.parent_object
     old_status = bill.status
-    bill.status = BillStatusChoices.DRAFT
+    bill.status = (
+        BillStatusChoices.SENT
+        if old_status == BillStatusChoices.PAID
+        else BillStatusChoices.DRAFT
+    )
     bill.save(update_fields=["status", "updated_at"])
-    badge.resolution_data = {"action": "reverted_status", "old_status": old_status, "new_status": "draft"}
+    badge.resolution_data = {
+        "action": "reverted_status",
+        "old_status": old_status,
+        "new_status": bill.status,
+    }
     badge.save(update_fields=["resolution_data"])
     return {"action": "resolve_revert_invoice_status", "bill_id": bill.pk}
 
@@ -401,10 +438,10 @@ def resolve_cancel_po(badge, args):
 
 
 def resolve_close_po(badge, args):
-    """Close a PO (mark as completed/delivered)."""
+    """Close a received PO by marking it processed."""
     from purchase_order.constants import OrderStatusChoices
     po = badge.parent_object
-    po.status = OrderStatusChoices.DELIVERED
+    po.status = OrderStatusChoices.PROCESSED
     po.save(update_fields=["status", "updated_at"])
     badge.resolution_data = {"action": "closed"}
     badge.save(update_fields=["resolution_data"])
@@ -416,9 +453,10 @@ def resolve_set_po_amount(badge, args):
     po = badge.parent_object
     amount = Decimal(str(args["amount"]))
     first_item = po.items.first()
-    if first_item:
-        first_item.unit_cost = amount
-        first_item.save(update_fields=["unit_cost", "updated_at"])
+    if first_item is None:
+        raise ValueError("Cannot set PO amount because the PO has no line items")
+    first_item.unit_cost = amount
+    first_item.save(update_fields=["unit_cost", "updated_at"])
     badge.resolution_data = {"action": "set_amount", "amount": str(amount)}
     badge.save(update_fields=["resolution_data"])
     return {"action": "resolve_set_po_amount", "po_id": po.pk, "amount": str(amount)}
@@ -455,13 +493,63 @@ def resolve_set_client_address(badge, args):
 
 
 def resolve_merge_clients(badge, args):
-    """Merge two client profiles (basic — just marks, actual merge is manual)."""
+    """Keep the target client, transfer direct client records, archive source."""
+    from django.contrib.auth import get_user_model
+    from user.constants import UserRoleChoices
+
     target_id = args["target_id"]
     source_id = args["source_id"]
-    badge.resolution_data = {"action": "merged", "target_id": target_id, "source_id": source_id}
+    if target_id == source_id:
+        raise ValueError("Source and target clients must be different")
+
+    User = get_user_model()
+    try:
+        target = User.objects.get(pk=target_id, role=UserRoleChoices.CLIENT)
+        source = User.objects.get(pk=source_id, role=UserRoleChoices.CLIENT)
+    except User.DoesNotExist as exc:
+        raise ValueError("Source and target must both be client users") from exc
+
+    transferred = {}
+    for relation in source._meta.related_objects:
+        field = getattr(relation, "field", None)
+        if field is None or field.name != "client" or not relation.one_to_many:
+            continue
+        model = relation.related_model
+        count = model._default_manager.filter(**{field.name: source}).update(
+            **{field.name: target}
+        )
+        if count:
+            transferred[model._meta.label_lower] = count
+
+    source_profile = getattr(source, "client_profile", None)
+    target_profile = getattr(target, "client_profile", None)
+    if source_profile and target_profile:
+        profile_fields = ("company_name", "phones", "address", "website", "email")
+        update_fields = []
+        for field_name in profile_fields:
+            if not getattr(target_profile, field_name) and getattr(
+                source_profile, field_name
+            ):
+                setattr(target_profile, field_name, getattr(source_profile, field_name))
+                update_fields.append(field_name)
+        if update_fields:
+            target_profile.save(update_fields=[*update_fields, "updated_at"])
+
+    source.is_active = False
+    source.save(update_fields=["is_active", "updated_at"])
+    badge.resolution_data = {
+        "action": "merged",
+        "target_id": target_id,
+        "source_id": source_id,
+        "transferred": transferred,
+    }
     badge.save(update_fields=["resolution_data"])
-    logger.info("Client merge requested: keep %s, merge from %s", target_id, source_id)
-    return {"action": "resolve_merge_clients", "target_id": target_id, "source_id": source_id}
+    return {
+        "action": "resolve_merge_clients",
+        "target_id": target_id,
+        "source_id": source_id,
+        "transferred": transferred,
+    }
 
 
 def resolve_archive_client(badge, args):
@@ -482,11 +570,16 @@ def resolve_archive_client(badge, args):
 def resolve_update_vendor_contact(badge, args):
     """Update vendor contact email and/or phone."""
     vendor = badge.parent_object
+    update_fields = []
     if "email" in args and args["email"]:
         vendor.email = args["email"]
+        update_fields.append("email")
     if "phone" in args and args["phone"]:
         vendor.phone_number = args["phone"]
-    vendor.save(update_fields=[f for f in ["email", "phone_number", "updated_at"] if f in args and args[f]])
+        update_fields.append("phone_number")
+    if not update_fields:
+        raise ValueError("At least one of email or phone is required")
+    vendor.save(update_fields=[*update_fields, "updated_at"])
     badge.resolution_data = {"action": "updated_contact"}
     badge.save(update_fields=["resolution_data"])
     return {"action": "resolve_update_vendor_contact", "vendor_id": vendor.pk}
@@ -545,9 +638,30 @@ def pattern_follow_up(badge, args):
 
 def pattern_escalate_to_andy(badge, args):
     """Bose escalates the pattern to Andy."""
+    from django.contrib.auth import get_user_model
+
+    User = get_user_model()
+    andy_email = getattr(
+        __import__("django.conf", fromlist=["settings"]).settings,
+        "AUDIT_ESCALATION_USER_EMAIL",
+        "",
+    )
+    if not andy_email:
+        raise ValueError("AUDIT_ESCALATION_USER_EMAIL not set")
+    try:
+        andy = User.objects.get(email=andy_email, is_active=True)
+    except User.DoesNotExist:
+        raise ValueError(f"Andy ({andy_email}) not found or inactive")
+
+    badge.escalate(andy)
+    badge.routed_to.add(andy)
     badge.resolution_data = {"action": "pattern_escalated_to_andy"}
     badge.save(update_fields=["resolution_data"])
-    return {"action": "pattern_escalate_to_andy"}
+    return {
+        "action": "pattern_escalate_to_andy",
+        "escalated_to": andy.email,
+        "_keep_badge_open": True,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -556,10 +670,10 @@ def pattern_escalate_to_andy(badge, args):
 
 
 def day20_fix_myself(badge, args):
-    """Bose resolves the badge herself on Day 20."""
-    badge.resolution_data = {"action": "bose_resolved_day20"}
+    """Return the badge to its normal fix options for Bose to resolve."""
+    badge.resolution_data = {"action": "bose_fixing_day20"}
     badge.save(update_fields=["resolution_data"])
-    return {"action": "day20_fix_myself"}
+    return {"action": "day20_fix_myself", "_keep_badge_open": True}
 
 
 def day20_forward(badge, args):
@@ -584,6 +698,7 @@ def day20_escalate_andy(badge, args):
         raise ValueError(f"Andy ({andy_email}) not found or inactive")
 
     badge.escalate(andy)
+    badge.routed_to.add(andy)
     badge.resolution_data = {"action": "escalated_to_andy_day20"}
     badge.save(update_fields=["resolution_data"])
     return {
@@ -626,6 +741,7 @@ HANDLERS = {
     "resolve_reopen_parent": resolve_reopen_parent,
     "resolve_rename_task": resolve_rename_task,
     "resolve_duplicate": resolve_duplicate,
+    "resolve_duplicate_keep_other": resolve_duplicate_keep_other,
     "resolve_set_vertical": resolve_set_vertical,
     # Project
     "resolve_set_billing_type": resolve_set_billing_type,

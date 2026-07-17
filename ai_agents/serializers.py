@@ -537,27 +537,9 @@ class BadgeListSerializer(BaseModelSerializer):
         if obj.is_resolved:
             return []
 
-        # Day 20 Bose manual decision override
-        rd = (obj.resolution_data or {})
-        if isinstance(rd, dict) and rd.get("needs_bose_decision"):
-            return [
-                {"key": "day20_fix_myself", "label": "Fix it myself", "args_schema": []},
-                {"key": "day20_forward", "label": "Forward to someone", "args_schema": [
-                    {"name": "user_id", "type": "integer", "required": True, "label": "User ID"},
-                ]},
-                {"key": "day20_escalate_andy", "label": "Escalate to Andy", "args_schema": []},
-            ]
-
-        # Pattern stagnation badge — dynamically created, no static options
-        if obj.rule_key == "audit_pattern_stagnation":
-            return [
-                {"key": "pattern_follow_up", "label": "Follow up directly", "args_schema": []},
-                {"key": "pattern_escalate_to_andy", "label": "Escalate to Andy", "args_schema": []},
-            ]
-
         from ai_agents.services.badge_rules import get_options_for_rule
 
-        options = get_options_for_rule(obj.rule_key)
+        options = get_options_for_rule(obj.rule_key, badge=obj)
         # Strip handler internals — frontend only needs key/label/args_schema.
         return [
             {
@@ -618,6 +600,34 @@ class BadgeEscalateSerializer(serializers.Serializer):
         required=False, default="", allow_blank=True,
         help_text="Optional note appended to resolution_note as [escalation reason]",
     )
+
+
+class AuditBadgeSerializer(serializers.Serializer):
+    """Read-only serializer for audit dashboard badge list items."""
+
+    def to_representation(self, instance):
+        badge = instance
+        return {
+            "id": badge.id,
+            "badge_type": badge.badge_type,
+            "rule_key": badge.rule_key,
+            "description": badge.description,
+            "owner_id": badge.owner_id,
+            "owner_name": badge.owner.name if badge.owner else None,
+            "routed_to": [
+                {"id": u.id, "name": u.name, "email": u.email}
+                for u in badge.routed_to.all()
+            ],
+            "resolved": badge.is_resolved,
+            "resolved_at": str(badge.resolved_at) if badge.resolved_at else None,
+            "escalated": badge.escalated,
+            "escalated_to": badge.escalated_to.name if badge.escalated_to else None,
+            "resolution_data": badge.resolution_data or {},
+            "hours_open": round(badge.hours_open, 1),
+            "created_at": str(badge.created_at),
+            "content_type": badge.content_type.model,
+            "object_id": badge.object_id,
+        }
 
 
 # ---------------------------------------------------------------------------

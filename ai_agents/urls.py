@@ -34,6 +34,13 @@ router.register("business-sessions", BusinessSessionViewSet, basename="business-
 router.register("badges", BadgeViewSet, basename="badge")
 
 urlpatterns = router.urls + [
+    # Preserve the underscore spelling published in the audit API contract
+    # while keeping the router's existing hyphenated endpoint compatible.
+    path(
+        "badges/<str:pk>/apply_option/",
+        BadgeViewSet.as_view({"post": "apply_option"}),
+        name="badge-apply-option-underscore",
+    ),
     # Client portal Bravo chip suggestions
     path("chips/", ClientChipsView.as_view(), name="client-chips"),
     # Drawer bridge — frontend posts drawer actions into the Bravo thread
