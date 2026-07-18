@@ -392,6 +392,72 @@ def defer_badge(badge, args):
     return {"action": "defer_badge", "reason": reason}
 
 
+def review_my_time(badge, args):
+    """Navigate to the time tracker; badge auto-resolves on page visit."""
+    return {
+        "action": "review_my_time",
+        "navigate_to": "/time-tracker",
+        "_keep_badge_open": True,
+    }
+
+
+def batch_resolve_vertical_badges(user, badge_ids, vertical: str):
+    """Apply the same vertical chip to multiple open vertical badges."""
+    from ai_agents.models import Badge
+    from ai_agents.services.audit_actions import resolve_set_vertical
+    from project.task_vertical import BADGE4_VERTICAL_CHIPS
+
+    valid_verticals = {key for key, _label in BADGE4_VERTICAL_CHIPS}
+    if vertical not in valid_verticals:
+        raise ValueError(
+            f"Invalid vertical '{vertical}'. Valid values: {sorted(valid_verticals)}"
+        )
+
+    if not badge_ids:
+        raise ValueError("badge_ids is empty")
+
+    allowed_rule_keys = {"task_unassigned_vertical", "audit_unassigned_vertical"}
+    resolved_ids = []
+    skipped = []
+
+    with transaction.atomic():
+        badges = list(
+            Badge.objects.filter(id__in=badge_ids).select_related("content_type")
+        )
+        found_ids = {badge.id for badge in badges}
+        for badge_id in badge_ids:
+            if badge_id not in found_ids:
+                skipped.append({"badge_id": badge_id, "reason": "not found"})
+
+        for badge in badges:
+            if badge.is_resolved:
+                skipped.append({"badge_id": badge.id, "reason": "already resolved"})
+                continue
+            if badge.rule_key not in allowed_rule_keys:
+                skipped.append({
+                    "badge_id": badge.id,
+                    "reason": f"unsupported rule_key={badge.rule_key}",
+                })
+                continue
+            if badge.owner_id != user.id and not badge.routed_to.filter(id=user.id).exists():
+                skipped.append({"badge_id": badge.id, "reason": "not authorized"})
+                continue
+
+            resolve_set_vertical(badge, {"vertical": vertical})
+            badge.resolve(
+                method="human",
+                note=f"batch vertical={vertical}",
+            )
+            resolved_ids.append(badge.id)
+
+    return {
+        "resolved_count": len(resolved_ids),
+        "resolved_ids": resolved_ids,
+        "skipped": skipped,
+        "vertical": vertical,
+    }
+
+
 def snooze_badge(badge, args):
     """Snooze a badge for N days.
 
@@ -573,6 +639,7 @@ HANDLERS = {
     "mark_proposal_lost": mark_proposal_lost,
     "archive_proposal": archive_proposal,
     "defer_badge": defer_badge,
+    "review_my_time": review_my_time,
     "snooze_badge": snooze_badge,
     "request_via_bravo": request_via_bravo,
     # Email routing

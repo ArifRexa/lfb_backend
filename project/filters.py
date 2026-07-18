@@ -234,7 +234,13 @@ class TaskFilterSet(BaseModelFilterSet):
         return queryset
 
     def filter_by_vertical(self, queryset, name, value):
-        from project.task_vertical import all_mapped_vertical_roles, vertical_role_map
+        from django.db.models import Q
+
+        from project.task_vertical import (
+            all_mapped_vertical_roles,
+            task_ids_with_confirmed_vertical,
+            vertical_role_map,
+        )
 
         vertical_roles = vertical_role_map()
         if value:
@@ -242,18 +248,33 @@ class TaskFilterSet(BaseModelFilterSet):
             values = [v.strip() for v in value if v]
 
             if "unassigned" in values:
-                return queryset.filter(assignee__isnull=True)
+                qs = queryset.filter(assignee__isnull=True)
+                override_ids = task_ids_with_confirmed_vertical()
+                if override_ids:
+                    qs = qs.exclude(pk__in=override_ids)
+                return qs
             elif "other" in values:
-                return queryset.filter(
+                override_ids = task_ids_with_confirmed_vertical()
+                qs = queryset.filter(
                     assignee__isnull=False,
                 ).exclude(
                     assignee__role__in=all_mapped_vertical_roles(),
                 )
+                if override_ids:
+                    qs = qs.exclude(pk__in=override_ids)
+                return qs
             elif any(v in vertical_roles for v in values):
                 roles = []
+                matched_verticals = []
                 for v in values:
                     if v in vertical_roles:
+                        matched_verticals.append(v)
                         roles.extend(vertical_roles[v])
+                override_ids = task_ids_with_confirmed_vertical(matched_verticals)
+                if override_ids:
+                    return queryset.filter(
+                        Q(assignee__role__in=roles) | Q(pk__in=override_ids)
+                    )
                 return queryset.filter(assignee__role__in=roles)
 
             return queryset

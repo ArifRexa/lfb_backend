@@ -1860,3 +1860,14 @@ class TimeTrackerViewSet(BaseModelViewSet):
         "user__name",
         "task__name",
     ]
+
+    def list(self, request, *args, **kwargs):
+        from ai_agents.services.time_review import auto_resolve_time_review_for_user
+
+        if request.user.is_authenticated:
+            auto_resolve_time_review_for_user(
+                request.user,
+                method="human",
+                note="time tracker list visited",
+            )
+        return super().list(request, *args, **kwargs)

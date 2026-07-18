@@ -1800,15 +1800,15 @@ class TestGapCoverage(TestCase):
         )
 
     def test_unassigned_vertical__dual_role_confirmed_via_badge(self):
-        """Lead photographer maps to multiple verticals until confirmed."""
+        """Project manager maps to multiple verticals until confirmed."""
         from ai_agents.models import Badge, BadgeType
 
         assignee = User.objects.create_user(
             email=f"dual_v_{_uid()}@example.com",
             username=f"dual_v_{_uid()}",
-            name="Dual Vertical Photographer",
+            name="Dual Vertical PM",
             password="testpass",
-            role=UserRoleChoices.PHOTOGRAPHER_LEAD,
+            role=UserRoleChoices.PROJECT_MANAGER,
         )
         project = _make_project()
         task = _make_task(project, assignee=assignee)
@@ -1822,7 +1822,7 @@ class TestGapCoverage(TestCase):
             rule_key="audit_unassigned_vertical",
             owner=_make_user("Bose", role=UserRoleChoices.ADMIN),
             resolved_at=timezone.now(),
-            resolution_data={"action": "set_vertical", "vertical": "production"},
+            resolution_data={"action": "set_vertical", "vertical": "social"},
         )
         self.assertFalse(_check_unassigned_vertical(task))
         self.assertIsNotNone(badge.pk)

@@ -290,17 +290,9 @@ def _check_vague_task_name(task) -> bool:
 
 
 def _vertical_confirmed_for_task(task) -> bool:
-    from ai_agents.models import Badge
-    from django.contrib.contenttypes.models import ContentType
+    from project.task_vertical import vertical_confirmed_for_task
 
-    ct = ContentType.objects.get_for_model(task)
-    return Badge.objects.filter(
-        content_type=ct,
-        object_id=task.pk,
-        rule_key="audit_unassigned_vertical",
-        resolved_at__isnull=False,
-        resolution_data__action="set_vertical",
-    ).exists()
+    return vertical_confirmed_for_task(task)
 
 
 def _check_unassigned_vertical(task) -> bool:
@@ -1316,29 +1308,24 @@ def _expand_vertical_chip_options(badge, base_options):
     """Replace the static set_vertical option with one chip per vertical.
 
     When the task assignee's role maps to zero verticals (admin, owner,
-    'other', project manager, or no assignee), show all available verticals
+    'other', project manager, or no assignee), show all Badge-4 verticals
     as chips.  When the assignee's role maps to multiple verticals, show only
     the matching vertical chips.
 
     Keeps the forward_to_user option alongside chips.
     """
-    from project.task_vertical import get_task_vertical_keys, vertical_role_map
+    from project.task_vertical import BADGE4_VERTICAL_CHIPS, badge4_vertical_chip_keys
 
     parent_obj = getattr(badge, "parent_object", None)
     if parent_obj is None:
         return base_options
 
-    keys = get_task_vertical_keys(parent_obj)
-    if keys in (frozenset({"unassigned"}), frozenset({"other"})):
-        verticals = set(vertical_role_map().keys())
-    else:
-        verticals = set(keys)
-
+    label_by_key = dict(BADGE4_VERTICAL_CHIPS)
     chips = []
-    for vert_key in sorted(verticals):
+    for vert_key in badge4_vertical_chip_keys(parent_obj):
         chips.append({
             "key": "set_vertical",
-            "label": f"Set to {vert_key}",
+            "label": label_by_key.get(vert_key, vert_key.title()),
             "handler": "resolve_set_vertical",
             "args_schema": [
                 {"name": "vertical", "type": "string", "required": True,

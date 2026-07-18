@@ -592,6 +592,14 @@ class BadgeApplyOptionSerializer(serializers.Serializer):
     args = serializers.DictField(required=False, default=dict)
 
 
+class BadgeBatchResolveSerializer(serializers.Serializer):
+    badge_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        allow_empty=False,
+    )
+    vertical = serializers.CharField()
+
+
 class BadgeEscalateSerializer(serializers.Serializer):
     escalate_to = serializers.IntegerField(
         help_text="User ID who should receive the escalation",

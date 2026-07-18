@@ -386,6 +386,16 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.detect_audit_patterns",
         "schedule": crontab(hour=6, minute=30, day_of_week=1),  # Monday 6:30 AM
     },
+    # Badge-2: Thursday time review badges at 3 PM Central
+    "create-thursday-time-review-badges": {
+        "task": "ai_agents.create_thursday_time_review_badges",
+        "schedule": crontab(hour=15, minute=0, day_of_week=4),
+    },
+    # Badge-2: Friday 5 PM auto-resolve for weekly time review badges
+    "auto-resolve-friday-time-review-badges": {
+        "task": "ai_agents.auto_resolve_friday_time_review_badges",
+        "schedule": crontab(hour=17, minute=0, day_of_week=5),
+    },
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")

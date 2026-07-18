@@ -1389,3 +1389,40 @@ def detect_audit_patterns_task(self):
             )
 
     return {"patterns_created": patterns_created}
+
+
+@shared_task(
+    name="ai_agents.create_thursday_time_review_badges",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def create_thursday_time_review_badges_task(self):
+    """Badge-2: create weekly time review badges every Thursday at 3 PM CT."""
+    from ai_agents.services.time_review import create_thursday_time_review_badges
+
+    result = create_thursday_time_review_badges()
+    logger.info(
+        "Thursday time review badges — created=%s skipped=%s",
+        result["created"],
+        result["skipped"],
+    )
+    return result
+
+
+@shared_task(
+    name="ai_agents.auto_resolve_friday_time_review_badges",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def auto_resolve_friday_time_review_badges_task(self):
+    """Badge-2: auto-resolve open weekly time review badges Friday at 5 PM CT."""
+    from ai_agents.services.time_review import auto_resolve_friday_time_review_badges
+
+    result = auto_resolve_friday_time_review_badges()
+    logger.info(
+        "Friday time review auto-resolve — resolved=%s",
+        result["resolved"],
+    )
+    return result
