@@ -91,13 +91,20 @@ class ProposalInterviewSubmitView(APIView):
             return Response(result, status=status.HTTP_400_BAD_REQUEST)
 
         proposal = result["proposal"]
+        interview = ProposalInterview.objects.filter(id=result.get("interview_id")).first()
+        payload = {
+            "interview_id": result.get("interview_id"),
+            "already_exists": result.get("already_exists", False),
+            "llm_fallback": result.get("llm_fallback", False),
+            "generated_sections": (
+                result.get("generated_sections")
+                or (interview.generated_sections if interview else {})
+            ),
+            "proposal": ProposalSerializer(
+                proposal, context={"request": request}
+            ).data,
+        }
         return Response(
-            {
-                "interview_id": result.get("interview_id"),
-                "already_exists": result.get("already_exists", False),
-                "proposal": ProposalSerializer(
-                    proposal, context={"request": request}
-                ).data,
-            },
+            payload,
             status=status.HTTP_201_CREATED if not result.get("already_exists") else status.HTTP_200_OK,
         )

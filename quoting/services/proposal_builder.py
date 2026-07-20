@@ -29,29 +29,372 @@ def _substitute(text: str, tokens: dict[str, str]) -> str:
     return text
 
 
+def format_section_html(text: str) -> str:
+    """Turn plain multi-paragraph section text into HTML paragraphs for GrapesJS/HTML."""
+    import html as _html
+
+    raw = (text or "").strip()
+    if not raw:
+        return ""
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", raw) if p.strip()]
+    if len(paragraphs) <= 1:
+        paragraphs = [line.strip() for line in raw.split("\n") if line.strip()] or [raw]
+    return "".join(f"<p>{_html.escape(p)}</p>" for p in paragraphs)
+
+
+# Component attribute ids used by seeded templates for narrative sections.
+_SECTION_CONTENT_IDS = {
+    "personal_letter": (
+        "commercial-personal-letter-content",
+        "executive-personal-letter-content",
+        "strategy-personal-letter-content",
+    ),
+    "context": (
+        "ikt08",
+        "commercial-context-content",
+        "executive-context-content",
+        "strategy-context-content",
+    ),
+    "point_of_view": (
+        "commercial-point-of-view-content",
+        "executive-point-of-view-content",
+        "strategy-point-of-view-content",
+    ),
+    "approach": (
+        "idgeg",
+        "commercial-approach-content",
+        "executive-approach-content",
+        "strategy-approach-content",
+    ),
+    "scope_of_work": (
+        "commercial-scope-of-work-content",
+        "executive-scope-of-work-content",
+        "strategy-scope-of-work-content",
+    ),
+    "timeline": (
+        "commercial-timeline-content",
+        "executive-timeline-content",
+        "strategy-timeline-content",
+    ),
+    "terms": (
+        "iua87z",
+        "commercial-terms-content",
+        "executive-terms-content",
+        "strategy-terms-content",
+    ),
+}
+
+
 def _walk_and_inject(node: Any, tokens: dict[str, str]) -> Any:
-    """Recursively walk a GrapesJS component dict and substitute tokens in `content` fields."""
+    """Recursively walk a GrapesJS tree and substitute {{tokens}} in every string."""
     if isinstance(node, dict):
         result = {}
         for k, v in node.items():
-            if k == "content" and isinstance(v, str):
+            if isinstance(v, str):
                 result[k] = _substitute(v, tokens)
             else:
                 result[k] = _walk_and_inject(v, tokens)
         return result
-    elif isinstance(node, list):
+    if isinstance(node, list):
         return [_walk_and_inject(item, tokens) for item in node]
     return node
 
 
+def _force_section_nodes(node: Any, section_html: dict[str, str]) -> Any:
+    """
+    Overwrite known narrative section nodes even if the template lost {{tokens}}.
+    Matches by component attribute id or by exact leftover {{token}} content.
+    """
+    if isinstance(node, list):
+        return [_force_section_nodes(item, section_html) for item in node]
+
+    if not isinstance(node, dict):
+        return node
+
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    node_id = str(attrs.get("id") or "")
+    content = node.get("content") if isinstance(node.get("content"), str) else None
+
+    replacement = None
+    for key, html_value in section_html.items():
+        if not html_value:
+            continue
+        token = f"{{{{{key}}}}}"
+        ids = _SECTION_CONTENT_IDS.get(key, ())
+        if node_id in ids or content == token:
+            replacement = html_value
+            break
+
+    if replacement is not None:
+        # Block containers render HTML; convert bare textnodes to divs.
+        if node.get("type") == "textnode":
+            node = {
+                "type": "default",
+                "tagName": "div",
+                "content": replacement,
+                "components": [],
+            }
+        else:
+            # Clear child textnodes so leftover {{tokens}} / static copy don't win.
+            node = {
+                **node,
+                "content": replacement,
+                "components": [],
+            }
+
+    return {k: _force_section_nodes(v, section_html) for k, v in node.items()}
+
+
 def inject_grapes_content(template_json: dict, tokens: dict[str, str]) -> dict:
     """Return a new GrapesJS JSON dict with all {{token}} placeholders replaced."""
-    return _walk_and_inject(copy.deepcopy(template_json), tokens)
+    cloned = copy.deepcopy(template_json)
+    injected = _walk_and_inject(cloned, tokens)
+
+    section_keys = (
+        "personal_letter",
+        "context",
+        "point_of_view",
+        "approach",
+        "scope_of_work",
+        "timeline",
+        "terms",
+    )
+    section_html = {
+        key: format_section_html(tokens.get(key, ""))
+        for key in section_keys
+        if tokens.get(key)
+    }
+    if section_html:
+        injected = _force_section_nodes(injected, section_html)
+    return injected
 
 
 def inject_html_content(template_html: str, tokens: dict[str, str]) -> str:
     """Return the HTML string with all {{token}} placeholders replaced."""
-    return _substitute(template_html, tokens)
+    html_tokens = dict(tokens)
+    for key in (
+        "personal_letter",
+        "context",
+        "point_of_view",
+        "approach",
+        "scope_of_work",
+        "timeline",
+        "terms",
+        "intro_letter",
+        "opportunity_summary",
+    ):
+        if key in html_tokens and html_tokens[key]:
+            # Avoid double-wrapping if already HTML.
+            val = str(html_tokens[key])
+            if "<p>" not in val:
+                html_tokens[key] = format_section_html(val)
+    return _substitute(template_html, html_tokens)
+
+
+def build_interview_narrative_html(
+    *,
+    title: str,
+    client_name: str,
+    sections: dict[str, str],
+) -> str:
+    """Self-contained HTML proposal body so Q&A content is always visible."""
+    import html as _html
+
+    parts = [
+        "<article class='lfb-interview-proposal' "
+        "style='font-family:Georgia,serif;max-width:800px;margin:0 auto;padding:32px;"
+        "color:#0f172a;line-height:1.7'>",
+        f"<h1 style='font-size:32px;line-height:1.2'>{_html.escape(title or 'Proposal')}</h1>",
+        f"<p style='color:#64748b'>Prepared for {_html.escape(client_name or 'Client')}</p>",
+    ]
+    labels = [
+        ("personal_letter", "Personal Letter"),
+        ("context", "Context"),
+        ("point_of_view", "Point of View"),
+        ("approach", "Approach"),
+        ("scope_of_work", "Scope of Work"),
+        ("timeline", "Timeline"),
+        ("terms", "Terms"),
+    ]
+    for key, label in labels:
+        body = format_section_html(sections.get(key, ""))
+        if not body:
+            continue
+        parts.append("<section style='margin:28px 0'>")
+        parts.append(
+            f"<h2 style='font-size:22px;margin:0 0 12px'>{_html.escape(label)}</h2>"
+        )
+        parts.append(body)
+        parts.append("</section>")
+    parts.append("</article>")
+    return "\n".join(parts)
+
+
+def _find_section_parent_list(node: Any) -> list | None:
+    """Locate the GrapesJS components list that holds top-level <section> nodes."""
+    if isinstance(node, dict):
+        comps = node.get("components")
+        if isinstance(comps, list) and any(
+            isinstance(c, dict) and c.get("tagName") == "section" for c in comps
+        ):
+            return comps
+        for child in comps or []:
+            found = _find_section_parent_list(child)
+            if found is not None:
+                return found
+    elif isinstance(node, list):
+        for child in node:
+            found = _find_section_parent_list(child)
+            if found is not None:
+                return found
+    return None
+
+
+def prepend_interview_narrative_section(
+    template_json: dict,
+    *,
+    title: str,
+    client_name: str,
+    sections: dict[str, str],
+) -> dict:
+    """
+    Insert a Q&A narrative block near the top of the GrapesJS page so the editor
+    always shows interview-specific content (not just static template chrome).
+    """
+    import html as _html
+
+    cloned = copy.deepcopy(template_json)
+    pages = cloned.get("pages") or []
+    if not pages:
+        return cloned
+
+    root = (pages[0].get("frames") or [{}])[0].get("component")
+    parent = _find_section_parent_list(root)
+    if parent is None:
+        return cloned
+
+    body_parts = []
+    labels = [
+        ("personal_letter", "Personal Letter"),
+        ("context", "Context / Opportunity"),
+        ("point_of_view", "Point of View"),
+        ("approach", "Approach"),
+        ("scope_of_work", "Scope of Work"),
+        ("timeline", "Timeline"),
+        ("terms", "Terms"),
+    ]
+    for key, label in labels:
+        text = (sections.get(key) or "").strip()
+        if not text:
+            continue
+        body_parts.append(
+            {
+                "type": "default",
+                "tagName": "div",
+                "style": {"marginBottom": "24px"},
+                "components": [
+                    {
+                        "type": "text",
+                        "tagName": "h3",
+                        "style": {
+                            "fontSize": "18px",
+                            "margin": "0 0 8px",
+                            "color": "#0f172a",
+                        },
+                        "components": [
+                            {"type": "textnode", "content": label},
+                        ],
+                    },
+                    {
+                        "type": "default",
+                        "tagName": "div",
+                        "content": format_section_html(text),
+                        "style": {
+                            "fontSize": "15px",
+                            "lineHeight": "1.7",
+                            "color": "#334155",
+                        },
+                        "components": [],
+                    },
+                ],
+            }
+        )
+
+    if not body_parts:
+        return cloned
+
+    narrative = {
+        "type": "default",
+        "tagName": "section",
+        "attributes": {
+            "id": "lfb-interview-narrative",
+            "data-template-row-id": "interview-narrative",
+        },
+        "style": {
+            "padding": "40px 60px",
+            "backgroundColor": "#ffffff",
+            "borderBottom": "1px solid #e2e8f0",
+        },
+        "components": [
+            {
+                "type": "default",
+                "tagName": "div",
+                "style": {"maxWidth": "800px", "margin": "0 auto"},
+                "components": [
+                    {
+                        "type": "text",
+                        "tagName": "p",
+                        "style": {
+                            "margin": "0 0 8px",
+                            "fontSize": "12px",
+                            "letterSpacing": ".12em",
+                            "textTransform": "uppercase",
+                            "color": "#64748b",
+                        },
+                        "components": [
+                            {
+                                "type": "textnode",
+                                "content": "From interview answers",
+                            }
+                        ],
+                    },
+                    {
+                        "type": "text",
+                        "tagName": "h2",
+                        "style": {
+                            "margin": "0 0 8px",
+                            "fontSize": "28px",
+                            "color": "#0f172a",
+                        },
+                        "components": [
+                            {
+                                "type": "textnode",
+                                "content": _html.escape(title or "Proposal"),
+                            }
+                        ],
+                    },
+                    {
+                        "type": "text",
+                        "tagName": "p",
+                        "style": {"margin": "0 0 24px", "color": "#64748b"},
+                        "components": [
+                            {
+                                "type": "textnode",
+                                "content": (
+                                    f"Prepared for {_html.escape(client_name or 'Client')}"
+                                ),
+                            }
+                        ],
+                    },
+                    *body_parts,
+                ],
+            }
+        ],
+    }
+
+    insert_at = 1 if parent else 0
+    parent.insert(min(insert_at, len(parent)), narrative)
+    return cloned
 
 
 # ---------------------------------------------------------------------------

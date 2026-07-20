@@ -1,0 +1,337 @@
+"""
+Shared proposal section generation for QuoteAgent tools and ProposalInterview.
+
+Canonical path:
+  compose_rules_prompt → get_opus_llm → compact JSON prompt → json.loads
+
+Callers:
+  - GenerateProposalSectionsTool (quote-backed, caches for HITL create)
+  - quoting.services.proposal_interview (quote or standalone + answer merge)
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any, Optional
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from ai_agents.utils.llm_content import coerce_to_text
+
+logger = logging.getLogger(__name__)
+
+SECTION_KEYS = (
+    "personal_letter",
+    "context",
+    "point_of_view",
+    "approach",
+    "scope_of_work",
+    "timeline",
+    "terms",
+)
+
+
+def _parse_llm_json_object(content: Any) -> dict[str, Any]:
+    """Parse LLM JSON, tolerating markdown fences and trailing prose."""
+    raw = coerce_to_text(content).strip()
+    if raw.startswith("```"):
+        raw = raw.split("```")[1]
+        if raw.lstrip().lower().startswith("json"):
+            raw = raw.lstrip()[4:]
+    raw = raw.strip().rstrip("```").strip()
+    if not raw:
+        raise ValueError("Empty LLM JSON payload")
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        start, end = raw.find("{"), raw.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        parsed = json.loads(raw[start : end + 1])
+    if not isinstance(parsed, dict):
+        raise ValueError("LLM JSON payload is not an object")
+    return parsed
+
+
+_SYSTEM_VOICE = (
+    "You are a senior proposal writer for LFB (Loaded For Bear), a creative agency "
+    "in Memphis, TN. Founder: Michael Carpenter. Write narrative proposal sections "
+    "in Michael's voice — professional, conversational, confident, direct. "
+    "Each section must be substantive and specific to this client (3–5 paragraphs "
+    "except timeline). Plain text only; use \\n\\n between paragraphs. No markdown."
+)
+
+_SECTION_SPEC = (
+    "Return ONLY valid JSON with keys: "
+    "personal_letter, context, point_of_view, approach, scope_of_work, timeline, terms.\n"
+    "- personal_letter: warm letter to contact first name; end with Best,\\nMichael\n"
+    "- context: why this matters now for the client\n"
+    "- point_of_view: LFB's opinionated POV (use interview lfb_pov when provided)\n"
+    "- approach: how LFB will execute (phases / pillars)\n"
+    "- scope_of_work: concrete deliverables + exclusions\n"
+    "- timeline: phases / dates from inputs\n"
+    "- terms: assumptions, payment, out-of-scope at $200/hr, lead times, IP"
+)
+
+
+def build_quote_context_text(quote) -> str:
+    """Compact quote summary for the section-generation prompt."""
+    from decimal import Decimal
+
+    def _fmt(value) -> str:
+        if value is None:
+            return "$0.00"
+        try:
+            return f"${Decimal(str(value)):,.2f}"
+        except Exception:
+            return str(value)
+
+    lines = [
+        f"Quote: {quote.code}",
+        f"Client: {quote.client.name if quote.client else 'Unknown'}",
+        f"Title: {quote.title or 'Merchandise Proposal'}",
+        f"Subtotal: {_fmt(quote.subtotal)}",
+        f"Tax: {_fmt(quote.tax_amount)}",
+        f"Total: {_fmt(quote.total)}",
+        "",
+        "Line Items:",
+    ]
+    for li in quote.line_items.select_related("product", "vendor", "pricing_rule").all():
+        product_name = li.product.name[:60] if li.product else li.description or "Item"
+        vendor_name = li.vendor.name if li.vendor else "LFB"
+        lines.append(
+            f"  - {li.quantity}× {product_name} ({li.category or '—'}) "
+            f"@ {_fmt(li.client_unit_price)}/unit = {_fmt(li.line_total)} | Vendor: {vendor_name}"
+        )
+
+    service_lines = list(quote.service_lines.all())
+    if service_lines:
+        lines.append("")
+        lines.append("Service Lines:")
+        for svc in service_lines:
+            lines.append(f"  - {svc.description}: {_fmt(svc.line_total)}")
+
+    return "\n".join(lines)
+
+
+def extract_section_dict(payload: dict[str, Any] | None) -> dict[str, str]:
+    """Keep only non-empty string section keys."""
+    if not payload:
+        return {}
+    out: dict[str, str] = {}
+    for key in SECTION_KEYS:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            out[key] = value.strip()
+    return out
+
+
+def generic_fallback_sections(
+    *,
+    client_name: str,
+    contact_name: str,
+) -> dict[str, str]:
+    """Soft boilerplate used when LLM fails and no interview answers exist."""
+    return {
+        "personal_letter": (
+            f"Dear {contact_name},\n\n"
+            "Thank you for the opportunity to work together. We are pleased to present "
+            "this proposal for your upcoming project.\n\n"
+            "Best,\nMichael"
+        ),
+        "context": (
+            f"Based on our conversations, {client_name} is at an important "
+            "inflection point. The timing is right to invest in this work."
+        ),
+        "point_of_view": (
+            "The typical approach to this kind of work falls short because it treats "
+            "the problem as a one-time project rather than building lasting infrastructure."
+        ),
+        "approach": (
+            "LFB will execute this in clearly defined phases, each building on the last. "
+            "Our approach prioritizes sustainable results over quick fixes."
+        ),
+        "scope_of_work": (
+            "Deliverables will be organized by category and confirmed during the "
+            "discovery phase."
+        ),
+        "timeline": "Timeline to be confirmed during kickoff.",
+        "terms": (
+            "A 50% deposit is required to begin. The remaining balance is "
+            "due upon delivery. This proposal is valid for 30 days."
+        ),
+    }
+
+
+def _build_why_now_from_answers(answers: dict[str, Any] | None) -> str:
+    if not answers:
+        return ""
+    catalyst = (answers.get("catalyst") or "").strip()
+    referrer = (answers.get("referrer_name") or "").strip()
+    if catalyst == "referral" and referrer:
+        return f"Referral from {referrer}"
+    if catalyst:
+        return catalyst.replace("_", " ")
+    return ""
+
+
+def generate_proposal_sections(
+    *,
+    client_name: str,
+    contact_name: str,
+    project_type: str = "other",
+    quote=None,
+    quote_id: Optional[int] = None,
+    project_description: Optional[str] = None,
+    why_now: Optional[str] = None,
+    client_industry: Optional[str] = None,
+    tone: Optional[str] = None,
+    interview_context: Optional[str] = None,
+    prefer_empty_on_failure: bool = False,
+) -> dict[str, Any]:
+    """
+    Generate the 7 narrative proposal sections.
+
+    Returns:
+      {
+        "success": bool,
+        "sections": dict[str, str],          # full section text
+        "section_previews": dict[str, str],
+        "llm_fallback": bool,
+        "client_name": str,
+        "project_type": str,
+        "quote_id": int | None,
+        "error": str | None,
+      }
+    """
+    from ai_agents.agents.base import get_opus_llm
+    from ai_agents.services.proposal_skills import compose_rules_prompt
+
+    resolved_project_type = project_type or "other"
+    resolved_client = (client_name or "").strip() or "Valued Client"
+    resolved_contact = (contact_name or "").strip() or resolved_client.split()[0]
+
+    # Lazy-load quote when only an id was provided.
+    if quote is None and quote_id:
+        from quoting.models import Quote
+
+        try:
+            quote = Quote.objects.select_related("client", "prepared_by").prefetch_related(
+                "line_items__product", "line_items__vendor", "service_lines"
+            ).get(id=quote_id)
+        except Quote.DoesNotExist:
+            return {
+                "success": False,
+                "error": f"Quote {quote_id} not found",
+                "sections": {},
+                "section_previews": {},
+                "llm_fallback": False,
+                "client_name": resolved_client,
+                "project_type": resolved_project_type,
+                "quote_id": quote_id,
+            }
+
+    quote_context = ""
+    resolved_quote_id = quote_id
+    if quote is not None:
+        quote_context = build_quote_context_text(quote)
+        resolved_quote_id = getattr(quote, "id", quote_id)
+        if not (client_name or "").strip() and getattr(quote, "client", None):
+            resolved_client = quote.client.name or resolved_client
+        if not (contact_name or "").strip():
+            resolved_contact = resolved_client.split()[0]
+
+    rules_prompt = compose_rules_prompt(project_type=resolved_project_type)
+
+    system_parts = [_SYSTEM_VOICE]
+    if rules_prompt:
+        # Keep rules, but avoid blowing the prompt — take a compact slice if huge.
+        system_parts.append(rules_prompt if len(rules_prompt) < 12000 else rules_prompt[:12000])
+    if tone:
+        system_parts.append(f"Tone guidance: {tone}")
+    if interview_context:
+        system_parts.append(
+            "Interview answers are the SOURCE OF TRUTH. Ground every section in them — "
+            "do not invent a generic agency pitch.\n\n"
+            f"{interview_context}"
+        )
+    system_parts.append(_SECTION_SPEC)
+    system = "\n\n".join(system_parts)
+
+    human_parts = [
+        f"Client company: {resolved_client}",
+        f"Client contact (first name): {resolved_contact}",
+        f"Project type: {resolved_project_type}",
+    ]
+    if quote_context:
+        human_parts.append(f"Quote summary:\n{quote_context}")
+    if project_description:
+        human_parts.append(f"Project description: {project_description}")
+    if why_now:
+        human_parts.append(f"Why now: {why_now}")
+    if client_industry:
+        human_parts.append(f"Client industry: {client_industry}")
+    human_parts.append("Write the proposal JSON now.")
+    human = "\n\n".join(human_parts)
+
+    llm_fallback = False
+    sections: dict[str, str] = {}
+
+    try:
+        llm = get_opus_llm(temperature=0.4, max_tokens=6000)
+        response = llm.invoke(
+            [SystemMessage(content=system), HumanMessage(content=human)]
+        )
+        parsed = _parse_llm_json_object(response.content)
+        sections = extract_section_dict(parsed)
+        if not sections:
+            raise ValueError("LLM returned no usable section keys")
+    except Exception as exc:
+        logger.warning(
+            "Proposal section generation failed (quote_id=%s): %s",
+            resolved_quote_id,
+            exc,
+        )
+        llm_fallback = True
+        if prefer_empty_on_failure or interview_context:
+            sections = {}
+        else:
+            sections = generic_fallback_sections(
+                client_name=resolved_client,
+                contact_name=resolved_contact,
+            )
+
+    # Backward-compat aliases for older templates / agents.
+    if sections:
+        sections.setdefault("intro_letter", sections.get("personal_letter", ""))
+        sections.setdefault("opportunity_summary", sections.get("context", ""))
+
+    previews = {
+        k: (v[:120] + "..." if len(v) > 120 else v)
+        for k, v in sections.items()
+        if k in SECTION_KEYS
+    }
+
+    return {
+        "success": True,
+        "sections": sections,
+        "section_previews": previews,
+        "sections_generated": list(sections.keys()),
+        "total_chars": sum(len(v) for v in sections.values() if isinstance(v, str)),
+        "llm_fallback": llm_fallback,
+        "client_name": resolved_client,
+        "project_type": resolved_project_type,
+        "quote_id": resolved_quote_id,
+        "error": None,
+        "note": (
+            "LLM unavailable; used fallback sections."
+            if llm_fallback
+            else "Full sections ready for proposal creation."
+        ),
+    }
+
+
+def why_now_from_interview_answers(answers: dict[str, Any] | None) -> str:
+    """Public helper so interview callers map catalyst correctly (not lfb_pov)."""
+    return _build_why_now_from_answers(answers)
