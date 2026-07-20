@@ -391,9 +391,6 @@ class Product(ModelMixin):
         default=0,
         help_text="Minimum order quantity for the product",
     )
-    supplier_image_url = models.URLField(
-        blank=True, null=True, help_text="Image URL from the vendor"
-    )
 
     objects: ProductModelManager = ProductModelManager()
 
@@ -420,10 +417,10 @@ class Product(ModelMixin):
         #     stock_movement.save(update_product=False)
         return instance
 
-    def delete(self, *args, **kwargs):
-        self.is_active = False
-        self.save()
-        return self
+    # def delete(self, *args, **kwargs):
+    #     self.is_active = False
+    #     self.save()
+    #     return self
 
     def _validate_additional_info(self):
         if self.additional_info is None:

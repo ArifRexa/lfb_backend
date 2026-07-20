@@ -4,15 +4,14 @@ from django.db import migrations
 
 
 class Migration(migrations.Migration):
-
     dependencies = [
-        ('inventory', '0017_product_vendor_image_url'),
+        ("inventory", "0017_product_vendor_image_url"),
     ]
 
     operations = [
         migrations.RenameField(
-            model_name='product',
-            old_name='vendor_image_url',
-            new_name='supplier_image_url',
+            model_name="product",
+            old_name="vendor_image_url",
+            new_name="supplier_image_url",
         ),
     ]

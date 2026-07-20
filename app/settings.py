@@ -502,72 +502,51 @@ SECURE_PROXY_SSL_HEADER = (
 )
 
 # Storage Settings
-# if not DEBUG:
-#     STORAGES = {
-#         "default": {
-#             "BACKEND": "storages.backends.s3.S3Storage",
-#             "OPTIONS": {
-#                 "file_overwrite": False,
-#                 "location": "media",
-#             },
-#         },
-#         "staticfiles": {
-#             "BACKEND": "storages.backends.s3.S3Storage",
-#             "OPTIONS": {
-#                 # "file_overwrite": True,
-#                 "location": "static",
-#             },
-#         },
-#     }
-#     AWS_STORAGE_BUCKET_NAME = ""
-#     AWS_S3_REGION_NAME = "us-east-2"
-#     AWS_S3_CUSTOM_DOMAIN = f"{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com"
-#     STATIC_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/static/"
-# else:
-#     STATIC_URL = "static/"
-#     MEDIA_URL = "media/"
-#     MEDIA_ROOT = "media"
-#     STATIC_ROOT = "staticfiles"
-
-STORAGES = {
-    "default": {
-        "BACKEND": "storages.backends.s3.S3Storage",
-        "OPTIONS": {
-            "access_key": os.getenv("AWS_ACCESS_KEY_ID"),
-            "secret_key": os.getenv("AWS_SECRET_ACCESS_KEY"),
-            "bucket_name": os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage"),
-            "endpoint_url": os.getenv(
-                "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
-            ),
-            "region_name": os.getenv("AWS_S3_REGION_NAME", "us-east-005"),
-            "addressing_style": "path",
-            "signature_version": "s3v4",
-            "file_overwrite": False,
-            "querystring_auth": False,
-            "querystring_expire": 3600,
-        },
-    },
-    "staticfiles": {
-        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",  # local storage for static files
-        "OPTIONS": {
-            # "file_overwrite": True,
-            "location": "staticfiles",
-        },
-    },
-}
-AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage")
-AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-AWS_S3_ENDPOINT_URL = os.getenv(
-    "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
-)
-AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "us-east-005")
-AWS_S3_SIGNATURE_VERSION = "s3v4"
-# STATIC_URL = f"https://{AWS_S3_ENDPOINT_URL}/static/"
 STATIC_URL = "/static/"
 MEDIA_URL = "/media/"
-MEDIA_ROOT = "/"
+MEDIA_ROOT = BASE_DIR / "media"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+if DEBUG:
+    STORAGES = {
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
+else:
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "access_key": os.getenv("AWS_ACCESS_KEY_ID"),
+                "secret_key": os.getenv("AWS_SECRET_ACCESS_KEY"),
+                "bucket_name": os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage"),
+                "endpoint_url": os.getenv(
+                    "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
+                ),
+                "region_name": os.getenv("AWS_S3_REGION_NAME", "us-east-005"),
+                "addressing_style": "path",
+                "signature_version": "s3v4",
+                "file_overwrite": False,
+                "querystring_auth": False,
+                "querystring_expire": 3600,
+            },
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
+    AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage")
+    AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
+    AWS_S3_ENDPOINT_URL = os.getenv(
+        "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
+    )
+    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "us-east-005")
+    AWS_S3_SIGNATURE_VERSION = "s3v4"
 
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 ASGI_APPLICATION = "app.asgi.application"

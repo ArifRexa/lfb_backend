@@ -10,7 +10,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import decorators, response, status
+from rest_framework import decorators, parsers, response, status
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -50,6 +50,7 @@ from inventory.serializers import (
     InventoryLocationSerializer,
     ListProductSerializer,
     LocationSerializer,
+    ProductImageUploadSerializer,
     ProductSerializer,
     ProductVariantOrderRowSerializer,
     ProductVariantSerializer,
@@ -90,6 +91,7 @@ class ProductViewSet(BaseModelViewSet):
         "cr_stock_movements": StockMovementSerializer,
         "list_mini": ListProductSerializer,
         "list_variants": ProductVariantSerializer,
+        "upload_image": ProductImageUploadSerializer,
     }
     ordering = ["name"]
     ordering_fields = ["name", "brand", "category", "created_at", "updated_at"]
@@ -100,6 +102,39 @@ class ProductViewSet(BaseModelViewSet):
         if self.action == "list":
             qs = qs.filter(parent__isnull=True)
         return qs
+
+    @decorators.action(
+        methods=["put"],
+        detail=True,
+        url_name="upload_image",
+        url_path="upload-image",
+        parser_classes=[parsers.MultiPartParser],
+    )
+    def upload_image(self, request, pk):
+        product = self.get_object()
+        serializer = self.get_serializer(
+            data={"image": request.data.get("image")},
+            context={**self.get_serializer_context(), "target_product": product},
+        )
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save()
+        return response.Response(serializer.to_representation(instance))
+
+    @decorators.action(
+        methods=["delete"],
+        detail=True,
+        url_name="delete_image",
+        url_path="delete-image",
+    )
+    def delete_image(self, request, pk):
+        product = self.get_object()
+        if product.image:
+            product.image.delete(save=False)
+        product.image = None
+        product.save()
+        return response.Response(
+            {"product": product.id, "image": None},
+        )
 
     @decorators.action(
         methods=["get"],
@@ -662,3 +697,4 @@ class FinishedProductViewSet(BaseModelViewSet):
         ]:
             qs = qs.filter(Q(client=user) | Q(company=user.company))
         return qs
+
