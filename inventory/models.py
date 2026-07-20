@@ -391,6 +391,9 @@ class Product(ModelMixin):
         default=0,
         help_text="Minimum order quantity for the product",
     )
+    supplier_image_url = models.URLField(
+        blank=True, null=True, help_text="Image URL from the vendor"
+    )
 
     objects: ProductModelManager = ProductModelManager()
 

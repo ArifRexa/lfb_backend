@@ -580,6 +580,8 @@ class ListProductSerializer(ClientProductNameSerializer):
             "color",
             "created_at",
             "updated_at",
+            "minimum_order_quantity",
+            "supplier_image_url",
         ]
         model = Product
 
@@ -608,6 +610,8 @@ class ProductOnlyMiniSerializer(ClientProductNameSerializer):
             "supplier",
             "unit_weight",
             "color",
+            "supplier_image_url",
+            "minimum_order_quantity",
         ]
 
 
