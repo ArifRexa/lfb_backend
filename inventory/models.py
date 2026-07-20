@@ -25,6 +25,7 @@ from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
 
+from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from inventory.constants import MovementTypeChoices, SourceChoices, VariantTypeChoices
 from inventory.integration.shopify import (
@@ -35,7 +36,7 @@ from inventory.integration.shopify import (
     set_inventory_quantities,
     sync_product_with_variants,
 )
-from inventory.schemas import ProductAdditionalInfo
+from inventory.schemas import ProductAdditionalInfo, ProductCaseInfoSchema
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from user.constants import UserRoleChoices
@@ -390,6 +391,13 @@ class Product(ModelMixin):
     minimum_order_quantity = models.PositiveIntegerField(
         default=0,
         help_text="Minimum order quantity for the product",
+    )
+
+    case_info = SchemaField(
+        schema=ProductCaseInfoSchema,
+        help_text="Case information for the product",
+        blank=True,
+        null=True,
     )
 
     objects: ProductModelManager = ProductModelManager()
