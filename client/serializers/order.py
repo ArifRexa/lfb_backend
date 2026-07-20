@@ -24,6 +24,21 @@ class OrderItemSerializer(BaseModelSerializer):
         extra_kwargs = {"order": {"required": False}}
         validators = []
 
+    def validate(self, attrs):
+        quantity = attrs.get("quantity", getattr(self.instance, "quantity", None))
+        product = attrs.get("product", getattr(self.instance, "product", None))
+        if product is not None and quantity is not None:
+            moq = product.minimum_order_quantity
+            if quantity < moq:
+                raise serializers.ValidationError(
+                    {
+                        "quantity": (
+                            f"The quantity must be greater than or equal to {moq}"
+                        )
+                    }
+                )
+        return attrs
+
 
 class OrderSerializer(BaseModelSerializer):
     @property
