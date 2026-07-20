@@ -387,6 +387,11 @@ class Product(ModelMixin):
         help_text="blank '' (default for existing variants) or 'finished'",
     )
 
+    minimum_order_quantity = models.PositiveIntegerField(
+        default=0,
+        help_text="Minimum order quantity for the product",
+    )
+
     objects: ProductModelManager = ProductModelManager()
 
     class Meta:
@@ -411,6 +416,11 @@ class Product(ModelMixin):
         # if stock_movement := self.build_stock_movement():
         #     stock_movement.save(update_product=False)
         return instance
+
+    def delete(self, *args, **kwargs):
+        self.is_active = False
+        self.save()
+        return self
 
     def _validate_additional_info(self):
         if self.additional_info is None:
