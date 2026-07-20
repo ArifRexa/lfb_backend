@@ -229,6 +229,8 @@ class CreateProposalFromQuoteTool(BaseTool):
             inject_html_content,
             build_line_items_html,
             build_service_lines_html,
+            build_quote_investment_html,
+            ensure_quote_investment_section,
             determine_investment_section_type,
         )
 
@@ -345,9 +347,15 @@ class CreateProposalFromQuoteTool(BaseTool):
             ),
         }
 
-        # Inject tokens into template
+        # Inject tokens into template and ensure Investment / quote pricing section exists
         populated_json = inject_grapes_content(tmpl.json_design or {}, tokens)
-        populated_html = inject_html_content(tmpl.html_design or "", tokens)
+        populated_json = ensure_quote_investment_section(populated_json, tokens)
+        template_html = inject_html_content(tmpl.html_design or "", tokens)
+        investment_html = build_quote_investment_html(tokens)
+        if investment_html and "data-proposal-quote-section" not in (template_html or ""):
+            populated_html = f"{template_html}\n{investment_html}" if template_html.strip() else investment_html
+        else:
+            populated_html = template_html
 
         # Create Proposal record
         with transaction.atomic():

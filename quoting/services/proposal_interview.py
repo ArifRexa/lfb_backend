@@ -560,6 +560,8 @@ def _compose_interview_designs(
     """Inject tokens + always attach a visible Q&A narrative block."""
     from quoting.services.proposal_builder import (
         build_interview_narrative_html,
+        build_quote_investment_html,
+        ensure_quote_investment_section,
         inject_grapes_content,
         inject_html_content,
         prepend_interview_narrative_section,
@@ -574,16 +576,21 @@ def _compose_interview_designs(
         client_name=tokens.get("client_name") or _resolve_client_name(interview),
         sections=section_map,
     )
+    if interview.quote_id:
+        populated_json = ensure_quote_investment_section(populated_json, tokens)
+
     narrative_html = build_interview_narrative_html(
         title=tokens.get("title") or interview.title or "Proposal",
         client_name=tokens.get("client_name") or _resolve_client_name(interview),
         sections=section_map,
     )
     template_html = inject_html_content(tmpl.html_design or "", tokens)
-    # Prefer narrative HTML so preview always shows Q&A-specific copy.
-    populated_html = narrative_html if narrative_html.strip() else template_html
-    if template_html.strip() and narrative_html.strip():
-        populated_html = narrative_html + "\n" + template_html
+    investment_html = (
+        build_quote_investment_html(tokens) if interview.quote_id else ""
+    )
+
+    parts = [p for p in (narrative_html, investment_html, template_html) if (p or "").strip()]
+    populated_html = "\n".join(parts) if parts else template_html
     return populated_json, populated_html, tokens
 
 

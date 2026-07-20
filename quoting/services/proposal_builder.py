@@ -166,6 +166,10 @@ def inject_grapes_content(template_json: dict, tokens: dict[str, str]) -> dict:
     }
     if section_html:
         injected = _force_section_nodes(injected, section_html)
+
+    # Quote pricing HTML must live on div.content, not textnodes.
+    if tokens.get("line_items_html") or tokens.get("service_lines_html"):
+        injected = _force_quote_html_nodes(injected, tokens)
     return injected
 
 
@@ -395,6 +399,262 @@ def prepend_interview_narrative_section(
     insert_at = 1 if parent else 0
     parent.insert(min(insert_at, len(parent)), narrative)
     return cloned
+
+
+def build_quote_investment_html(tokens: dict[str, str]) -> str:
+    """Standalone Investment HTML block for quote-backed proposals."""
+    import html as _html
+
+    line_items = tokens.get("line_items_html") or ""
+    service_lines = tokens.get("service_lines_html") or ""
+    if not line_items and not service_lines and not tokens.get("total"):
+        return ""
+
+    title = _html.escape(tokens.get("title") or "Investment")
+    quote_code = _html.escape(tokens.get("quote_code") or "")
+    subtotal = _html.escape(tokens.get("subtotal") or "$0.00")
+    tax = _html.escape(tokens.get("tax") or "$0.00")
+    total = _html.escape(tokens.get("total") or "$0.00")
+    valid_until = _html.escape(tokens.get("valid_until") or "TBD")
+
+    meta = []
+    if quote_code:
+        meta.append(f"Quote {quote_code}")
+    if valid_until:
+        meta.append(f"Valid until {valid_until}")
+    meta_line = " · ".join(meta)
+
+    return (
+        '<section data-proposal-quote-section="true" data-template-row-id="investment" '
+        'style="padding:40px 60px;background:#ffffff;border-top:1px solid #e2e8f0">'
+        '<div style="max-width:900px;margin:0 auto">'
+        f'<p style="margin:0 0 8px;font-size:12px;letter-spacing:.12em;text-transform:uppercase;'
+        f'color:#64748b">Investment</p>'
+        f'<h2 style="margin:0 0 8px;font-size:28px;color:#0f172a">{title}</h2>'
+        f'<p style="margin:0 0 20px;color:#64748b">{meta_line}</p>'
+        f"{line_items}"
+        f"{service_lines}"
+        '<div style="margin-top:16px;font-size:15px;color:#0f172a">'
+        f"<strong>Subtotal:</strong> {subtotal} &nbsp;|&nbsp; "
+        f"<strong>Tax:</strong> {tax} &nbsp;|&nbsp; "
+        f"<strong>Total:</strong> {total}"
+        "</div></div></section>"
+    )
+
+
+def _json_has_investment_section(node: Any) -> bool:
+    """True if GrapesJS tree already has an investment / quote pricing section."""
+    if isinstance(node, dict):
+        attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+        row_id = str(attrs.get("data-template-row-id") or "")
+        node_id = str(attrs.get("id") or "")
+        if row_id == "investment" or node_id in {"iiv-section", "iiv-line-items"}:
+            return True
+        if attrs.get("data-proposal-quote-section"):
+            return True
+        content = node.get("content") if isinstance(node.get("content"), str) else ""
+        if "line-items" in content or "{{line_items_html}}" in content:
+            return True
+        for child in node.get("components") or []:
+            if _json_has_investment_section(child):
+                return True
+        for v in node.values():
+            if isinstance(v, (dict, list)) and _json_has_investment_section(v):
+                return True
+    elif isinstance(node, list):
+        return any(_json_has_investment_section(item) for item in node)
+    return False
+
+
+def make_investment_section_component(tokens: dict[str, str]) -> dict:
+    """GrapesJS Investment section with quote tables + totals."""
+    line_items = tokens.get("line_items_html") or ""
+    service_lines = tokens.get("service_lines_html") or ""
+    return {
+        "type": "default",
+        "tagName": "section",
+        "attributes": {
+            "id": "iiv-section",
+            "data-template-row-id": "investment",
+            "data-proposal-quote-section": "true",
+        },
+        "style": {
+            "padding": "40px 60px",
+            "backgroundColor": "#ffffff",
+            "borderTop": "1px solid #e2e8f0",
+        },
+        "components": [
+            {
+                "type": "default",
+                "tagName": "div",
+                "style": {"maxWidth": "900px", "margin": "0 auto"},
+                "components": [
+                    {
+                        "type": "text",
+                        "tagName": "p",
+                        "style": {
+                            "margin": "0 0 8px",
+                            "fontSize": "12px",
+                            "letterSpacing": ".12em",
+                            "textTransform": "uppercase",
+                            "color": "#64748b",
+                        },
+                        "components": [{"type": "textnode", "content": "Investment"}],
+                    },
+                    {
+                        "type": "text",
+                        "tagName": "h2",
+                        "style": {
+                            "margin": "0 0 8px",
+                            "fontSize": "28px",
+                            "color": "#0f172a",
+                        },
+                        "components": [
+                            {
+                                "type": "textnode",
+                                "content": tokens.get("title") or "Investment",
+                            }
+                        ],
+                    },
+                    {
+                        "type": "default",
+                        "tagName": "div",
+                        "attributes": {"id": "iiv-line-items"},
+                        "content": line_items,
+                        "components": [],
+                    },
+                    {
+                        "type": "default",
+                        "tagName": "div",
+                        "attributes": {"id": "iiv-service-lines"},
+                        "content": service_lines,
+                        "components": [],
+                    },
+                    {
+                        "type": "default",
+                        "tagName": "div",
+                        "attributes": {"id": "iiv-totals"},
+                        "style": {"marginTop": "16px", "fontSize": "15px"},
+                        "components": [
+                            {
+                                "type": "textnode",
+                                "content": (
+                                    f"Subtotal: {tokens.get('subtotal') or '$0.00'} | "
+                                    f"Tax: {tokens.get('tax') or '$0.00'} | "
+                                    f"Total: {tokens.get('total') or '$0.00'}"
+                                ),
+                            }
+                        ],
+                    },
+                ],
+            }
+        ],
+    }
+
+
+def ensure_quote_investment_section(
+    template_json: dict,
+    tokens: dict[str, str],
+) -> dict:
+    """
+    Ensure quote-backed proposals include an Investment / quote pricing section.
+
+    If the template already has an investment block, leave it (tokens should already
+    be injected). Otherwise insert a full section before Terms / near the end.
+    """
+    line_items = tokens.get("line_items_html") or ""
+    service_lines = tokens.get("service_lines_html") or ""
+    has_pricing = bool(line_items or service_lines or tokens.get("quote_code") or tokens.get("total"))
+    if not has_pricing:
+        return template_json
+
+    cloned = copy.deepcopy(template_json)
+    if _json_has_investment_section(cloned):
+        # Still force HTML into known investment content nodes (textnodes can't render tables).
+        return _force_quote_html_nodes(cloned, tokens)
+
+    pages = cloned.get("pages") or []
+    if not pages:
+        return cloned
+    root = (pages[0].get("frames") or [{}])[0].get("component")
+    parent = _find_section_parent_list(root)
+    if parent is None:
+        return cloned
+
+    section = make_investment_section_component(tokens)
+
+    insert_at = len(parent)
+    for i, child in enumerate(parent):
+        if not isinstance(child, dict):
+            continue
+        attrs = child.get("attributes") if isinstance(child.get("attributes"), dict) else {}
+        row_id = str(attrs.get("data-template-row-id") or "")
+        node_id = str(attrs.get("id") or "")
+        if row_id in {"commercial-terms", "terms"} or "terms" in row_id or node_id in {
+            "iwd8wk",
+            "commercial-terms",
+        }:
+            insert_at = i
+            break
+    parent.insert(insert_at, section)
+    return cloned
+
+
+def _force_quote_html_nodes(node: Any, tokens: dict[str, str]) -> Any:
+    """Put quote HTML tables onto div content (not textnodes) for known ids."""
+    html_by_id = {
+        "iiv-line-items": tokens.get("line_items_html") or "",
+        "iiv-service-lines": tokens.get("service_lines_html") or "",
+    }
+    if isinstance(node, list):
+        return [_force_quote_html_nodes(item, tokens) for item in node]
+    if not isinstance(node, dict):
+        return node
+
+    attrs = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+    node_id = str(attrs.get("id") or "")
+    content = node.get("content") if isinstance(node.get("content"), str) else None
+
+    for key, html_value in (
+        ("line_items_html", tokens.get("line_items_html") or ""),
+        ("service_lines_html", tokens.get("service_lines_html") or ""),
+    ):
+        token = f"{{{{{key}}}}}"
+        if content == token and html_value:
+            node = {
+                **node,
+                "type": "default",
+                "tagName": node.get("tagName") or "div",
+                "content": html_value,
+                "components": [],
+            }
+            break
+
+    if node_id in html_by_id and html_by_id[node_id]:
+        node = {
+            **node,
+            "type": "default",
+            "tagName": node.get("tagName") or "div",
+            "content": html_by_id[node_id],
+            "components": [],
+        }
+
+    # textnode holding a leftover token
+    if node.get("type") == "textnode" and isinstance(node.get("content"), str):
+        for key, html_value in (
+            ("line_items_html", tokens.get("line_items_html") or ""),
+            ("service_lines_html", tokens.get("service_lines_html") or ""),
+        ):
+            if node.get("content") == f"{{{{{key}}}}}" and html_value:
+                node = {
+                    "type": "default",
+                    "tagName": "div",
+                    "content": html_value,
+                    "components": [],
+                }
+                break
+
+    return {k: _force_quote_html_nodes(v, tokens) for k, v in node.items()}
 
 
 # ---------------------------------------------------------------------------
