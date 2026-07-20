@@ -92,6 +92,7 @@ class ProductViewSet(BaseModelViewSet):
         "list_variants": ProductVariantSerializer,
     }
     ordering = ["name"]
+    ordering_fields = ["name", "brand", "category", "created_at", "updated_at"]
 
     def get_queryset(self):
         qs = super().get_queryset()

@@ -578,6 +578,8 @@ class ListProductSerializer(ClientProductNameSerializer):
             "total_quantity",
             "unit_weight",
             "color",
+            "created_at",
+            "updated_at",
         ]
         model = Product
 
