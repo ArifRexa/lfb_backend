@@ -38,8 +38,9 @@ from app.utils.filters import (
     AudienceFilter,
     ExtendedSearchFilter,
     ProximityOrderingFilter,
+    client_company_audience_lookups,
 )
-from app.utils.views import AudienceFilterFn, BaseModelViewSet, ExportMixin
+from app.utils.views import BaseModelViewSet, ExportMixin
 from client.constants import OrderStatusChoices
 from library.serializers import AssetSerializer
 from project.constants import (
@@ -190,14 +191,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         AudienceFilter,
     ]
 
-    audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {
-        UserRoleChoices.CLIENT: "client",
-        # UserRoleChoices.PROJECT_MANAGER: lambda user: ,
-        # UserRoleChoices.DESIGN_LEAD:
-        # UserRoleChoices.PRODUCTION_LEAD:
-        # UserRoleChoices.JR_DESIGNER:
-        # UserRoleChoices.JR_PRODUCTION:
-    }
+    audience_lookups = client_company_audience_lookups("client")
     ordering = ["order", "id"]
     search_fields = ["name", "client__name", "client__email", "client__username"]
     ordering_fields = [
@@ -213,17 +207,6 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         qs = super().get_queryset()
         request = self.request
         user = self.request.user
-
-        if user and user.role == UserRoleChoices.CLIENT:
-            qs = qs.filter(client=user)
-        elif user and user.role in [
-            UserRoleChoices.COMPANY_ADMIN,
-            UserRoleChoices.COMPANY_MANAGER,
-        ]:
-            if user.company:
-                qs = qs.filter(client__company=user.company)
-            else:
-                qs = qs.filter(client=user)
 
         count_action_required_annotations_for_role = {
             UserRoleChoices.CLIENT: Count(
@@ -600,7 +583,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
         """
         # Initialize calendar service
         calendar_service = ProjectCalendarService(
-            queryset=self.get_queryset(),
+            queryset=self.filter_queryset(self.get_queryset()),
             user=request.user,
             query_params=request.query_params,
         )

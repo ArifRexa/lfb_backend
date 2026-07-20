@@ -45,6 +45,7 @@ from ai_agents.schemas.bravo_response import (
 )
 from ai_agents.session.business_manager import BusinessSessionManager
 from ai_agents.tools._scope import (
+    is_client,
     reset_acting_persona,
     reset_acting_user,
     set_acting_persona,
@@ -2188,8 +2189,10 @@ class AgentOrchestrator:
         if self.active_agent:
             tool = self.active_agent.get_tool_by_name(name)
 
-        # Fallback: check shared tool registry for cross-domain read tools
-        if not tool:
+        # Fallback: check shared tool registry for cross-domain read tools.
+        # CLIENT users are restricted to their agent's curated tool list —
+        # shared-registry fallback is internal-staff only.
+        if not tool and not is_client(self.user):
             from ai_agents.tools.shared_registry import get_shared_tool
 
             tool = get_shared_tool(name)

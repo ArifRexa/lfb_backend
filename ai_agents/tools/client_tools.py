@@ -28,9 +28,17 @@ class SearchClientsInput(BaseModel):
     """Input schema for SearchClientsTool."""
 
     query: str = Field(
-        description="Search query - can be client name, email, phone, or company name"
+        default="",
+        description=(
+            "Search query - client name, email, phone, or company name. "
+            "Pass empty string to list active clients."
+        ),
     )
     limit: int = Field(default=10, description="Maximum results to return (default 10)")
+    active_only: bool = Field(
+        default=True,
+        description="When listing (empty query), only return active clients.",
+    )
 
 
 class SearchClientsTool(BaseTool):
@@ -42,18 +50,21 @@ class SearchClientsTool(BaseTool):
     name: str = "search_clients"
     description: str = """
     Search for clients by name, email, phone, or company name.
-    Returns a concise list of matching clients (max 10).
+    Returns a concise list of matching clients (max 10-20).
+    Use query='' (empty) to list active clients — for "list all active clients".
     Use this when user asks to find a client or mentions client info.
     """
     args_schema: Type[BaseModel] = SearchClientsInput
 
-    def _run(self, query: str, limit: int = 10) -> Dict[str, Any]:
-        return self._search_clients_sync(query, min(limit, 20))
+    def _run(self, query: str = "", limit: int = 10, active_only: bool = True) -> Dict[str, Any]:
+        return self._search_clients_sync(query, min(limit, 50), active_only)
 
-    async def _arun(self, query: str, limit: int = 10) -> Dict[str, Any]:
-        return await sync_to_async(self._search_clients_sync)(query, min(limit, 20))
+    async def _arun(self, query: str = "", limit: int = 10, active_only: bool = True) -> Dict[str, Any]:
+        return await sync_to_async(self._search_clients_sync)(query, min(limit, 50), active_only)
 
-    def _search_clients_sync(self, query: str, limit: int = 10) -> Dict[str, Any]:
+    def _search_clients_sync(
+        self, query: str = "", limit: int = 10, active_only: bool = True
+    ) -> Dict[str, Any]:
         """Execute client search."""
         # Search only users with CLIENT role
         queryset = User.objects.filter(role=UserRoleChoices.CLIENT)
@@ -64,14 +75,18 @@ class SearchClientsTool(BaseTool):
         if is_client(acting):
             queryset = queryset.filter(id=acting.id)
 
-        # Build search query
-        search_q = (
-            Q(name__icontains=query)
-            | Q(email__icontains=query)
-            | Q(phone__icontains=query)
-            | Q(client_profile__company_name__icontains=query)
-        )
-        queryset = queryset.filter(search_q)
+        q = (query or "").strip()
+        if q:
+            search_q = (
+                Q(name__icontains=q)
+                | Q(email__icontains=q)
+                | Q(phone__icontains=q)
+                | Q(client_profile__company_name__icontains=q)
+            )
+            queryset = queryset.filter(search_q)
+        elif active_only:
+            # "List all active clients" — empty query lists active only.
+            queryset = queryset.filter(is_active=True)
 
         # Annotate with counts
         queryset = queryset.annotate(
@@ -105,10 +120,11 @@ class SearchClientsTool(BaseTool):
             )
 
         if not clients:
-            return {"message": f"No clients found matching '{query}'", "count": 0}
+            label = q or ("active clients" if active_only else "clients")
+            return {"message": f"No clients found matching '{label}'", "count": 0}
 
         result = {
-            "query": query,
+            "query": q,
             "total_matches": total,
             "showing": len(clients),
             "clients": clients,
@@ -589,6 +605,7 @@ class GetClientOrdersTool(BaseTool):
                     "id": order.id,
                     "code": order.code,
                     "status": order.status,
+                    "client_id": client.id,
                     "project": order.project.name[:30] if order.project else None,
                     "project_code": order.project.code if order.project else None,
                     "item_count": order.items.count(),

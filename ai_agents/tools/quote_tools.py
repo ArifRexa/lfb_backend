@@ -504,8 +504,8 @@ class CreateQuoteTool(BaseTool):
         client_message = kwargs.get("client_message", "")
         tax_rate = Decimal(str(kwargs.get("tax_rate", 0)))
         shipping_cost = Decimal(str(kwargs.get("shipping_cost", 0)))
-        line_items_data = kwargs.get("line_items", [])
-        service_lines_data = kwargs.get("service_lines", [])
+        line_items_data = kwargs.get("line_items") or []
+        service_lines_data = kwargs.get("service_lines") or []
 
         # Resolve client
         client, was_created, error = self._resolve_client(client_id, client_name, client_email)

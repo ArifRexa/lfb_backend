@@ -57,7 +57,7 @@ class ClientApproveQuoteTool(BaseTool):
     def _run(self, quote_id: int, notes: Optional[str] = None) -> Dict[str, Any]:
         user = get_acting_user()
 
-        denied = require_capability("approve_quote", user=user)
+        denied = require_capability("approvals", user=user)
         if denied:
             return denied
 
@@ -134,7 +134,7 @@ class ClientApproveProposalTool(BaseTool):
 
         user = get_acting_user()
 
-        denied = require_capability("approve_proposals", user=user)
+        denied = require_capability("approvals", user=user)
         if denied:
             return denied
 

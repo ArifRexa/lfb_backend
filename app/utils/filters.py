@@ -83,6 +83,44 @@ class SearchFilter(SearchFilter_):
         return fields
 
 
+def company_audience_q(client_path: str = "client"):
+    """Return an AudienceFilterFn for COMPANY_ADMIN / COMPANY_MANAGER."""
+
+    def _q(user) -> Q:
+        if getattr(user, "company", None):
+            return Q(**{f"{client_path}__company": user.company})
+        return Q(**{client_path: user})
+
+    return _q
+
+
+def client_company_audience_lookups(client_path: str = "client") -> dict:
+    """Standard CLIENT + company-role audience_lookups for AudienceFilter."""
+    from user.constants import UserRoleChoices
+
+    return {
+        UserRoleChoices.CLIENT: client_path,
+        UserRoleChoices.COMPANY_ADMIN: company_audience_q(client_path),
+        UserRoleChoices.COMPANY_MANAGER: company_audience_q(client_path),
+    }
+
+
+def scope_queryset_for_client_company(qs, user, client_path: str = "client"):
+    """Apply CLIENT / COMPANY_ADMIN / COMPANY_MANAGER scoping outside AudienceFilter."""
+    from user.constants import UserRoleChoices
+
+    if not user:
+        return qs
+    role = getattr(user, "role", None)
+    lookups = client_company_audience_lookups(client_path)
+    if role not in lookups:
+        return qs
+    lookup = lookups[role]
+    if isinstance(lookup, Callable):
+        return qs.filter(lookup(user))
+    return qs.filter(**{lookup: user})
+
+
 class AudienceFilter(BaseFilterBackend):
     def filter_queryset(self, request, queryset, view, **kwargs):
         """

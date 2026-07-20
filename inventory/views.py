@@ -1,10 +1,11 @@
 import logging
 
+from django.contrib.postgres.aggregates import JSONBAgg
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import F, IntegerField, Q, Sum, Value
 from django.db.models.aggregates import Count
-from django.db.models.functions import Coalesce
+from django.db.models.functions import Coalesce, JSONObject
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from drf_spectacular.types import OpenApiTypes
@@ -57,6 +58,7 @@ from inventory.serializers import (
 from purchase_order.integrations.ssactivewear import (
     get_product_info_from_url as get_sns_product_info_from_url,
 )
+from user.constants import UserRoleChoices
 from user.models import ClientUser
 
 logger = logging.getLogger(__name__)
@@ -397,6 +399,30 @@ class ProductViewSet(BaseModelViewSet):
             }
         )
 
+    @action(detail=True, methods=["get"], url_path="colors")
+    def get_product_colors(self, request, pk, *args, **kwargs):
+        qs = (
+            Product.objects.filter(parent_id=pk)
+            .values("color")
+            .annotate(
+                count_variants=Count("id"),
+                variants=JSONBAgg(
+                    JSONObject(
+                        id=F("id"),
+                        name=F("name"),
+                        color=F("color"),
+                        image=F("image"),
+                        sku=F("sku"),
+                        unit_price=F("unit_price"),
+                        unit_cost=F("unit_cost"),
+                        category=F("category"),
+                        brand=F("brand"),
+                    )
+                ),
+            )
+        ).values("color", "count_variants", "variants")
+        return Response(qs)
+
 
 # New addition to inventory app FOR STORE REORDER EMAIL GENERATION:
 @api_view(["POST"])
@@ -620,3 +646,18 @@ class FinishedProductViewSet(BaseModelViewSet):
     )
     filterset_class = FinishedProductFilterSet
     search_fields = ["name", "sku", "id"]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+
+        user = self.request.user
+
+        # for client and company roles, we restrict the queryset to the client or company of the user
+
+        if user and getattr(user, "role", None) in [
+            UserRoleChoices.CLIENT,
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            qs = qs.filter(Q(client=user) | Q(company=user.company))
+        return qs

@@ -59,6 +59,7 @@ from rest_framework.response import Response
 from styleframe import StyleFrame
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
+from app.utils.filters import client_company_audience_lookups
 from app.utils.mixins.idempotency import IdempotencyMixin, idempotent
 from app.utils.pagination import (
     DummyPagination,
@@ -509,24 +510,10 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     }
     serializer_class = InvoiceSerializer
     idempotent_actions = ["create"]  # only create action is idempotent.
+    audience_lookups = client_company_audience_lookups("client")
 
     def get_queryset(self):
         qs = super().get_queryset()
-
-        user = self.request.user
-
-        # for client and company roles, we restrict the queryset to the client or company of the user
-
-        if user and user.role == UserRoleChoices.CLIENT:
-            qs = qs.filter(client=user)
-        elif user and user.role in [
-            UserRoleChoices.COMPANY_ADMIN,
-            UserRoleChoices.COMPANY_MANAGER,
-        ]:
-            if user.company:
-                qs = qs.filter(client__company=user.company)
-            else:
-                qs = qs.filter(client=user)
 
         if self.action not in ["list", "cross_due_date"]:
             return qs.prefetch_related(
@@ -553,7 +540,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         today = timezone.localdate()
         base_queryset = InvoiceFilterSet(
             request.query_params,
-            queryset=self.get_queryset(),
+            queryset=self.filter_queryset(self.get_queryset()),
         ).qs
         total_invoices_amount = base_queryset.aggregate(
             total=Coalesce(Sum("total_amount"), Decimal("0.00"))
