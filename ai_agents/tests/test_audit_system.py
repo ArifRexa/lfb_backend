@@ -1944,13 +1944,14 @@ class TestDynamicVerticalChips(TestCase):
 
             options = get_audit_options_for_rule("audit_unassigned_vertical", badge=badge)
             vertical_options = [o for o in options if o.get("key") == "set_vertical"]
-            self.assertEqual(len(vertical_options), 4,
-                             "Expected 4 vertical chips (all verticals)")
+            self.assertEqual(len(vertical_options), 5,
+                             "Expected 5 vertical chips (Badge-4 spec)")
             labels = {o["label"] for o in vertical_options}
-            self.assertIn("Set to design", labels)
-            self.assertIn("Set to production", labels)
-            self.assertIn("Set to photography", labels)
-            self.assertIn("Set to warehouse", labels)
+            self.assertIn("Design", labels)
+            self.assertIn("Production", labels)
+            self.assertIn("Photography", labels)
+            self.assertIn("Social", labels)
+            self.assertIn("Architecture", labels)
 
             self.assertTrue(any(o.get("key") == "forward_to_user" for o in options))
 

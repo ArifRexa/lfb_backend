@@ -2782,6 +2782,75 @@ def get_options_for_rule(rule_key: str, badge=None):
             DEFER_OPTION,
         ]
 
+    if rule_key == "time_email_mismatch":
+        return [
+            {
+                "key": "time_correct_internal",
+                "label": "Time is correct — internal work",
+                "handler": "mismatch_time_correct",
+                "args_schema": [],
+            },
+            {
+                "key": "wrong_project",
+                "label": "Wrong project",
+                "handler": "mismatch_wrong_project",
+                "args_schema": [],
+            },
+            {
+                "key": "offline_communication",
+                "label": "Offline",
+                "handler": "mismatch_offline",
+                "args_schema": [],
+            },
+            {
+                "key": "needs_investigation",
+                "label": "Needs investigation",
+                "handler": "mismatch_needs_investigation",
+                "args_schema": [],
+            },
+        ]
+
+    if rule_key in ("warehouse_burnout", "warehouse_no_activity"):
+        return [
+            {
+                "key": "burnout_monitoring",
+                "label": "Temporary — monitoring",
+                "handler": "burnout_monitoring",
+                "args_schema": [],
+            },
+            {
+                "key": "burnout_redistributed",
+                "label": "Redistributed",
+                "handler": "burnout_redistributed",
+                "args_schema": [],
+            },
+            {
+                "key": "burnout_added_help",
+                "label": "Added help",
+                "handler": "burnout_added_help",
+                "args_schema": [],
+            },
+            {
+                "key": "burnout_adjusted_deliveries",
+                "label": "Adjusted deliveries",
+                "handler": "burnout_adjusted_deliveries",
+                "args_schema": [],
+            },
+            {
+                "key": "burnout_suppress_until",
+                "label": "Suppress until date",
+                "handler": "burnout_suppress_until",
+                "args_schema": [
+                    {
+                        "name": "until",
+                        "type": "date",
+                        "required": True,
+                        "label": "Suppress until",
+                    },
+                ],
+            },
+        ]
+
     if rule_key.startswith("audit_"):
         from ai_agents.services.audit_rules import get_audit_options_for_rule
         return get_audit_options_for_rule(rule_key, badge=badge) or []
@@ -3244,6 +3313,18 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
     "weekly_time_review": (
         "task_management",
         "Open your time tracker and confirm this week's entries before Friday billing.",
+    ),
+    "time_email_mismatch": (
+        "task_management",
+        "Verify logged hours against client communications or pick a resolution chip.",
+    ),
+    "warehouse_burnout": (
+        "task_management",
+        "Review warehouse workload and redistribute or add help if needed.",
+    ),
+    "warehouse_no_activity": (
+        "task_management",
+        "Check in with the warehouse worker — zero completions for multiple days.",
     ),
 
     # S1 — Content Overdue

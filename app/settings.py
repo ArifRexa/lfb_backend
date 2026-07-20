@@ -396,10 +396,28 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.auto_resolve_friday_time_review_badges",
         "schedule": crontab(hour=17, minute=0, day_of_week=5),
     },
+    # Badge-1: Friday 3 PM time/email mismatch scan
+    "run-friday-time-email-mismatch-scan": {
+        "task": "ai_agents.run_time_email_mismatch_scan",
+        "schedule": crontab(hour=15, minute=0, day_of_week=5),
+    },
+    # Badge-3: Daily warehouse burnout scan at 6 PM Central
+    "run-daily-warehouse-burnout-scan": {
+        "task": "ai_agents.run_warehouse_burnout_scan",
+        "schedule": crontab(hour=18, minute=0),
+    },
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
 BADGE_RULES_DISABLED = env.list("BADGE_RULES_DISABLED", default=[])
+
+# Badge-1 / Badge-3 thresholds
+TIME_EMAIL_MISMATCH_THRESHOLD_HOURS = env.float("TIME_EMAIL_MISMATCH_THRESHOLD_HOURS", default=4.0)
+TIME_EMAIL_MISMATCH_NEW_HIRE_DAYS = env.int("TIME_EMAIL_MISMATCH_NEW_HIRE_DAYS", default=14)
+BURNOUT_THRESHOLD_PCT = env.float("BURNOUT_THRESHOLD_PCT", default=35.0)
+BURNOUT_STREAK_DAYS = env.int("BURNOUT_STREAK_DAYS", default=3)
+WAREHOUSE_INACTIVITY_STREAK_DAYS = env.int("WAREHOUSE_INACTIVITY_STREAK_DAYS", default=3)
+BURNOUT_AUTO_RESOLVE_BELOW_AVG_DAYS = env.int("BURNOUT_AUTO_RESOLVE_BELOW_AVG_DAYS", default=2)
 
 # ---------------------------------------------------------------------------
 # Audit System Configuration
