@@ -19,7 +19,6 @@ from openpyxl import load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
 from client.models import AdditionalStoreInfo, RestockSuggestion
-from client.serializers.order import OrderItemSerializer
 from client.services.sales_report_email import send_sales_report_restock_emails
 from inventory.models import Product
 from user.constants import UserRoleChoices
@@ -319,7 +318,7 @@ def _build_restock_items(client: User, items: dict) -> list[dict]:
             Q(client_id=client.id) | Q(company__users=client.id),
             additional_info__toast_product_identifier__isnull=False,
         )
-        .only("id", "name", "additional_info", "minimum_order_quantity")
+        .only("id", "additional_info")
         .distinct()
     )
     for product in products:
@@ -336,17 +335,12 @@ def _build_restock_items(client: User, items: dict) -> list[dict]:
     for product_name, quantity in items.items():
         product_name = str(product_name).strip()
         match = products_by_toast_identifier.get(product_name.casefold())
-        suggested_quantity = (
-            OrderItemSerializer.quantity_at_or_above_moq(match[0], quantity)
-            if match
-            else quantity
-        )
         restock_item = {
             "product_name": product_name,
             "product_id": match[0].id if match else None,
             "quantity_sold": quantity,
-            "quantity_suggested": suggested_quantity,
-            "quantity_accepted": suggested_quantity,
+            "quantity_suggested": quantity,
+            "quantity_accepted": quantity,
         }
         if match:
             restock_item["toast_product_identifier"] = match[1]
