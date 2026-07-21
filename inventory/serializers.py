@@ -116,6 +116,7 @@ class MiniProductSerializer(ClientProductNameSerializer):
             "category",
             "unit_weight",
             "color",
+            "image",
         ]
 
     def to_representation(self, instance):

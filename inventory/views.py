@@ -457,6 +457,7 @@ class ProductViewSet(BaseModelViewSet):
                         unit_cost=F("unit_cost"),
                         category=F("category"),
                         brand=F("brand"),
+                        minimum_order_quantity=F("minimum_order_quantity"),
                     )
                 ),
             )
@@ -681,9 +682,7 @@ class ShopifyInventoryWebhookView(APIView):
 
 class FinishedProductViewSet(BaseModelViewSet):
     serializer_class = FinishedProductSerializer
-    queryset = FinishedProduct.objects.prefetch_related("inventory_locations").order_by(
-        "name"
-    )
+    queryset = FinishedProduct.objects.prefetch_related("inventory_locations")
     filterset_class = FinishedProductFilterSet
     search_fields = ["name", "sku", "id"]
     ordering = ["order", "parent__parent__name"]
