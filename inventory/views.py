@@ -86,6 +86,10 @@ class ProductViewSet(BaseModelViewSet):
         "variants__id",
         "variants__sku",
         "variants__name",
+        "variants__display_name",
+        "variants__variants__name",
+        "variants__variants__display_name",
+        "variants__variants__sku",
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
@@ -682,6 +686,7 @@ class FinishedProductViewSet(BaseModelViewSet):
     )
     filterset_class = FinishedProductFilterSet
     search_fields = ["name", "sku", "id"]
+    ordering = ["order", "parent__parent__name"]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -697,4 +702,3 @@ class FinishedProductViewSet(BaseModelViewSet):
         ]:
             qs = qs.filter(Q(client=user) | Q(company=user.company))
         return qs
-
