@@ -5,6 +5,7 @@ from django.utils import timezone
 
 from client.constants import ShipmentStatusChoices
 from client.models import Order, Shipment, ShipmentItem
+from purchase_order.models.receive_shipment import ReceiveShipmentItem
 from user.models import Address
 
 
@@ -55,6 +56,9 @@ def create_pending_shipment_for_customer_order(order: Order) -> Shipment:
     #     return None
 
     with transaction.atomic():
+        received_packages = ReceiveShipmentItem.objects.filter(
+            purchase_order_item__client_order_item__order_id=order.pk
+        ).values_list("packages", flat=True)
         shipment = Shipment.objects.create(
             order=order,
             client_id=order.client_id,
@@ -66,6 +70,7 @@ def create_pending_shipment_for_customer_order(order: Order) -> Shipment:
             and order.desired_delivery_date > timezone.now().date()
             else None,
             status=ShipmentStatusChoices.PENDING,  # set due date to the desired delivery date if it is in the future
+            packages=[pkg for packages in received_packages for pkg in packages],
         )
         for item in shipment_items:
             item.shipment = shipment
