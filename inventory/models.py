@@ -635,6 +635,48 @@ class Location(ModelMixin):
         help_text="Ordering index for displaying locations in a specific order",
         blank=True,
     )
+    length = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable length of the location in inches",
+    )
+    width = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable width of the location in inches",
+    )
+    height = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable height of the location in inches",
+    )
+    max_weight = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Maximum weight capacity of the location in pounds (lbs)",
+    )
+
+    @property
+    def has_dimensions(self) -> bool:
+        return all(
+            value is not None and value > 0
+            for value in (self.length, self.width, self.height)
+        )
+
+    @property
+    def capacity_volume(self) -> float | None:
+        """Usable volume in cubic inches, or None when dimensions are unknown."""
+        if not self.has_dimensions:
+            return None
+        return float(self.length) * float(self.width) * float(self.height)
 
     @classmethod
     def get_default_location(cls) -> Location:

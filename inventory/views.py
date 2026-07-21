@@ -557,6 +557,81 @@ class InventoryLocationViewSet(BaseModelViewSet):
     @extend_schema(
         parameters=[
             OpenApiParameter(
+                name="product",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Product id to put away.",
+            ),
+            OpenApiParameter(
+                name="quantity",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Number of units to store.",
+            ),
+            OpenApiParameter(
+                name="limit",
+                required=False,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Max number of suggestions to return (default 5).",
+            ),
+        ],
+        responses={200: OpenApiTypes.OBJECT},
+        description=(
+            "Suggest warehouse locations for storing received stock, ranked by "
+            "consolidation, dimensional fit, and best-fit remaining capacity."
+        ),
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="putaway-suggestions",
+    )
+    def putaway_suggestions(self, request, *args, **kwargs):
+        from inventory.services.putaway import suggest_putaway_locations
+
+        product_id = request.query_params.get("product")
+        quantity = request.query_params.get("quantity")
+        if not product_id or not quantity:
+            return Response(
+                {"detail": "product and quantity query params are required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            quantity = int(quantity)
+        except ValueError:
+            return Response(
+                {"detail": "quantity must be an integer"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if quantity <= 0:
+            return Response(
+                {"detail": "quantity must be positive"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        product = (
+            Product.objects.filter(pk=product_id)
+            .select_related("parent", "parent__parent")
+            .first()
+        )
+        if product is None:
+            return Response(
+                {"detail": "Product not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        limit = request.query_params.get("limit")
+        payload = suggest_putaway_locations(
+            product=product,
+            quantity=quantity,
+            limit=int(limit) if limit and limit.isdigit() else 5,
+        )
+        return Response(payload)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
                 name="store_code",
                 required=False,
                 type=OpenApiTypes.STR,

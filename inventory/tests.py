@@ -302,3 +302,135 @@ class ProductShopifySyncTests(TestCase):
         self.assertEqual(integration["store_code"], self.client_user.shopify_store_code)
         self.assertEqual(integration["quantity"], 9)
         self.assertIn("last_sync_at", integration)
+
+
+class PutawaySuggestionTests(TestCase):
+    """Tests for inventory.services.putaway.suggest_putaway_locations."""
+
+    @staticmethod
+    def case_info(length, width, height, weight=10.0, quantity=1):
+        return {
+            "length": length,
+            "width": width,
+            "height": height,
+            "weight": weight,
+            "quantity": quantity,
+        }
+
+    def setUp(self):
+        from inventory.services.putaway import suggest_putaway_locations
+
+        self.suggest = suggest_putaway_locations
+        self.product = Product.objects.create(
+            name="Boxed Widget",
+            case_info=self.case_info(10, 10, 10, weight=5.0, quantity=1),
+        )
+
+    def test_rejects_locations_that_are_dimensionally_too_small(self):
+        tiny = Location.objects.create(name="Tiny Bin", length=5, width=5, height=5)
+        fitting = Location.objects.create(
+            name="Big Shelf", length=40, width=40, height=40
+        )
+
+        result = self.suggest(self.product, quantity=1)
+
+        suggested_ids = [s["location_id"] for s in result["suggestions"]]
+        self.assertNotIn(tiny.id, suggested_ids)
+        self.assertIn(fitting.id, suggested_ids)
+
+    def test_fit_check_allows_rotation(self):
+        rotated = Location.objects.create(
+            name="Rotated Slot", length=12, width=32, height=11
+        )
+        tall_product = Product.objects.create(
+            name="Tall Box",
+            case_info=self.case_info(30, 10, 10),
+        )
+
+        result = self.suggest(tall_product, quantity=1)
+
+        suggested_ids = [s["location_id"] for s in result["suggestions"]]
+        self.assertIn(rotated.id, suggested_ids)
+
+    def test_rejects_locations_without_enough_free_volume(self):
+        # 0.8 fill factor: usable volume = 15*15*15*0.8 = 2700; 3 cases need 3000
+        small = Location.objects.create(
+            name="Small Bin", length=15, width=15, height=15
+        )
+        big = Location.objects.create(name="Big Bin", length=40, width=40, height=40)
+
+        result = self.suggest(self.product, quantity=3)
+
+        suggested_ids = [s["location_id"] for s in result["suggestions"]]
+        self.assertNotIn(small.id, suggested_ids)
+        self.assertIn(big.id, suggested_ids)
+
+    def test_prefers_location_already_holding_the_product(self):
+        empty = Location.objects.create(
+            name="Empty Shelf", length=20, width=20, height=20
+        )
+        occupied = Location.objects.create(
+            name="Occupied Shelf", length=40, width=40, height=40
+        )
+        InventoryLocation.objects.bulk_create(
+            [
+                InventoryLocation(
+                    product=self.product, location=occupied, quantity=2
+                )
+            ],
+            update_shopify=False,
+        )
+
+        result = self.suggest(self.product, quantity=1)
+
+        self.assertEqual(result["suggestions"][0]["location_id"], occupied.id)
+        self.assertTrue(result["suggestions"][0]["holds_same_product"])
+        self.assertIn(empty.id, [s["location_id"] for s in result["suggestions"]])
+
+    def test_best_fit_prefers_tightest_remaining_space(self):
+        big = Location.objects.create(name="Huge Rack", length=100, width=50, height=50)
+        snug = Location.objects.create(name="Snug Bin", length=15, width=15, height=15)
+
+        result = self.suggest(self.product, quantity=1)
+
+        suggested_ids = [s["location_id"] for s in result["suggestions"]]
+        self.assertEqual(suggested_ids.index(snug.id) < suggested_ids.index(big.id), True)
+
+    def test_degrades_gracefully_without_dimension_data(self):
+        no_dims_location = Location.objects.create(name="Mystery Shelf")
+        bare_product = Product.objects.create(name="No Case Info")
+
+        result = self.suggest(bare_product, quantity=5)
+
+        self.assertIsNone(result["unit_volume"])
+        suggestion_ids = [s["location_id"] for s in result["suggestions"]]
+        self.assertIn(no_dims_location.id, suggestion_ids)
+        unverified = next(
+            s for s in result["suggestions"] if s["location_id"] == no_dims_location.id
+        )
+        self.assertFalse(unverified["verified"])
+
+    def test_variant_inherits_case_info_from_parent(self):
+        from inventory.services.putaway import get_item_footprint
+
+        variant = Product.objects.create(name="Widget Variant", parent=self.product)
+
+        footprint = get_item_footprint(variant)
+
+        self.assertEqual(footprint.unit_volume, 1000.0)
+        self.assertEqual(footprint.unit_weight, 5.0)
+
+    def test_weight_capacity_is_enforced(self):
+        light_duty = Location.objects.create(
+            name="Light Shelf", length=40, width=40, height=40, max_weight=10
+        )
+        heavy_duty = Location.objects.create(
+            name="Heavy Shelf", length=40, width=40, height=40, max_weight=500
+        )
+
+        # 4 cases x 5 lbs = 20 lbs > 10 lbs limit
+        result = self.suggest(self.product, quantity=4)
+
+        suggested_ids = [s["location_id"] for s in result["suggestions"]]
+        self.assertNotIn(light_duty.id, suggested_ids)
+        self.assertIn(heavy_duty.id, suggested_ids)
