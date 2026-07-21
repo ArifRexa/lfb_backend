@@ -431,9 +431,12 @@ def _pop_standalone_draft(cache_key: str) -> dict | None:
 def generate_standalone_proposal_content(workflow_state: dict) -> dict:
     """AI-generate polished proposal sections from rough user inputs."""
     import json as _json
-    from langchain_openai import ChatOpenAI
+
     from langchain_core.messages import HumanMessage, SystemMessage
+
+    from ai_agents.agents.base import get_opus_llm
     from ai_agents.services.proposal_skills import compose_rules_prompt
+    from ai_agents.utils.llm_content import coerce_to_text
 
     entities = workflow_state.get("collected_entities", {})
     draft_payload = workflow_state.get("draft_payload", {})
@@ -458,19 +461,11 @@ def generate_standalone_proposal_content(workflow_state: dict) -> dict:
 
     system_parts = [
         "You are a senior proposal writer for LFB (Loaded For Bear), a creative agency "
-        "in Memphis, TN that delivers branded merchandise, website design/development, "
-        "SEO strategy, and marketing campaigns. The founder is Michael Carpenter.\n\n"
-        "You write long-form, high-quality proposals that read like a narrative — "
-        "not a menu of services. Every section must be substantive, specific to the "
-        "client's situation, and written in Michael's voice: professional but "
-        "conversational, confident without being salesy, direct and declarative.\n\n"
-        "CRITICAL LENGTH REQUIREMENT: Each section must be AT LEAST 3-5 substantial "
-        "paragraphs (except timeline which can use phases). One-sentence sections are "
-        "unacceptable. The total proposal should fill 8-12 pages when formatted. "
-        "Write as if this proposal needs to win a $10K-$50K engagement.",
+        "in Memphis, TN. Founder: Michael Carpenter. Write narrative proposal sections "
+        "in Michael's voice — professional, conversational, confident, direct.",
     ]
     if rules_prompt:
-        system_parts.append(rules_prompt)
+        system_parts.append(rules_prompt if len(rules_prompt) < 12000 else rules_prompt[:12000])
     system_parts.append(
         "\nOutput ONLY valid JSON with these exact keys: "
         "intro_letter, opportunity_summary, approach, objectives, "
@@ -483,7 +478,7 @@ def generate_standalone_proposal_content(workflow_state: dict) -> dict:
     system = "\n\n".join(system_parts)
 
     prompt_parts = [
-        f"Write a complete, detailed proposal based on these inputs:\n",
+        "Write a complete, detailed proposal based on these inputs:",
         f"Proposal title: {title}",
         f"Client company: {client_name}",
         f"Client contact (first name): {contact_name}",
@@ -507,46 +502,27 @@ def generate_standalone_proposal_content(workflow_state: dict) -> dict:
         prompt_parts.append(f"Target delivery: {est_delivery_date}")
 
     prompt_parts.append(
-        "\nReturn JSON with these keys. EACH section must be detailed and substantive:\n\n"
-
-        "- intro_letter: A warm, personal letter addressed to the client contact by "
-        "first name. 3-5 paragraphs. Reference their specific situation, what you "
-        "discussed, why this project matters to them. End with 'Best,\\nMichael'.\n\n"
-
-        "- opportunity_summary: 3-5 paragraphs framing why this matters RIGHT NOW for "
-        "the client. Describe the landscape they operate in. What problem or opportunity "
-        "are they facing? Frame the problem fully before any solution.\n\n"
-
-        "- approach: 4-6 paragraphs describing HOW LFB will execute this project. "
-        "Break into named sub-strategies or phases with detailed explanations.\n\n"
-
-        "- objectives: JSON array of 4-8 concrete project objectives as strings.\n\n"
-
-        "- scope_of_work: 3-5 paragraphs listing concrete deliverables organized by "
-        "category. Be specific about what will be produced.\n\n"
-
-        "- timeline_summary: Break into numbered phases with timeframes. Include total "
-        "estimated timeline. At minimum 2-3 paragraphs.\n\n"
-
-        "- terms: Include ALL of these subsections as separate paragraphs: "
-        "assumptions and client responsibilities, scope disclaimer (out-of-scope at $200/hr), "
-        "payment schedule, lead times, client responsibilities, "
-        "self-promotion rights, miscellaneous (estimate valid 30 days)."
+        "\nReturn JSON with the keys above. Each text section must be substantive "
+        "(3-5 paragraphs except timeline). End intro_letter with Best,\\nMichael."
     )
     prompt = "\n".join(prompt_parts)
 
     try:
-        llm = ChatOpenAI(model="gpt-4o", temperature=0.5, max_tokens=8000)
+        llm = get_opus_llm(temperature=0.4, max_tokens=6000)
         response = llm.invoke([SystemMessage(content=system), HumanMessage(content=prompt)])
-        raw = response.content.strip()
-
+        raw = coerce_to_text(response.content).strip()
         if raw.startswith("```"):
             raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
+            if raw.lstrip().lower().startswith("json"):
+                raw = raw.lstrip()[4:]
         raw = raw.strip().rstrip("```").strip()
-
-        content = _json.loads(raw)
+        try:
+            content = _json.loads(raw)
+        except Exception:
+            start, end = raw.find("{"), raw.rfind("}")
+            content = _json.loads(raw[start : end + 1])
+        if not isinstance(content, dict):
+            raise ValueError("LLM JSON payload is not an object")
     except Exception as exc:
         logger.warning("AI generation failed for standalone proposal: %s", exc)
         content = {
