@@ -20,8 +20,23 @@ from ai_agents.tools._scope import (
     client_owns,
     get_acting_user,
     is_client,
+    require_capability,
     scope_queryset_for_user,
 )
+
+
+def _financials_denied() -> Optional[Dict[str, Any]]:
+    """Gate CLIENT invoice/billing reads behind the financials capability."""
+    denied = require_capability(
+        "financials",
+        friendly=(
+            "Billing details are handled by someone else on your account. "
+            "I can flag this for them if you want."
+        ),
+    )
+    if not denied:
+        return None
+    return {"error": denied["error"], "redirect": denied.get("redirect")}
 
 
 # =============================================================================
@@ -56,6 +71,10 @@ class SearchInvoicesTool(BaseTool):
 
     def _search_sync(self, query: str, status: Optional[str], client_id: Optional[int], project_id: Optional[int], limit: int) -> Dict[str, Any]:
         from billing.models import Invoice
+
+        denied = _financials_denied()
+        if denied:
+            return denied
 
         qs = Invoice.objects.select_related("client", "project").all()
         # Bill.client is the owner FK; scoping here limits a CLIENT to their
@@ -124,6 +143,10 @@ class GetInvoiceDetailsTool(BaseTool):
 
     def _get_sync(self, invoice_identifier: str) -> Dict[str, Any]:
         from billing.models import Invoice
+
+        denied = _financials_denied()
+        if denied:
+            return denied
 
         inv = None
         if invoice_identifier.isdigit():
@@ -398,6 +421,10 @@ class GetInvoicePaymentsTool(BaseTool):
     def _get_sync(self, invoice_id: int) -> Dict[str, Any]:
         from billing.models import Invoice, InvoicePayment
 
+        denied = _financials_denied()
+        if denied:
+            return denied
+
         try:
             invoice = Invoice.objects.get(id=invoice_id)
         except Invoice.DoesNotExist:
@@ -457,6 +484,10 @@ class GetBillingSummaryTool(BaseTool):
         from billing.models import Invoice
         from billing.constants import BillStatusChoices
         from django.utils import timezone
+
+        denied = _financials_denied()
+        if denied:
+            return denied
 
         qs = Invoice.objects.all()
         qs = scope_queryset_for_user(qs, client_path="client")
