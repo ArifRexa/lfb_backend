@@ -25,7 +25,7 @@ from ai_agents.tools._scope import client_must
 
 logger = logging.getLogger(__name__)
 
-def _cache_sections(quote_id: int, sections: Dict[str, str]) -> None:
+def _cache_sections(quote_id: int, sections: Dict[str, Any]) -> None:
     """Store generated sections in Django cache (survives HITL approval wait)."""
     from django.core.cache import cache
     cache.set(f"proposal_sections:{quote_id}", sections, timeout=3600)
@@ -156,7 +156,8 @@ class GenerateProposalSectionsTool(BaseTool):
             return {"error": result["error"]}
 
         sections = result.get("sections") or {}
-        _cache_sections(quote_id, sections)
+        sections_text = result.get("sections_text") or {}
+        _cache_sections(quote_id, sections_text or sections)
 
         return {
             "success": True,

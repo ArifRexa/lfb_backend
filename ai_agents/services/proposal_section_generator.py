@@ -2,7 +2,7 @@
 Shared proposal section generation for QuoteAgent tools and ProposalInterview.
 
 Canonical path:
-  compose_rules_prompt → get_opus_llm → compact JSON prompt → json.loads
+  compose_rules_prompt ? get_opus_llm ? compact JSON prompt ? json.loads
 
 Callers:
   - GenerateProposalSectionsTool (quote-backed, caches for HITL create)
@@ -57,21 +57,22 @@ def _parse_llm_json_object(content: Any) -> dict[str, Any]:
 _SYSTEM_VOICE = (
     "You are a senior proposal writer for LFB (Loaded For Bear), a creative agency "
     "in Memphis, TN. Founder: Michael Carpenter. Write narrative proposal sections "
-    "in Michael's voice — professional, conversational, confident, direct. "
-    "Each section must be substantive and specific to this client (3–5 paragraphs "
+    "in Michael's voice - professional, conversational, confident, direct. "
+    "Each section must be substantive and specific to this client (3-5 paragraphs "
     "except timeline). Plain text only; use \\n\\n between paragraphs. No markdown."
 )
 
 _SECTION_SPEC = (
     "Return ONLY valid JSON with keys: "
-    "personal_letter, context, point_of_view, approach, scope_of_work, timeline, terms.\n"
-    "- personal_letter: warm letter to contact first name; end with Best,\\nMichael\n"
-    "- context: why this matters now for the client\n"
-    "- point_of_view: LFB's opinionated POV (use interview lfb_pov when provided)\n"
-    "- approach: how LFB will execute (phases / pillars)\n"
-    "- scope_of_work: concrete deliverables + exclusions\n"
-    "- timeline: phases / dates from inputs\n"
-    "- terms: assumptions, payment, out-of-scope at $200/hr, lead times, IP"
+    "personal_letter, context, point_of_view, approach, scope_of_work, timeline, terms.\\n"
+    "Use this exact object shape:\\n"
+    "- personal_letter: { body } where body is a warm letter to contact first name ending with Best,\\nMichael\\n"
+    "- context: { body } for why this matters now for the client\\n"
+    "- point_of_view: { body } for LFB's opinionated POV (use interview lfb_pov when provided)\\n"
+    "- approach: { body } for how LFB will execute (phases / pillars)\\n"
+    "- scope_of_work: { included, excluded } where both are plain text\\n"
+    "- timeline: { intro, phases } where phases is an array of { name, range, description }\\n"
+    "- terms: { body } covering assumptions, payment, out-of-scope at $200/hr, lead times, IP"
 )
 
 
@@ -101,7 +102,7 @@ def build_quote_context_text(quote) -> str:
         product_name = li.product.name[:60] if li.product else li.description or "Item"
         vendor_name = li.vendor.name if li.vendor else "LFB"
         lines.append(
-            f"  - {li.quantity}× {product_name} ({li.category or '—'}) "
+            f"  - {li.quantity}× {product_name} ({li.category or '-'}) "
             f"@ {_fmt(li.client_unit_price)}/unit = {_fmt(li.line_total)} | Vendor: {vendor_name}"
         )
 
@@ -115,15 +116,133 @@ def build_quote_context_text(quote) -> str:
     return "\n".join(lines)
 
 
-def extract_section_dict(payload: dict[str, Any] | None) -> dict[str, str]:
-    """Keep only non-empty string section keys."""
+def _strip_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _normalize_scope(value: Any) -> dict[str, str] | None:
+    if isinstance(value, dict):
+        included = _strip_text(value.get("included"))
+        excluded = _strip_text(value.get("excluded"))
+        if included or excluded:
+            return {"included": included, "excluded": excluded}
+        return None
+    text = _strip_text(value)
+    if not text:
+        return None
+    return {"included": text, "excluded": ""}
+
+
+def _normalize_timeline(value: Any) -> dict[str, Any] | None:
+    if isinstance(value, dict):
+        intro = _strip_text(value.get("intro"))
+        phases_raw = value.get("phases")
+        phases: list[dict[str, str]] = []
+        if isinstance(phases_raw, list):
+            for phase in phases_raw:
+                if not isinstance(phase, dict):
+                    continue
+                name = _strip_text(phase.get("name"))
+                phase_range = _strip_text(phase.get("range"))
+                description = _strip_text(phase.get("description"))
+                if name or phase_range or description:
+                    phases.append(
+                        {
+                            "name": name,
+                            "range": phase_range,
+                            "description": description,
+                        }
+                    )
+        if intro or phases:
+            return {"intro": intro, "phases": phases}
+        return None
+    text = _strip_text(value)
+    if not text:
+        return None
+    return {"intro": text, "phases": []}
+
+
+def normalize_section_content(key: str, value: Any) -> dict[str, Any] | None:
+    """Normalize one section to the structured API shape."""
+    if key == "scope_of_work":
+        return _normalize_scope(value)
+    if key == "timeline":
+        return _normalize_timeline(value)
+
+    if isinstance(value, dict):
+        body = _strip_text(value.get("body"))
+        if body:
+            return {"body": body}
+        return None
+
+    body = _strip_text(value)
+    if body:
+        return {"body": body}
+    return None
+
+
+def extract_sections(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    """Keep only normalized, non-empty section keys."""
     if not payload:
         return {}
-    out: dict[str, str] = {}
+    out: dict[str, dict[str, Any]] = {}
     for key in SECTION_KEYS:
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            out[key] = value.strip()
+        normalized = normalize_section_content(key, payload.get(key))
+        if normalized:
+            out[key] = normalized
+    return out
+
+
+def _section_to_text(key: str, value: Any) -> str:
+    normalized = normalize_section_content(key, value)
+    if not normalized:
+        return ""
+    if key == "scope_of_work":
+        included = _strip_text(normalized.get("included"))
+        excluded = _strip_text(normalized.get("excluded"))
+        parts = []
+        if included:
+            parts.append(f"Included:\n{included}")
+        if excluded:
+            parts.append(f"Excluded:\n{excluded}")
+        return "\n\n".join(parts)
+    if key == "timeline":
+        intro = _strip_text(normalized.get("intro"))
+        phases = normalized.get("phases") or []
+        phase_lines = []
+        for phase in phases:
+            if not isinstance(phase, dict):
+                continue
+            name = _strip_text(phase.get("name")) or "Phase"
+            phase_range = _strip_text(phase.get("range"))
+            description = _strip_text(phase.get("description"))
+            pieces = [name]
+            if phase_range:
+                pieces.append(f"({phase_range})")
+            if description:
+                pieces.append(f"- {description}")
+            phase_lines.append(" ".join(pieces))
+        parts = []
+        if intro:
+            parts.append(intro)
+        if phase_lines:
+            parts.append("\n".join(phase_lines))
+        return "\n\n".join(parts)
+    return _strip_text(normalized.get("body"))
+
+
+def sections_to_text_map(sections: dict[str, Any] | None) -> dict[str, str]:
+    out: dict[str, str] = {}
+    if not sections:
+        return out
+    for key in SECTION_KEYS:
+        text = _section_to_text(key, sections.get(key))
+        if text:
+            out[key] = text
     return out
 
 
@@ -131,36 +250,49 @@ def generic_fallback_sections(
     *,
     client_name: str,
     contact_name: str,
-) -> dict[str, str]:
+) -> dict[str, dict[str, Any]]:
     """Soft boilerplate used when LLM fails and no interview answers exist."""
     return {
-        "personal_letter": (
-            f"Dear {contact_name},\n\n"
-            "Thank you for the opportunity to work together. We are pleased to present "
-            "this proposal for your upcoming project.\n\n"
-            "Best,\nMichael"
-        ),
-        "context": (
-            f"Based on our conversations, {client_name} is at an important "
-            "inflection point. The timing is right to invest in this work."
-        ),
-        "point_of_view": (
-            "The typical approach to this kind of work falls short because it treats "
-            "the problem as a one-time project rather than building lasting infrastructure."
-        ),
-        "approach": (
-            "LFB will execute this in clearly defined phases, each building on the last. "
-            "Our approach prioritizes sustainable results over quick fixes."
-        ),
-        "scope_of_work": (
-            "Deliverables will be organized by category and confirmed during the "
-            "discovery phase."
-        ),
-        "timeline": "Timeline to be confirmed during kickoff.",
-        "terms": (
-            "A 50% deposit is required to begin. The remaining balance is "
-            "due upon delivery. This proposal is valid for 30 days."
-        ),
+        "personal_letter": {
+            "body": (
+                f"Dear {contact_name},\n\n"
+                "Thank you for the opportunity to work together. We are pleased to present "
+                "this proposal for your upcoming project.\n\n"
+                "Best,\nMichael"
+            )
+        },
+        "context": {
+            "body": (
+                f"Based on our conversations, {client_name} is at an important "
+                "inflection point. The timing is right to invest in this work."
+            )
+        },
+        "point_of_view": {
+            "body": (
+                "The typical approach to this kind of work falls short because it treats "
+                "the problem as a one-time project rather than building lasting infrastructure."
+            )
+        },
+        "approach": {
+            "body": (
+                "LFB will execute this in clearly defined phases, each building on the last. "
+                "Our approach prioritizes sustainable results over quick fixes."
+            )
+        },
+        "scope_of_work": {
+            "included": (
+                "Deliverables will be organized by category and confirmed during the "
+                "discovery phase."
+            ),
+            "excluded": "",
+        },
+        "timeline": {"intro": "Timeline to be confirmed during kickoff.", "phases": []},
+        "terms": {
+            "body": (
+                "A 50% deposit is required to begin. The remaining balance is "
+                "due upon delivery. This proposal is valid for 30 days."
+            )
+        },
     }
 
 
@@ -196,7 +328,7 @@ def generate_proposal_sections(
     Returns:
       {
         "success": bool,
-        "sections": dict[str, str],          # full section text
+        "sections": dict[str, dict],
         "section_previews": dict[str, str],
         "llm_fallback": bool,
         "client_name": str,
@@ -246,13 +378,13 @@ def generate_proposal_sections(
 
     system_parts = [_SYSTEM_VOICE]
     if rules_prompt:
-        # Keep rules, but avoid blowing the prompt — take a compact slice if huge.
+        # Keep rules, but avoid blowing the prompt - take a compact slice if huge.
         system_parts.append(rules_prompt if len(rules_prompt) < 12000 else rules_prompt[:12000])
     if tone:
         system_parts.append(f"Tone guidance: {tone}")
     if interview_context:
         system_parts.append(
-            "Interview answers are the SOURCE OF TRUTH. Ground every section in them — "
+            "Interview answers are the SOURCE OF TRUTH. Ground every section in them - "
             "do not invent a generic agency pitch.\n\n"
             f"{interview_context}"
         )
@@ -276,7 +408,7 @@ def generate_proposal_sections(
     human = "\n\n".join(human_parts)
 
     llm_fallback = False
-    sections: dict[str, str] = {}
+    sections: dict[str, dict[str, Any]] = {}
 
     try:
         llm = get_opus_llm(temperature=0.4, max_tokens=6000)
@@ -284,7 +416,7 @@ def generate_proposal_sections(
             [SystemMessage(content=system), HumanMessage(content=human)]
         )
         parsed = _parse_llm_json_object(response.content)
-        sections = extract_section_dict(parsed)
+        sections = extract_sections(parsed)
         if not sections:
             raise ValueError("LLM returned no usable section keys")
     except Exception as exc:
@@ -302,23 +434,21 @@ def generate_proposal_sections(
                 contact_name=resolved_contact,
             )
 
-    # Backward-compat aliases for older templates / agents.
-    if sections:
-        sections.setdefault("intro_letter", sections.get("personal_letter", ""))
-        sections.setdefault("opportunity_summary", sections.get("context", ""))
+    text_map = sections_to_text_map(sections)
 
     previews = {
         k: (v[:120] + "..." if len(v) > 120 else v)
-        for k, v in sections.items()
+        for k, v in text_map.items()
         if k in SECTION_KEYS
     }
 
     return {
         "success": True,
         "sections": sections,
+        "sections_text": text_map,
         "section_previews": previews,
         "sections_generated": list(sections.keys()),
-        "total_chars": sum(len(v) for v in sections.values() if isinstance(v, str)),
+        "total_chars": sum(len(v) for v in text_map.values() if isinstance(v, str)),
         "llm_fallback": llm_fallback,
         "client_name": resolved_client,
         "project_type": resolved_project_type,
@@ -335,3 +465,4 @@ def generate_proposal_sections(
 def why_now_from_interview_answers(answers: dict[str, Any] | None) -> str:
     """Public helper so interview callers map catalyst correctly (not lfb_pov)."""
     return _build_why_now_from_answers(answers)
+

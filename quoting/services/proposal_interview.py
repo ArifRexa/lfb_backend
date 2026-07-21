@@ -165,6 +165,98 @@ SECTION_KEYS = (
     "terms",
 )
 
+SECTION_ORDER = list(SECTION_KEYS)
+
+
+def _timeline_content_from_answers(timeline: Any) -> dict[str, Any]:
+    intro = _format_timeline(timeline)
+    phases: list[dict[str, str]] = []
+    if isinstance(timeline, dict):
+        if timeline.get("start_date"):
+            phases.append({
+                "name": "Kickoff",
+                "range": str(timeline["start_date"]),
+                "description": "Project start and planning alignment.",
+            })
+        if timeline.get("target_end_date"):
+            phases.append({
+                "name": "Target Delivery",
+                "range": str(timeline["target_end_date"]),
+                "description": "Planned completion window.",
+            })
+        deadline = timeline.get("hard_deadline")
+        if isinstance(deadline, dict) and deadline.get("date"):
+            phases.append({
+                "name": str(deadline.get("name") or "Hard Deadline"),
+                "range": str(deadline["date"]),
+                "description": "Final hard deadline.",
+            })
+    return {"intro": intro, "phases": phases}
+
+
+def _section_body_text(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if value is None:
+        return ""
+    return str(value).strip()
+
+
+def _section_content_to_text(key: str, content: Any) -> str:
+    if key == "scope_of_work" and isinstance(content, dict):
+        included = _section_body_text(content.get("included"))
+        excluded = _section_body_text(content.get("excluded"))
+        parts = []
+        if included:
+            parts.append(f"Included:\n{included}")
+        if excluded:
+            parts.append(f"Excluded:\n{excluded}")
+        return "\n\n".join(parts)
+    if key == "timeline" and isinstance(content, dict):
+        intro = _section_body_text(content.get("intro"))
+        phases = content.get("phases") or []
+        phase_lines = []
+        if isinstance(phases, list):
+            for phase in phases:
+                if not isinstance(phase, dict):
+                    continue
+                name = _section_body_text(phase.get("name")) or "Phase"
+                phase_range = _section_body_text(phase.get("range"))
+                description = _section_body_text(phase.get("description"))
+                line = name
+                if phase_range:
+                    line += f" ({phase_range})"
+                if description:
+                    line += f" - {description}"
+                phase_lines.append(line)
+        parts = []
+        if intro:
+            parts.append(intro)
+        if phase_lines:
+            parts.append("\n".join(phase_lines))
+        return "\n\n".join(parts)
+    if isinstance(content, dict):
+        return _section_body_text(content.get("body"))
+    return _section_body_text(content)
+
+
+def to_sections_array(generated: Any) -> list[dict[str, Any]]:
+    from ai_agents.services.proposal_section_generator import extract_sections
+
+    normalized = extract_sections(generated if isinstance(generated, dict) else None)
+    out: list[dict[str, Any]] = []
+    for idx, key in enumerate(SECTION_ORDER, start=1):
+        content = normalized.get(key)
+        if not content:
+            continue
+        out.append({
+            "id": key,
+            "key": key,
+            "order": idx,
+            "content": content,
+        })
+    return out
+
 
 def build_sections_from_answers(
     answers: dict[str, Any],
@@ -173,15 +265,11 @@ def build_sections_from_answers(
     contact_name: str,
     title: str = "",
     primary_type: str = "",
-) -> dict[str, str]:
-    """
-    Deterministic, answer-driven section drafts.
-    Used when LLM output is missing/empty so proposals never share identical boilerplate.
-    """
+) -> dict[str, dict[str, Any]]:
+    """Deterministic answer-driven fallback using structured section payloads."""
     problem = (answers.get("client_problem") or "").strip()
     pov = (answers.get("lfb_pov") or "").strip()
     deliverables = _format_deliverables(answers.get("deliverables"))
-    timeline_text = _format_timeline(answers.get("timeline"))
     exclusions = (answers.get("custom_exclusions") or "").strip() or "None specified"
     engagement = ", ".join(answers.get("engagement_types") or []) or (primary_type or "engagement")
     verticals = ", ".join(answers.get("verticals") or []) or "their market"
@@ -239,11 +327,11 @@ def build_sections_from_answers(
         )
     elif decision_style == "vision_driven":
         context_parts.append(
-            "The work is framed around the future state you described — ambition first, then the path to get there."
+            "The work is framed around the future state you described - ambition first, then the path to get there."
         )
     elif decision_style == "pragmatic":
         context_parts.append(
-            "We keep this direct: problem, approach, deliverables, and commercial terms — no fluff."
+            "We keep this direct: problem, approach, deliverables, and commercial terms - no fluff."
         )
 
     pov_parts = []
@@ -273,7 +361,7 @@ def build_sections_from_answers(
     ]
     if design_grade:
         approach_parts.append(
-            f"Design grade for this engagement is {design_grade.replace('_', ' ')} — "
+            f"Design grade for this engagement is {design_grade.replace('_', ' ')} - "
             "creative ambition and production effort will match that level."
         )
     if billing:
@@ -288,15 +376,8 @@ def build_sections_from_answers(
     if problem:
         approach_parts.append(
             f"Every phase is anchored to the problem you named: {problem[:400]}"
-            + ("…" if len(problem) > 400 else "")
+            + ("..." if len(problem) > 400 else "")
         )
-
-    scope_parts = [
-        "In-scope deliverables:",
-        deliverables,
-        "",
-        f"Explicit exclusions: {exclusions}",
-    ]
 
     terms_parts = [
         "Assumptions: timely feedback, access to required accounts/assets, and a single consolidated revision round unless otherwise noted.",
@@ -311,31 +392,31 @@ def build_sections_from_answers(
     )
 
     return {
-        "personal_letter": "\n\n".join(letter_bits),
-        "context": "\n\n".join(p for p in context_parts if p),
-        "point_of_view": "\n\n".join(p for p in pov_parts if p),
-        "approach": "\n\n".join(p for p in approach_parts if p),
-        "scope_of_work": "\n".join(scope_parts),
-        "timeline": timeline_text,
-        "terms": "\n\n".join(terms_parts),
+        "personal_letter": {"body": "\n\n".join(letter_bits)},
+        "context": {"body": "\n\n".join(p for p in context_parts if p)},
+        "point_of_view": {"body": "\n\n".join(p for p in pov_parts if p)},
+        "approach": {"body": "\n\n".join(p for p in approach_parts if p)},
+        "scope_of_work": {"included": deliverables, "excluded": exclusions},
+        "timeline": _timeline_content_from_answers(answers.get("timeline")),
+        "terms": {"body": "\n\n".join(terms_parts)},
     }
 
 
-def _extract_section_dict(payload: dict[str, Any] | None) -> dict[str, str]:
-    from ai_agents.services.proposal_section_generator import extract_section_dict
+def _extract_sections(payload: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
+    from ai_agents.services.proposal_section_generator import extract_sections
 
-    return extract_section_dict(payload)
+    return extract_sections(payload)
 
 
 def _merge_sections_with_answers(
-    llm_sections: dict[str, str],
+    llm_sections: dict[str, dict[str, Any]],
     answers: dict[str, Any],
     *,
     client_name: str,
     contact_name: str,
     title: str = "",
     primary_type: str = "",
-) -> dict[str, str]:
+) -> dict[str, dict[str, Any]]:
     fallback = build_sections_from_answers(
         answers,
         client_name=client_name,
@@ -398,7 +479,7 @@ def generate_sections_for_interview(interview: ProposalInterview) -> dict[str, A
             result.get("error"),
         )
 
-    llm_sections = _extract_section_dict(result.get("sections"))
+    llm_sections = _extract_sections(result.get("sections"))
     sections = _merge_sections_with_answers(
         llm_sections,
         answers,
@@ -414,17 +495,23 @@ def generate_sections_for_interview(interview: ProposalInterview) -> dict[str, A
     if interview.quote_id and llm_sections:
         from ai_agents.tools.proposal_creation_tools import _cache_sections
 
-        _cache_sections(interview.quote_id, result.get("sections") or sections)
+        _cache_sections(
+            interview.quote_id,
+            result.get("sections_text")
+            or {k: _section_content_to_text(k, v) for k, v in sections.items()},
+        )
 
     section_previews = {
-        k: (v[:200] + "…" if len(v) > 200 else v) for k, v in sections.items()
+        k: (txt[:200] + "..." if len(txt) > 200 else txt)
+        for k, txt in ((k, _section_content_to_text(k, v)) for k, v in sections.items())
+        if txt
     }
     return {
         "interview_id": interview.id,
         "primary_type": interview.primary_type,
         "sections": sections,
         "section_previews": result.get("section_previews") or section_previews,
-        "total_chars": sum(len(v) for v in sections.values()),
+        "total_chars": sum(len(_section_content_to_text(k, v)) for k, v in sections.items()),
         "llm_fallback": bool(result.get("llm_fallback")) or not bool(llm_sections),
     }
 
@@ -461,7 +548,7 @@ def _format_valid_until(*, quote: Quote | None = None) -> str:
 def _build_injection_tokens(
     interview: ProposalInterview,
     *,
-    sections: dict[str, str],
+    sections: dict[str, dict[str, Any]],
 ) -> dict[str, str]:
     """Build GrapesJS/HTML token map from interview + quote + Q&A sections."""
     from quoting.services.proposal_builder import (
@@ -519,7 +606,7 @@ def _build_injection_tokens(
         }
 
     merged_sections = _merge_sections_with_answers(
-        _extract_section_dict(sections),
+        _extract_sections(sections),
         interview.answers or {},
         client_name=client_name,
         contact_name=contact_name,
@@ -527,11 +614,12 @@ def _build_injection_tokens(
         primary_type=interview.primary_type or "",
     )
     for key in SECTION_KEYS:
-        tokens[key] = merged_sections.get(key, "")
+        section_text = _section_content_to_text(key, merged_sections.get(key))
+        tokens[key] = section_text
         if key == "personal_letter":
-            tokens["intro_letter"] = tokens[key]
+            tokens["intro_letter"] = section_text
         if key == "context":
-            tokens["opportunity_summary"] = tokens[key]
+            tokens["opportunity_summary"] = section_text
     return tokens
 
 
@@ -555,7 +643,7 @@ def _compose_interview_designs(
     interview: ProposalInterview,
     tmpl: ProposalTemplate,
     *,
-    sections: dict[str, str],
+    sections: dict[str, dict[str, Any]],
 ) -> tuple[dict, str, dict[str, str]]:
     """Inject tokens + always attach a visible Q&A narrative block."""
     from quoting.services.proposal_builder import (
@@ -598,24 +686,15 @@ def _refresh_proposal_content(
     interview: ProposalInterview,
     proposal: Proposal,
     *,
-    sections: dict[str, str],
+    sections: dict[str, dict[str, Any]],
     template_id: int | None = None,
 ) -> dict[str, Any]:
-    """Re-inject Q&A-driven sections into an existing Proposal."""
-    tmpl = _resolve_template_for_proposal(interview, template_id=template_id)
-    if isinstance(tmpl, dict):
-        return tmpl
-
-    populated_json, populated_html, tokens = _compose_interview_designs(
-        interview, tmpl, sections=sections
-    )
-    proposal.html_design = populated_html
-    proposal.json_design = populated_json
-    if interview.title:
+    """Keep proposal metadata current without regenerating GrapesJS content."""
+    _ = sections
+    _ = template_id
+    if interview.title and proposal.title != interview.title:
         proposal.title = interview.title
-    elif tokens.get("title"):
-        proposal.title = tokens["title"]
-    proposal.save(update_fields=["html_design", "json_design", "title", "updated_at"])
+        proposal.save(update_fields=["title", "updated_at"])
     return {"proposal": proposal}
 
 
@@ -623,12 +702,14 @@ def create_proposal_from_interview(
     interview: ProposalInterview,
     *,
     template_id: int | None = None,
-    sections: dict[str, str] | None = None,
+    sections: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Create a quoting.Proposal from a completed interview."""
+    """Create a plain draft Proposal from a completed interview."""
     validation = validate_answers(interview.answers or {})
     if not validation["valid"]:
         return {"error": "Interview is incomplete", "validation": validation}
+
+    _ = template_id
 
     if interview.proposal_id:
         proposal = interview.proposal
@@ -636,24 +717,16 @@ def create_proposal_from_interview(
             "already_exists": True,
             "interview_id": interview.id,
             "proposal": proposal,
+            "generated_sections": interview.generated_sections or {},
         }
 
     if interview.quote_id:
         try:
             quote = Quote.objects.select_related("proposal").get(id=interview.quote_id)
             if hasattr(quote, "proposal") and quote.proposal is not None:
-                # Still generate Q&A-driven sections and refresh the existing proposal body.
                 gen_result = generate_sections_for_interview(interview)
                 if gen_result.get("error"):
                     return gen_result
-                refresh = _refresh_proposal_content(
-                    interview,
-                    quote.proposal,
-                    sections=gen_result.get("sections") or {},
-                    template_id=template_id,
-                )
-                if refresh.get("error"):
-                    return refresh
                 interview.proposal = quote.proposal
                 interview.save(update_fields=["proposal", "updated_at"])
                 return {
@@ -676,28 +749,19 @@ def create_proposal_from_interview(
         resolved_sections = gen_result.get("sections", {})
         gen_meta = gen_result
 
-    tmpl = _resolve_template_for_proposal(interview, template_id=template_id)
-    if isinstance(tmpl, dict):
-        return tmpl
-
-    populated_json, populated_html, tokens = _compose_interview_designs(
-        interview, tmpl, sections=resolved_sections or {}
-    )
-
     client = interview.client
     client_email = client.email if client else ""
-    quote = None
-    if interview.quote_id:
-        quote = Quote.objects.filter(id=interview.quote_id).first()
+    quote = Quote.objects.filter(id=interview.quote_id).first() if interview.quote_id else None
+    title = interview.title or (quote.title if quote and quote.title else f"{_resolve_client_name(interview)} - Proposal")
 
     with transaction.atomic():
         proposal = Proposal.objects.create(
             quote=quote,
             client=client,
-            title=interview.title or tokens["title"],
+            title=title,
             client_email=client_email,
-            html_design=populated_html,
-            json_design=populated_json,
+            html_design="",
+            json_design={},
             status=ProposalStatusChoices.DRAFT,
         )
         interview.proposal = proposal

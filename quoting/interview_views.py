@@ -21,6 +21,7 @@ from quoting.services.proposal_interview import (
     resolve_client_for_interview,
     resolve_quote_for_interview,
     submit_proposal_interview,
+    to_sections_array,
 )
 
 
@@ -63,7 +64,7 @@ class ProposalInterviewSubmitView(APIView):
     def post(self, request):
         """
         One-shot submit: client/quote + all answers in one request.
-        Validates, generates AI sections, creates GrapesJS Proposal.
+        Validates, generates AI sections, creates plain draft proposal metadata.
         """
         serializer = ProposalInterviewSubmitSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -97,6 +98,10 @@ class ProposalInterviewSubmitView(APIView):
             "already_exists": result.get("already_exists", False),
             "llm_fallback": result.get("llm_fallback", False),
             "generated_sections": (
+                result.get("generated_sections")
+                or (interview.generated_sections if interview else {})
+            ),
+            "sections": result.get("sections") or to_sections_array(
                 result.get("generated_sections")
                 or (interview.generated_sections if interview else {})
             ),

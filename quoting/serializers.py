@@ -805,6 +805,7 @@ class ProposalInterviewDetailSerializer(serializers.ModelSerializer):
     client_name = serializers.SerializerMethodField()
     client_email = serializers.SerializerMethodField()
     source = serializers.CharField(read_only=True)
+    sections = serializers.SerializerMethodField()
 
     class Meta:
         model = ProposalInterview
@@ -820,6 +821,7 @@ class ProposalInterviewDetailSerializer(serializers.ModelSerializer):
             "client_email",
             "answers",
             "generated_sections",
+            "sections",
             "created_at",
             "updated_at",
         ]
@@ -835,6 +837,7 @@ class ProposalInterviewDetailSerializer(serializers.ModelSerializer):
             "client_email",
             "answers",
             "generated_sections",
+            "sections",
             "created_at",
             "updated_at",
         ]
@@ -844,6 +847,11 @@ class ProposalInterviewDetailSerializer(serializers.ModelSerializer):
 
     def get_client_email(self, obj):
         return obj.client.email if obj.client else ""
+
+    def get_sections(self, obj):
+        from quoting.services.proposal_interview import to_sections_array
+
+        return to_sections_array(obj.generated_sections)
 
 
 class ProposalInterviewSubmitSerializer(serializers.Serializer):
