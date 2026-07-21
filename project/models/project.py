@@ -1,6 +1,6 @@
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db.models import F
-from client.constants import ClientBillingTypeChoices
+from client.constants import ClientBillingTypeChoices, ClientRevenueTypeChoices
 from project.constants import ShippingMethodChoices
 from decimal import Decimal
 from typing import Any
@@ -173,6 +173,15 @@ class Project(ModelMixin):
         null=True,
         blank=True,
         help_text="adhoc/proposal amount",
+    )
+    revenue_type = models.CharField(
+        max_length=20,
+        choices=ClientRevenueTypeChoices.choices,
+        default="",
+        blank=True,
+        help_text=(
+            "Optional project override for the client's profitability revenue type."
+        ),
     )
     billing_cycle_day = models.PositiveSmallIntegerField(
         null=True,

@@ -1,13 +1,15 @@
 from rest_framework.routers import DefaultRouter
+
 from billing.views import (
     BillableProjectViewSet,
-    InvoiceReportView,
     InvoiceAssetViewSet,
+    InvoiceReportView,
     InvoiceViewSet,
     PayableBillViewSet,
     QuickBooksIntegrationView,
     SalesReportView,
 )
+from billing.views_profitability import ClientProfitabilityReportViewSet
 
 app_name = "billing"
 
@@ -26,5 +28,10 @@ router.register(
 
 router.register("sales-reports", SalesReportView, basename="sales-report")
 router.register("invoice-reports", InvoiceReportView, basename="invoice-report")
+router.register(
+    "profitability-reports",
+    ClientProfitabilityReportViewSet,
+    basename="profitability-report",
+)
 
 urlpatterns = router.urls

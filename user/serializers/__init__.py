@@ -55,6 +55,7 @@ class UserSerializer(ExtendableModelSerializer):
             "groups",
         ]
         extra_kwargs = {"password": {"write_only": True}}
+        read_only_fields = ["revenue_type"]
         ignore_always_exclude_fields = ["is_active"]
 
     def validate(self, attrs):
@@ -160,6 +161,7 @@ class ClientUserListSerializer(BaseModelSerializer):
             "tax_type",
             "service_markup_value",
             "service_markup_type",
+            "revenue_type",
         ]
 
 

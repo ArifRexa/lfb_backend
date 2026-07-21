@@ -101,6 +101,9 @@ class ClientUserAdmin(UserAdmin):
             _("Client Info"),
             {
                 "fields": (
+                    "billing_type",
+                    "retainer_amount",
+                    "revenue_type",
                     "is_shopify_inventory",
                     "shopify_store_code",
                     "additional_info",
