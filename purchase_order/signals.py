@@ -157,7 +157,7 @@ def create_badge_for_returned_blind_shipment(sender, instance: Order, **kwargs):
             object_id=instance.pk,
             description=(
                 f"Blind shipping PO #{instance.code} {instance.status}. "
-                f"Bill client: vendor cost ${vendor_cost:.2f} × 1.40 markup = ${markup_amount:.2f}"
+                f"Bill client: vendor cost ${vendor_cost:.2f} x 1.40 markup = ${markup_amount:.2f}"
             ),
             rule_key="blind_shipping_billing",
             owner=jacqueline,

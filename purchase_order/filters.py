@@ -5,6 +5,7 @@ from app.utils.filters import BaseModelFilterSet
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models import OrderVendorService, Vendor
 from purchase_order.models.order import Order
+from purchase_order.models.receive_shipment import ReceiveShipmentItem
 from purchase_order.models.vendor import VendorService
 
 
@@ -48,3 +49,14 @@ class OrderVendorServiceFilterSet(BaseModelFilterSet):
     class Meta:
         model = OrderVendorService
         fields = ["id", "project"]
+
+
+class ReceiveShipmentItemFilterSet(BaseModelFilterSet):
+    customer_orders = dj_filters.BaseCSVFilter(
+        field_name="purchase_order_item__client_order_item__order",
+        lookup_expr="in",
+    )
+
+    class Meta:
+        model = ReceiveShipmentItem
+        fields = ["customer_orders"]

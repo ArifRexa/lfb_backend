@@ -78,7 +78,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
                 rule_key="inventory_no_weight",
             )
             to_create_badges.append(badge)
-            return Badge.objects.bulk_create(to_create_badges)
+            return Badge.objects.bulk_create(to_create_badges, ignore_conflicts=True)
 
     def _create_stock_movements(self, items):
         from inventory.serializers import StockMovementSerializer
