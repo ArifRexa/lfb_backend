@@ -142,7 +142,8 @@ def generate_ideas(client, count: int = 5) -> list:
 # === Performance narrative (weekly) ===
 
 NARRATIVE_PROMPT = """
-Generate a friendly narrative summary of this client's social performance for the period {period_start} to {period_end}.
+Write a friendly performance summary for this client's social media dashboard.
+Period: {period_start} to {period_end}.
 
 Data:
 - Client: {client_name}
@@ -152,10 +153,12 @@ Data:
 - Format breakdown: {format_breakdown}
 
 Rules:
-- Lead with what worked. Save concerns for the end.
-- Be specific. Reference actual post titles.
+- Write for the client reading their own dashboard — "your posts", "your audience".
+- Lead with what worked and why it mattered. Save concerns for the end.
+- Be specific. Reference actual post titles and real numbers.
 - 4-6 sentences max.
 - NEVER use: synergy, leverage, best-in-class, partner-driven, world-class.
+- NEVER mention internal tools, team names, or how the summary was generated.
 - LFB voice: warm, specific, no jargon.
 
 Output as plain text (no JSON).
@@ -241,13 +244,28 @@ def generate_strategic_insights(period_start, period_end) -> str:
 # === Helpers ===
 
 def _call_bravo(prompt: str) -> str:
-    """ADAPT: call Claude API via the existing Bravo infrastructure (D4 framework)."""
-    # Stub — wire to your actual Bravo call
+    """Call the shared Bravo LLM stack for social narrative generation.
+
+    Previously this was a stub (`apps.bravo.client.call_claude`) that always
+    returned '' on ImportError — which left S4 dashboard narratives empty.
+    Wire to `ai_agents.agents.base.get_llm` so client-facing narratives are
+    produced by the same model family as chat Bravo.
+    """
     try:
-        from apps.bravo.client import call_claude
-        return call_claude(prompt)
-    except ImportError:
-        return ''
+        from ai_agents.agents.base import get_llm
+        from ai_agents.utils.llm_content import coerce_to_text
+
+        llm = get_llm(fast=True, temperature=0.4, max_tokens=800)
+        resp = llm.invoke(prompt)
+        text = coerce_to_text(resp.content if hasattr(resp, "content") else resp)
+        return (text or "").strip()
+    except Exception:
+        try:
+            from apps.bravo.client import call_claude
+
+            return call_claude(prompt) or ""
+        except ImportError:
+            return ""
 
 
 def _summarize_performance(client, start, end) -> dict:

@@ -18,6 +18,7 @@ class VendorViewSet(BaseModelViewSet):
     search_fields = ["name", "email", "phone_number", "tax_id"]
     filterset_class = VendorFilterSet
     ordering = ["name"]
+    ordering_fields = ["name", "vendor_type", "email", "phone_number"]
 
     # @method_decorator(cache_page(60 * 5))
     # def list(self, request, *args, **kwargs):

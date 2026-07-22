@@ -147,6 +147,7 @@ class UserViewSet(BaseModelViewSet):
                 "tax_type",
                 "service_markup_value",
                 "service_markup_type",
+                "revenue_type",
                 "company",
             )
         )

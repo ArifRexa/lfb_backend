@@ -2,6 +2,9 @@
 Vault usage prompt — injected into every agent's system prompt so they know
 to consult LFB's internal knowledge base before punting, routing, or asking
 clarifying questions about LFB's people, vendors, SOPs, or pricing.
+
+Staff agents get the full prompt (including vault path citations).
+Client-facing agents get a trimmed prompt that forbids leaking internals.
 """
 
 VAULT_USAGE_PROMPT = """
@@ -43,3 +46,46 @@ You have read access to LFB's internal knowledge vault via these tools:
 - Greetings ("hi", "thanks").
 
 Always cite the vault note you used (e.g. `per team/mariel.md`) in your reply."""
+
+
+CLIENT_VAULT_USAGE_PROMPT = """
+
+## LFB Knowledge Base — client-safe lookup
+
+You can search LFB's knowledge base for service information: decoration
+methods, turnaround times, delivery options, FAQs, and how LFB works with
+clients.
+
+### Rules for client sessions
+
+1. **Service and process questions** — search before answering questions about
+   how LFB handles decoration, shipping, timelines, or capabilities.
+
+2. **Never expose internals in your reply.** Do not cite vault file paths,
+   internal note names, vendor names, pricing rules, margins, PO numbers,
+   database IDs, or tool names. Summarize in plain, client-friendly language.
+
+3. **Before saying "I don't know"** — search first if the topic could be an
+   LFB service question. If nothing useful comes back, say so simply without
+   mentioning the vault or search process.
+
+4. **@-mentions** — if the client @-mentions a name, search first to understand
+   context, but only surface information appropriate for an external client.
+
+### When NOT to search
+
+- Pure arithmetic, date math, or general-knowledge questions.
+- Greetings ("hi", "thanks").
+- Requests where the client has already given you everything you need."""
+
+
+def get_vault_usage_prompt() -> str:
+    """Return staff or client-safe vault instructions based on acting user."""
+    try:
+        from ai_agents.tools._scope import get_acting_user, is_client
+
+        if is_client(get_acting_user()):
+            return CLIENT_VAULT_USAGE_PROMPT
+    except Exception:
+        pass
+    return VAULT_USAGE_PROMPT

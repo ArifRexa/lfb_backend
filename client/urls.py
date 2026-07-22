@@ -13,6 +13,7 @@ from client.views import (
     ShipStationTrackingWebhookView,
 )
 from client.views.restock_suggestion import RestockSuggestionViewSet
+from client.views.public_restock_suggestion import PublicRestockSuggestionViewSet
 from client.views.sales_report import (
     ClientAdditionalStoreInfoViewSet,
     SalesReportViewSet,
@@ -42,6 +43,11 @@ router.register(
 router.register(r"sales-reports", SalesReportViewSet, basename="sales-report")
 urlpatterns = router.urls
 urlpatterns += [
+    path(
+        "public/restock-suggestions/<uuid:public_token>/",
+        PublicRestockSuggestionViewSet.as_view({"get": "retrieve", "post": "retrieve"}),
+        name="public-restock-suggestion-detail",
+    ),
     path(
         "additional-store-info/<int:client_id>/",
         ClientAdditionalStoreInfoViewSet.as_view({"get": "retrieve"}),

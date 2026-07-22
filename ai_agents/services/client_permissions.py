@@ -103,13 +103,12 @@ def _load(user) -> dict:
     else:
         # Fallback: user has role=CLIENT but no membership row (pre-backfill
         # edge case). Treat them as their own Owner — historical behavior.
+        # Grant Owner-level caps even when ClientProfile is missing so solo
+        # portal accounts (projects hung directly off User) keep working.
         try:
             profile = getattr(user, "client_profile", None)
-            owner = user if profile is not None else None
-            if profile is not None:
-                # Without a membership, grant Owner-level caps so they can
-                # keep using the portal until a proper membership is created.
-                caps = {k: True for k in _EMPTY_CAPS}
+            owner = user
+            caps = {k: True for k in _EMPTY_CAPS}
         except Exception as exc:
             logger.debug("client_permissions: fallback lookup failed: %s", exc)
 

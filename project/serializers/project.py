@@ -195,6 +195,7 @@ class ProjectSerializer(BaseModelSerializer):
             "completed_at",
             "cancelled_at",
             "status",
+            "revenue_type",
         ]
 
     def create(self, validated_data):

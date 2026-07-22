@@ -15,7 +15,9 @@ from drf_spectacular.utils import (
 )
 from rest_framework import serializers, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.filters import OrderingFilter, SearchFilter
+from rest_framework.filters import SearchFilter
+
+from app.utils.ordering import CustomOrderingFilter
 from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -126,7 +128,12 @@ class QuoteViewSet(viewsets.ModelViewSet):
         "client", "prepared_by", "project", "proposal"
     ).prefetch_related("line_items", "line_items__pricing_rule", "service_lines")
     serializer_class = QuoteSerializer
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter, AudienceFilter]
+    filter_backends = [
+        DjangoFilterBackend,
+        SearchFilter,
+        CustomOrderingFilter,
+        AudienceFilter,
+    ]
     filterset_fields = ["status", "client", "project"]
     search_fields = ["code", "title", "client__name"]
     ordering = ["-created_at"]
@@ -139,6 +146,9 @@ class QuoteViewSet(viewsets.ModelViewSet):
         "status",
         "total",
     ]
+    ordering_field_map = {
+        "client_name": "client__name",
+    }
     audience_lookups = client_company_audience_lookups("client")
 
     def get_serializer_class(self):
@@ -430,7 +440,7 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
         "merch_items"
     )
     parser_classes = [MultiPartParser, FormParser, JSONParser]
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, SearchFilter, CustomOrderingFilter]
     filterset_fields = ["merch_items", "created_by"]
     search_fields = ["name", "description"]
     ordering_fields = ["created_at", "name"]
@@ -483,7 +493,12 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
 )
 class ProposalViewSet(viewsets.ModelViewSet):
     queryset = Proposal.objects.select_related("quote", "quote__client", "client")
-    filter_backends = [DjangoFilterBackend, OrderingFilter, SearchFilter, AudienceFilter]
+    filter_backends = [
+        DjangoFilterBackend,
+        CustomOrderingFilter,
+        SearchFilter,
+        AudienceFilter,
+    ]
     filterset_fields = ["quote", "status", "client"]
     search_fields = ["client_email", "title", "id", "status"]
     ordering_fields = [

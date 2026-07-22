@@ -392,6 +392,165 @@ def defer_badge(badge, args):
     return {"action": "defer_badge", "reason": reason}
 
 
+def review_my_time(badge, args):
+    """Navigate to the time tracker; badge auto-resolves on page visit."""
+    return {
+        "action": "review_my_time",
+        "navigate_to": "/time-tracker",
+        "_keep_badge_open": True,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Badge-1 — Time / Email Mismatch
+# ---------------------------------------------------------------------------
+
+
+def _merge_resolution_data(badge, payload: dict) -> None:
+    merged = {**(badge.resolution_data or {}), **payload}
+    badge.resolution_data = merged
+    badge.save(update_fields=["resolution_data", "updated_at"])
+
+
+def mismatch_time_correct(badge, args):
+    """Time is correct — internal work."""
+    _merge_resolution_data(badge, {"action": "time_correct_internal"})
+    return {"action": "time_correct_internal"}
+
+
+def mismatch_wrong_project(badge, args):
+    """Logged time is on the wrong project."""
+    _merge_resolution_data(badge, {"action": "wrong_project"})
+    return {"action": "wrong_project"}
+
+
+def mismatch_offline(badge, args):
+    """Offline communication happened."""
+    _merge_resolution_data(badge, {"action": "offline_communication"})
+    return {"action": "offline_communication"}
+
+
+def mismatch_needs_investigation(badge, args):
+    """Escalate to Andy; badge stays open."""
+    from django.contrib.auth import get_user_model
+
+    from ai_agents.services.badge_rules import OWNER_ROLE_MAP
+
+    User = get_user_model()
+    target_role = OWNER_ROLE_MAP.get("owner")
+    andy = User.objects.filter(role=target_role, is_active=True).first() if target_role else None
+    badge.escalated = True
+    badge.escalated_at = timezone.now()
+    badge.escalated_to = andy
+    badge.save(update_fields=["escalated", "escalated_at", "escalated_to", "updated_at"])
+    _merge_resolution_data(badge, {"action": "needs_investigation", "escalated_to_id": getattr(andy, "pk", None)})
+    return {
+        "action": "needs_investigation",
+        "escalated_to_id": getattr(andy, "pk", None),
+        "_keep_badge_open": True,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Badge-3 — Warehouse burnout
+# ---------------------------------------------------------------------------
+
+
+def burnout_monitoring(badge, args):
+    """Temporary monitoring — snooze 3 days."""
+    until = timezone.now() + timedelta(days=3)
+    badge.snoozed_until = until
+    badge.snooze_count = (badge.snooze_count or 0) + 1
+    badge.save(update_fields=["snoozed_until", "snooze_count", "updated_at"])
+    _merge_resolution_data(badge, {"action": "burnout_monitoring", "snoozed_until": until.isoformat()})
+    return {
+        "action": "burnout_monitoring",
+        "snoozed_until": until.isoformat(),
+        "_keep_badge_open": True,
+    }
+
+
+def burnout_redistributed(badge, args):
+    _merge_resolution_data(badge, {"action": "burnout_redistributed"})
+    return {"action": "burnout_redistributed"}
+
+
+def burnout_added_help(badge, args):
+    _merge_resolution_data(badge, {"action": "burnout_added_help"})
+    return {"action": "burnout_added_help"}
+
+
+def burnout_adjusted_deliveries(badge, args):
+    _merge_resolution_data(badge, {"action": "burnout_adjusted_deliveries"})
+    return {"action": "burnout_adjusted_deliveries"}
+
+
+def burnout_suppress_until(badge, args):
+    until = _parse_date(args["until"])
+    _merge_resolution_data(
+        badge,
+        {"action": "burnout_suppress_until", "suppress_until": str(until)},
+    )
+    return {"action": "burnout_suppress_until", "suppress_until": str(until)}
+
+
+def batch_resolve_vertical_badges(user, badge_ids, vertical: str):
+    """Apply the same vertical chip to multiple open vertical badges."""
+    from ai_agents.models import Badge
+    from ai_agents.services.audit_actions import resolve_set_vertical
+    from project.task_vertical import BADGE4_VERTICAL_CHIPS
+
+    valid_verticals = {key for key, _label in BADGE4_VERTICAL_CHIPS}
+    if vertical not in valid_verticals:
+        raise ValueError(
+            f"Invalid vertical '{vertical}'. Valid values: {sorted(valid_verticals)}"
+        )
+
+    if not badge_ids:
+        raise ValueError("badge_ids is empty")
+
+    allowed_rule_keys = {"task_unassigned_vertical", "audit_unassigned_vertical"}
+    resolved_ids = []
+    skipped = []
+
+    with transaction.atomic():
+        badges = list(
+            Badge.objects.filter(id__in=badge_ids).select_related("content_type")
+        )
+        found_ids = {badge.id for badge in badges}
+        for badge_id in badge_ids:
+            if badge_id not in found_ids:
+                skipped.append({"badge_id": badge_id, "reason": "not found"})
+
+        for badge in badges:
+            if badge.is_resolved:
+                skipped.append({"badge_id": badge.id, "reason": "already resolved"})
+                continue
+            if badge.rule_key not in allowed_rule_keys:
+                skipped.append({
+                    "badge_id": badge.id,
+                    "reason": f"unsupported rule_key={badge.rule_key}",
+                })
+                continue
+            if badge.owner_id != user.id and not badge.routed_to.filter(id=user.id).exists():
+                skipped.append({"badge_id": badge.id, "reason": "not authorized"})
+                continue
+
+            resolve_set_vertical(badge, {"vertical": vertical})
+            badge.resolve(
+                method="human",
+                note=f"batch vertical={vertical}",
+            )
+            resolved_ids.append(badge.id)
+
+    return {
+        "resolved_count": len(resolved_ids),
+        "resolved_ids": resolved_ids,
+        "skipped": skipped,
+        "vertical": vertical,
+    }
+
+
 def snooze_badge(badge, args):
     """Snooze a badge for N days.
 
@@ -573,6 +732,16 @@ HANDLERS = {
     "mark_proposal_lost": mark_proposal_lost,
     "archive_proposal": archive_proposal,
     "defer_badge": defer_badge,
+    "review_my_time": review_my_time,
+    "mismatch_time_correct": mismatch_time_correct,
+    "mismatch_wrong_project": mismatch_wrong_project,
+    "mismatch_offline": mismatch_offline,
+    "mismatch_needs_investigation": mismatch_needs_investigation,
+    "burnout_monitoring": burnout_monitoring,
+    "burnout_redistributed": burnout_redistributed,
+    "burnout_added_help": burnout_added_help,
+    "burnout_adjusted_deliveries": burnout_adjusted_deliveries,
+    "burnout_suppress_until": burnout_suppress_until,
     "snooze_badge": snooze_badge,
     "request_via_bravo": request_via_bravo,
     # Email routing

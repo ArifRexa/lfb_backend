@@ -196,6 +196,7 @@ class ProjectAdmin(admin.ModelAdmin):
                     "description",
                     "billing_type",
                     "billing_amount",
+                    "revenue_type",
                     "billing_cycle_day",
                 )
             },

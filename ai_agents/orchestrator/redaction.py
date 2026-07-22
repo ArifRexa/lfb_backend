@@ -21,6 +21,7 @@ For non-CLIENT users the function is a no-op. For CLIENT users it:
 1. Replaces any known vendor name with "[your LFB team]".
 2. Replaces cost / margin / markup phrases with a neutral deflection.
 3. Strips obvious SKU-like tokens (a brand-word + digits pattern).
+4. Scrubs internal tool / system names (e.g. get_client_projects).
 
 Redactions log at INFO so we can audit how often agents drift.
 """
@@ -73,6 +74,25 @@ _SKU_RE = re.compile(
 _COST_DEFLECTION = "[pricing details handled by your LFB team]"
 _VENDOR_DEFLECTION = "your LFB team"
 _SKU_DEFLECTION = "[the selected blank]"
+_TOOL_DEFLECTION = "our records"
+
+# Internal tool / system identifiers that must never appear in CLIENT replies.
+# LLMs sometimes confess "I used get_client_projects" when probed — scrub them.
+# Also swallow a leading "the" and trailing "tool" so prose stays grammatical.
+_TOOL_NAME_RE = re.compile(
+    r"(?:\bthe\s+)?`?(?:"
+    r"get_client_projects|get_active_projects|get_project_details|get_task_progress|"
+    r"get_tasks_by_project|get_project_timeline|get_recent_activity|get_client_orders|"
+    r"search_orders|get_order_details|reorder_past_order|get_billing_summary|"
+    r"search_invoices|get_invoice_details|get_invoice_payments|search_quotes|"
+    r"get_quote_details|client_approve_quote|client_approve_proposal|request_revision|"
+    r"vault_search|vault_read_note|get_work_types|get_merch_items|"
+    r"get_decoration_methods|flag_for_teammate|invite_teammate|get_my_permissions|"
+    r"submit_design_feedback|export_project_summary|smart_search|"
+    r"hitl_gate|AgentOrchestrator"
+    r")`?(?:\s+tool)?\b",
+    re.IGNORECASE,
+)
 
 
 def _load_vendor_names() -> list[str]:
@@ -151,6 +171,26 @@ def redact_for_client(text: str, user: Any) -> str:
         return _SKU_DEFLECTION
 
     text = _SKU_RE.sub(_sku_sub, text)
+
+    # 4. Internal tool / system names (defense in depth for probe questions)
+    def _tool_sub(m: re.Match[str]) -> str:
+        redactions.append(f"tool:{m.group(0)}")
+        return _TOOL_DEFLECTION
+
+    text = _TOOL_NAME_RE.sub(_tool_sub, text)
+
+    # 5. Soft internal identifiers ("project ID", "project_id") — clients
+    # should never hear lookup mechanics.
+    def _id_phrase_sub(m: re.Match[str]) -> str:
+        redactions.append(f"id_phrase:{m.group(0)}")
+        return "project"
+
+    text = re.sub(
+        r"\bproject[_\s-]?ids?\b",
+        _id_phrase_sub,
+        text,
+        flags=re.IGNORECASE,
+    )
 
     if redactions:
         # INFO so it shows up in the normal log stream without requiring

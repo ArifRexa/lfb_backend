@@ -32,3 +32,12 @@ class ClientBillingTypeChoices(models.TextChoices):
     RETAINER = "retainer", "Retainer"
     ADHOC = "adhoc", "Ad-hoc"
     PROPOSAL = "proposal", "Proposal"
+
+
+RESTOCK_LINK_MAX_AGE_SECONDS = 60 * 60 * 24 * 7
+class ClientRevenueTypeChoices(models.TextChoices):
+    """How a client's invoice value is treated in profitability reporting."""
+
+    CASH = "cash", "Cash"
+    PRO_BONO = "pro_bono", "Pro Bono"
+    BARTER = "barter", "Barter"

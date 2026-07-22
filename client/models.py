@@ -1,10 +1,12 @@
 import logging
+import uuid
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
 from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.fields import ArrayField
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F
 from django.db.models.functions import Cast, Concat
 from django.utils import timezone
@@ -12,6 +14,7 @@ from rest_framework.exceptions import ValidationError
 
 from app.utils.mixins.models import ModelMixin
 from client.constants import (
+    RESTOCK_LINK_MAX_AGE_SECONDS,
     OrderStatusChoices,
     ShipmentStatusChoices,
 )
@@ -1031,6 +1034,11 @@ class RestockSuggestion(ModelMixin):
     client = models.ForeignKey(
         "user.User", on_delete=models.CASCADE, related_name="restock_suggestions"
     )
+    # public_token = models.UUIDField(
+    #     default=uuid.uuid4,
+    #     unique=False,
+    #     editable=True,
+    # )
     status = models.CharField(
         max_length=32,
         choices=RestockSuggestionStatusChoices.choices,
@@ -1081,30 +1089,132 @@ class RestockSuggestion(ModelMixin):
     def _default_accepted_quantities(items):
         accepted_items = []
         for entry in items or []:
+            if not isinstance(entry, dict):
+                raise ValidationError("Each restock suggestion item must be an object.")
             item = dict(entry)
             if item.get("quantity_accepted") is None:
                 item["quantity_accepted"] = item.get("quantity_suggested")
             accepted_items.append(item)
         return accepted_items
 
-    def on_status_approved(self):
+    @property
+    def is_expired(self) -> bool:
+        if self.status in {
+            self.RestockSuggestionStatusChoices.APPROVED,
+            self.RestockSuggestionStatusChoices.REJECTED,
+        }:
+            return False
+        anchor = self.email_sent_at or self.pending_at
+        return timezone.now() > anchor + timedelta(seconds=RESTOCK_LINK_MAX_AGE_SECONDS)
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
         from client.services.restock_suggestion import (
+            ACTIVE_RESTOCK_STATUSES,
+            consume_restock_suggestion_inventory,
             create_co_order_from_restock_suggestion,
+            synchronize_restock_reservations,
         )
 
-        update_fields = ["items"]
+        adding = self._state.adding
+        previous = None
+        if not adding:
+            previous = type(self).objects.select_for_update().filter(pk=self.pk).first()
+            if previous is None:
+                raise ValidationError(
+                    "Cannot update a restock suggestion that no longer exists."
+                )
+            self._old_status = previous.status
+            terminal_statuses = {
+                self.RestockSuggestionStatusChoices.APPROVED,
+                self.RestockSuggestionStatusChoices.REJECTED,
+            }
+            if self.client_id != previous.client_id:
+                raise ValidationError(
+                    "The client on a restock suggestion cannot be changed."
+                )
+        elif self.status not in ACTIVE_RESTOCK_STATUSES:
+            raise ValidationError(
+                "A new restock suggestion must start in an active status."
+            )
+
         self.items = self._default_accepted_quantities(self.items)
 
-        co = create_co_order_from_restock_suggestion(self)
-        if co:
-            self.customer_order = co
-            update_fields.append("customer_order")
-        self.save(update_fields=update_fields)
+        if previous is not None:
+            status_changed = self.status != previous.status
+            items_changed = self.items != previous.items
+            if previous.status in terminal_statuses and (
+                status_changed or items_changed
+            ):
+                raise ValidationError(
+                    f"Cannot change a {previous.status} restock suggestion."
+                )
 
-    def save(self, *args, **kwargs):
-        if self._state.adding:
-            self.items = self._default_accepted_quantities(self.items)
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                update_fields = set(update_fields)
+                omitted_fields = []
+                if status_changed and "status" not in update_fields:
+                    omitted_fields.append("status")
+                if items_changed and "items" not in update_fields:
+                    omitted_fields.append("items")
+                if omitted_fields:
+                    omitted = ", ".join(omitted_fields)
+                    raise ValidationError(
+                        f"Changed field(s) omitted from update_fields: {omitted}."
+                    )
+
+                # ModelMixin.clean_status sets the transition timestamp during
+                # full_clean(). Ensure a partial status save persists it too.
+                if status_changed:
+                    timestamp_field = f"{self.status}_at"
+                    if hasattr(self, timestamp_field):
+                        update_fields.add(timestamp_field)
+                kwargs["update_fields"] = update_fields
+
         super().save(*args, **kwargs)
-        old_status, self._old_status = self._old_status, self.status
-        if old_status != self.status and hasattr(self, f"on_status_{self.status}"):
-            getattr(self, f"on_status_{self.status}")()
+
+        previous_items = previous.items if previous is not None else []
+        previous_status = previous.status if previous is not None else None
+        items_changed = previous is not None and self.items != previous.items
+
+        if adding:
+            self.items = synchronize_restock_reservations(
+                self,
+                previous_items=[],
+                creating=True,
+            )
+        elif self.status == self.RestockSuggestionStatusChoices.APPROVED and (
+            previous_status != self.status
+        ):
+            if items_changed:
+                self.items = synchronize_restock_reservations(
+                    self,
+                    previous_items=previous_items,
+                )
+            consume_restock_suggestion_inventory(self)
+            self.items = synchronize_restock_reservations(
+                self,
+                previous_items=self.items,
+                release=True,
+            )
+            self.customer_order = create_co_order_from_restock_suggestion(self)
+        elif self.status == self.RestockSuggestionStatusChoices.REJECTED and (
+            previous_status != self.status
+        ):
+            self.items = synchronize_restock_reservations(
+                self,
+                previous_items=previous_items,
+                release=True,
+            )
+        elif self.status in ACTIVE_RESTOCK_STATUSES and items_changed:
+            self.items = synchronize_restock_reservations(
+                self,
+                previous_items=previous_items,
+            )
+
+        side_effect_updates = {"items": self.items, "updated_at": timezone.now()}
+        if self.customer_order_id:
+            side_effect_updates["customer_order_id"] = self.customer_order_id
+        type(self).objects.filter(pk=self.pk).update(**side_effect_updates)
+        self._old_status = self.status
