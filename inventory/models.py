@@ -36,7 +36,11 @@ from inventory.integration.shopify import (
     set_inventory_quantities,
     sync_product_with_variants,
 )
-from inventory.schemas import ProductAdditionalInfo, ProductCaseInfoSchema
+from inventory.schemas import (
+    DynamicQtyPriceSchema,
+    ProductAdditionalInfo,
+    ProductCaseInfoSchema,
+)
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from user.constants import UserRoleChoices
@@ -398,6 +402,14 @@ class Product(ModelMixin):
         help_text="Case information for the product",
         blank=True,
         null=True,
+    )
+
+    dynamic_cost = ArrayField(
+        help_text="qty based cost data",
+        base_field=SchemaField(schema=DynamicQtyPriceSchema),
+        blank=True,
+        null=True,
+        default=list,
     )
 
     objects: ProductModelManager = ProductModelManager()

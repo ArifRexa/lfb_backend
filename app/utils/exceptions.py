@@ -1,11 +1,10 @@
-from drf_standardized_errors.formatter import ExceptionFormatter as ExceptionFormatter_
-from drf_standardized_errors.types import ErrorResponse
 from django.db.models import ProtectedError
+from drf_standardized_errors.formatter import ExceptionFormatter as ExceptionFormatter_
+from drf_standardized_errors.handler import exception_handler
+from drf_standardized_errors.types import Error, ErrorResponse
 from rest_framework import status
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
-from drf_standardized_errors.handler import exception_handler
-from drf_standardized_errors.types import Error
 
 
 def custom_exception_handler(exc, context):
@@ -15,7 +14,7 @@ def custom_exception_handler(exc, context):
             errors=[
                 Error(
                     code="protected_delete",
-                    detail="Cannot delete this order because it has related order items.",
+                    detail="Cannot update or delete this object because it is protected and referenced by other objects.",
                     attr=None,
                 )
             ],

@@ -1,7 +1,9 @@
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import DecimalField, JSONField
 from pydantic import BaseModel
+from pydantic import ValidationError as PydanticValidationError
 
 
 class MoneyField(DecimalField):
@@ -46,6 +48,13 @@ class SchemaField(JSONField):
         if isinstance(value, str):
             return self.schema.model_validate_json(value).model_dump()
         return self.schema.model_validate(value).model_dump()
+
+    def validate(self, value: Any, model_instance: Any) -> None:
+        try:
+            value = self._validate(value)
+        except PydanticValidationError as exc:
+            raise DjangoValidationError(str(exc)) from exc
+        super().validate(value, model_instance)
 
     def from_db_value(self, value: Any, expression: Any, connection: Any) -> Any:
         return self._validate(value)

@@ -42,3 +42,11 @@ class ProductCaseInfoSchema(BaseModel):
     length: float = Field(description="Length of the case in inches")
     weight: float = Field(description="Weight of the case in pounds")
     quantity: int = Field(description="Number of units in the case")
+
+
+class DynamicQtyPriceSchema(BaseModel):
+    min_qty: int = Field(description="Minimum quantity for the cost")
+    max_qty: int | None = Field(
+        description="Maximum quantity for the cost or no limit (None)", default=None
+    )
+    unit_cost: float = Field(description="Cost per unit")
