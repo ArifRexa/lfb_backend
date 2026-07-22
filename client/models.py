@@ -1034,11 +1034,11 @@ class RestockSuggestion(ModelMixin):
     client = models.ForeignKey(
         "user.User", on_delete=models.CASCADE, related_name="restock_suggestions"
     )
-    public_token = models.UUIDField(
-        default=uuid.uuid4,
-        unique=False,
-        editable=True,
-    )
+    # public_token = models.UUIDField(
+    #     default=uuid.uuid4,
+    #     unique=False,
+    #     editable=True,
+    # )
     status = models.CharField(
         max_length=32,
         choices=RestockSuggestionStatusChoices.choices,
