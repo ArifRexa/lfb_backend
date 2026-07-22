@@ -118,6 +118,7 @@ class MiniProductSerializer(ClientProductNameSerializer):
             "color",
             "image",
             "dynamic_cost",
+            "case_info",
         ]
 
     def to_representation(self, instance):
