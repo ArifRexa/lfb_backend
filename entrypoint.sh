@@ -40,8 +40,8 @@ while True:
 PY
 echo "Redis started"
 
-# echo "Running migrations..."
-# python manage.py migrate --noinput
+echo "Running migrations..."
+python manage.py migrate --noinput
 
 if [ "${RUN_COLLECTSTATIC:-0}" = "1" ]; then
   echo "Collecting static files..."
