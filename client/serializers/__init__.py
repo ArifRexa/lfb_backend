@@ -333,12 +333,13 @@ class RestockSuggestionSerializer(BaseModelSerializer):
         model = RestockSuggestion
         fields = "__all__"
         read_only_fields = [
+            "public_token",
+            "customer_order",
             "pending_at",
             "review_at",
             "approved_at",
             "rejected_at",
             "email_sent_at",
-            "approved_with_edits_at",
         ]
 
     @transaction.atomic

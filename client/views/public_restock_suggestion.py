@@ -27,6 +27,15 @@ class PublicRestockSuggestionViewSet(viewsets.ModelViewSet):
     def retrieve(self, request, *args, **kwargs):
         suggestion = self.get_object()
         if suggestion.is_expired:
+            with transaction.atomic():
+                suggestion = RestockSuggestion.objects.select_for_update().get(
+                    pk=suggestion.pk
+                )
+                if suggestion.status not in _TERMINAL:
+                    suggestion.status = (
+                        RestockSuggestion.RestockSuggestionStatusChoices.REJECTED
+                    )
+                    suggestion.save()
             raise Http404()
         action = request.query_params.get("action")
         if action == "approved":
@@ -55,13 +64,18 @@ class PublicRestockSuggestionViewSet(viewsets.ModelViewSet):
 
         try:
             with transaction.atomic():
+                suggestion = (
+                    RestockSuggestion.objects.select_for_update()
+                    .select_related("client", "customer_order")
+                    .get(pk=suggestion.pk)
+                )
                 if suggestion.status in _TERMINAL:
                     raise ValueError(
                         f"Cannot {action} restock suggestion in '{suggestion.status}' status."
                     )
                 if action == "edit":
                     items = request.data.get("items")
-                    if not items:
+                    if not isinstance(items, list) or not items:
                         raise ValueError("items is required for edit.")
                     suggestion.items = items
                     suggestion.status = (
@@ -79,4 +93,5 @@ class PublicRestockSuggestionViewSet(viewsets.ModelViewSet):
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
+        suggestion.refresh_from_db()
         return Response(self.get_serializer(suggestion).data)

@@ -102,6 +102,9 @@ class InventoryLocationSerializer(BaseModelSerializer):
 
 class MiniProductSerializer(ClientProductNameSerializer):
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
+    quantity = serializers.IntegerField(read_only=True)
+    reserved_quantity = serializers.IntegerField(read_only=True)
+    available_quantity = serializers.IntegerField(read_only=True)
 
     class Meta:
         model = Product
@@ -112,6 +115,9 @@ class MiniProductSerializer(ClientProductNameSerializer):
             "unit_price",
             "unit_cost",
             "sku",
+            "quantity",
+            "reserved_quantity",
+            "available_quantity",
             "inventory_locations",
             "category",
             "unit_weight",
@@ -216,6 +222,8 @@ class ProductVariantSerializer(ClientProductNameSerializer):
     location_qty_mismatch = serializers.IntegerField(read_only=True)
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
     quantity = serializers.SerializerMethodField(read_only=True)
+    reserved_quantity = serializers.IntegerField(read_only=True)
+    available_quantity = serializers.IntegerField(read_only=True)
 
     stock_movement = StockMovementSerializer(write_only=True)
 
@@ -562,6 +570,24 @@ class ListProductSerializer(ClientProductNameSerializer):
     supplier = VendorMiniSerializer(read_only=True)
     count_variant = serializers.ReadOnlyField()
     total_quantity = serializers.ReadOnlyField()
+    reserved_quantity = serializers.SerializerMethodField()
+    available_quantity = serializers.SerializerMethodField()
+
+    def get_reserved_quantity(self, instance):
+        return int(
+            getattr(
+                instance,
+                "total_reserved_quantity",
+                instance.reserved_quantity,
+            )
+            or 0
+        )
+
+    def get_available_quantity(self, instance):
+        quantity = getattr(instance, "total_quantity", None)
+        if quantity is None:
+            quantity = instance.quantity
+        return int(quantity or 0) - self.get_reserved_quantity(instance)
 
     # variants = ListProductVariantSerializer(many=True, read_only=True)
 
@@ -577,6 +603,8 @@ class ListProductSerializer(ClientProductNameSerializer):
             "brand",
             "count_variant",
             "total_quantity",
+            "reserved_quantity",
+            "available_quantity",
             "unit_weight",
             "color",
             "created_at",
