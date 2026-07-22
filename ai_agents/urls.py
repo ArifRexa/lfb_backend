@@ -17,6 +17,7 @@ from ai_agents.views import (
     AuditDomainSummaryView,
     AuditScanProgressView,
     AuditScanTriggerView,
+    TimeReviewView,
 )
 
 
@@ -40,6 +41,11 @@ urlpatterns = router.urls + [
         "badges/<str:pk>/apply_option/",
         BadgeViewSet.as_view({"post": "apply_option"}),
         name="badge-apply-option-underscore",
+    ),
+    path(
+        "time-review/",
+        TimeReviewView.as_view(),
+        name="time-review",
     ),
     # Client portal Bravo chip suggestions
     path("chips/", ClientChipsView.as_view(), name="client-chips"),

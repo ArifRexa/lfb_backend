@@ -10,7 +10,7 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import decorators, response, status
+from rest_framework import decorators, parsers, response, status
 from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.exceptions import APIException
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -50,6 +50,7 @@ from inventory.serializers import (
     InventoryLocationSerializer,
     ListProductSerializer,
     LocationSerializer,
+    ProductImageUploadSerializer,
     ProductSerializer,
     ProductVariantOrderRowSerializer,
     ProductVariantSerializer,
@@ -85,13 +86,19 @@ class ProductViewSet(BaseModelViewSet):
         "variants__id",
         "variants__sku",
         "variants__name",
+        "variants__display_name",
+        "variants__variants__name",
+        "variants__variants__display_name",
+        "variants__variants__sku",
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
         "list_mini": ListProductSerializer,
         "list_variants": ProductVariantSerializer,
+        "upload_image": ProductImageUploadSerializer,
     }
     ordering = ["name"]
+    ordering_fields = ["name", "brand", "category", "created_at", "updated_at"]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -99,6 +106,39 @@ class ProductViewSet(BaseModelViewSet):
         if self.action == "list":
             qs = qs.filter(parent__isnull=True)
         return qs
+
+    @decorators.action(
+        methods=["put"],
+        detail=True,
+        url_name="upload_image",
+        url_path="upload-image",
+        parser_classes=[parsers.MultiPartParser],
+    )
+    def upload_image(self, request, pk):
+        product = self.get_object()
+        serializer = self.get_serializer(
+            data={"image": request.data.get("image")},
+            context={**self.get_serializer_context(), "target_product": product},
+        )
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save()
+        return response.Response(serializer.to_representation(instance))
+
+    @decorators.action(
+        methods=["delete"],
+        detail=True,
+        url_name="delete_image",
+        url_path="delete-image",
+    )
+    def delete_image(self, request, pk):
+        product = self.get_object()
+        if product.image:
+            product.image.delete(save=False)
+        product.image = None
+        product.save()
+        return response.Response(
+            {"product": product.id, "image": None},
+        )
 
     @decorators.action(
         methods=["get"],
@@ -417,6 +457,7 @@ class ProductViewSet(BaseModelViewSet):
                         unit_cost=F("unit_cost"),
                         category=F("category"),
                         brand=F("brand"),
+                        minimum_order_quantity=F("minimum_order_quantity"),
                     )
                 ),
             )
@@ -512,6 +553,81 @@ class InventoryLocationViewSet(BaseModelViewSet):
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="product",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Product id to put away.",
+            ),
+            OpenApiParameter(
+                name="quantity",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Number of units to store.",
+            ),
+            OpenApiParameter(
+                name="limit",
+                required=False,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Max number of suggestions to return (default 5).",
+            ),
+        ],
+        responses={200: OpenApiTypes.OBJECT},
+        description=(
+            "Suggest warehouse locations for storing received stock, ranked by "
+            "consolidation, dimensional fit, and best-fit remaining capacity."
+        ),
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="putaway-suggestions",
+    )
+    def putaway_suggestions(self, request, *args, **kwargs):
+        from inventory.services.putaway import suggest_putaway_locations
+
+        product_id = request.query_params.get("product")
+        quantity = request.query_params.get("quantity")
+        if not product_id or not quantity:
+            return Response(
+                {"detail": "product and quantity query params are required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            quantity = int(quantity)
+        except ValueError:
+            return Response(
+                {"detail": "quantity must be an integer"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if quantity <= 0:
+            return Response(
+                {"detail": "quantity must be positive"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        product = (
+            Product.objects.filter(pk=product_id)
+            .select_related("parent", "parent__parent")
+            .first()
+        )
+        if product is None:
+            return Response(
+                {"detail": "Product not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        limit = request.query_params.get("limit")
+        payload = suggest_putaway_locations(
+            product=product,
+            quantity=quantity,
+            limit=int(limit) if limit and limit.isdigit() else 5,
+        )
+        return Response(payload)
 
     @extend_schema(
         parameters=[
@@ -641,11 +757,10 @@ class ShopifyInventoryWebhookView(APIView):
 
 class FinishedProductViewSet(BaseModelViewSet):
     serializer_class = FinishedProductSerializer
-    queryset = FinishedProduct.objects.prefetch_related("inventory_locations").order_by(
-        "name"
-    )
+    queryset = FinishedProduct.objects.prefetch_related("inventory_locations")
     filterset_class = FinishedProductFilterSet
     search_fields = ["name", "sku", "id"]
+    ordering = ["order", "parent__parent__name"]
 
     def get_queryset(self):
         qs = super().get_queryset()

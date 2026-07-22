@@ -13,6 +13,7 @@ from quoting.models import (
     PricingRule,
     ShippingMarkupRule,
     Proposal,
+    ProposalInterview,
     ProposalStatusChoices,
     ProposalTemplate,
 )
@@ -791,3 +792,89 @@ class ProposalListSerializer(serializers.ModelSerializer):
 
 class ProposalRevisionSerializer(serializers.Serializer):
     comment = serializers.CharField(allow_blank=False, trim_whitespace=True)
+
+
+# ---------------------------------------------------------------------------
+# Proposal Interview
+# ---------------------------------------------------------------------------
+
+
+class ProposalInterviewDetailSerializer(serializers.ModelSerializer):
+    """Read interview answers + AI-generated sections."""
+
+    client_name = serializers.SerializerMethodField()
+    client_email = serializers.SerializerMethodField()
+    source = serializers.CharField(read_only=True)
+    sections = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProposalInterview
+        fields = [
+            "id",
+            "title",
+            "primary_type",
+            "source",
+            "quote_id",
+            "proposal_id",
+            "client_id",
+            "client_name",
+            "client_email",
+            "answers",
+            "generated_sections",
+            "sections",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "title",
+            "primary_type",
+            "source",
+            "quote_id",
+            "proposal_id",
+            "client_id",
+            "client_name",
+            "client_email",
+            "answers",
+            "generated_sections",
+            "sections",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_client_name(self, obj):
+        return obj.client.name if obj.client else ""
+
+    def get_client_email(self, obj):
+        return obj.client.email if obj.client else ""
+
+    def get_sections(self, obj):
+        from quoting.services.proposal_interview import to_sections_array
+
+        return to_sections_array(obj.generated_sections)
+
+
+class ProposalInterviewSubmitSerializer(serializers.Serializer):
+    """
+    One-shot submit: client/quote + all answers → GrapesJS proposal.
+    Single form, no layers, no draft/resume.
+    """
+
+    quote_id = serializers.IntegerField(required=False, allow_null=True)
+    client_id = serializers.IntegerField(required=False, allow_null=True)
+    client_email = serializers.EmailField(required=False, allow_blank=True)
+    client_name = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    title = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    answers = serializers.DictField(required=True)
+    template_id = serializers.IntegerField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        quote_id = attrs.get("quote_id")
+        client_id = attrs.get("client_id")
+        client_email = (attrs.get("client_email") or "").strip()
+
+        if not quote_id and not client_id and not client_email:
+            raise serializers.ValidationError(
+                "Provide quote_id, client_id, or client_email."
+            )
+        return attrs

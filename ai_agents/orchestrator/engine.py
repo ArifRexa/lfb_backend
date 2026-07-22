@@ -40,6 +40,7 @@ from ai_agents.orchestrator.delegation import (
 from ai_agents.orchestrator.redaction import redact_for_client
 from ai_agents.schemas.bravo_response import (
     BravoReply,
+    Chip,
     parse_bravo_reply,
     serialize_for_frame,
 )
@@ -85,6 +86,31 @@ PROJECT_CREATION_KEYWORDS_CLIENT_ONLY = [
     "start a new order",
     "new order",
     "create an order",
+]
+
+# CLIENT-only: team setup / invite flows must reach client_team_onboarding.
+# Without this, the CLIENT fast-path always sticks on client_portal.
+TEAM_ONBOARDING_KEYWORDS = [
+    "add my colleague",
+    "add a colleague",
+    "add colleague",
+    "add my coworkers",
+    "add my coworker",
+    "add teammate",
+    "add a teammate",
+    "add team member",
+    "add a team member",
+    "add my team",
+    "invite my team",
+    "invite a teammate",
+    "invite teammate",
+    "onboard my team",
+    "set up my team",
+    "setup my team",
+    "add my colleagues",
+    "add someone to this portal",
+    "add someone to the portal",
+    "invite someone to the portal",
 ]
 
 # Domain-escape signals: if the active agent does NOT own the entity mentioned
@@ -493,6 +519,19 @@ class AgentOrchestrator:
                     await self._route_to_agent("project_intake", user_message, state)
                     return
 
+                if (
+                    current_agent_name == "client_portal"
+                    and self._is_team_onboarding_intent(user_message)
+                ):
+                    logger.debug(
+                        "CLIENT in client_portal expressed team onboarding intent "
+                        "— transferring to client_team_onboarding"
+                    )
+                    await self._route_to_agent(
+                        "client_team_onboarding", user_message, state
+                    )
+                    return
+
                 # Domain-escape: skip sticky agent when message is clearly for
                 # a different specialist (e.g. billing while task_mgmt is active)
                 if _should_escape_active_agent(user_message, current_agent_name):
@@ -531,6 +570,18 @@ class AgentOrchestrator:
                     "Project creation intent detected - routing to %s", intake_agent
                 )
                 await self._route_to_agent(intake_agent, user_message, state)
+                return
+
+            # CLIENT team-onboarding fast-path (before generic client_portal).
+            if (
+                self.user is not None
+                and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
+                and self._is_team_onboarding_intent(user_message)
+            ):
+                logger.debug("CLIENT team onboarding intent → client_team_onboarding")
+                await self._route_to_agent(
+                    "client_team_onboarding", user_message, state
+                )
                 return
 
             # CLIENT fast-path: skip supervisor and all LLM routers entirely.
@@ -813,6 +864,73 @@ class AgentOrchestrator:
         ):
             return True
         return False
+
+    def _is_team_onboarding_intent(self, message: str) -> bool:
+        """Fast-path detection for CLIENT team invite / onboarding intent."""
+        message_lower = message.lower().strip()
+        return any(keyword in message_lower for keyword in TEAM_ONBOARDING_KEYWORDS)
+
+    def _client_chip_fallback(self, content: str) -> BravoReply:
+        """Build a BravoReply with persona/default chips when the LLM omitted them.
+
+        Andy's Week 3 acceptance criteria require chips on every CLIENT turn.
+        Prompts already demand a `bravo_reply` fence, but the model still skips
+        it on short redirects and intake turns — this is defense-in-depth,
+        parallel to `redact_for_client`.
+        """
+        chips: list[Chip] = []
+        try:
+            from ai_agents.services.client_chips import get_chips
+
+            payload = get_chips(self.user, limit=3)
+            for raw in payload.get("chips") or []:
+                label = (raw.get("label") or "").strip()
+                prompt = (raw.get("prompt") or "").strip()
+                cid = (raw.get("id") or "chip").strip() or "chip"
+                if not label or not prompt:
+                    continue
+                words = [w for w in label.split() if w]
+                if len(words) > 5:
+                    label = " ".join(words[:5])
+                try:
+                    chips.append(
+                        Chip(
+                            id=cid[:64],
+                            label=label,
+                            prompt=prompt,
+                            icon=raw.get("icon") or "",
+                        )
+                    )
+                except Exception:
+                    continue
+        except Exception as exc:
+            logger.debug("client chip fallback get_chips failed: %s", exc)
+
+        if not chips:
+            chips = [
+                Chip(
+                    id="show-projects",
+                    label="Show my projects",
+                    prompt="Show me my projects",
+                ),
+                Chip(
+                    id="start-project",
+                    label="Start a project",
+                    prompt="I want to start a new project",
+                ),
+                Chip(
+                    id="billing-summary",
+                    label="Billing summary",
+                    prompt="What's my billing situation right now?",
+                ),
+            ]
+
+        logger.info(
+            "[chips] CLIENT fallback injected %d chip(s) for user=%s",
+            len(chips),
+            getattr(self.user, "id", "?"),
+        )
+        return BravoReply(text=content or "", chips=chips[:4])
 
     def _parse_delegation_context(self, context_str: str, focus: dict) -> dict:
         """
@@ -2725,6 +2843,26 @@ class AgentOrchestrator:
         if parsed_reply is not None:
             bravo_reply = parsed_reply
             content = cleaned_envelope or parsed_reply.text
+
+        # CLIENT acceptance: chips on every turn. If the model omitted the
+        # fence (or emitted zero chips), inject persona/default chips so the
+        # portal never ends on a dead-end blank input.
+        if (
+            self.user is not None
+            and getattr(self.user, "role", None) == UserRoleChoices.CLIENT
+            and (bravo_reply is None or not bravo_reply.chips)
+        ):
+            fallback = await sync_to_async(self._client_chip_fallback)(content)
+            if bravo_reply is not None:
+                # Keep any quick_actions / escape_chip the model produced.
+                bravo_reply = BravoReply(
+                    text=content or bravo_reply.text,
+                    chips=fallback.chips,
+                    quick_actions=bravo_reply.quick_actions,
+                    escape_chip=bravo_reply.escape_chip,
+                )
+            else:
+                bravo_reply = fallback
 
         # Write back so downstream save/history sees the guarded content
         # (now also fence-stripped).

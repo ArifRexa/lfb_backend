@@ -1,5 +1,10 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
+from quoting.interview_views import (
+    ProposalInterviewDetailView,
+    ProposalInterviewSchemaView,
+    ProposalInterviewSubmitView,
+)
 from quoting.views import (
     QuoteViewSet,
     QuoteLineItemViewSet,
@@ -24,6 +29,21 @@ router.register(r"proposals", ProposalViewSet, basename="proposal")
 router.register(r"proposal-templates", ProposalTemplateViewSet, basename="proposal_template")
 
 urlpatterns = [
+    path(
+        "proposal-interview-schema/",
+        ProposalInterviewSchemaView.as_view(),
+        name="proposal-interview-schema",
+    ),
+    path(
+        "proposal-interviews/submit/",
+        ProposalInterviewSubmitView.as_view(),
+        name="proposal-interview-submit",
+    ),
+    path(
+        "proposal-interviews/<int:pk>/",
+        ProposalInterviewDetailView.as_view(),
+        name="proposal-interview-detail",
+    ),
     *router.urls,
     path(
         "public/proposals/<uuid:public_token>/",

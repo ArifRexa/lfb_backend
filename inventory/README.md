@@ -43,6 +43,7 @@ Base routes are under this app’s router (`products`, `locations`, `stock-movem
 - `POST /products/trigger_stock_check/`: manually run low-stock scan and alert creation.
 - `GET /locations/`: list inventory location rows (`InventoryLocation`).
 - `GET|POST|PATCH|DELETE /locations/lfb-locations/`: list/manage physical `Location` records.
+- `GET /locations/putaway-suggestions/?product=<id>&quantity=<n>`: ranked warehouse location suggestions for storing received stock (consolidation first, then dimensional fit and best-fit remaining capacity).
 - `GET /locations/shopify-locations/?store_code=...`: cached Shopify location list.
 - `GET /stock-movements/`: list stock movement history.
 - `POST /stock-movements/`: create stock movement; this is the intended write path for inventory quantity change.
@@ -58,6 +59,7 @@ Base routes are under this app’s router (`products`, `locations`, `stock-movem
   - Computed `quantity` property aggregates `InventoryLocation` totals.
 - `Location`
   - Unique physical location name and display ordering.
+  - Optional physical capacity fields: `length`/`width`/`height` (inches) and `max_weight` (lbs), used by the putaway suggestion service (`inventory.services.putaway`).
   - `get_default_location()` ensures `"Unassigned"` fallback.
 - `InventoryLocation`
   - FK `product`, FK `location`, optional FK `client`.

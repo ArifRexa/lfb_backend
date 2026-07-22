@@ -50,10 +50,21 @@ class Chip(BaseModel):
     @classmethod
     def _label_word_count(cls, v: str) -> str:
         words = [w for w in v.strip().split() if w]
-        if len(words) < _CHIP_LABEL_WORD_MIN or len(words) > _CHIP_LABEL_WORD_MAX:
+        if len(words) < _CHIP_LABEL_WORD_MIN:
             raise ValueError(
-                f"chip label must be {_CHIP_LABEL_WORD_MIN}-{_CHIP_LABEL_WORD_MAX} words, got {len(words)}: {v!r}"
+                f"chip label must be at least {_CHIP_LABEL_WORD_MIN} word, got {len(words)}: {v!r}"
             )
+        # LLMs often embed project names and blow past 5 words. Truncate
+        # rather than rejecting the whole envelope — rejection drops chips
+        # for the turn and can leave the raw fence visible to clients.
+        if len(words) > _CHIP_LABEL_WORD_MAX:
+            logger.info(
+                "bravo_reply: truncating chip label from %d to %d words: %r",
+                len(words),
+                _CHIP_LABEL_WORD_MAX,
+                v,
+            )
+            v = " ".join(words[:_CHIP_LABEL_WORD_MAX])
         return v.strip()
 
     @field_validator("prompt")

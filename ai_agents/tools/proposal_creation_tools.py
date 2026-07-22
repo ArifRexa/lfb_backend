@@ -25,7 +25,7 @@ from ai_agents.tools._scope import client_must
 
 logger = logging.getLogger(__name__)
 
-def _cache_sections(quote_id: int, sections: Dict[str, str]) -> None:
+def _cache_sections(quote_id: int, sections: Dict[str, Any]) -> None:
     """Store generated sections in Django cache (survives HITL approval wait)."""
     from django.core.cache import cache
     cache.set(f"proposal_sections:{quote_id}", sections, timeout=3600)
@@ -56,34 +56,9 @@ def _fmt(value) -> str:
 
 def _quote_context_text(quote) -> str:
     """Build a compact text summary of the quote for the LLM generation prompt."""
-    from quoting.models import Quote
+    from ai_agents.services.proposal_section_generator import build_quote_context_text
 
-    lines = [
-        f"Quote: {quote.code}",
-        f"Client: {quote.client.name if quote.client else 'Unknown'}",
-        f"Title: {quote.title or 'Merchandise Proposal'}",
-        f"Subtotal: {_fmt(quote.subtotal)}",
-        f"Tax: {_fmt(quote.tax_amount)}",
-        f"Total: {_fmt(quote.total)}",
-        "",
-        "Line Items:",
-    ]
-    for li in quote.line_items.select_related("product", "vendor", "pricing_rule").all():
-        product_name = li.product.name[:60] if li.product else li.description or "Item"
-        vendor_name = li.vendor.name if li.vendor else "LFB"
-        lines.append(
-            f"  - {li.quantity}× {product_name} ({li.category or '—'}) "
-            f"@ {_fmt(li.client_unit_price)}/unit = {_fmt(li.line_total)} | Vendor: {vendor_name}"
-        )
-
-    service_lines = list(quote.service_lines.all())
-    if service_lines:
-        lines.append("")
-        lines.append("Service Lines:")
-        for svc in service_lines:
-            lines.append(f"  - {svc.description}: {_fmt(svc.line_total)}")
-
-    return "\n".join(lines)
+    return build_quote_context_text(quote)
 
 
 # ---------------------------------------------------------------------------
@@ -119,6 +94,10 @@ class GenerateProposalSectionsInput(BaseModel):
     tone: Optional[str] = Field(
         default=None,
         description="Tone override. If omitted, rules-based tone is used.",
+    )
+    interview_context: Optional[str] = Field(
+        default=None,
+        description="Full interview Q&A context text from ProposalInterview.",
     )
 
 
@@ -157,213 +136,42 @@ class GenerateProposalSectionsTool(BaseTool):
         why_now: Optional[str] = None,
         client_industry: Optional[str] = None,
         tone: Optional[str] = None,
+        interview_context: Optional[str] = None,
     ) -> Dict[str, Any]:
-        from quoting.models import Quote
-        from langchain_openai import ChatOpenAI
-        from langchain_core.messages import HumanMessage, SystemMessage
-        from ai_agents.services.proposal_skills import compose_rules_prompt
-        import json as _json
+        from ai_agents.services.proposal_section_generator import generate_proposal_sections
 
-        try:
-            quote = Quote.objects.select_related("client", "prepared_by").prefetch_related(
-                "line_items__product", "line_items__vendor", "service_lines"
-            ).get(id=quote_id)
-        except Quote.DoesNotExist:
-            return {"error": f"Quote {quote_id} not found"}
-
-        resolved_client_name = (
-            client_name
-            or (quote.client.name if quote.client else None)
-            or "Valued Client"
+        result = generate_proposal_sections(
+            quote_id=quote_id,
+            client_name=client_name or "",
+            contact_name=client_contact_name or "",
+            project_type=project_type or "other",
+            project_description=project_description,
+            why_now=why_now,
+            client_industry=client_industry,
+            tone=tone,
+            interview_context=interview_context,
+            prefer_empty_on_failure=bool(interview_context),
         )
-        resolved_contact_name = (
-            client_contact_name
-            or resolved_client_name.split()[0]
-        )
-        resolved_project_type = project_type or "other"
+        if result.get("error") and not result.get("sections"):
+            return {"error": result["error"]}
 
-        quote_context = _quote_context_text(quote)
-        rules_prompt = compose_rules_prompt(project_type=resolved_project_type)
-
-        system_parts = [
-            "You are a senior proposal writer for LFB (Loaded For Bear), a creative agency "
-            "in Memphis, TN that delivers branded merchandise, website design/development, "
-            "SEO strategy, and marketing campaigns. The founder is Michael Carpenter.\n\n"
-            "You write long-form, high-quality proposals that read like a narrative — "
-            "not a menu of services. Every section must be substantive, specific to the "
-            "client's situation, and written in Michael's voice: professional but "
-            "conversational, confident without being salesy, direct and declarative.\n\n"
-            "CRITICAL LENGTH REQUIREMENT: Each section must be AT LEAST 3-5 substantial "
-            "paragraphs (except timeline which can use phases). One-sentence sections are "
-            "unacceptable. The total proposal should fill 8-12 pages when formatted. "
-            "Write as if this proposal needs to win a $10K-$50K engagement.",
-        ]
-        if rules_prompt:
-            system_parts.append(rules_prompt)
-        if tone:
-            system_parts.append(f"Tone override: {tone}")
-        system_parts.append(
-            "\nOutput ONLY valid JSON with these exact keys: "
-            "personal_letter, context, point_of_view, approach, scope_of_work, timeline, terms. "
-            "Each value is plain text with paragraph breaks (use \\n\\n between paragraphs). "
-            "No markdown formatting, no headers, no bullet markers. No extra keys."
-        )
-        system = "\n\n".join(system_parts)
-
-        prompt_parts = [
-            f"Write a complete, detailed proposal for this quote:\n\n{quote_context}",
-            f"Client company: {resolved_client_name}",
-            f"Client contact (first name): {resolved_contact_name}",
-            f"Project type: {resolved_project_type}",
-        ]
-        if project_description:
-            prompt_parts.append(f"Project description: {project_description}")
-        if why_now:
-            prompt_parts.append(f"Why now: {why_now}")
-        if client_industry:
-            prompt_parts.append(f"Client industry: {client_industry}")
-        prompt_parts.append(
-            "\nReturn JSON with these keys. EACH section must be detailed and substantive:\n\n"
-
-            "- personal_letter: A warm, personal letter addressed to the client contact by "
-            "first name. 3-5 paragraphs. Reference their specific situation, what you "
-            "discussed, why this project matters to them. Show you understand their business. "
-            "End with 'Best,\\nMichael'. Do NOT be generic — mention the client's industry, "
-            "their specific challenge, and why the timing is right.\n\n"
-
-            "- context: 3-5 paragraphs framing why this matters RIGHT NOW for the client. "
-            "Describe the landscape they operate in. What has changed in their industry? "
-            "What problem or opportunity are they facing? For SEO: explain modern search "
-            "landscape. For websites: explain platform limitations. For campaigns: explain "
-            "the moment of momentum. Frame the problem fully before any solution. "
-            "This section should read like an industry analysis specific to the client.\n\n"
-
-            "- point_of_view: 3-5 paragraphs presenting LFB's perspective on why the "
-            "typical approach to this kind of work fails and what works instead. Be specific "
-            "and opinionated. For SEO: explain why content volume fails, why clarity wins. "
-            "For websites: explain why surface redesigns fail, why rebuilds work. "
-            "Include concrete contrasts (current approach vs. proposed approach). "
-            "This should feel like a thought leadership piece, not a sales pitch.\n\n"
-
-            "- approach: 4-6 paragraphs describing HOW LFB will execute this project. "
-            "Break into named sub-strategies or phases, each with a clear focus statement "
-            "and detailed explanation. For websites: Phase 1 Discovery, Phase 2 Design, "
-            "Phase 3 Development, Phase 4 QA/Launch — each with specific activities. "
-            "For SEO: strategy pillars like Intent Mapping, Regional Strategy, Page "
-            "Architecture, Technical Foundation, Content Strategy — each explained in "
-            "detail. Include what makes LFB's approach different.\n\n"
-
-            "- scope_of_work: 3-5 paragraphs listing concrete deliverables organized by "
-            "category. For websites: Design & Layout items, Visual Integration items, "
-            "Production & Delivery items with specific outputs. For SEO: structural "
-            "deliverables (page types, content frameworks, technical audits). "
-            "Include a Revisions section (e.g., one consolidated round of revisions). "
-            "Be specific — not 'website design' but 'custom responsive website with "
-            "component library, content integration, analytics setup'.\n\n"
-
-            "- timeline: For website/campaign projects: break into numbered phases with "
-            "week ranges from kickoff (e.g., 'Phase 1: Discovery + Architecture — "
-            "Weeks 1-2'). Each phase gets a focus statement and key milestones. "
-            "For SEO: frame as ongoing infrastructure build with initial milestones. "
-            "Include total estimated timeline (e.g., '6-8 weeks from kickoff'). "
-            "At minimum 2-3 paragraphs.\n\n"
-
-            "- terms: This must be the longest section. Include ALL of these subsections "
-            "as separate paragraphs:\n"
-            "  * Assumptions and client responsibilities (content provision, feedback "
-            "timelines, access to tools/accounts)\n"
-            "  * Scope disclaimer (estimates only, out-of-scope billed at $200/hr, "
-            "scope changes flagged within 24 hours)\n"
-            "  * Payment schedule (split by project size: 50/50 for small, 30/30/40 "
-            "for large)\n"
-            "  * Travel (billed as accrued, approved beforehand)\n"
-            "  * Lead time (7 business days for design, 2 weeks from approval for "
-            "production, 3 days for digital assets)\n"
-            "  * Client responsibilities (concise feedback, timely approvals, "
-            "consequence of delays)\n"
-            "  * Preliminary creative (remains LFB property until final delivery)\n"
-            "  * Self-promotion rights (LFB may use work in portfolio)\n"
-            "  * Miscellaneous (estimate valid 30 days, invoices payable within 30 days, "
-            "rights remain LFB property until paid)"
-        )
-        prompt = "\n\n".join(prompt_parts)
-
-        llm = ChatOpenAI(model="gpt-4o", temperature=0.5, max_tokens=8000)
-        response = llm.invoke([SystemMessage(content=system), HumanMessage(content=prompt)])
-        raw = response.content.strip()
-
-        if raw.startswith("```"):
-            raw = raw.split("```")[1]
-            if raw.startswith("json"):
-                raw = raw[4:]
-        raw = raw.strip().rstrip("```").strip()
-
-        expected_keys = [
-            "personal_letter", "context", "point_of_view",
-            "approach", "scope_of_work", "timeline", "terms",
-        ]
-
-        try:
-            sections = _json.loads(raw)
-        except Exception as exc:
-            logger.warning("JSON parse failed for proposal sections: %s — raw: %s", exc, raw[:200])
-            sections = {
-                "personal_letter": (
-                    f"Dear {resolved_contact_name},\n\n"
-                    "Thank you for the opportunity to work together. We are pleased to present "
-                    "this proposal for your upcoming project.\n\n"
-                    "Best,\nMichael"
-                ),
-                "context": (
-                    f"Based on our conversations, {resolved_client_name} is at an important "
-                    "inflection point. The timing is right to invest in this work."
-                ),
-                "point_of_view": (
-                    "The typical approach to this kind of work falls short because it treats "
-                    "the problem as a one-time project rather than building lasting infrastructure."
-                ),
-                "approach": (
-                    "LFB will execute this in clearly defined phases, each building on the last. "
-                    "Our approach prioritizes sustainable results over quick fixes."
-                ),
-                "scope_of_work": (
-                    "Deliverables will be organized by category and confirmed during the "
-                    "discovery phase."
-                ),
-                "timeline": "Timeline to be confirmed during kickoff.",
-                "terms": (
-                    "A 50% deposit is required to begin. The remaining balance is "
-                    "due upon delivery. This proposal is valid for 30 days."
-                ),
-            }
-
-        # Backward compat aliases
-        sections.setdefault("intro_letter", sections.get("personal_letter", ""))
-        sections.setdefault("opportunity_summary", sections.get("context", ""))
-
-        # Cache full sections so create_proposal_from_quote can retrieve them
-        # without the agent LLM having to relay 14K+ of text.
-        _cache_sections(quote_id, sections)
-
-        # Return a compact summary to the agent LLM (not the full 14K).
-        section_previews = {
-            k: v[:120] + "..." if len(v) > 120 else v
-            for k, v in sections.items()
-            if k in (
-                "personal_letter", "context", "point_of_view",
-                "approach", "scope_of_work", "timeline", "terms",
-            )
-        }
+        sections = result.get("sections") or {}
+        sections_text = result.get("sections_text") or {}
+        _cache_sections(quote_id, sections_text or sections)
 
         return {
             "success": True,
             "quote_id": quote_id,
-            "client_name": resolved_client_name,
-            "project_type": resolved_project_type,
-            "sections_generated": list(sections.keys()),
-            "section_previews": section_previews,
-            "total_chars": sum(len(v) for v in sections.values()),
-            "note": "Full sections cached. Call create_proposal_from_quote with this quote_id to build the proposal — sections will be loaded automatically.",
+            "client_name": result.get("client_name"),
+            "project_type": result.get("project_type"),
+            "sections_generated": result.get("sections_generated", list(sections.keys())),
+            "section_previews": result.get("section_previews", {}),
+            "total_chars": result.get("total_chars", 0),
+            "llm_fallback": bool(result.get("llm_fallback")),
+            "note": (
+                "Full sections cached. Call create_proposal_from_quote with this quote_id "
+                "to build the proposal — sections will be loaded automatically."
+            ),
         }
 
 
@@ -422,6 +230,8 @@ class CreateProposalFromQuoteTool(BaseTool):
             inject_html_content,
             build_line_items_html,
             build_service_lines_html,
+            build_quote_investment_html,
+            ensure_quote_investment_section,
             determine_investment_section_type,
         )
 
@@ -538,9 +348,15 @@ class CreateProposalFromQuoteTool(BaseTool):
             ),
         }
 
-        # Inject tokens into template
+        # Inject tokens into template and ensure Investment / quote pricing section exists
         populated_json = inject_grapes_content(tmpl.json_design or {}, tokens)
-        populated_html = inject_html_content(tmpl.html_design or "", tokens)
+        populated_json = ensure_quote_investment_section(populated_json, tokens)
+        template_html = inject_html_content(tmpl.html_design or "", tokens)
+        investment_html = build_quote_investment_html(tokens)
+        if investment_html and "data-proposal-quote-section" not in (template_html or ""):
+            populated_html = f"{template_html}\n{investment_html}" if template_html.strip() else investment_html
+        else:
+            populated_html = template_html
 
         # Create Proposal record
         with transaction.atomic():

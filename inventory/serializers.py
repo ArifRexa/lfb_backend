@@ -116,6 +116,7 @@ class MiniProductSerializer(ClientProductNameSerializer):
             "category",
             "unit_weight",
             "color",
+            "image",
         ]
 
     def to_representation(self, instance):
@@ -578,6 +579,9 @@ class ListProductSerializer(ClientProductNameSerializer):
             "total_quantity",
             "unit_weight",
             "color",
+            "created_at",
+            "updated_at",
+            "minimum_order_quantity",
         ]
         model = Product
 
@@ -606,6 +610,7 @@ class ProductOnlyMiniSerializer(ClientProductNameSerializer):
             "supplier",
             "unit_weight",
             "color",
+            "minimum_order_quantity",
         ]
 
 
@@ -704,3 +709,29 @@ class FinishedProductSerializer(ProductVariantSerializer):
         stock_movement_instance.product = instance
         stock_movement_instance.save(update_shopify_locations=False)
         return instance
+
+
+class ProductImageUploadSerializer(serializers.Serializer):
+    image = serializers.ImageField()
+
+    def save(self, **kwargs):
+        product = self.context["target_product"]
+        if product.image:
+            product.image.delete(save=False)
+        product.image = self.validated_data.get("image")
+        product.save()
+        self.instance = {
+            "product": product,
+            "image": product.image.url if product.image else None,
+        }
+        return self.instance
+
+    def to_representation(self, instance):
+        request = self.context.get("request")
+        product = instance["product"]
+        image_url = instance.get("image") or (
+            product.image.url if product.image else None
+        )
+        if request and image_url:
+            image_url = request.build_absolute_uri(image_url)
+        return {"product": product.id, "image": image_url}

@@ -1800,15 +1800,15 @@ class TestGapCoverage(TestCase):
         )
 
     def test_unassigned_vertical__dual_role_confirmed_via_badge(self):
-        """Lead photographer maps to multiple verticals until confirmed."""
+        """Project manager maps to multiple verticals until confirmed."""
         from ai_agents.models import Badge, BadgeType
 
         assignee = User.objects.create_user(
             email=f"dual_v_{_uid()}@example.com",
             username=f"dual_v_{_uid()}",
-            name="Dual Vertical Photographer",
+            name="Dual Vertical PM",
             password="testpass",
-            role=UserRoleChoices.PHOTOGRAPHER_LEAD,
+            role=UserRoleChoices.PROJECT_MANAGER,
         )
         project = _make_project()
         task = _make_task(project, assignee=assignee)
@@ -1822,7 +1822,7 @@ class TestGapCoverage(TestCase):
             rule_key="audit_unassigned_vertical",
             owner=_make_user("Bose", role=UserRoleChoices.ADMIN),
             resolved_at=timezone.now(),
-            resolution_data={"action": "set_vertical", "vertical": "production"},
+            resolution_data={"action": "set_vertical", "vertical": "social"},
         )
         self.assertFalse(_check_unassigned_vertical(task))
         self.assertIsNotNone(badge.pk)
@@ -1944,13 +1944,14 @@ class TestDynamicVerticalChips(TestCase):
 
             options = get_audit_options_for_rule("audit_unassigned_vertical", badge=badge)
             vertical_options = [o for o in options if o.get("key") == "set_vertical"]
-            self.assertEqual(len(vertical_options), 4,
-                             "Expected 4 vertical chips (all verticals)")
+            self.assertEqual(len(vertical_options), 5,
+                             "Expected 5 vertical chips (Badge-4 spec)")
             labels = {o["label"] for o in vertical_options}
-            self.assertIn("Set to design", labels)
-            self.assertIn("Set to production", labels)
-            self.assertIn("Set to photography", labels)
-            self.assertIn("Set to warehouse", labels)
+            self.assertIn("Design", labels)
+            self.assertIn("Production", labels)
+            self.assertIn("Photography", labels)
+            self.assertIn("Social", labels)
+            self.assertIn("Architecture", labels)
 
             self.assertTrue(any(o.get("key") == "forward_to_user" for o in options))
 

@@ -6,6 +6,7 @@ from quoting.models import (
     PricingRule,
     ShippingMarkupRule,
     Proposal,
+    ProposalInterview,
     ProposalTemplate,
 )
 
@@ -60,6 +61,15 @@ class ProposalTemplateAdmin(admin.ModelAdmin):
     raw_id_fields = ["created_by"]
     filter_horizontal = ["merch_items"]
     list_select_related = ["created_by"]
+
+
+@admin.register(ProposalInterview)
+class ProposalInterviewAdmin(admin.ModelAdmin):
+    list_display = ["id", "client", "quote", "proposal", "primary_type", "created_at"]
+    list_filter = ["primary_type"]
+    search_fields = ["client__name", "client__email", "title"]
+    raw_id_fields = ["quote", "proposal", "client"]
+    readonly_fields = ["primary_type", "generated_sections", "created_at", "updated_at"]
 
 
 @admin.register(Proposal)

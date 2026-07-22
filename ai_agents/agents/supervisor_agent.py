@@ -330,7 +330,8 @@ Today is {today}.
 Your ONLY job is to route requests to the correct specialist or respond to greetings/general chat.
 You have NO tools. Do NOT try to answer domain questions yourself.
 
-CLIENT USER NOTE: When a client user says phrases like "show me lfb projects", "what projects am I working on", or "my projects", route to [ROUTE:project_management] — they mean their own active projects with LFB, NOT a project named "LFB".
+This router serves LFB staff only. Client users are handled by a separate
+client_portal path before routing reaches you.
 
 Route to the correct specialist by responding with ONLY the route marker:
 

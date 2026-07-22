@@ -223,8 +223,15 @@ def resolve_duplicate_keep_other(badge, args):
 
 def resolve_set_vertical(badge, args):
     """Record a user-confirmed vertical for an ambiguous task."""
+    from project.task_vertical import BADGE4_VERTICAL_CHIPS
+
     task = badge.parent_object
     vertical = args["vertical"]
+    valid_verticals = {key for key, _label in BADGE4_VERTICAL_CHIPS}
+    if vertical not in valid_verticals:
+        raise ValueError(
+            f"Invalid vertical '{vertical}'. Valid values: {sorted(valid_verticals)}"
+        )
     badge.resolution_data = {"action": "set_vertical", "vertical": vertical}
     badge.save(update_fields=["resolution_data"])
     return {"action": "resolve_set_vertical", "task_id": task.pk, "vertical": vertical}

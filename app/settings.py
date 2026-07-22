@@ -393,10 +393,38 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.detect_audit_patterns",
         "schedule": crontab(hour=6, minute=30, day_of_week=1),  # Monday 6:30 AM
     },
+    # Badge-2: Thursday time review badges at 3 PM Central
+    "create-thursday-time-review-badges": {
+        "task": "ai_agents.create_thursday_time_review_badges",
+        "schedule": crontab(hour=15, minute=0, day_of_week=4),
+    },
+    # Badge-2: Friday 5 PM auto-resolve for weekly time review badges
+    "auto-resolve-friday-time-review-badges": {
+        "task": "ai_agents.auto_resolve_friday_time_review_badges",
+        "schedule": crontab(hour=17, minute=0, day_of_week=5),
+    },
+    # Badge-1: Friday 3 PM time/email mismatch scan
+    "run-friday-time-email-mismatch-scan": {
+        "task": "ai_agents.run_time_email_mismatch_scan",
+        "schedule": crontab(hour=15, minute=0, day_of_week=5),
+    },
+    # Badge-3: Daily warehouse burnout scan at 6 PM Central
+    "run-daily-warehouse-burnout-scan": {
+        "task": "ai_agents.run_warehouse_burnout_scan",
+        "schedule": crontab(hour=18, minute=0),
+    },
 }
 
 BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
 BADGE_RULES_DISABLED = env.list("BADGE_RULES_DISABLED", default=[])
+
+# Badge-1 / Badge-3 thresholds
+TIME_EMAIL_MISMATCH_THRESHOLD_HOURS = env.float("TIME_EMAIL_MISMATCH_THRESHOLD_HOURS", default=4.0)
+TIME_EMAIL_MISMATCH_NEW_HIRE_DAYS = env.int("TIME_EMAIL_MISMATCH_NEW_HIRE_DAYS", default=14)
+BURNOUT_THRESHOLD_PCT = env.float("BURNOUT_THRESHOLD_PCT", default=35.0)
+BURNOUT_STREAK_DAYS = env.int("BURNOUT_STREAK_DAYS", default=3)
+WAREHOUSE_INACTIVITY_STREAK_DAYS = env.int("WAREHOUSE_INACTIVITY_STREAK_DAYS", default=3)
+BURNOUT_AUTO_RESOLVE_BELOW_AVG_DAYS = env.int("BURNOUT_AUTO_RESOLVE_BELOW_AVG_DAYS", default=2)
 
 # ---------------------------------------------------------------------------
 # Audit System Configuration
@@ -502,72 +530,51 @@ SECURE_PROXY_SSL_HEADER = (
 )
 
 # Storage Settings
-# if not DEBUG:
-#     STORAGES = {
-#         "default": {
-#             "BACKEND": "storages.backends.s3.S3Storage",
-#             "OPTIONS": {
-#                 "file_overwrite": False,
-#                 "location": "media",
-#             },
-#         },
-#         "staticfiles": {
-#             "BACKEND": "storages.backends.s3.S3Storage",
-#             "OPTIONS": {
-#                 # "file_overwrite": True,
-#                 "location": "static",
-#             },
-#         },
-#     }
-#     AWS_STORAGE_BUCKET_NAME = ""
-#     AWS_S3_REGION_NAME = "us-east-2"
-#     AWS_S3_CUSTOM_DOMAIN = f"{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com"
-#     STATIC_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/static/"
-# else:
-#     STATIC_URL = "static/"
-#     MEDIA_URL = "media/"
-#     MEDIA_ROOT = "media"
-#     STATIC_ROOT = "staticfiles"
-
-STORAGES = {
-    "default": {
-        "BACKEND": "storages.backends.s3.S3Storage",
-        "OPTIONS": {
-            "access_key": os.getenv("AWS_ACCESS_KEY_ID"),
-            "secret_key": os.getenv("AWS_SECRET_ACCESS_KEY"),
-            "bucket_name": os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage"),
-            "endpoint_url": os.getenv(
-                "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
-            ),
-            "region_name": os.getenv("AWS_S3_REGION_NAME", "us-east-005"),
-            "addressing_style": "path",
-            "signature_version": "s3v4",
-            "file_overwrite": False,
-            "querystring_auth": False,
-            "querystring_expire": 3600,
-        },
-    },
-    "staticfiles": {
-        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",  # local storage for static files
-        "OPTIONS": {
-            # "file_overwrite": True,
-            "location": "staticfiles",
-        },
-    },
-}
-AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage")
-AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-AWS_S3_ENDPOINT_URL = os.getenv(
-    "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
-)
-AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "us-east-005")
-AWS_S3_SIGNATURE_VERSION = "s3v4"
-# STATIC_URL = f"https://{AWS_S3_ENDPOINT_URL}/static/"
 STATIC_URL = "/static/"
 MEDIA_URL = "/media/"
-MEDIA_ROOT = "/"
+MEDIA_ROOT = BASE_DIR / "media"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+if DEBUG:
+    STORAGES = {
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
+else:
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "access_key": os.getenv("AWS_ACCESS_KEY_ID"),
+                "secret_key": os.getenv("AWS_SECRET_ACCESS_KEY"),
+                "bucket_name": os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage"),
+                "endpoint_url": os.getenv(
+                    "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
+                ),
+                "region_name": os.getenv("AWS_S3_REGION_NAME", "us-east-005"),
+                "addressing_style": "path",
+                "signature_version": "s3v4",
+                "file_overwrite": False,
+                "querystring_auth": False,
+                "querystring_expire": 3600,
+            },
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
+    AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage")
+    AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
+    AWS_S3_ENDPOINT_URL = os.getenv(
+        "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
+    )
+    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "us-east-005")
+    AWS_S3_SIGNATURE_VERSION = "s3v4"
 
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 ASGI_APPLICATION = "app.asgi.application"

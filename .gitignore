@@ -208,3 +208,7 @@ graphify-out
 
 #ai_stuff
 memory-bank/
+test_and_guidance/
+scripts/bravo_qa_verification.py
+test_po_tracking.py
+wednesday_audit_regression_e2e.py

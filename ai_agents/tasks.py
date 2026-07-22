@@ -1389,3 +1389,80 @@ def detect_audit_patterns_task(self):
             )
 
     return {"patterns_created": patterns_created}
+
+
+@shared_task(
+    name="ai_agents.create_thursday_time_review_badges",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def create_thursday_time_review_badges_task(self):
+    """Badge-2: create weekly time review badges every Thursday at 3 PM CT."""
+    from ai_agents.services.time_review import create_thursday_time_review_badges
+
+    result = create_thursday_time_review_badges()
+    logger.info(
+        "Thursday time review badges — created=%s skipped=%s",
+        result["created"],
+        result["skipped"],
+    )
+    return result
+
+
+@shared_task(
+    name="ai_agents.auto_resolve_friday_time_review_badges",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def auto_resolve_friday_time_review_badges_task(self):
+    """Badge-2: auto-resolve open weekly time review badges Friday at 5 PM CT."""
+    from ai_agents.services.time_review import auto_resolve_friday_time_review_badges
+
+    result = auto_resolve_friday_time_review_badges()
+    logger.info(
+        "Friday time review auto-resolve — resolved=%s",
+        result["resolved"],
+    )
+    return result
+
+
+@shared_task(
+    name="ai_agents.run_time_email_mismatch_scan",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def run_time_email_mismatch_scan_task(self):
+    """Badge-1: Friday 3 PM CT scan for time logged without client communications."""
+    from ai_agents.services.time_email_mismatch import run_weekly_time_email_mismatch_scan
+
+    result = run_weekly_time_email_mismatch_scan()
+    logger.info(
+        "Time/email mismatch scan — created=%s skipped=%s resolved=%s",
+        result["created"],
+        result["skipped"],
+        result["resolved"],
+    )
+    return result
+
+
+@shared_task(
+    name="ai_agents.run_warehouse_burnout_scan",
+    bind=True,
+    max_retries=2,
+    default_retry_delay=300,
+)
+def run_warehouse_burnout_scan_task(self):
+    """Badge-3: Daily 6 PM CT warehouse burnout and inactivity scan."""
+    from ai_agents.services.burnout_detection import run_daily_warehouse_burnout_scan
+
+    result = run_daily_warehouse_burnout_scan()
+    logger.info(
+        "Warehouse burnout scan — burnout=%s inactivity=%s auto_resolved=%s",
+        result["burnout_created"],
+        result["inactivity_created"],
+        result["auto_resolved"],
+    )
+    return result

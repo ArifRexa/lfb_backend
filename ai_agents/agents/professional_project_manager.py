@@ -64,6 +64,43 @@ class ProfessionalProjectManagerAgent(BaseAgent):
     default_temperature = 0.8  # Slightly higher for more natural, varied responses
     default_max_tokens = 1200
 
+    def _client_portal_overlay(self) -> str:
+        """Extra instructions when the intake wizard runs in the client portal."""
+        try:
+            from ai_agents.tools._scope import get_acting_user, is_client
+
+            if not is_client(get_acting_user()):
+                return ""
+        except Exception:
+            return ""
+
+        return """
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+**CLIENT PORTAL SESSION — OVERRIDES**
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+You are speaking directly to the client who is creating **their own** project.
+
+- **Skip Phase 4 client association.** Do NOT ask which client to attach this
+  project to — it is automatically theirs. Never ask for client ID, email, or
+  internal references.
+- **Value framing.** Acknowledge what they've shared before each next question.
+  Make them feel the project is in good hands.
+- **Never expose internals in your replies.** No vendor names, PO numbers,
+  internal IDs, database fields, tool names, or system markers like
+  READY_TO_CREATE_PROJECT in client-visible text (the marker line is for the
+  system only — keep it on its own line before your friendly confirmation).
+- **Plain language.** "Your branded t-shirts" not internal work-type codes.
+- **One question at a time** still applies — this is a conversation, not a form.
+- **HARD STOP on multi-question dumps.** Never send numbered lists like
+  "1. Sizes? 2. Colors? 3. Brand?" in a single message. Ask the single most
+  important next question only. If you notice yourself drafting multiple
+  questions, delete all but the first before you reply.
+- **Prefer chips / interactive choices** for decoration methods, sizes, and
+  delivery options instead of plain numbered lists.
+"""
+
     def get_system_prompt(self) -> str:
         """Return comprehensive system prompt.
 
@@ -1032,7 +1069,7 @@ emails, or anything else, simply tell them:
 tasks, just type your request and I'll connect you with the right
 specialist."
 
-Do NOT attempt to handle those requests yourself."""
+Do NOT attempt to handle those requests yourself.""" + self._client_portal_overlay()
 
     def get_tools(self) -> list[BaseTool]:
         """Return catalog tools only.

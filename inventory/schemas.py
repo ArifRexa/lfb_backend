@@ -34,3 +34,11 @@ class ProductAdditionalInfo(BaseModel):
         written when it actually has a value, while keeping any extra keys.
         """
         return self.model_dump(exclude_none=True)
+
+
+class ProductCaseInfoSchema(BaseModel):
+    width: float = Field(description="Width of the case in inches")
+    height: float = Field(description="Height of the case in inches")
+    length: float = Field(description="Length of the case in inches")
+    weight: float = Field(description="Weight of the case in pounds")
+    quantity: int = Field(description="Number of units in the case")

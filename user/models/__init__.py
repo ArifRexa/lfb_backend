@@ -12,7 +12,7 @@ from rest_framework.exceptions import ValidationError
 
 from app.utils import convert_to_webp
 from app.utils.mixins.models import ModelMixin
-from client.constants import ClientBillingTypeChoices
+from client.constants import ClientBillingTypeChoices, ClientRevenueTypeChoices
 from user.constants import (
     AccessHaltReasonChoices,
     DashboardRoleChoices,
@@ -112,6 +112,16 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         null=True,
         blank=True,
         help_text="billing amount",
+    )
+
+    revenue_type = models.CharField(
+        max_length=20,
+        choices=ClientRevenueTypeChoices.choices,
+        default=ClientRevenueTypeChoices.CASH,
+        help_text=(
+            "How invoice value is classified in profitability reports: cash, "
+            "pro bono, or barter."
+        ),
     )
 
     is_shopify_inventory = models.BooleanField(

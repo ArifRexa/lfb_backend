@@ -24,6 +24,52 @@ class OrderItemSerializer(BaseModelSerializer):
         extra_kwargs = {"order": {"required": False}}
         validators = []
 
+    @staticmethod
+    def minimum_order_quantity_message(product, quantity: int) -> str | None:
+        """Return the client-facing MOQ error for a product quantity, if any."""
+        minimum = product.minimum_order_quantity
+        if minimum and quantity < minimum:
+            return (
+                f"Minimum order for {product.name} is {minimum} units. "
+                f"Adjust quantity to {minimum} or more."
+            )
+        return None
+
+    @staticmethod
+    def enforce_minimum_order_quantity(product, quantity: int) -> None:
+        if message := OrderItemSerializer.minimum_order_quantity_message(
+            product, quantity
+        ):
+            raise serializers.ValidationError(message)
+
+    @staticmethod
+    def quantity_at_or_above_moq(product, quantity: int) -> int:
+        """Raise a positive restock recommendation to the configured MOQ."""
+        minimum = product.minimum_order_quantity
+        if quantity > 0 and minimum and quantity < minimum:
+            return minimum
+        return quantity
+
+    def validate(self, attrs):
+        quantity = attrs.get("quantity", getattr(self.instance, "quantity", None))
+        product = attrs.get("product", getattr(self.instance, "product", None))
+        if product is not None and quantity is not None:
+            """
+            Check if the quantity is greater than or equal to the minimum order quantity
+            """
+            moq = product.minimum_order_quantity
+            if quantity < moq:
+                raise serializers.ValidationError(
+                    {
+                        "quantity": (
+                            f"The quantity must be greater than or equal to {moq}"
+                        )
+                    }
+                )
+            if message := self.minimum_order_quantity_message(product, quantity):
+                raise serializers.ValidationError({"quantity": message})
+        return attrs
+
 
 class OrderSerializer(BaseModelSerializer):
     @property
@@ -40,40 +86,6 @@ class OrderSerializer(BaseModelSerializer):
     class Meta:
         model = Order
         fields = "__all__"
-
-    # * keep the below code. we might have to restore that again
-    # def validate_project(self, value):
-    #     """
-    #     Validate that the linked project is approved (has approved_at timestamp).
-    #     """
-    #     if value is not None and value.approved_at is None:
-    #         raise serializers.ValidationError(
-    #             "The associated project has not been approved by LFB."
-    #         )
-    #     return value
-
-    # def validate_items(self, data: list):
-    #     grouped: dict[tuple, dict[str, Any]] = {}
-    #     for entry in data:
-    #         product = entry.get("product")
-    #         key = (
-    #             entry.get("id"),
-    #             getattr(product, "id", None),
-    #             entry.get("color"),
-    #             entry.get("unit_cost"),
-    #         )
-    #         if existing := grouped.get(key):
-    #             existing["quantity"] += entry["quantity"]
-    #             continue
-    #         grouped[key] = {
-    #             "id": key[0],
-    #             "product_id": key[1],
-    #             "color": key[2],
-    #             "unit_cost": key[3],
-    #             "quantity": entry["quantity"],
-    #             "delivered_quantity": entry.get("delivered_quantity", 0),
-    #         }
-    #     return list(grouped.values())
 
     def validate_task(self, task):
         if not task:

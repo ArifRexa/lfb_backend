@@ -25,6 +25,7 @@ from django.utils import timezone
 from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
 
+from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from inventory.constants import MovementTypeChoices, SourceChoices, VariantTypeChoices
 from inventory.integration.shopify import (
@@ -35,7 +36,7 @@ from inventory.integration.shopify import (
     set_inventory_quantities,
     sync_product_with_variants,
 )
-from inventory.schemas import ProductAdditionalInfo
+from inventory.schemas import ProductAdditionalInfo, ProductCaseInfoSchema
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from user.constants import UserRoleChoices
@@ -387,6 +388,18 @@ class Product(ModelMixin):
         help_text="blank '' (default for existing variants) or 'finished'",
     )
 
+    minimum_order_quantity = models.PositiveIntegerField(
+        default=0,
+        help_text="Minimum order quantity for the product",
+    )
+
+    case_info = SchemaField(
+        schema=ProductCaseInfoSchema,
+        help_text="Case information for the product",
+        blank=True,
+        null=True,
+    )
+
     objects: ProductModelManager = ProductModelManager()
 
     class Meta:
@@ -411,6 +424,11 @@ class Product(ModelMixin):
         # if stock_movement := self.build_stock_movement():
         #     stock_movement.save(update_product=False)
         return instance
+
+    # def delete(self, *args, **kwargs):
+    #     self.is_active = False
+    #     self.save()
+    #     return self
 
     def _validate_additional_info(self):
         if self.additional_info is None:
@@ -617,6 +635,48 @@ class Location(ModelMixin):
         help_text="Ordering index for displaying locations in a specific order",
         blank=True,
     )
+    length = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable length of the location in inches",
+    )
+    width = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable width of the location in inches",
+    )
+    height = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable height of the location in inches",
+    )
+    max_weight = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Maximum weight capacity of the location in pounds (lbs)",
+    )
+
+    @property
+    def has_dimensions(self) -> bool:
+        return all(
+            value is not None and value > 0
+            for value in (self.length, self.width, self.height)
+        )
+
+    @property
+    def capacity_volume(self) -> float | None:
+        """Usable volume in cubic inches, or None when dimensions are unknown."""
+        if not self.has_dimensions:
+            return None
+        return float(self.length) * float(self.width) * float(self.height)
 
     @classmethod
     def get_default_location(cls) -> Location:

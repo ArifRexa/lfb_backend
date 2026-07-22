@@ -13,6 +13,7 @@ from client.constants import RESTOCK_LINK_MAX_AGE_SECONDS
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion
+from client.serializers.order import OrderItemSerializer
 from inventory.models import Product
 from project.models import Project, Task
 
@@ -136,6 +137,23 @@ def create_co_order_from_restock_suggestion(
 
     if not resolved:
         return None
+
+    # This path creates order items with bulk_create and therefore does not run
+    # OrderItemSerializer validation. Validate every accepted quantity before
+    # creating the project, task, or customer order so approval is atomic.
+    moq_errors = [
+        message
+        for row in resolved
+        if (
+            message := OrderItemSerializer.minimum_order_quantity_message(
+                row["product"], row.get("quantity_accepted", 0)
+            )
+        )
+    ]
+    if moq_errors:
+        from rest_framework.exceptions import ValidationError
+
+        raise ValidationError({"items": moq_errors})
 
     restock_project = Project.objects.filter(
         client=restock_suggestion.client,

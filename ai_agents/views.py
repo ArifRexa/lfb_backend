@@ -19,6 +19,7 @@ from ai_agents.serializers import (
     ActionItemBadgeListSerializer,
     ActionItemBadgeRejectSerializer,
     BadgeApplyOptionSerializer,
+    BadgeBatchResolveSerializer,
     BadgeDetailSerializer,
     BadgeEscalateSerializer,
     BadgeListSerializer,
@@ -652,6 +653,33 @@ class BadgeViewSet(BaseModelViewSet):
         data = BadgeDetailSerializer(badge).data
         data["result"] = result
         return response.Response(data)
+
+    @extend_schema(
+        description=(
+            "Batch-resolve multiple open vertical badges with the same "
+            "vertical chip (Badge-4)."
+        ),
+        request=BadgeBatchResolveSerializer,
+        responses={
+            200: dict,
+            400: OpenApiResponse(description="Invalid payload or handler error"),
+        },
+    )
+    @decorators.action(detail=False, methods=["post"], url_path="batch-resolve")
+    def batch_resolve(self, request):
+        from ai_agents.services.badge_actions import batch_resolve_vertical_badges
+
+        ser = BadgeBatchResolveSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        try:
+            result = batch_resolve_vertical_badges(
+                request.user,
+                ser.validated_data["badge_ids"],
+                ser.validated_data["vertical"],
+            )
+        except ValueError as exc:
+            return response.Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        return response.Response(result)
 
     @extend_schema(
         description=(
@@ -1616,4 +1644,34 @@ class AuditScanProgressView(APIView):
             "started_at": str(record.started_at) if record.started_at else None,
             "completed_at": str(record.completed_at) if record.completed_at else None,
             "error_message": record.error_message,
+        })
+
+
+class TimeReviewView(APIView):
+    """GET /api/v1/ai-agents/time-review/
+
+    Visiting this endpoint auto-resolves the caller's open weekly time
+    review badge (Badge-2) and returns a lightweight week summary.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from ai_agents.services.time_review import (
+            auto_resolve_time_review_for_user,
+            current_week_monday,
+            user_week_minutes,
+        )
+
+        user = request.user
+        resolved = auto_resolve_time_review_for_user(
+            user,
+            method="human",
+            note="time review page visited",
+        )
+        return response.Response({
+            "week_start": str(current_week_monday()),
+            "minutes_logged": user_week_minutes(user),
+            "badges_resolved": resolved,
+            "navigate_to": "/time-tracker",
         })

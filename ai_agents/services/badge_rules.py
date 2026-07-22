@@ -297,6 +297,21 @@ def _task_overdue(task) -> bool:
     return timezone.now() > task.due_at
 
 
+def _task_unassigned_vertical(task) -> bool:
+    """Badge-4 / PROD-17: task vertical is ambiguous or unassigned."""
+    if task.status in ("completed", "cancelled", "archived"):
+        return False
+    from project.task_vertical import (
+        task_has_unassigned_vertical,
+        vertical_confirmed_for_task,
+    )
+
+    return task_has_unassigned_vertical(
+        task,
+        vertical_confirmed=vertical_confirmed_for_task(task),
+    )
+
+
 def _task_billable_no_time(task) -> bool:
     """TSK-004: marked billable, 0 time tracked."""
     return bool(task.is_billable) and (task.timer_elapsed == timedelta(0))
@@ -1277,6 +1292,31 @@ BADGE_RULES = {
             "owner_role": "project_manager",
             "timing": "real-time",
             "options": [OPEN_IN_EDITOR, DEFER_OPTION],
+        },
+        {
+            "rule_key": "task_unassigned_vertical",
+            "spec_id": "Badge-4/PROD-17",
+            "badge_type": "warning",
+            "description": "Task vertical is unassigned — select a category",
+            "check": _task_unassigned_vertical,
+            "owner_role": ["assignee", "production_manager"],
+            "timing": "real-time",
+            "options": [
+                {
+                    "key": "set_vertical",
+                    "label": "Select vertical",
+                    "handler": "resolve_set_vertical",
+                    "args_schema": [
+                        {
+                            "name": "vertical",
+                            "type": "string",
+                            "required": True,
+                            "label": "Vertical",
+                        },
+                    ],
+                },
+                DEFER_OPTION,
+            ],
         },
         {
             "rule_key": "tsk_003",
@@ -2635,6 +2675,39 @@ def get_rule(rule_key: str):
     return None
 
 
+def _expand_operational_vertical_chip_options(badge, base_options):
+    """Expand Badge-4 vertical chips per client spec."""
+    from project.task_vertical import BADGE4_VERTICAL_CHIPS, badge4_vertical_chip_keys
+
+    parent_obj = getattr(badge, "parent_object", None)
+    if parent_obj is None:
+        return base_options
+
+    label_by_key = dict(BADGE4_VERTICAL_CHIPS)
+    chips = []
+    for vert_key in badge4_vertical_chip_keys(parent_obj):
+        chips.append({
+            "key": "set_vertical",
+            "label": label_by_key.get(vert_key, vert_key.title()),
+            "handler": "resolve_set_vertical",
+            "args_schema": [
+                {
+                    "name": "vertical",
+                    "type": "string",
+                    "required": True,
+                    "label": "Vertical",
+                    "default": vert_key,
+                    "hidden": True,
+                },
+            ],
+        })
+
+    for opt in base_options:
+        if opt.get("key") != "set_vertical":
+            chips.append(opt)
+    return chips
+
+
 def get_options_for_rule(rule_key: str, badge=None):
     """Return the options list for a given rule_key. Empty list if no rule
     or no options configured (e.g. legacy / manual badges).
@@ -2693,7 +2766,90 @@ def get_options_for_rule(rule_key: str, badge=None):
 
     rule = get_rule(rule_key)
     if rule and rule.get("options"):
+        options = rule["options"]
+        if badge is not None and rule_key == "task_unassigned_vertical":
+            return _expand_operational_vertical_chip_options(badge, options)
         return rule["options"]
+
+    if rule_key == "weekly_time_review":
+        return [
+            {
+                "key": "review_my_time",
+                "label": "Review My Time →",
+                "handler": "review_my_time",
+                "args_schema": [],
+            },
+            DEFER_OPTION,
+        ]
+
+    if rule_key == "time_email_mismatch":
+        return [
+            {
+                "key": "time_correct_internal",
+                "label": "Time is correct — internal work",
+                "handler": "mismatch_time_correct",
+                "args_schema": [],
+            },
+            {
+                "key": "wrong_project",
+                "label": "Wrong project",
+                "handler": "mismatch_wrong_project",
+                "args_schema": [],
+            },
+            {
+                "key": "offline_communication",
+                "label": "Offline",
+                "handler": "mismatch_offline",
+                "args_schema": [],
+            },
+            {
+                "key": "needs_investigation",
+                "label": "Needs investigation",
+                "handler": "mismatch_needs_investigation",
+                "args_schema": [],
+            },
+        ]
+
+    if rule_key in ("warehouse_burnout", "warehouse_no_activity"):
+        return [
+            {
+                "key": "burnout_monitoring",
+                "label": "Temporary — monitoring",
+                "handler": "burnout_monitoring",
+                "args_schema": [],
+            },
+            {
+                "key": "burnout_redistributed",
+                "label": "Redistributed",
+                "handler": "burnout_redistributed",
+                "args_schema": [],
+            },
+            {
+                "key": "burnout_added_help",
+                "label": "Added help",
+                "handler": "burnout_added_help",
+                "args_schema": [],
+            },
+            {
+                "key": "burnout_adjusted_deliveries",
+                "label": "Adjusted deliveries",
+                "handler": "burnout_adjusted_deliveries",
+                "args_schema": [],
+            },
+            {
+                "key": "burnout_suppress_until",
+                "label": "Suppress until date",
+                "handler": "burnout_suppress_until",
+                "args_schema": [
+                    {
+                        "name": "until",
+                        "type": "date",
+                        "required": True,
+                        "label": "Suppress until",
+                    },
+                ],
+            },
+        ]
 
     if rule_key.startswith("audit_"):
         from ai_agents.services.audit_rules import get_audit_options_for_rule
@@ -3149,6 +3305,26 @@ RULE_METADATA: dict[str, tuple[str, str]] = {
     "p3_vague_task_name": (
         "task_management",
         "Rename with enough specificity that the assignee can pick it up cold without asking.",
+    ),
+    "task_unassigned_vertical": (
+        "task_management",
+        "Pick the correct vertical chip (Design, Production, Social, Architecture, or Photography).",
+    ),
+    "weekly_time_review": (
+        "task_management",
+        "Open your time tracker and confirm this week's entries before Friday billing.",
+    ),
+    "time_email_mismatch": (
+        "task_management",
+        "Verify logged hours against client communications or pick a resolution chip.",
+    ),
+    "warehouse_burnout": (
+        "task_management",
+        "Review warehouse workload and redistribute or add help if needed.",
+    ),
+    "warehouse_no_activity": (
+        "task_management",
+        "Check in with the warehouse worker — zero completions for multiple days.",
     ),
 
     # S1 — Content Overdue
