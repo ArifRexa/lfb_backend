@@ -117,6 +117,7 @@ class MiniProductSerializer(ClientProductNameSerializer):
             "unit_weight",
             "color",
             "image",
+            "dynamic_cost",
         ]
 
     def to_representation(self, instance):
@@ -149,6 +150,7 @@ class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
             "sku",
             "category",
             "color",
+            "dynamic_cost",
         ]
 
 
