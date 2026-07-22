@@ -1,56 +1,66 @@
 import logging
+
+from django.contrib.postgres.aggregates import JSONBAgg
 from django.core.cache import cache
-from django.db.models.functions import Coalesce
+from django.db import transaction
+from django.db.models import F, IntegerField, Q, Sum, Value
+from django.db.models.aggregates import Count
+from django.db.models.functions import Coalesce, JSONObject
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
-from django.db.models.aggregates import Count
-from django.db import transaction
-from django.db.models import F, Q, IntegerField, Sum, Value, OuterRef, Subquery
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiParameter, extend_schema
-from rest_framework import response
+from rest_framework import decorators, parsers, response, status
+from rest_framework.decorators import action, api_view, permission_classes
 from rest_framework.exceptions import APIException
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
+from rest_framework.response import Response
+from rest_framework.views import APIView
+from urllib3 import util
+
 from app.utils.pagination import (
     ProductVariantCursorPagination,
     StandardCursorPagination,
     StandardPagination,
 )
+from app.utils.views import BaseModelViewSet
 from inventory.filters import (
+    FinishedProductFilterSet,
     InventoryLocationFilterSet,
     ProductFilterSet,
     ProductVariantFilterSet,
     StockMovementFilterSet,
 )
-from inventory.integration.shopify import get_access_token, list_shopify_locations
-
-from rest_framework.decorators import action, api_view, permission_classes
-from rest_framework.permissions import IsAuthenticated
-from app.utils.views import BaseModelViewSet
-from inventory.models import InventoryLocation, Location, Product, StockMovement
+from inventory.integration.shopify import (
+    fetch_product_for_inventory_item,
+    get_access_token,
+    list_shopify_locations,
+    sync_product_with_variants,
+)
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    Location,
+    Product,
+    StockMovement,
+)
 from inventory.serializers import (
+    FinishedProductSerializer,
     InventoryLocationSerializer,
     ListProductSerializer,
     LocationSerializer,
+    ProductImageUploadSerializer,
     ProductSerializer,
     ProductVariantOrderRowSerializer,
-    StockMovementSerializer,
     ProductVariantSerializer,
+    StockMovementSerializer,
 )
-from user.models import ClientUser
-from rest_framework import decorators, status
-from rest_framework.permissions import AllowAny
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
-from inventory.integration.shopify import (
-    fetch_product_for_inventory_item,
-    sync_product_with_variants,
-)
-from urllib3 import util
 from purchase_order.integrations.ssactivewear import (
     get_product_info_from_url as get_sns_product_info_from_url,
 )
+from user.constants import UserRoleChoices
+from user.models import ClientUser
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +78,7 @@ class ProductViewSet(BaseModelViewSet):
     search_fields = [
         "id",
         "name",
+        "display_name",
         "sku",
         "brand",
         "category",
@@ -75,19 +86,59 @@ class ProductViewSet(BaseModelViewSet):
         "variants__id",
         "variants__sku",
         "variants__name",
+        "variants__display_name",
+        "variants__variants__name",
+        "variants__variants__display_name",
+        "variants__variants__sku",
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
         "list_mini": ListProductSerializer,
         "list_variants": ProductVariantSerializer,
+        "upload_image": ProductImageUploadSerializer,
     }
     ordering = ["name"]
+    ordering_fields = ["name", "brand", "category", "created_at", "updated_at"]
 
-    def list(self, request: Request, *args, **kwargs) -> Response:
-        queryset = self.filter_queryset(self.get_queryset().filter(parent__isnull=True))
-        page = self.paginate_queryset(queryset)
-        serializer = self.get_serializer(page, many=True)
-        return self.get_paginated_response(serializer.data)
+    def get_queryset(self):
+        qs = super().get_queryset()
+
+        if self.action == "list":
+            qs = qs.filter(parent__isnull=True)
+        return qs
+
+    @decorators.action(
+        methods=["put"],
+        detail=True,
+        url_name="upload_image",
+        url_path="upload-image",
+        parser_classes=[parsers.MultiPartParser],
+    )
+    def upload_image(self, request, pk):
+        product = self.get_object()
+        serializer = self.get_serializer(
+            data={"image": request.data.get("image")},
+            context={**self.get_serializer_context(), "target_product": product},
+        )
+        serializer.is_valid(raise_exception=True)
+        instance = serializer.save()
+        return response.Response(serializer.to_representation(instance))
+
+    @decorators.action(
+        methods=["delete"],
+        detail=True,
+        url_name="delete_image",
+        url_path="delete-image",
+    )
+    def delete_image(self, request, pk):
+        product = self.get_object()
+        if product.image:
+            product.image.delete(save=False)
+        product.image = None
+        product.save()
+        return response.Response(
+            {"product": product.id, "image": None},
+        )
 
     @decorators.action(
         methods=["get"],
@@ -107,31 +158,10 @@ class ProductViewSet(BaseModelViewSet):
         ]
     )
     def list_mini(self, request: Request, *args, **kwargs) -> Response:
-        variant_count_subquery = (
-            Product.objects.filter(parent_id=OuterRef("pk"))
-            .values("parent_id")
-            .annotate(total=Count("id"))
-            .values("total")[:1]
-        )
-        total_quantity_subquery = (
-            InventoryLocation.objects.filter(product__parent_id=OuterRef("pk"))
-            .values("product__parent_id")
-            .annotate(total=Sum("quantity"))
-            .values("total")[:1]
-        )
         queryset = self.filter_queryset(
-            Product.objects.select_related("supplier")
-            .annotate(
-                count_variant=Coalesce(
-                    Subquery(variant_count_subquery, output_field=IntegerField()),
-                    Value(0),
-                ),
-                total_quantity=Coalesce(
-                    Subquery(total_quantity_subquery, output_field=IntegerField()),
-                    Value(0),
-                ),
-            )
-            .filter(parent__isnull=True)
+            Product.objects.filter(parent__isnull=True)
+            .with_parent_list_annotations()
+            .select_related("supplier")
         )
         pagination_type = request.query_params.get("pagination_type", "").lower()
         paginator = (
@@ -409,6 +439,31 @@ class ProductViewSet(BaseModelViewSet):
             }
         )
 
+    @action(detail=True, methods=["get"], url_path="colors")
+    def get_product_colors(self, request, pk, *args, **kwargs):
+        qs = (
+            Product.objects.filter(parent_id=pk)
+            .values("color")
+            .annotate(
+                count_variants=Count("id"),
+                variants=JSONBAgg(
+                    JSONObject(
+                        id=F("id"),
+                        name=F("name"),
+                        color=F("color"),
+                        image=F("image"),
+                        sku=F("sku"),
+                        unit_price=F("unit_price"),
+                        unit_cost=F("unit_cost"),
+                        category=F("category"),
+                        brand=F("brand"),
+                        minimum_order_quantity=F("minimum_order_quantity"),
+                    )
+                ),
+            )
+        ).values("color", "count_variants", "variants")
+        return Response(qs)
+
 
 # New addition to inventory app FOR STORE REORDER EMAIL GENERATION:
 @api_view(["POST"])
@@ -428,8 +483,8 @@ def generate_store_reorder(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    from user.models import User
     from inventory.services.reorder import ReorderService
+    from user.models import User
 
     try:
         client_user = User.objects.get(pk=client_id)
@@ -498,6 +553,81 @@ class InventoryLocationViewSet(BaseModelViewSet):
         page = self.paginate_queryset(queryset)
         serializer = self.get_serializer(page, many=True)
         return self.get_paginated_response(serializer.data)
+
+    @extend_schema(
+        parameters=[
+            OpenApiParameter(
+                name="product",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Product id to put away.",
+            ),
+            OpenApiParameter(
+                name="quantity",
+                required=True,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Number of units to store.",
+            ),
+            OpenApiParameter(
+                name="limit",
+                required=False,
+                type=OpenApiTypes.INT,
+                location=OpenApiParameter.QUERY,
+                description="Max number of suggestions to return (default 5).",
+            ),
+        ],
+        responses={200: OpenApiTypes.OBJECT},
+        description=(
+            "Suggest warehouse locations for storing received stock, ranked by "
+            "consolidation, dimensional fit, and best-fit remaining capacity."
+        ),
+    )
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="putaway-suggestions",
+    )
+    def putaway_suggestions(self, request, *args, **kwargs):
+        from inventory.services.putaway import suggest_putaway_locations
+
+        product_id = request.query_params.get("product")
+        quantity = request.query_params.get("quantity")
+        if not product_id or not quantity:
+            return Response(
+                {"detail": "product and quantity query params are required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        try:
+            quantity = int(quantity)
+        except ValueError:
+            return Response(
+                {"detail": "quantity must be an integer"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if quantity <= 0:
+            return Response(
+                {"detail": "quantity must be positive"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        product = (
+            Product.objects.filter(pk=product_id)
+            .select_related("parent", "parent__parent")
+            .first()
+        )
+        if product is None:
+            return Response(
+                {"detail": "Product not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        limit = request.query_params.get("limit")
+        payload = suggest_putaway_locations(
+            product=product,
+            quantity=quantity,
+            limit=int(limit) if limit and limit.isdigit() else 5,
+        )
+        return Response(payload)
 
     @extend_schema(
         parameters=[
@@ -623,3 +753,26 @@ class ShopifyInventoryWebhookView(APIView):
     @staticmethod
     def _resolve_access_token(store_code: str) -> str | None:
         return get_access_token(store_code)
+
+
+class FinishedProductViewSet(BaseModelViewSet):
+    serializer_class = FinishedProductSerializer
+    queryset = FinishedProduct.objects.prefetch_related("inventory_locations")
+    filterset_class = FinishedProductFilterSet
+    search_fields = ["name", "sku", "id"]
+    ordering = ["order", "parent__parent__name"]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+
+        user = self.request.user
+
+        # for client and company roles, we restrict the queryset to the client or company of the user
+
+        if user and getattr(user, "role", None) in [
+            UserRoleChoices.CLIENT,
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            qs = qs.filter(Q(client=user) | Q(company=user.company))
+        return qs

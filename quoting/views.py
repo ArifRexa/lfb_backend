@@ -1,53 +1,53 @@
 from decimal import Decimal
-from rest_framework import viewsets, status
-from rest_framework.decorators import action
-from rest_framework.response import Response
-from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework.filters import SearchFilter, OrderingFilter
-from django.core.exceptions import ValidationError
-from rest_framework import serializers
-from drf_spectacular.utils import (
-    extend_schema,
-    extend_schema_view,
-    inline_serializer,
-    OpenApiParameter,
-    OpenApiResponse,
-)
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
-from rest_framework.permissions import AllowAny
-from rest_framework.parsers import MultiPartParser, FormParser, JSONParser
-from rest_framework.views import APIView
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from django_filters.rest_framework import DjangoFilterBackend
+from drf_spectacular.utils import (
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+    inline_serializer,
+)
+from rest_framework import serializers, status, viewsets
+from rest_framework.decorators import action
+from rest_framework.filters import OrderingFilter, SearchFilter
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
 
+from app.utils.filters import AudienceFilter, client_company_audience_lookups
 from quoting.models import (
-    Quote,
-    QuoteLineItem,
-    QuoteServiceLine,
     PricingRule,
-    ShippingMarkupRule,
-    QuoteStatusChoices,
     Proposal,
     ProposalStatusChoices,
     ProposalTemplate,
+    Quote,
+    QuoteLineItem,
+    QuoteServiceLine,
+    QuoteStatusChoices,
+    ShippingMarkupRule,
 )
 from quoting.serializers import (
-    QuoteSerializer,
-    QuoteListSerializer,
-    QuoteLineItemSerializer,
-    QuoteServiceLineSerializer,
-    PricingRuleSerializer,
-    ShippingMarkupRuleSerializer,
     PriceCalcRequestSerializer,
-    ShippingCalcRequestSerializer,
-    ProposalSerializer,
+    PricingRuleSerializer,
     ProposalListSerializer,
-    ProposalRevisionSerializer,
     ProposalPasswordVerifySerializer,
-    ProposalTemplateSerializer,
+    ProposalRevisionSerializer,
+    ProposalSerializer,
     ProposalTemplateListSerializer,
+    ProposalTemplateSerializer,
+    QuoteLineItemSerializer,
+    QuoteListSerializer,
+    QuoteSerializer,
+    QuoteServiceLineSerializer,
+    ShippingCalcRequestSerializer,
+    ShippingMarkupRuleSerializer,
 )
 from quoting.services.pricing_engine import QuoteConverter
 from quoting.tasks import send_proposal_email_task
@@ -96,13 +96,37 @@ from quoting.tasks import send_proposal_email_task
         request=None,
         responses={201: QuoteSerializer},
     ),
+    suggested_template=extend_schema(
+        operation_id="quote_suggested_template",
+        summary="Suggest proposal template for a quote",
+        description=(
+            "Auto-suggests Merchandise / Service / Mixed based on quote line items "
+            "and service lines, then returns the best matching ProposalTemplate."
+        ),
+        responses={
+            200: inline_serializer(
+                name="QuoteSuggestedTemplateResponse",
+                fields={
+                    "investment_type": serializers.CharField(),
+                    "suggested_template_id": serializers.IntegerField(allow_null=True),
+                    "suggested_template_name": serializers.CharField(allow_null=True),
+                    "suggested_template_type": serializers.CharField(allow_null=True),
+                    "suggested_template_description": serializers.CharField(
+                        allow_null=True
+                    ),
+                    "line_items_count": serializers.IntegerField(),
+                    "service_lines_count": serializers.IntegerField(),
+                },
+            ),
+        },
+    ),
 )
 class QuoteViewSet(viewsets.ModelViewSet):
     queryset = Quote.objects.select_related(
         "client", "prepared_by", "project", "proposal"
     ).prefetch_related("line_items", "line_items__pricing_rule", "service_lines")
     serializer_class = QuoteSerializer
-    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
+    filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter, AudienceFilter]
     filterset_fields = ["status", "client", "project"]
     search_fields = ["code", "title", "client__name"]
     ordering = ["-created_at"]
@@ -115,6 +139,7 @@ class QuoteViewSet(viewsets.ModelViewSet):
         "status",
         "total",
     ]
+    audience_lookups = client_company_audience_lookups("client")
 
     def get_serializer_class(self):
         if self.action == "list":
@@ -209,6 +234,33 @@ class QuoteViewSet(viewsets.ModelViewSet):
             sl.save()
         new_quote.recalculate_totals()
         return Response(QuoteSerializer(new_quote).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=["get"], url_path="suggested-template")
+    def suggested_template(self, request, pk=None):
+        from quoting.services.proposal_builder import (
+            determine_investment_section_type,
+            pick_template_for_quote,
+        )
+
+        quote = self.get_object()
+        investment_type = determine_investment_section_type(quote)
+        template = pick_template_for_quote(quote)
+
+        return Response(
+            {
+                "investment_type": investment_type,
+                "suggested_template_id": template.id if template else None,
+                "suggested_template_name": template.name if template else None,
+                "suggested_template_type": (
+                    template.template_type if template else None
+                ),
+                "suggested_template_description": (
+                    template.description if template else None
+                ),
+                "line_items_count": quote.line_items.count(),
+                "service_lines_count": quote.service_lines.count(),
+            }
+        )
 
     @extend_schema(
         operation_id="quote_calculate_price",
@@ -430,10 +482,10 @@ class ProposalTemplateViewSet(viewsets.ModelViewSet):
     ),
 )
 class ProposalViewSet(viewsets.ModelViewSet):
-    queryset = Proposal.objects.select_related("quote", "quote__client")
-    filter_backends = [DjangoFilterBackend, OrderingFilter, SearchFilter]
-    filterset_fields = ["quote", "status"]
-    search_fields = ["client_email", "id", "status"]
+    queryset = Proposal.objects.select_related("quote", "quote__client", "client")
+    filter_backends = [DjangoFilterBackend, OrderingFilter, SearchFilter, AudienceFilter]
+    filterset_fields = ["quote", "status", "client"]
+    search_fields = ["client_email", "title", "id", "status"]
     ordering_fields = [
         "id",
         "client_email",
@@ -442,6 +494,7 @@ class ProposalViewSet(viewsets.ModelViewSet):
     ]
     ordering = ["-created_at"]
     http_method_names = ["get", "post", "patch","head", "options"]
+    audience_lookups = client_company_audience_lookups("client")
 
     def get_serializer_class(self):
         if self.action == "list":
@@ -570,7 +623,7 @@ class ProposalViewSet(viewsets.ModelViewSet):
     ),
 )
 class PublicProposalViewSet(viewsets.ModelViewSet):
-    queryset = Proposal.objects.select_related("quote", "quote__client")
+    queryset = Proposal.objects.select_related("quote", "quote__client", "client")
     serializer_class = ProposalSerializer
     lookup_field = "public_token"
     lookup_url_kwarg = "public_token"
@@ -616,19 +669,21 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                 if action == "approve":
                     proposal.mark_approved()
                     proposal.save()
-                    # Fan-out: create CO + POs atomically (runs inside this same transaction)
-                    from quoting.services.fanout import ProposalApprovalFanOut
-                    import logging as _logging
-                    fan_result = ProposalApprovalFanOut.execute(proposal)
-                    if not fan_result.get("success"):
-                        _logging.getLogger(__name__).warning(
-                            "Proposal %s approved but fan-out failed: %s",
-                            proposal.pk, fan_result.get("error"),
-                        )
-                    else:
-                        # QuoteConverter set proposal.status=converted on a fresh DB instance;
-                        # refresh so the response reflects the final state.
-                        proposal.refresh_from_db()
+                    if proposal.quote_id is not None:
+                        # Fan-out: create CO + POs atomically (runs inside this same transaction)
+                        import logging as _logging
+
+                        from quoting.services.fanout import ProposalApprovalFanOut
+                        fan_result = ProposalApprovalFanOut.execute(proposal)
+                        if not fan_result.get("success"):
+                            _logging.getLogger(__name__).warning(
+                                "Proposal %s approved but fan-out failed: %s",
+                                proposal.pk, fan_result.get("error"),
+                            )
+                        else:
+                            # QuoteConverter set proposal.status=converted on a fresh DB instance;
+                            # refresh so the response reflects the final state.
+                            proposal.refresh_from_db()
                 elif action == "reject":
                     proposal.mark_rejected()
                     proposal.save()

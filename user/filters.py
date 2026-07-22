@@ -1,8 +1,9 @@
-from user.constants import UserRoleChoices
-from django_filters import rest_framework as filters
-from app.utils.filters import BaseModelFilterSet
-from user.models import Address, User
 from django.db.models import Q
+from django_filters import rest_framework as filters
+
+from app.utils.filters import BaseModelFilterSet
+from user.constants import UserRoleChoices
+from user.models import Address, User
 
 
 class UserFilterSet(BaseModelFilterSet):
@@ -17,49 +18,12 @@ class UserFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = User
-        fields = ["user_role", "username", "superior", "role", "is_active"]
+        fields = ["user_role", "username", "superior", "role", "is_active", "company"]
 
     def filter_superior(self, queryset, name, value):
         """* Keep the commented code for future usage. They might be needed later.
         this filter returns users who report to the given superior directly or indirectly.*"""
-        # role_subordinates_table = {
-        #     UserRoleChoices.OWNER: Q(
-        #         role__in=[
-        #             UserRoleChoices.PROJECT_MANAGER,
-        #             UserRoleChoices.PRODUCTION_LEAD,
-        #             UserRoleChoices.PHOTOGRAPHER_LEAD,
-        #             UserRoleChoices.DESIGN_LEAD,
-        #             UserRoleChoices.OTHER,
-        #         ]
-        #     ),
-        #     UserRoleChoices.DESIGN_LEAD: Q(
-        #         role__in=[
-        #             UserRoleChoices.JR_DESIGNER,
-        #             UserRoleChoices.PHOTOGRAPHER_LEAD,
-        #             UserRoleChoices.JR_PHOTOGRAPHER,
-        #             UserRoleChoices.OTHER,
-        #         ]
-        #     ),
-        #     UserRoleChoices.PRODUCTION_LEAD: Q(
-        #         role__in=[
-        #             UserRoleChoices.JR_PRODUCTION,
-        #             UserRoleChoices.PHOTOGRAPHER_LEAD,
-        #             UserRoleChoices.JR_PHOTOGRAPHER,
-        #             UserRoleChoices.OTHER,
-        #         ]
-        #     ),
-        #     UserRoleChoices.PHOTOGRAPHER_LEAD: Q(
-        #         role__in=[
-        #             UserRoleChoices.JR_PHOTOGRAPHER,
-        #             UserRoleChoices.OTHER,
-        #         ]
-        #     ),
-        # }
-        # filters = Q(superior=value)
-        # if value:
-        #     if superior := User.objects.filter(id=value).only("id", "role").first():
-        #         if superior.role in role_subordinates_table:
-        #             filters = filters | role_subordinates_table.get(superior.role)
+
         return queryset.filter(
             role__in=[
                 UserRoleChoices.OWNER,

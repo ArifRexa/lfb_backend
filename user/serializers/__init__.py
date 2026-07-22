@@ -1,5 +1,7 @@
 import re
+
 from django.contrib.auth.hashers import make_password
+from django.contrib.auth.models import Permission
 from django.core.mail import send_mail, send_mass_mail
 from django.db.models import Q
 from rest_framework import serializers
@@ -10,8 +12,7 @@ from app.utils.serializers import (
     ExtendableModelSerializer,
 )
 from user.constants import UserRoleChoices
-from user.models import AccessHaltReasonChoices, User, Address
-from django.contrib.auth.models import Permission
+from user.models import AccessHaltReasonChoices, Address, User
 
 
 class UserPermissionSerializer(BaseModelSerializer):
@@ -132,9 +133,16 @@ class UserBasicInfoSerializer(BaseModelSerializer):
         ignore_always_exclude_fields = ["is_active"]
 
 
-
 class ClientUserListSerializer(BaseModelSerializer):
-    company_name = serializers.CharField(read_only=True)
+    company_name = serializers.CharField(read_only=True, source="company.name")
+
+    @property
+    def representor_serializers(self):
+        from client.serializers import CompanySerializer
+
+        return {
+            "company": CompanySerializer,
+        }
 
     class Meta:
         model = User
@@ -144,6 +152,7 @@ class ClientUserListSerializer(BaseModelSerializer):
             "image",
             "email",
             "username",
+            "company",
             "company_name",
             "is_shopify_inventory",
             "shopify_store_code",

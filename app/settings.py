@@ -11,10 +11,11 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 """
 
 import os
-from pathlib import Path
 from datetime import timedelta
-from environs import Env
+from pathlib import Path
+
 from celery.schedules import crontab
+from environs import Env
 
 env = Env()
 env.read_env()
@@ -82,6 +83,7 @@ APPS = [
     "quoting",
     "social",
     "activity_log",
+    "report",
 ]
 
 INSTALLED_APPS = ["daphne"] + CORE_APPS + THIRD_PARTY_APPS + APPS
@@ -276,6 +278,11 @@ CELERY_BEAT_SCHEDULE = {
     "stop-all-running-timers": {
         "task": "project.tasks.stop_all_running_timers",
         "schedule": crontab(hour=19, minute=0),  # Daily at 7:00 PM
+    },
+    # Project: Materialize due recurring task instances
+    "generate-recurring-tasks": {
+        "task": "project.tasks.generate_recurring_tasks",
+        "schedule": crontab(minute="*/15"),  # Every 15 minutes
     },
     "check-stock-levels": {
         "task": "inventory.tasks.check_stock_levels_task",
@@ -523,72 +530,51 @@ SECURE_PROXY_SSL_HEADER = (
 )
 
 # Storage Settings
-# if not DEBUG:
-#     STORAGES = {
-#         "default": {
-#             "BACKEND": "storages.backends.s3.S3Storage",
-#             "OPTIONS": {
-#                 "file_overwrite": False,
-#                 "location": "media",
-#             },
-#         },
-#         "staticfiles": {
-#             "BACKEND": "storages.backends.s3.S3Storage",
-#             "OPTIONS": {
-#                 # "file_overwrite": True,
-#                 "location": "static",
-#             },
-#         },
-#     }
-#     AWS_STORAGE_BUCKET_NAME = ""
-#     AWS_S3_REGION_NAME = "us-east-2"
-#     AWS_S3_CUSTOM_DOMAIN = f"{AWS_STORAGE_BUCKET_NAME}.s3.amazonaws.com"
-#     STATIC_URL = f"https://{AWS_S3_CUSTOM_DOMAIN}/static/"
-# else:
-#     STATIC_URL = "static/"
-#     MEDIA_URL = "media/"
-#     MEDIA_ROOT = "media"
-#     STATIC_ROOT = "staticfiles"
-
-STORAGES = {
-    "default": {
-        "BACKEND": "storages.backends.s3.S3Storage",
-        "OPTIONS": {
-            "access_key": os.getenv("AWS_ACCESS_KEY_ID"),
-            "secret_key": os.getenv("AWS_SECRET_ACCESS_KEY"),
-            "bucket_name": os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage"),
-            "endpoint_url": os.getenv(
-                "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
-            ),
-            "region_name": os.getenv("AWS_S3_REGION_NAME", "us-east-005"),
-            "addressing_style": "path",
-            "signature_version": "s3v4",
-            "file_overwrite": False,
-            "querystring_auth": False,
-            "querystring_expire": 3600,
-        },
-    },
-    "staticfiles": {
-        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",  # local storage for static files
-        "OPTIONS": {
-            # "file_overwrite": True,
-            "location": "staticfiles",
-        },
-    },
-}
-AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage")
-AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
-AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
-AWS_S3_ENDPOINT_URL = os.getenv(
-    "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
-)
-AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "us-east-005")
-AWS_S3_SIGNATURE_VERSION = "s3v4"
-# STATIC_URL = f"https://{AWS_S3_ENDPOINT_URL}/static/"
 STATIC_URL = "/static/"
 MEDIA_URL = "/media/"
-MEDIA_ROOT = "/"
+MEDIA_ROOT = BASE_DIR / "media"
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+if DEBUG:
+    STORAGES = {
+        "default": {
+            "BACKEND": "django.core.files.storage.FileSystemStorage",
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
+else:
+    STORAGES = {
+        "default": {
+            "BACKEND": "storages.backends.s3.S3Storage",
+            "OPTIONS": {
+                "access_key": os.getenv("AWS_ACCESS_KEY_ID"),
+                "secret_key": os.getenv("AWS_SECRET_ACCESS_KEY"),
+                "bucket_name": os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage"),
+                "endpoint_url": os.getenv(
+                    "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
+                ),
+                "region_name": os.getenv("AWS_S3_REGION_NAME", "us-east-005"),
+                "addressing_style": "path",
+                "signature_version": "s3v4",
+                "file_overwrite": False,
+                "querystring_auth": False,
+                "querystring_expire": 3600,
+            },
+        },
+        "staticfiles": {
+            "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        },
+    }
+    AWS_STORAGE_BUCKET_NAME = os.getenv("AWS_STORAGE_BUCKET_NAME", "lfb-storage")
+    AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID")
+    AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY")
+    AWS_S3_ENDPOINT_URL = os.getenv(
+        "AWS_S3_ENDPOINT_URL", "https://s3.us-east-005.backblazeb2.com"
+    )
+    AWS_S3_REGION_NAME = os.getenv("AWS_S3_REGION_NAME", "us-east-005")
+    AWS_S3_SIGNATURE_VERSION = "s3v4"
 
 OAUTH2_PROVIDER_APPLICATION_MODEL = "oauth2_provider.Application"
 ASGI_APPLICATION = "app.asgi.application"
@@ -600,12 +586,14 @@ CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [{
-                "host": env.str("CHANNEL_REDIS_HOST", "localhost"),
-                "port": env.int("CHANNEL_REDIS_PORT", 6379),
-                "socket_connect_timeout": 10,
-                "socket_timeout": 60,
-            }],
+            "hosts": [
+                {
+                    "host": env.str("CHANNEL_REDIS_HOST", "localhost"),
+                    "port": env.int("CHANNEL_REDIS_PORT", 6379),
+                    "socket_connect_timeout": 10,
+                    "socket_timeout": 60,
+                }
+            ],
         },
     },
 }

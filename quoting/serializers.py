@@ -13,6 +13,7 @@ from quoting.models import (
     PricingRule,
     ShippingMarkupRule,
     Proposal,
+    ProposalInterview,
     ProposalStatusChoices,
     ProposalTemplate,
 )
@@ -597,8 +598,20 @@ class ProposalTemplateListSerializer(serializers.ModelSerializer):
 
 
 class ProposalSerializer(serializers.ModelSerializer):
-    quote = serializers.PrimaryKeyRelatedField(queryset=Quote.objects.all())
-    quote_code = serializers.CharField(source="quote.code", read_only=True)
+    quote = serializers.PrimaryKeyRelatedField(
+        queryset=Quote.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    quote_code = serializers.SerializerMethodField()
+    client = UserMiniSerializer(read_only=True)
+    client_id = serializers.PrimaryKeyRelatedField(
+        source="client",
+        queryset=User.objects.filter(role="client"),
+        write_only=True,
+        required=False,
+        allow_null=True,
+    )
     password = serializers.CharField(
         write_only=True,
         required=False,
@@ -613,6 +626,9 @@ class ProposalSerializer(serializers.ModelSerializer):
             "public_token",
             "quote",
             "quote_code",
+            "client",
+            "client_id",
+            "title",
             "client_email",
             "html_design",
             "json_design",
@@ -641,13 +657,28 @@ class ProposalSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
 
+    def get_quote_code(self, obj):
+        if obj.quote_id is None:
+            return None
+        return obj.quote.code
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance is not None:
-            self.fields["quote"].read_only = True
+            editable_statuses = (
+                ProposalStatusChoices.DRAFT,
+                ProposalStatusChoices.FAILED,
+            )
+            if (
+                self.instance.status not in editable_statuses
+                or self.instance.quote_id is not None
+            ):
+                self.fields["quote"].read_only = True
 
     def validate(self, attrs):
-        quote = attrs.get("quote") or (self.instance.quote if self.instance else None)
+        quote = attrs.get("quote")
+        if quote is None and self.instance is not None:
+            quote = self.instance.quote
         if self.instance is None and quote and Proposal.objects.filter(quote=quote).exists():
             raise serializers.ValidationError(
                 {"quote": "This quote already has a proposal."}
@@ -732,7 +763,7 @@ class ProposalPasswordVerifySerializer(serializers.Serializer):
 
 
 class ProposalListSerializer(serializers.ModelSerializer):
-    quote_code = serializers.CharField(source="quote.code", read_only=True)
+    quote_code = serializers.SerializerMethodField()
 
     class Meta:
         model = Proposal
@@ -740,6 +771,8 @@ class ProposalListSerializer(serializers.ModelSerializer):
             "id",
             "quote",
             "quote_code",
+            "client",
+            "title",
             "client_email",
             "status",
             "is_password_protected",
@@ -751,6 +784,97 @@ class ProposalListSerializer(serializers.ModelSerializer):
             "created_at",
         ]
 
+    def get_quote_code(self, obj):
+        if obj.quote_id is None:
+            return None
+        return obj.quote.code
+
 
 class ProposalRevisionSerializer(serializers.Serializer):
     comment = serializers.CharField(allow_blank=False, trim_whitespace=True)
+
+
+# ---------------------------------------------------------------------------
+# Proposal Interview
+# ---------------------------------------------------------------------------
+
+
+class ProposalInterviewDetailSerializer(serializers.ModelSerializer):
+    """Read interview answers + AI-generated sections."""
+
+    client_name = serializers.SerializerMethodField()
+    client_email = serializers.SerializerMethodField()
+    source = serializers.CharField(read_only=True)
+    sections = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProposalInterview
+        fields = [
+            "id",
+            "title",
+            "primary_type",
+            "source",
+            "quote_id",
+            "proposal_id",
+            "client_id",
+            "client_name",
+            "client_email",
+            "answers",
+            "generated_sections",
+            "sections",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "title",
+            "primary_type",
+            "source",
+            "quote_id",
+            "proposal_id",
+            "client_id",
+            "client_name",
+            "client_email",
+            "answers",
+            "generated_sections",
+            "sections",
+            "created_at",
+            "updated_at",
+        ]
+
+    def get_client_name(self, obj):
+        return obj.client.name if obj.client else ""
+
+    def get_client_email(self, obj):
+        return obj.client.email if obj.client else ""
+
+    def get_sections(self, obj):
+        from quoting.services.proposal_interview import to_sections_array
+
+        return to_sections_array(obj.generated_sections)
+
+
+class ProposalInterviewSubmitSerializer(serializers.Serializer):
+    """
+    One-shot submit: client/quote + all answers → GrapesJS proposal.
+    Single form, no layers, no draft/resume.
+    """
+
+    quote_id = serializers.IntegerField(required=False, allow_null=True)
+    client_id = serializers.IntegerField(required=False, allow_null=True)
+    client_email = serializers.EmailField(required=False, allow_blank=True)
+    client_name = serializers.CharField(required=False, allow_blank=True, max_length=255)
+    title = serializers.CharField(required=False, allow_blank=True, max_length=500)
+    answers = serializers.DictField(required=True)
+    template_id = serializers.IntegerField(required=False, allow_null=True)
+
+    def validate(self, attrs):
+        quote_id = attrs.get("quote_id")
+        client_id = attrs.get("client_id")
+        client_email = (attrs.get("client_email") or "").strip()
+
+        if not quote_id and not client_id and not client_email:
+            raise serializers.ValidationError(
+                "Provide quote_id, client_id, or client_email."
+            )
+        return attrs

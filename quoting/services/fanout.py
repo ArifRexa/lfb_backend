@@ -35,6 +35,14 @@ class ProposalApprovalFanOut:
         from quoting.models import QuoteStatusChoices, ProposalStatusChoices
         from quoting.services.pricing_engine import QuoteConverter
 
+        if proposal.quote_id is None:
+            return {
+                "success": True,
+                "skipped": True,
+                "proposal_id": proposal.pk,
+                "reason": "no_linked_quote",
+            }
+
         quote = proposal.quote
 
         # --- 1. Ensure Quote is APPROVED ---

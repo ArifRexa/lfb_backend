@@ -1,8 +1,11 @@
 from typing import Any
+
+from rest_framework import serializers
+
 from app.utils.serializers import BaseModelSerializer
 from purchase_order.models import (
-    Vendor,
     PricingGroup,
+    Vendor,
     VendorService,
     VendorServicePricing,
 )
@@ -23,7 +26,7 @@ class VendorSerializer(BaseModelSerializer):
 class VendorMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Vendor
-        fields = ["id", "name", "vendor_type"]
+        fields = ["id", "name", "vendor_type", "integration_code"]
 
 
 class VendorServicePricingSerializer(BaseModelSerializer):

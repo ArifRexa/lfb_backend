@@ -10,8 +10,19 @@ from project.models import (
     TaskComment,
     TaskRevision,
 )
-from project.models.task import TaskStatusTracking, TaskTaggedObject, TimeTracker
+from project.constants import (
+    TaskRecurrenceFrequencyChoices,
+    TaskRecurrenceStatusChoices,
+    TaskRecurrenceUnitChoices,
+)
+from project.models.task import (
+    TaskRecurrence,
+    TaskStatusTracking,
+    TaskTaggedObject,
+    TimeTracker,
+)
 from project.permissions import has_task_status_change_permission
+from project.services import task_recurrence as recurrence_service
 from project.serializers.project import ProjectMiniSerializer
 
 from project.serializers.section import SectionSerializer
@@ -178,6 +189,7 @@ class TaskSerializer(BaseModelSerializer):
     )
 
     timer_elapsed_total = serializers.DurationField(read_only=True)
+    is_recurring = serializers.SerializerMethodField()
     latest_revision = serializers.SerializerMethodField(
         method_name="get_latest_revision"
     )
@@ -212,7 +224,17 @@ class TaskSerializer(BaseModelSerializer):
             "desired_delivery_date",
             "in_hands_date",
             "invoice_task_line",
+            "recurrence_source",
         ]
+
+    def get_is_recurring(self, obj):
+        """↻ indicator: task is a recurrence template or a generated instance."""
+        if obj.recurrence_source_id:
+            return True
+        has_template = getattr(obj, "has_recurrence_template", None)
+        if has_template is not None:
+            return has_template
+        return TaskRecurrence.objects.filter(template_task=obj).exists()
 
     def get_invoice_task_line(self, obj):
         try:
@@ -523,6 +545,150 @@ class ActiveTaskTimeTrackerSerializer(serializers.Serializer):
 class TaskOrderRowSerializer(serializers.Serializer):
     id = serializers.IntegerField(min_value=1)
     order = serializers.IntegerField(min_value=0)
+
+
+class TaskRecurrenceSerializer(BaseModelSerializer):
+    """'Repeat' schedule of a task, with preview text for the schedule picker."""
+
+    starts_at = serializers.DateTimeField(required=False)
+    preview_text = serializers.SerializerMethodField()
+    upcoming_occurrences = serializers.SerializerMethodField()
+
+    class Meta:
+        model = TaskRecurrence
+        fields = "__all__"
+        read_only_fields = [
+            "template_task",
+            "status",
+            "next_occurrence_at",
+            "last_generated_at",
+            "count_generated",
+            "paused_at",
+            "stopped_at",
+        ]
+
+    def get_preview_text(self, obj):
+        return recurrence_service.preview_for(obj)
+
+    def get_upcoming_occurrences(self, obj):
+        return recurrence_service.upcoming_occurrences(obj, count=5)
+
+    def validate(self, attrs):
+        starts_at = attrs.get("starts_at") or getattr(
+            self.instance, "starts_at", None
+        )
+        ends_at = attrs.get(
+            "ends_at", getattr(self.instance, "ends_at", None)
+        )
+        if starts_at and ends_at and ends_at < starts_at:
+            raise serializers.ValidationError(
+                {"ends_at": "Last recurring date must be after the start date."}
+            )
+        return attrs
+
+    def _compute_next_occurrence(self, recurrence):
+        """First occurrence on/after now, aligned to a valid day."""
+        from django.utils import timezone
+
+        occurrence = recurrence_service.align_first_occurrence(
+            recurrence, recurrence.starts_at
+        )
+        now = timezone.now()
+        while occurrence and occurrence < now:
+            occurrence = recurrence_service.next_occurrence_after(
+                recurrence, occurrence
+            )
+        if recurrence.ends_at and (
+            occurrence is None or occurrence > recurrence.ends_at
+        ):
+            return None
+        return occurrence
+
+    def create(self, validated_data):
+        from django.utils import timezone
+
+        template_task = self.context["template_task"]
+        validated_data["template_task"] = template_task
+        if not validated_data.get("starts_at"):
+            validated_data["starts_at"] = template_task.due_at or timezone.now()
+
+        recurrence = TaskRecurrence(**validated_data)
+        recurrence.next_occurrence_at = self._compute_next_occurrence(recurrence)
+        if recurrence.next_occurrence_at is None:
+            recurrence.status = TaskRecurrenceStatusChoices.COMPLETED
+        recurrence.save()
+        return recurrence
+
+    def update(self, instance, validated_data):
+        schedule_fields = {"frequency", "interval", "unit", "starts_at", "ends_at"}
+        schedule_changed = any(
+            field in validated_data
+            and validated_data[field] != getattr(instance, field)
+            for field in schedule_fields
+        )
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+
+        if schedule_changed and instance.status in (
+            TaskRecurrenceStatusChoices.ACTIVE,
+            TaskRecurrenceStatusChoices.COMPLETED,
+        ):
+            instance.next_occurrence_at = self._compute_next_occurrence(instance)
+            instance.status = (
+                TaskRecurrenceStatusChoices.ACTIVE
+                if instance.next_occurrence_at
+                else TaskRecurrenceStatusChoices.COMPLETED
+            )
+        instance.save()
+        return instance
+
+
+class TaskRecurrencePreviewSerializer(serializers.Serializer):
+    """Stateless preview for the schedule picker (nothing is saved)."""
+
+    frequency = serializers.ChoiceField(
+        choices=TaskRecurrenceFrequencyChoices.choices
+    )
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField(required=False, allow_null=True)
+    interval = serializers.IntegerField(required=False, min_value=1, default=1)
+    unit = serializers.ChoiceField(
+        choices=TaskRecurrenceUnitChoices.choices,
+        required=False,
+        default=TaskRecurrenceUnitChoices.WEEKS,
+    )
+
+    def validate(self, attrs):
+        ends_at = attrs.get("ends_at")
+        if ends_at and ends_at < attrs["starts_at"]:
+            raise serializers.ValidationError(
+                {"ends_at": "Last recurring date must be after the start date."}
+            )
+        return attrs
+
+
+class TaskRecurrenceInstanceSerializer(BaseModelSerializer):
+    """Previous instances of a recurring task, with dates and tracked hours."""
+
+    representor_serializers = {"assignee": UserBasicInfoSerializer}
+    tracked_hours = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Task
+        fields = [
+            "id",
+            "name",
+            "status",
+            "assignee",
+            "start_at",
+            "due_at",
+            "completed_at",
+            "created_at",
+            "tracked_hours",
+        ]
+
+    def get_tracked_hours(self, obj):
+        return round(obj.timer_elapsed.total_seconds() / 3600, 2)
 
 
 class ProductionTimelineSerializer(serializers.Serializer):

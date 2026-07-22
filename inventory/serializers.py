@@ -2,24 +2,59 @@ import logging
 
 from django.db.models import Sum
 from django.db.transaction import atomic
-from rest_framework import serializers
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
+from rest_framework import serializers
 from rest_framework.exceptions import APIException
+
 from app.celery import is_celery_running
 from app.utils.serializers import BaseModelSerializer
+from inventory.constants import VariantTypeChoices
 from inventory.integration.shopify import (
     InventoryLocationData,
     ProductSetData,
     ProductVariantsData,
 )
-from inventory.models import InventoryLocation, Location, Product, StockMovement
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    Location,
+    Product,
+    StockMovement,
+)
 from inventory.tasks import sync_with_shopify
+from purchase_order.serializers.vendor import VendorMiniSerializer
+from user.constants import UserRoleChoices
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
-from purchase_order.serializers.vendor import VendorMiniSerializer
-
 
 logger = logging.getLogger(__name__)
+
+
+class ClientProductNameSerializer(BaseModelSerializer):
+    def to_representation(self, instance):
+        """
+        If the user is a client, company admin, or company manager,
+        return the display name of the product.
+        Otherwise, return the name of the product.
+        """
+        data = super().to_representation(instance)
+
+        context = self.context
+        request = context.get("request")
+        user = request.user if hasattr(request, "user") else None
+
+        if (
+            user
+            and user.is_authenticated
+            and user.role
+            in [
+                UserRoleChoices.CLIENT,
+                UserRoleChoices.COMPANY_ADMIN,
+                UserRoleChoices.COMPANY_MANAGER,
+            ]
+        ):
+            data["name"] = instance.display_name or instance.name
+        return data
 
 
 class InventoryClientSerializer(BaseModelSerializer):
@@ -65,7 +100,7 @@ class InventoryLocationSerializer(BaseModelSerializer):
         extra_kwargs = {"product": {"required": False}}
 
 
-class MiniProductSerializer(BaseModelSerializer):
+class MiniProductSerializer(ClientProductNameSerializer):
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
 
     class Meta:
@@ -73,12 +108,15 @@ class MiniProductSerializer(BaseModelSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "unit_price",
             "unit_cost",
             "sku",
             "inventory_locations",
             "category",
             "unit_weight",
+            "color",
+            "image",
         ]
 
     def to_representation(self, instance):
@@ -105,10 +143,12 @@ class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "unit_price",
             "unit_cost",
             "sku",
             "category",
+            "color",
         ]
 
 
@@ -171,7 +211,7 @@ class ProductVariantOrderRowSerializer(serializers.Serializer):
     order = serializers.IntegerField(min_value=0, max_value=32767)
 
 
-class ProductVariantSerializer(BaseModelSerializer):
+class ProductVariantSerializer(ClientProductNameSerializer):
     id = serializers.IntegerField(required=False)
     location_qty_mismatch = serializers.IntegerField(read_only=True)
     inventory_locations = InventoryLocationSerializer(many=True, read_only=True)
@@ -331,7 +371,7 @@ class ProductSerializer(ProductVariantSerializer):
 
     class Meta:
         model = Product
-        exclude = ["shopify_integration", "parent"]
+        fields = "__all__"
         read_only_fields = ["quantity", "location_qty_mismatch"]
 
     def get_quantity(self, instance):
@@ -351,11 +391,60 @@ class ProductSerializer(ProductVariantSerializer):
             )
         return value
 
+    def _upsert_variants(self, instance, variants_data):
+        if variants_data is None:
+            return []
+        if variants_data == []:
+            instance.variants.all().delete()
+            return []
+
+        existing_variants = instance.variants.in_bulk()
+        stock_movement_serializer = StockMovementSerializer()
+        changed_variants = []
+
+        for data in variants_data:
+            variant_data = data.copy()
+            variant_stock_movement_data = variant_data.pop("stock_movement", None)
+            if variant_stock_movement_data:
+                variant_stock_movement_data = variant_stock_movement_data.copy()
+            variant_id = variant_data.pop("id", None)
+            variant = existing_variants.pop(variant_id, None)
+            if variant is None:
+                variant = Product(parent=instance)
+
+            variant_data.setdefault("client", instance.client)
+            for attr, value in variant_data.items():
+                setattr(variant, attr, value)
+
+            stock_movement_instance = None
+            if variant_stock_movement_data:
+                stock_movement_instance = (
+                    stock_movement_serializer.get_stock_movement_instance(
+                        validated_data=variant_stock_movement_data
+                        | {"product": variant}
+                    )
+                )
+                variant.quantity = stock_movement_instance.quantity_after
+
+            variant.save()
+
+            if stock_movement_instance:
+                stock_movement_instance.product = variant
+                stock_movement_instance.save(update_shopify_locations=False)
+                setattr(
+                    variant,
+                    "_inventory_locations",
+                    stock_movement_instance.location_changes,
+                )
+                changed_variants.append(variant)
+
+        instance.variants.filter(id__in=existing_variants.keys()).delete()
+        return changed_variants
+
     @atomic
     def create(self, validated_data):
         variants_data = validated_data.pop("variants", [])
         stock_movement_data = validated_data.pop("stock_movement", None)
-        created_variants = []
 
         if not variants_data:
             variants_data = [
@@ -365,48 +454,12 @@ class ProductSerializer(ProductVariantSerializer):
                     "sku": validated_data.get("sku"),
                     "unit_price": validated_data.get("unit_price"),
                     "unit_cost": validated_data.get("unit_cost"),
+                    "color": validated_data.get("color"),
                 }
             ]
 
-        product = Product(**validated_data)
-        if variants_data:
-            product.save()
-            stock_movement_serializer = StockMovementSerializer()
-            for variant_data in variants_data:
-                variant_stock_movement_data = (
-                    variant_data.pop("stock_movement", {}) or {}
-                )
-                variant_data.setdefault("client", product.client)
-                variant = Product(**variant_data | {"parent": product})
-                stock_movement_instance = (
-                    stock_movement_serializer.get_stock_movement_instance(
-                        validated_data=variant_stock_movement_data
-                        | {"product": variant}
-                    )
-                )
-                variant.quantity = stock_movement_instance.quantity_after
-                variant.save()
-                stock_movement_instance.product = variant  # assign saved product
-                stock_movement_instance.save(
-                    update_shopify_locations=False
-                )  # shopify inventory locations will be set directly from here
-                variant._inventory_locations = stock_movement_instance.location_changes
-                created_variants.append(variant)
-        # else:
-        #     stock_movement_instance = (
-        #         StockMovementSerializer().get_stock_movement_instance(
-        #             validated_data=stock_movement_data | {"product": product}
-        #         )
-        #     )
-        #     product.quantity = stock_movement_instance.quantity_after
-        #     product.save()
-        #     stock_movement_instance.product = (
-        #         product  # assign saved product, if not provided, it will raise error
-        #     )
-
-        #     stock_movement_instance.save(
-        #         update_shopify_locations=False
-        #     )  # shopify inventory locations will be set directly from here
+        product = Product.objects.create(**validated_data)
+        created_variants = self._upsert_variants(product, variants_data)
 
         try:
             if product.client and product.client.is_shopify_inventory:
@@ -449,46 +502,13 @@ class ProductSerializer(ProductVariantSerializer):
 
     @atomic
     def update(self, instance, validated_data):
-        variants_data = validated_data.pop("variants", [])
-        stock_movement_data = validated_data.pop("stock_movement", None)
-        updated_variants = []
-        to_delete_variant_ids = []
+        variants_data = validated_data.pop("variants", None)
+        validated_data.pop("stock_movement", None)
 
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-        existing_variants = instance.variants.in_bulk()
-
-        for variant_data in variants_data:
-            variant_stock_movement_data = variant_data.pop("stock_movement", None)
-            variant_id = variant_data.pop("id", None)
-            variant = (
-                existing_variants.pop(variant_id)
-                if variant_id
-                else Product(parent=instance)
-            )
-            if variant is None:
-                variant = instance.variants.get(id=variant_id)
-            variant_data.setdefault("client", instance.client)
-            for attr, value in variant_data.items():
-                setattr(variant, attr, value)
-            variant.save()
-            if variant_stock_movement_data:
-                stock_movement_instance = (
-                    StockMovementSerializer().get_stock_movement_instance(
-                        validated_data=variant_stock_movement_data
-                        | {"product": variant}
-                    )
-                )
-                variant.quantity = stock_movement_instance.quantity_after
-                stock_movement_instance.product = variant
-                stock_movement_instance.save(update_shopify_locations=False)
-                variant._inventory_locations = stock_movement_instance.location_changes
-                updated_variants.append(variant)
-        to_delete_variant_ids = set(existing_variants.keys())
-        if to_delete_variant_ids:
-            instance.variants.filter(id__in=to_delete_variant_ids).delete()
-        # TODO: NEED TESTING
+        updated_variants = self._upsert_variants(instance, variants_data)
         try:
             if (
                 instance.client
@@ -533,7 +553,7 @@ class ProductSerializer(ProductVariantSerializer):
         return instance
 
 
-class ListProductSerializer(BaseModelSerializer):
+class ListProductSerializer(ClientProductNameSerializer):
     # class ListProductVariantSerializer(BaseModelSerializer):
     #     class Meta:
     #         model = Product
@@ -549,6 +569,7 @@ class ListProductSerializer(BaseModelSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "category",
             "supplier",
             "storefront_url",
@@ -557,11 +578,15 @@ class ListProductSerializer(BaseModelSerializer):
             "count_variant",
             "total_quantity",
             "unit_weight",
+            "color",
+            "created_at",
+            "updated_at",
+            "minimum_order_quantity",
         ]
         model = Product
 
 
-class ListMiniProductSerializer(BaseModelSerializer):
+class ListMiniProductSerializer(ClientProductNameSerializer):
     supplier = VendorMiniSerializer(read_only=True)
 
     class Meta:
@@ -569,7 +594,7 @@ class ListMiniProductSerializer(BaseModelSerializer):
         model = Product
 
 
-class ProductOnlyMiniSerializer(BaseModelSerializer):
+class ProductOnlyMiniSerializer(ClientProductNameSerializer):
     representor_serializers = {"supplier": VendorMiniSerializer}
 
     class Meta:
@@ -577,16 +602,136 @@ class ProductOnlyMiniSerializer(BaseModelSerializer):
         fields = [
             "id",
             "name",
+            "display_name",
             "sku",
             "image",
             "brand",
             "category",
             "supplier",
             "unit_weight",
+            "color",
+            "minimum_order_quantity",
         ]
 
 
-class ProductVariantOnlyMiniSerializer(BaseModelSerializer):
+class ProductVariantOnlyMiniSerializer(ClientProductNameSerializer):
     class Meta:
         model = Product
-        fields = ["id", "name", "sku", "image", "unit_weight"]
+        fields = ["id", "name", "display_name", "sku", "image", "unit_weight", "color"]
+
+
+class FinishedProductSerializer(ProductVariantSerializer):
+    stock_movement = StockMovementSerializer(write_only=True, required=False)
+
+    @property
+    def representor_serializers(self):
+        from client.serializers import CompanySerializer
+
+        return {
+            "parent": ProductVariantOnlyMiniSerializer,
+            "client": InventoryClientSerializer,
+            "company": CompanySerializer,
+        }
+
+    class Meta:
+        model = FinishedProduct
+        fields = "__all__"
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+
+        if self.instance:
+            company = attrs.get("company", self.instance.company)
+            client = attrs.get("client", self.instance.client)
+        else:
+            company = attrs.get("company")
+            client = attrs.get("client")
+
+        if not company and not client:
+            raise serializers.ValidationError(
+                "Either company or client must be provided."
+            )
+
+        if company and client and client.company_id != company.pk:
+            raise serializers.ValidationError(
+                {"client": "Client must belong to the provided company."}
+            )
+
+        return attrs
+
+    @atomic
+    def create(self, validated_data):
+        parent = validated_data.pop("parent")
+        stock_movement_data = validated_data.pop(
+            "stock_movement",
+            {
+                "movement_type": "adjustment",
+                "quantity_delta": 0,
+                "source": "manual",
+                "note": "Finished product created",
+                "location_changes": [],
+            },
+        )
+
+        finished_product = FinishedProduct(
+            **validated_data,
+            parent=parent,
+            variant_type=VariantTypeChoices.FINISHED,
+        )
+        finished_product.save()
+
+        stock_movement_instance = StockMovementSerializer().get_stock_movement_instance(
+            validated_data=stock_movement_data | {"product": finished_product}
+        )
+        stock_movement_instance.product = finished_product
+        stock_movement_instance.save(update_shopify_locations=False)
+
+        return finished_product
+
+    @atomic
+    def update(self, instance, validated_data):
+        stock_movement_data = validated_data.pop(
+            "stock_movement",
+            {
+                "movement_type": "adjustment",
+                "quantity_delta": 0,
+                "source": "manual",
+                "note": "Finished product updated",
+                "location_changes": [],
+            },
+        )
+        for attr, value in validated_data.items():
+            setattr(instance, attr, value)
+        instance.save()
+        stock_movement_instance = StockMovementSerializer().get_stock_movement_instance(
+            validated_data=stock_movement_data | {"product": instance}
+        )
+        stock_movement_instance.product = instance
+        stock_movement_instance.save(update_shopify_locations=False)
+        return instance
+
+
+class ProductImageUploadSerializer(serializers.Serializer):
+    image = serializers.ImageField()
+
+    def save(self, **kwargs):
+        product = self.context["target_product"]
+        if product.image:
+            product.image.delete(save=False)
+        product.image = self.validated_data.get("image")
+        product.save()
+        self.instance = {
+            "product": product,
+            "image": product.image.url if product.image else None,
+        }
+        return self.instance
+
+    def to_representation(self, instance):
+        request = self.context.get("request")
+        product = instance["product"]
+        image_url = instance.get("image") or (
+            product.image.url if product.image else None
+        )
+        if request and image_url:
+            image_url = request.build_absolute_uri(image_url)
+        return {"product": product.id, "image": image_url}

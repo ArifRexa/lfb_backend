@@ -1,4 +1,4 @@
-from rest_framework import decorators, response
+from app.utils.filters import client_company_audience_lookups
 from app.utils.views import BaseModelViewSet
 from user.filters import AddressFilterSet
 from user.models import Address
@@ -35,3 +35,4 @@ class AddressViewSet(BaseModelViewSet):
         "postal_code",
     ]
     filterset_class = AddressFilterSet
+    audience_lookups = client_company_audience_lookups("user")

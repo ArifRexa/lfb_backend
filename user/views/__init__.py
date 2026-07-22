@@ -1,12 +1,13 @@
 from django.db.models import F
-from django.db.models.functions import Concat
+from django.db.models.functions import Concat, Lower
 from django.db.models.functions.text import Value
-from django.db.models.functions import Lower
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from django.views.decorators.vary import vary_on_headers
+from rest_framework import decorators, parsers, response
 from rest_framework.authentication import TokenAuthentication
 from rest_framework_simplejwt.authentication import JWTAuthentication
+
 from app.utils.views import BaseModelViewSet
 from user.constants import UserRoleChoices
 from user.filters import UserFilterSet
@@ -19,7 +20,6 @@ from user.serializers import (
     UserImageUploadSerializer,
     UserSerializer,
 )
-from rest_framework import decorators, parsers, response
 
 
 class UserViewSet(BaseModelViewSet):
@@ -35,7 +35,7 @@ class UserViewSet(BaseModelViewSet):
     filterset_class = UserFilterSet
     ordering_fields = [
         "username",
-        "user_full_name",
+        "name",
         "phone",
         "email",
         "dob",
@@ -43,13 +43,15 @@ class UserViewSet(BaseModelViewSet):
         "user_role",
         "last_login",
         "date_joined",
+        "company__name"
     ]
     ordering_field_map = {
-        "full_name": "user_full_name",
+        "name": "name",
+        "company_name": "company__name",
         "user_role_display": "user_role",
     }
     ordering = ["name"]
-    search_fields = ["name", "email", "username"]
+    search_fields = ["id", "code", "name", "email", "username"]
 
     @decorators.action(
         methods=["put"],
@@ -69,7 +71,7 @@ class UserViewSet(BaseModelViewSet):
         serializer.is_valid(raise_exception=True)
         instance = serializer.save()
         return response.Response(serializer.to_representation(instance))
-        
+
     @decorators.action(
         methods=["delete"],
         detail=True,
@@ -131,23 +133,23 @@ class UserViewSet(BaseModelViewSet):
         qs = self.filter_queryset(
             User.objects.prefetch_related("client_profile")
             .filter(superior=None, role=UserRoleChoices.CLIENT)
-            .annotate(company_name=F("client_profile__company_name"))
             .order_by(Lower("name"), "id")
-            .values(
+            .only(
                 "id",
                 "name",
                 "image",
                 "email",
                 "username",
                 "role",
-                "company_name",
                 "is_shopify_inventory",
                 "shopify_store_code",
                 "tax_value",
                 "tax_type",
                 "service_markup_value",
                 "service_markup_type",
+                "company",
             )
         )
+        qs = self.filter_queryset(qs)
         page = self.paginate_queryset(qs)
         return self.get_paginated_response(self.get_serializer(page, many=True).data)

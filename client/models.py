@@ -1,22 +1,20 @@
+import logging
 from decimal import Decimal
-from django.contrib.contenttypes.fields import GenericRelation
-from django.db.models import F
-from django.db.models.signals import post_save
-from django.dispatch import receiver
-from rest_framework.exceptions import ValidationError
 from typing import Any
+
+from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
+from django.db.models import F
 from django.db.models.functions import Cast, Concat
 from django.utils import timezone
-import logging
+from rest_framework.exceptions import ValidationError
 
 from app.utils.mixins.models import ModelMixin
 from client.constants import (
     OrderStatusChoices,
     ShipmentStatusChoices,
 )
-
 from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
@@ -71,6 +69,7 @@ class ClientProfile(ModelMixin):
 
 
 class AdditionalStoreInfo(ModelMixin):
+    # DEPRECATED
     store_name = models.CharField(max_length=255)
     client = models.OneToOneField(
         USER_MODEL,
@@ -967,68 +966,6 @@ class Shipment(ModelMixin):
             return self.order.client
         return value
 
-    # def clean_status(self, value):
-    #     if self.status != self._old_status and not getattr(self, f"{value}_at", None):
-    #         setattr(self, f"{value}_at", timezone.now())
-    #     return value
-
-    # def on_status_placed(self):
-    #     logger.info(
-    #         f"Shipment {self.pk} status changed to placed. Initiating ShipStation integration..."
-    #     )
-
-    #     # Set the flag to indicate this shipment is handled by ShipStation
-    #     if not self.is_shipstation_order:
-    #         self.is_shipstation_order = True
-    #         # Use update() to bypass save() and avoid triggering status hooks
-    #         Shipment.objects.filter(pk=self.pk).update(is_shipstation_order=True)
-    #         # Update the instance attribute to reflect the change
-    #         # (already set above, but keeping for clarity)
-
-    #     try:
-    #         # Format the shipment data for ShipStation
-    #         shipment_data = format_shipment_for_shipstation(self)
-
-    #         # Print the request body before sending to API
-    #         import json
-
-    #         logger.info(
-    #             f"Sending shipment data to ShipStation API for shipment {self.pk}:"
-    #         )
-    #         logger.info(json.dumps({"shipments": [shipment_data]}, indent=2))
-
-    #         # Call the ShipStation API to create the shipment
-    #         response = create_shipstation_shipment(shipment_data)
-
-    #         if response:
-    #             # Store the ShipStation shipment ID if available in response
-    #             if isinstance(response, dict) and "shipments" in response:
-    #                 shipstation_shipment = (
-    #                     response["shipments"][0] if response["shipments"] else None
-    #                 )
-    #                 if shipstation_shipment and "shipment_id" in shipstation_shipment:
-    #                     # Use update() to bypass save() and avoid triggering status hooks
-    #                     Shipment.objects.filter(pk=self.pk).update(
-    #                         shipstation_shipment_id=shipstation_shipment["shipment_id"]
-    #                     )
-    #                     self.shipstation_shipment_id = shipstation_shipment[
-    #                         "shipment_id"
-    #                     ]
-
-    #             # Print the success response
-    #             logger.info(
-    #                 f"Success response from ShipStation API for shipment {self.pk}:"
-    #             )
-    #             logger.info(json.dumps(response, indent=2))
-    #             logger.info(
-    #                 f"Successfully placed shipment {self.pk} with ShipStation, ID: {self.shipstation_shipment_id}"
-    #             )
-    #         else:
-    #             logger.error(f"Failed to place shipment {self.pk} with ShipStation")
-
-    #     except Exception as e:
-    #         logger.error(f"Error placing shipment {self.pk} with ShipStation: {str(e)}")
-
     def save(self, *args, **kwargs):
         status_changed = self.pk and self.status != self._old_status
 
@@ -1075,119 +1012,99 @@ class ShipmentItem(ModelMixin):
     )
 
 
-# @receiver(post_save, sender=Order)
-# def add_task_on_order_update(
-#     sender: Any,
-#     instance: Order,
-#     created: bool,
-#     *args: Any,
-#     **kwargs: Any,
-# ):
-#     if created:
-#         assign_to_user = User.objects.filter(
-#             role=UserRoleChoices.PROJECT_MANAGER, is_active=True
-#         ).first()
-#         description = (
-#             (f"New Merchandise Order Received from client: {instance.client.name}")
-#             if instance.client
-#             else "New Merchandise Order Received"
-#         )
-#         task = Task.objects.create(
-#             project=instance.project,
-#             name="New Merchandise Order Received",
-#             description=description,
-#             status=TaskStatusChoices.PENDING,
-#             assignee=assign_to_user,
-#         )
-#         TaskTaggedObject.objects.create(
-#             name=f"Order: {instance.code}",
-#             task=task,
-#             content_object=instance,
-#         )
-#
-#     else:
-#         if instance._old_status != instance.status and hasattr(
-#             instance, f"on_set_status_{instance.status}"
-#         ):
-#             getattr(instance, f"on_set_status_{instance.status}")()
+class RestockSuggestion(ModelMixin):
+    _old_status = ""
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
 
-@receiver(post_save, sender=ClientProfile)
-def seed_onboarding_checklist(
-    sender: Any,
-    instance: ClientProfile,
-    created: bool,
-    *args: Any,
-    **kwargs: Any,
-):
-    """Seed one OnboardingChecklist row when a ClientProfile is first created."""
-    if not created:
-        return
-    try:
-        OnboardingChecklist.objects.get_or_create(
-            client=instance,
-            defaults={
-                "steps": default_onboarding_steps(is_one_off=instance.is_one_off)
-            },
-        )
-    except Exception as exc:  # pragma: no cover — defensive
-        logger.error(
-            "Failed to seed OnboardingChecklist for client %s: %s", instance.pk, exc
-        )
+    class RestockSuggestionStatusChoices(models.TextChoices):
+        PENDING = "pending", "Pending"
+        EMAIL_SENT = "email_sent", "Email Sent"
+        REVIEW = "review", "Review Requested"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+        # APPROVED_WITH_EDITS = "approved_with_edits", "Approved with Edits"
 
+    client = models.ForeignKey(
+        "user.User", on_delete=models.CASCADE, related_name="restock_suggestions"
+    )
+    status = models.CharField(
+        max_length=32,
+        choices=RestockSuggestionStatusChoices.choices,
+        default=RestockSuggestionStatusChoices.PENDING,
+    )
 
-@receiver(post_save, sender=ClientProfile)
-def seed_owner_membership(
-    sender: Any,
-    instance: ClientProfile,
-    created: bool,
-    *args: Any,
-    **kwargs: Any,
-):
-    """Give the ClientProfile's linked User an Owner ClientMembership.
+    date = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Pulling date of the restock suggestion. i.e. the CSV date of the toast sales report",
+        default=timezone.now,
+    )
 
-    Phase 2 tenancy: every CLIENT User needs a membership row. The owner
-    user gets Owner role by default. Idempotent so re-saves don't create
-    duplicates.
-    """
-    if not created:
-        return
-    try:
-        ClientMembership.objects.get_or_create(
-            client=instance,
-            user=instance.user,
-            defaults={
-                "role": ClientTeamRoleChoices.OWNER,
-                "permissions": default_permissions_for(ClientTeamRoleChoices.OWNER),
-            },
-        )
-    except Exception as exc:  # pragma: no cover — defensive
-        logger.error(
-            "Failed to seed Owner membership for client %s: %s", instance.pk, exc
+    pending_at = models.DateTimeField(auto_now_add=True)
+    email_sent_at = models.DateTimeField(null=True, blank=True)
+    review_at = models.DateTimeField(null=True, blank=True)
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    # approved_with_edits_at = models.DateTimeField(null=True, blank=True)
+
+    customer_order = models.ForeignKey(
+        "client.Order",
+        on_delete=models.CASCADE,
+        related_name="+",
+        null=True,
+        blank=True,
+        help_text="Customer order created from this restock suggestion",
+    )
+    items = models.JSONField(
+        default=list,
+        help_text="""[
+            {   
+                "toast_product_identifier": "...",
+                "product_id": "...", # has precedence over toast_product_identifier, if both are provided, product_id will be used. Not Required
+                "quantity_sold": "...",
+                "quantity_suggested": "...", # quantity to restock
+                "quantity_accepted": "...", # quantity accepted by the client
+            }
+        ]""",
+    )
+
+    def clean_status(self, value):
+        if self.status != self._old_status and not getattr(self, f"{value}_at", None):
+            setattr(self, f"{value}_at", timezone.now())
+        return value
+
+    @staticmethod
+    def _default_accepted_quantities(items):
+        accepted_items = []
+        for entry in items or []:
+            item = dict(entry)
+            if item.get("quantity_accepted") is None:
+                item["quantity_accepted"] = item.get("quantity_suggested")
+            accepted_items.append(item)
+        return accepted_items
+
+    def on_status_approved(self):
+        from client.services.restock_suggestion import (
+            create_co_order_from_restock_suggestion,
         )
 
+        update_fields = ["items"]
+        self.items = self._default_accepted_quantities(self.items)
 
-@receiver(post_save, sender=Order)
-def auto_complete_first_order_step(
-    sender: Any,
-    instance: Order,
-    created: bool,
-    *args: Any,
-    **kwargs: Any,
-):
-    """Auto-mark 'first_order' step done when a client's first Order is created."""
-    if not created or not instance.client:
-        return
-    try:
-        profile = getattr(instance.client, "client_profile", None)
-        if not profile:
-            return
-        checklist = getattr(profile, "onboarding", None)
-        if not checklist or checklist.is_complete:
-            return
-        if checklist.mark_step_done("first_order"):
-            checklist.save(
-                update_fields=["steps", "is_complete", "completed_at", "updated_at"]
-            )
-    except Exception as exc:  # pragma: no cover — defensive
-        logger.error("Failed to auto-complete first_order step: %s", exc)
+        co = create_co_order_from_restock_suggestion(self)
+        if co:
+            self.customer_order = co
+            update_fields.append("customer_order")
+        self.save(update_fields=update_fields)
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            self.items = self._default_accepted_quantities(self.items)
+        super().save(*args, **kwargs)
+        old_status, self._old_status = self._old_status, self.status
+        if old_status != self.status and hasattr(self, f"on_status_{self.status}"):
+            getattr(self, f"on_status_{self.status}")()

@@ -22,7 +22,13 @@ from project.models import (
 )
 from project.models import SubTask
 from project.models.catalog import DeliveryMethod, MerchItemBrandSuggestion
-from project.models.task import Section, TaskStatusTracking, TaskTaggedObject, TimeTracker
+from project.models.task import (
+    Section,
+    TaskRecurrence,
+    TaskStatusTracking,
+    TaskTaggedObject,
+    TimeTracker,
+)
 
 admin.site.register(
     [
@@ -36,6 +42,23 @@ admin.site.register(
         DeliveryMethod,
     ]
 )
+
+
+@admin.register(TaskRecurrence)
+class TaskRecurrenceAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "template_task",
+        "frequency",
+        "status",
+        "starts_at",
+        "ends_at",
+        "next_occurrence_at",
+        "count_generated",
+    ]
+    list_filter = ["frequency", "status"]
+    autocomplete_fields = ["template_task"]
+    search_fields = ["template_task__name"]
 
 
 class TaskTaggedObjectInline(admin.TabularInline):

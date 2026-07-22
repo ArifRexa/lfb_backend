@@ -1,30 +1,46 @@
 from __future__ import annotations
+
 import logging
-from typing import Collection, Iterable
 import warnings
+from collections import defaultdict
+from typing import Collection, Iterable
+
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
-from django.db.models import Case, Sum, When
+from django.db.models import (
+    Case,
+    Count,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Sum,
+    Value,
+    When,
+)
+from django.db.models.functions import Coalesce
 from django.db.transaction import atomic
-from django.db.models.signals import post_migrate
-from django.dispatch import receiver
 from django.utils import timezone
+from pydantic import ValidationError as PydanticValidationError
 from rest_framework.exceptions import ValidationError
+
+from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
-from inventory.integration.shopify import set_inventory_quantities
+from inventory.constants import MovementTypeChoices, SourceChoices, VariantTypeChoices
 from inventory.integration.shopify import (
+    WEBHOOK_CALLBACK_URL,
     ensure_inventory_webhook,
     get_access_token,
     iter_products,
+    set_inventory_quantities,
     sync_product_with_variants,
-    WEBHOOK_CALLBACK_URL,
 )
+from inventory.schemas import ProductAdditionalInfo, ProductCaseInfoSchema
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
-from inventory.constants import MovementTypeChoices, SourceChoices
-from collections import defaultdict
 
 logger = logging.getLogger(__name__)
 
@@ -41,24 +57,85 @@ SHOPIFY_INTEGRATION_SCHEMA = {
 
 
 class ProductModelQuerySet(ModelQuerySet):
+    @staticmethod
+    def _inventory_sum(filter_kwargs, group_field):
+        return Coalesce(
+            Subquery(
+                InventoryLocation.objects.filter(**filter_kwargs)
+                .values(group_field)
+                .annotate(total=Sum("quantity", default=0))
+                .values("total")[:1],
+                output_field=IntegerField(),
+            ),
+            Value(0),
+        )
+
     def with_mismatch_annotations(self):
         """
         - Annotate each product with `location_qty_mismatch`, the difference between
           `quantity` and summed `inventory_locations` quantities (positive means
           missing units, negative means overcount).
         """
-
+        qty_own = self._inventory_sum({"product_id": OuterRef("pk")}, "product_id")
+        qty_variants = self._inventory_sum(
+            {"product__parent_id": OuterRef("pk")}, "product__parent_id"
+        )
+        qty_sub_variants = self._inventory_sum(
+            {"product__parent__parent_id": OuterRef("pk")},
+            "product__parent__parent_id",
+        )
         return self.annotate(
+            _qty_own=qty_own,
+            _qty_variants=qty_variants,
+            _qty_sub_variants=qty_sub_variants,
             quantity=Case(
                 When(
                     parent__isnull=True,
-                    then=Sum("variants__inventory_locations__quantity"),
+                    then=F("_qty_variants") + F("_qty_sub_variants"),
                 ),
-                When(parent__isnull=False, then=Sum("inventory_locations__quantity")),
-                default=0,
+                When(
+                    parent__isnull=False,
+                    then=F("_qty_own") + F("_qty_variants"),
+                ),
+                default=Value(0),
+                output_field=IntegerField(),
             ),
-            location_qty_mismatch=models.F("quantity")
-            - models.Sum("inventory_locations__quantity"),
+            location_qty_mismatch=Case(
+                When(
+                    parent__isnull=True,
+                    then=F("_qty_variants") + F("_qty_sub_variants") - F("_qty_own"),
+                ),
+                When(parent__isnull=False, then=F("_qty_variants")),
+                default=Value(0),
+                output_field=IntegerField(),
+            ),
+        )
+
+    def with_parent_list_annotations(self):
+        """
+        Lightweight annotations for parent-product list endpoints.
+        Skips qty_self, location_qty_mismatch, and the inventory_locations join
+        used by with_mismatch_annotations().
+        """
+        qty_variants = self._inventory_sum(
+            {"product__parent_id": OuterRef("pk")}, "product__parent_id"
+        )
+        qty_sub_variants = self._inventory_sum(
+            {"product__parent__parent_id": OuterRef("pk")},
+            "product__parent__parent_id",
+        )
+        variant_count = (
+            Product.objects.filter(parent_id=OuterRef("pk"))
+            .values("parent_id")
+            .annotate(total=Count("id"))
+            .values("total")[:1]
+        )
+        return self.annotate(
+            total_quantity=qty_variants + qty_sub_variants,
+            count_variant=Coalesce(
+                Subquery(variant_count, output_field=IntegerField()),
+                Value(0),
+            ),
         )
 
 
@@ -68,6 +145,9 @@ class ProductModelManager(ModelManager):
 
     def with_mismatch_annotations(self):
         return self.get_queryset().with_mismatch_annotations()
+
+    def with_parent_list_annotations(self):
+        return self.get_queryset().with_parent_list_annotations()
 
     # def bulk_create(self, objs: Iterable[Product], *args, **kwargs) -> list:
     #     to_create_stock_movements = []
@@ -169,6 +249,21 @@ class InventoryLocationManager(ModelManager):
             obj.delete()
 
 
+class FinishedProductManager(ModelManager):
+    def get_queryset(self):
+        return super().get_queryset().filter(variant_type=VariantTypeChoices.FINISHED)
+
+    def bulk_create(
+        self,
+        objs: Iterable,
+        *args,
+        **kwargs,
+    ):
+        for obj in objs:
+            obj.variant_type = VariantTypeChoices.FINISHED
+        return super().bulk_create(objs, *args, **kwargs)
+
+
 class Product(ModelMixin):
     _old_quantity = None
 
@@ -177,6 +272,14 @@ class Product(ModelMixin):
         if self.pk:
             self._old_quantity = self.quantity
 
+    company = models.ForeignKey(
+        "client.Company",
+        on_delete=models.CASCADE,
+        related_name="products",
+        blank=True,
+        null=True,
+        db_index=True,
+    )
     client = models.ForeignKey(
         ClientUser,
         on_delete=models.CASCADE,
@@ -188,6 +291,12 @@ class Product(ModelMixin):
     name = models.CharField(
         max_length=512,
         db_index=True,
+    )
+    display_name = models.CharField(
+        max_length=512,
+        blank=True,
+        default="",
+        help_text="Display name for the product, for the Client's display purposes",
     )
     parent = models.ForeignKey(
         "self",
@@ -202,6 +311,7 @@ class Product(ModelMixin):
         db_index=True,
         help_text="Display order for variants under a parent product.",
     )
+    color = models.CharField(max_length=255, default="", blank=True, db_index=True)
     image = models.ImageField(upload_to="inventory/products", null=True, blank=True)
     sku = models.CharField(
         max_length=512,
@@ -270,12 +380,38 @@ class Product(ModelMixin):
     )
     storefront_url = models.URLField(blank=True, null=True, db_index=True)
 
+    variant_type = models.CharField(
+        max_length=255,
+        choices=VariantTypeChoices.choices,
+        blank=True,
+        default="",
+        help_text="blank '' (default for existing variants) or 'finished'",
+    )
+
+    minimum_order_quantity = models.PositiveIntegerField(
+        default=0,
+        help_text="Minimum order quantity for the product",
+    )
+
+    case_info = SchemaField(
+        schema=ProductCaseInfoSchema,
+        help_text="Case information for the product",
+        blank=True,
+        null=True,
+    )
+
     objects: ProductModelManager = ProductModelManager()
 
     class Meta:
         ordering = ["order", "name"]
 
+    def clean_client(self, value: ClientUser | None):
+        if value and not self.company:
+            self.company = value.company
+        return value
+
     def save(self, *args, **kwargs):
+        self._validate_additional_info()
         instance = super().save(*args, **kwargs)
         # fire low stock alerts only when the quantity actually dropped and is now at/below the alert threshold
         # if (
@@ -288,6 +424,25 @@ class Product(ModelMixin):
         # if stock_movement := self.build_stock_movement():
         #     stock_movement.save(update_product=False)
         return instance
+
+    # def delete(self, *args, **kwargs):
+    #     self.is_active = False
+    #     self.save()
+    #     return self
+
+    def _validate_additional_info(self):
+        if self.additional_info is None:
+            return
+        if not isinstance(self.additional_info, dict):
+            raise ValidationError(
+                {"additional_info": "Must be an object/dict or null."}
+            )
+        try:
+            self.additional_info = ProductAdditionalInfo(
+                **self.additional_info
+            ).to_storage()
+        except PydanticValidationError as exc:
+            raise ValidationError({"additional_info": exc.errors()})
 
     def _handle_low_stock_alert(self):
         # if stock is lower than or equal to the `alert_on_quantity`, add task and notification for the `PRODUCTION_LEAD`s and add task
@@ -480,6 +635,48 @@ class Location(ModelMixin):
         help_text="Ordering index for displaying locations in a specific order",
         blank=True,
     )
+    length = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable length of the location in inches",
+    )
+    width = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable width of the location in inches",
+    )
+    height = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Usable height of the location in inches",
+    )
+    max_weight = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Maximum weight capacity of the location in pounds (lbs)",
+    )
+
+    @property
+    def has_dimensions(self) -> bool:
+        return all(
+            value is not None and value > 0
+            for value in (self.length, self.width, self.height)
+        )
+
+    @property
+    def capacity_volume(self) -> float | None:
+        """Usable volume in cubic inches, or None when dimensions are unknown."""
+        if not self.has_dimensions:
+            return None
+        return float(self.length) * float(self.width) * float(self.height)
 
     @classmethod
     def get_default_location(cls) -> Location:
@@ -544,7 +741,7 @@ class InventoryLocation(ModelMixin):
         help_text="Schema: [{id, store_code, last_sync_at, location_name, quantity}]",
     )
 
-    objects: InventoryLocationManager = InventoryLocationManager()
+    objects = InventoryLocationManager()
 
     def get_shopify_quantity_change_models(
         self, shopify_store_code: str = ""
@@ -647,7 +844,7 @@ class StockMovement(ModelMixin):
         related_name="stock_movements",
     )
 
-    objects: StockMovementManager = StockMovementManager()
+    objects = StockMovementManager()
 
     def clean(self):
         quantity_before = self.quantity_before or self.product.quantity
@@ -780,9 +977,8 @@ class StockMovement(ModelMixin):
         return instance
 
 
-@receiver(post_migrate)
-def ensure_default_location(sender, app_config, **kwargs):
-    if app_config.label != "inventory":
-        return
-    using = kwargs.get("using")
-    Location.objects.using(using).get_or_create(name="Unassigned")
+class FinishedProduct(Product):
+    objects = FinishedProductManager()
+
+    class Meta:
+        proxy = True

@@ -2,8 +2,8 @@ from django.contrib.auth.hashers import make_password
 from django.core.validators import FileExtensionValidator
 from django.utils import timezone
 from rest_framework import serializers
-from app.utils.serializers import BaseModelSerializer
 
+from app.utils.serializers import BaseModelSerializer
 from library.serializers import AssetSerializer
 from project.constants import ProjectStatusChoices
 from project.models import (
@@ -21,8 +21,8 @@ from project.serializers.catalog import (
     WorkTypeSerializer,
 )
 from quoting.models import Quote
-from user.serializers import MiniUserSerializer
 from user.constants import UserRoleChoices
+from user.serializers import MiniUserSerializer
 
 
 class ProjectMiniSerializer(BaseModelSerializer):
@@ -508,8 +508,8 @@ class UploadAsanaProjectSerializer(serializers.Serializer):
     )
 
     def create(self, validated_data):
-        from user.models import ClientUser
         from project.utils.excel_import import import_asana_excel
+        from user.models import ClientUser
 
         file = validated_data["file"]
         project_name = validated_data.get("project_name") or file.name.rsplit(".", 1)[

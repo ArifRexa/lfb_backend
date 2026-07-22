@@ -27,6 +27,9 @@ from .task import (
     TaskUpdateStatusSerializer,
     TaskMiniSerializer,
     TaskOrderRowSerializer,
+    TaskRecurrenceSerializer,
+    TaskRecurrencePreviewSerializer,
+    TaskRecurrenceInstanceSerializer,
 )
 from .section import (
     SectionSerializer,
@@ -69,6 +72,9 @@ __all__ = [
     "TaskUpdateStatusSerializer",
     "TaskMiniSerializer",
     "TaskOrderRowSerializer",
+    "TaskRecurrenceSerializer",
+    "TaskRecurrencePreviewSerializer",
+    "TaskRecurrenceInstanceSerializer",
     # Section serializers
     "SectionSerializer",
     "SectionMiniSerializer",

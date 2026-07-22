@@ -85,4 +85,26 @@ dev = [
     "ty>=0.0.29",
 ]
 
-[tool]
+[tool.ruff.lint]
+# "I" enables isort-style import sorting (fixable via `ruff check --fix`)
+extend-select = ["I"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+    "activity_log",
+    "ai_agents",
+    "app",
+    "billing",
+    "client",
+    "integration",
+    "inventory",
+    "learning",
+    "library",
+    "notification",
+    "preference",
+    "project",
+    "purchase_order",
+    "quoting",
+    "social",
+    "user",
+]

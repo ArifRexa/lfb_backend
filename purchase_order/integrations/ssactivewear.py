@@ -1,13 +1,16 @@
-from purchase_order.constants import OrderStatusChoices
 import logging
-from typing import Literal, Iterable
 import os
-from django.utils import timezone
-import httpx
+from typing import Iterable, Literal
 from urllib.parse import urlparse
 
+import httpx
+import pandas as pd
+from django.utils import timezone
+from environs import Env
 from rest_framework.exceptions import APIException, ValidationError
+
 from billing.services.invoice_aggregation import PurchaseOrder
+from purchase_order.constants import OrderStatusChoices
 from purchase_order.integrations import VendorIntegration
 from purchase_order.schemas.ssactivewear import (
     SSActiveWearOrder,
@@ -16,8 +19,6 @@ from purchase_order.schemas.ssactivewear import (
     parse_ssactivewear_tracking_response,
 )
 from user.models import Address
-import pandas as pd
-from environs import Env
 
 env = Env()
 env.read_env()

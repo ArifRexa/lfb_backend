@@ -3,51 +3,51 @@ import hmac
 import json
 import logging
 import os
-from decimal import Decimal, ROUND_HALF_UP
+from datetime import date, timedelta
+from decimal import ROUND_HALF_UP, Decimal
 
 import requests
-from django.http import JsonResponse
-from django.utils import timezone
-from django.utils.decorators import method_decorator
-from django.views import View
-from django.views.decorators.cache import cache_page
-from environs import Env
-from rest_framework.exceptions import ValidationError
-
-from datetime import date, timedelta
-from django.utils import timezone
-from django.utils.dateparse import parse_date
-
-
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import (
-    DurationField,
-    F,
-    Q,
-    Count,
     Case,
-    When,
-    IntegerField,
-    Value,
+    Count,
+    DurationField,
     ExpressionWrapper,
-    Sum,
-    Min,
-    Max,
+    F,
     FloatField,
+    IntegerField,
+    Max,
+    Min,
     OuterRef,
+    Q,
     Subquery,
+    Sum,
+    Value,
+    When,
 )
 from django.db.models.functions import Coalesce, Extract, Round
+from django.http import JsonResponse
+from django.utils import timezone
+from django.utils.dateparse import parse_date
+from django.utils.decorators import method_decorator
+from django.utils.timezone import now
+from django.views import View
+from django.views.decorators.cache import cache_page
 from drf_spectacular.utils import OpenApiExample, extend_schema, inline_serializer
+from environs import Env
 from rest_framework import decorators, serializers, viewsets
 from rest_framework.authentication import TokenAuthentication
-from rest_framework_simplejwt.authentication import JWTAuthentication
-from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError
 from rest_framework.filters import OrderingFilter
+from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet, ViewSet
+from rest_framework_simplejwt.authentication import JWTAuthentication
+
+from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
+from client.constants import ShipmentStatusChoices
 from client.filters import (
     BrandKitFilterSet,
     ClientProjectTimeTrackingReportFilterSet,
@@ -55,15 +55,6 @@ from client.filters import (
     OrderItemFilterSet,
     ShipmentFilterSet,
 )
-from client.models import BrandKit, Order, OrderItem, Shipment
-from client.serializers import (
-    BrandKitSerializer,
-    OrderSerializer,
-    ClientDetailsSerializer,
-    ClientProjectTaskTimerElapsedSerializer,
-    ShipmentSerializer,
-)
-from client.constants import ShipmentStatusChoices
 from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
     create_shipstation_order_for_shipment,
@@ -71,11 +62,21 @@ from client.integrations.shipstation import (
     get_shipstation_carriers,
     update_shipstation_shipment,
 )
+from client.models import BrandKit, Order, OrderItem, Shipment
+from client.models import Order as COrder
+from client.models import OrderItem as COItem
+from client.serializers import (
+    BrandKitSerializer,
+    ClientDetailsSerializer,
+    ClientProjectTaskTimerElapsedSerializer,
+    OrderItemSerializer,
+    OrderSerializer,
+    ShipmentSerializer,
+)
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
-from client.serializers import OrderItemSerializer
 from project.constants import ProjectStatusChoices, TaskStatusChoices
-from project.models import Task, Project
+from project.models import Project, Task
 from project.models.task import TimeTracker
 from project.pdf_branding import (
     LFB_COMPANY_ADDRESS,
@@ -88,13 +89,11 @@ from project.pdf_branding import (
     lfb_logo_data_uri,
 )
 from project.serializers import TaskSerializer
+from purchase_order.models import Order as POrder
+from purchase_order.models import OrderVendorService as POService
 from user.constants import UserRoleChoices
 from user.models import Address, User
 from user.serializers import UserBasicInfoSerializer
-from project.models.task import TimeTracker
-from django.utils.timezone import now
-from client.models import OrderItem as COItem, Order as COrder
-from purchase_order.models import Order as POrder, OrderVendorService as POService
 
 User = get_user_model()
 
@@ -135,6 +134,16 @@ class OrderViewSet(BaseModelViewSet):
         .all()
     )
     filterset_class = OrderFilterSet
+    audience_lookups = client_company_audience_lookups("client")
+
+    def perform_create(self, serializer):
+        if self.request.user and getattr(self.request.user, "role", None) in [
+            UserRoleChoices.CLIENT,
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            return serializer.save(client=self.request.user)
+        return super().perform_create(serializer)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -873,6 +882,7 @@ class ShipmentViewSet(BaseModelViewSet):
         "order",
     ]
     filterset_class = ShipmentFilterSet
+    audience_lookups = client_company_audience_lookups("client")
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(

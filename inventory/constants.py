@@ -14,3 +14,6 @@ class SourceChoices(models.TextChoices):
     SYSTEM = "system", "System"
     OTHER = "other", "Other"
     MANUAL = "manual", "Manual"
+
+class VariantTypeChoices(models.TextChoices):
+    FINISHED = "finished", "Finished"

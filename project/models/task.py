@@ -18,6 +18,9 @@ from project.constants import (
     ProductionStageChoices,
     ProjectStatusChoices,
     TaskAssetEntryTypeChoices,
+    TaskRecurrenceFrequencyChoices,
+    TaskRecurrenceStatusChoices,
+    TaskRecurrenceUnitChoices,
     TaskStatusChoices,
 )
 from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
@@ -323,6 +326,19 @@ class Task(ModelMixin, Timer):
     )
     order = models.PositiveIntegerField(
         default=0, help_text="Order of the task in the list"
+    )
+
+    # Recurrence: set on generated instances, pointing back to the schedule
+    # that created them. The template task itself is linked via
+    # `TaskRecurrence.template_task` (reverse accessor: `recurrence`).
+    recurrence_source = models.ForeignKey(
+        "project.TaskRecurrence",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="instances",
+        db_index=True,
+        help_text="The recurrence schedule that generated this task instance",
     )
 
     # @property
@@ -656,6 +672,129 @@ class TaskStatusTracking(ModelMixin):
     )
     old_due_at = models.DateTimeField(null=True, blank=True)
     new_due_at = models.DateTimeField(null=True, blank=True)
+
+
+class TaskRecurrence(ModelMixin):
+    """
+    Recurrence schedule ("Repeat" toggle) for a task.
+
+    The task the user configured repetition on is the `template_task`; every
+    generated occurrence is a fresh Task cloned from the template with its
+    `recurrence_source` pointing back here.
+    """
+
+    template_task = models.OneToOneField(
+        Task,
+        on_delete=models.CASCADE,
+        related_name="recurrence",
+        help_text="The task this recurrence schedule was configured on",
+    )
+    frequency = models.CharField(
+        max_length=16,
+        choices=TaskRecurrenceFrequencyChoices.choices,
+        default=TaskRecurrenceFrequencyChoices.WEEKLY,
+    )
+    # Only meaningful when frequency == custom (e.g. every 3 weeks)
+    interval = models.PositiveSmallIntegerField(
+        default=1, help_text="Repeat every N units (custom frequency only)"
+    )
+    unit = models.CharField(
+        max_length=8,
+        choices=TaskRecurrenceUnitChoices.choices,
+        default=TaskRecurrenceUnitChoices.WEEKS,
+        help_text="Interval unit (custom frequency only)",
+    )
+    starts_at = models.DateTimeField(
+        help_text="Anchor datetime; the first generated occurrence"
+    )
+    ends_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="Optional last recurring date; no instances are created after this",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=TaskRecurrenceStatusChoices.choices,
+        default=TaskRecurrenceStatusChoices.ACTIVE,
+        db_index=True,
+    )
+    next_occurrence_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="When the next instance is due to be created",
+    )
+    last_generated_at = models.DateTimeField(null=True, blank=True)
+    count_generated = models.PositiveIntegerField(default=0)
+    paused_at = models.DateTimeField(null=True, blank=True)
+    stopped_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["status", "next_occurrence_at"]),
+        ]
+
+    def __str__(self):
+        return f"Recurrence[{self.get_frequency_display()}] of {self.template_task}"
+
+    def clean(self):
+        super().clean()
+        if self.ends_at and self.starts_at and self.ends_at < self.starts_at:
+            raise ValidationError(
+                "Last recurring date must be after the start date."
+            )
+        if (
+            self.frequency == TaskRecurrenceFrequencyChoices.CUSTOM
+            and self.interval < 1
+        ):
+            raise ValidationError("Custom recurrence interval must be at least 1.")
+
+    def pause(self):
+        if self.status == TaskRecurrenceStatusChoices.ACTIVE:
+            self.status = TaskRecurrenceStatusChoices.PAUSED
+            self.paused_at = timezone.now()
+            self.save(update_fields=["status", "paused_at", "updated_at"])
+
+    def resume(self):
+        if self.status == TaskRecurrenceStatusChoices.PAUSED:
+            from project.services.task_recurrence import next_occurrence_after
+
+            self.status = TaskRecurrenceStatusChoices.ACTIVE
+            self.paused_at = None
+            # Skip occurrences missed while paused instead of back-filling them
+            now = timezone.now()
+            occurrence = self.next_occurrence_at or self.starts_at
+            while occurrence and occurrence < now:
+                occurrence = next_occurrence_after(self, occurrence)
+            self.next_occurrence_at = occurrence
+            if self.ends_at and (occurrence is None or occurrence > self.ends_at):
+                self.status = TaskRecurrenceStatusChoices.COMPLETED
+                self.next_occurrence_at = None
+            self.save(
+                update_fields=[
+                    "status",
+                    "paused_at",
+                    "next_occurrence_at",
+                    "updated_at",
+                ]
+            )
+
+    def stop(self):
+        if self.status in (
+            TaskRecurrenceStatusChoices.ACTIVE,
+            TaskRecurrenceStatusChoices.PAUSED,
+        ):
+            self.status = TaskRecurrenceStatusChoices.STOPPED
+            self.stopped_at = timezone.now()
+            self.next_occurrence_at = None
+            self.save(
+                update_fields=[
+                    "status",
+                    "stopped_at",
+                    "next_occurrence_at",
+                    "updated_at",
+                ]
+            )
 
 
 class TaskTaggedObject(NameModelMixin):

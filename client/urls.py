@@ -1,5 +1,5 @@
-from rest_framework.routers import DefaultRouter
 from django.urls import path
+from rest_framework.routers import DefaultRouter
 
 from client.views import (
     ActionRequiredTaskViewSet,
@@ -8,11 +8,15 @@ from client.views import (
     CompanyViewSet,
     OrderItemViewSet,
     OrderViewSet,
-    ShippingReportViewSet,
     ShipmentViewSet,
+    ShippingReportViewSet,
     ShipStationTrackingWebhookView,
 )
-from client.views.sales_report import SalesReportExtractView
+from client.views.restock_suggestion import RestockSuggestionViewSet
+from client.views.sales_report import (
+    ClientAdditionalStoreInfoViewSet,
+    SalesReportViewSet,
+)
 
 app_name = "client"
 
@@ -25,12 +29,23 @@ router.register(r"shipping-reports", ShippingReportViewSet, basename="shipping-r
 router.register(r"shipments", ShipmentViewSet)
 router.register(r"clients", ClientViewSet, basename="clients")
 router.register(r"companies", CompanyViewSet)
+router.register(
+    r"restock-suggestions",
+    RestockSuggestionViewSet,
+    basename="restock-suggestion",
+)
+router.register(
+    r"additional-store-info",
+    ClientAdditionalStoreInfoViewSet,
+    basename="client-additional-store-info",
+)
+router.register(r"sales-reports", SalesReportViewSet, basename="sales-report")
 urlpatterns = router.urls
 urlpatterns += [
     path(
-        "sales-reports/extract/",
-        SalesReportExtractView.as_view(),
-        name="sales-report-extract",
+        "additional-store-info/<int:client_id>/",
+        ClientAdditionalStoreInfoViewSet.as_view({"get": "retrieve"}),
+        name="client-additional-store-info",
     ),
     path(
         "webhooks/shipstation/tracking/",

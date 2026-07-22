@@ -1,16 +1,18 @@
 from decimal import Decimal
+from pkgutil import resolve_name
+from typing import Any
+
+from django.contrib.contenttypes.fields import GenericRelation
+from django.db import models
 from django.db.models import F, UniqueConstraint
 from django.utils import timezone
+
+from app.utils.mixins.models import ModelMixin
 from inventory.constants import MovementTypeChoices
-from typing import Any
 from inventory.models import Product
 from project.models import Project
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models.vendor import Vendor, VendorService
-from django.db import models
-from django.contrib.contenttypes.fields import GenericRelation
-from pkgutil import resolve_name
-from app.utils.mixins.models import ModelMixin
 from user.constants import UserRoleChoices
 
 
@@ -21,6 +23,8 @@ class Order(ModelMixin):
         super().__init__(*args, **kwargs)
         if self.pk:
             self._old_status = self.status
+
+    name = models.CharField(max_length=255, blank=True, default="")
 
     task = models.ForeignKey(
         "project.Task",

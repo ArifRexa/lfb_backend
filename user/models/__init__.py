@@ -1,10 +1,15 @@
 from typing import Any
+
 from django.contrib.auth.base_user import AbstractBaseUser
+from django.contrib.auth.models import PermissionsMixin
+from django.contrib.auth.models import UserManager as UserManager_
 from django.contrib.auth.validators import UnicodeUsernameValidator
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import models
-from django.contrib.auth.models import AbstractUser, PermissionsMixin
-from rest_framework.exceptions import ValidationError
 from django.utils.translation import gettext_lazy as _
+from pydantic import ValidationError as PydanticValidationError
+from rest_framework.exceptions import ValidationError
+
 from app.utils import convert_to_webp
 from app.utils.mixins.models import ModelMixin
 from client.constants import ClientBillingTypeChoices
@@ -14,8 +19,8 @@ from user.constants import (
     UserRoleChoices,
     ValueTypeChoices,
 )
+from user.schemas import UserAdditionalInfo
 from user.validators import validate_additional_roles
-from django.contrib.auth.models import UserManager as UserManager_
 
 
 class UserManager(UserManager_):
@@ -129,7 +134,7 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     )
     # WF16: invoice due-date window, in days. Default Net 30.
     payment_terms_days = models.PositiveIntegerField(default=30)
-    code = models.CharField(unique=True, max_length=10, null=True, blank=True)
+    code = models.CharField(unique=True, max_length=34, null=True, blank=True)
 
     company = models.ForeignKey(
         "client.Company",
@@ -153,6 +158,13 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         blank=True,
     )
 
+    additional_info = models.JSONField(
+        default=dict,
+        help_text="Additional user information, including Toast store identifier",
+        blank=True,
+        null=True,
+    )
+
     EMAIL_FIELD = "email"
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = ["username", "name"]
@@ -169,6 +181,16 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
 
     def clean_additional_roles(self, value):
         return validate_additional_roles(value)
+
+    def clean_additional_info(self, value):
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise DjangoValidationError("Must be an object/dict or null.")
+        try:
+            return UserAdditionalInfo(**value).to_storage()
+        except PydanticValidationError as exc:
+            raise DjangoValidationError(exc.errors()) from exc
 
     @property
     def is_email_verified(self) -> bool:

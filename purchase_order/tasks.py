@@ -1,10 +1,14 @@
-from celery import shared_task
-from django.utils import timezone
-from django.core.mail import EmailMessage
 from datetime import timedelta
-from purchase_order.models import Order, VendorFollowup, VendorFollowUpAction
-from purchase_order.constants import OrderStatusChoices
+
+from celery import shared_task
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
+from django.core.mail import EmailMessage
+from django.utils import timezone
+
+from ai_agents.models import Badge, BadgeResolutionMethod
+from purchase_order.constants import OrderStatusChoices
+from purchase_order.models import Order, VendorFollowup, VendorFollowUpAction
 
 
 def execute_vendor_followup_action(action: VendorFollowUpAction):
@@ -12,8 +16,8 @@ def execute_vendor_followup_action(action: VendorFollowUpAction):
     Execute a vendor follow-up action (send email or slack message).
     """
     from app.utils.backends.email import GmailBackend
-    from integration.services.slack import SlackService
     from integration.models import SlackAccount
+    from integration.services.slack import SlackService
 
     order = action.order
     vendor = order.vendor
@@ -201,3 +205,33 @@ def update_ssactivewear_orders():
 
     updated_orders = SSActiveWearIntegration().update_unprocessed_orders()
     return f"Updated {len(updated_orders)} SS Activewear orders"
+
+
+@shared_task(name="purchase_order.notify_blind_ship_no_tracking")
+def notify_blind_ship_no_tracking():
+    """Ensure badge notifications are generated if a blind ship order lacks tracking after 5 days."""
+    orders = Order.objects.filter(
+        is_blind_shipping=True,
+        tracking_number="",
+        processed_at__isnull=True,
+        order_date__gte=timezone.now() - timedelta(days=5),
+    )
+    to_create_badges = []
+    for order in orders:
+        if not Badge.objects.filter(
+            content_type=ContentType.objects.get_for_model(order),
+            object_id=order.id,
+            rule_key="blind_ship_no_tracking",
+            resolved_at__isnull=True,
+        ).exists():
+            to_create_badges.append(
+                Badge(
+                    content_type=ContentType.objects.get_for_model(order),
+                    object_id=order.id,
+                    rule_key="blind_ship_no_tracking",
+                    resolution_method=BadgeResolutionMethod.HUMAN,
+                    description=f"No tracking number for blind shipment PO-{order.code}. Follow up with vendor.",
+                )
+            )
+    Badge.objects.bulk_create(to_create_badges)
+    return f"Created {len(to_create_badges)} badge notifications"
