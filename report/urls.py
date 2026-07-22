@@ -1,6 +1,6 @@
 from rest_framework.routers import DefaultRouter
 
-from report.views import WeeklyStatusReportViewSet
+from report.views import TeamUtilizationReportViewSet, WeeklyStatusReportViewSet
 
 app_name = "report"
 
@@ -10,6 +10,11 @@ router.register(
     r"weekly-status-reports",
     WeeklyStatusReportViewSet,
     basename="weekly-status-reports",
+)
+router.register(
+    r"team-utilization",
+    TeamUtilizationReportViewSet,
+    basename="team-utilization",
 )
 
 urlpatterns = router.urls
