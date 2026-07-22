@@ -34,6 +34,7 @@ class ClientBillingTypeChoices(models.TextChoices):
     PROPOSAL = "proposal", "Proposal"
 
 
+RESTOCK_LINK_MAX_AGE_SECONDS = 60 * 60 * 24 * 7
 class ClientRevenueTypeChoices(models.TextChoices):
     """How a client's invoice value is treated in profitability reporting."""
 

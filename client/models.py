@@ -1,4 +1,6 @@
 import logging
+import uuid
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +15,7 @@ from rest_framework.exceptions import ValidationError
 from app.utils.mixins.models import ModelMixin
 from client.constants import (
     OrderStatusChoices,
+    RESTOCK_LINK_MAX_AGE_SECONDS,
     ShipmentStatusChoices,
 )
 from inventory.models import Product
@@ -1031,6 +1034,11 @@ class RestockSuggestion(ModelMixin):
     client = models.ForeignKey(
         "user.User", on_delete=models.CASCADE, related_name="restock_suggestions"
     )
+    public_token = models.UUIDField(
+        default=uuid.uuid4,
+        unique=True,
+        editable=False,
+    )
     status = models.CharField(
         max_length=32,
         choices=RestockSuggestionStatusChoices.choices,
@@ -1086,6 +1094,16 @@ class RestockSuggestion(ModelMixin):
                 item["quantity_accepted"] = item.get("quantity_suggested")
             accepted_items.append(item)
         return accepted_items
+
+    @property
+    def is_expired(self) -> bool:
+        if self.status in {
+            self.RestockSuggestionStatusChoices.APPROVED,
+            self.RestockSuggestionStatusChoices.REJECTED,
+        }:
+            return False
+        anchor = self.email_sent_at or self.pending_at
+        return timezone.now() > anchor + timedelta(seconds=RESTOCK_LINK_MAX_AGE_SECONDS)
 
     def on_status_approved(self):
         from client.services.restock_suggestion import (
