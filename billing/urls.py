@@ -2,6 +2,7 @@ from rest_framework.routers import DefaultRouter
 
 from billing.views import (
     BillableProjectViewSet,
+    ClientProfitabilityReportViewSet,
     InvoiceAssetViewSet,
     InvoiceReportView,
     InvoiceViewSet,
@@ -9,7 +10,6 @@ from billing.views import (
     QuickBooksIntegrationView,
     SalesReportView,
 )
-from billing.views_profitability import ClientProfitabilityReportViewSet
 
 app_name = "billing"
 

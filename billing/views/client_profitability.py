@@ -1,3 +1,5 @@
+"""Client profitability report API views and response serializers."""
+
 from __future__ import annotations
 
 import io
