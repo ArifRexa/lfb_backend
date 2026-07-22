@@ -4,7 +4,7 @@ from django.db import migrations
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("client", "0054_alter_restocksuggestion_date"),
+        ("client", "0055_alter_restocksuggestion_date"),
     ]
 
     operations = [
