@@ -289,6 +289,23 @@ class ClientProfitabilityReportService:
         self._add_purchase_order_shipping_costs()
         return self._finalize()
 
+    def build_revenue_only(self) -> ProfitabilityReportResult:
+        """Build the same reconciled invoice allocation without cost queries.
+
+        Operational reports such as team utilization need the profitability
+        report's established invoice/project allocation rules, but do not need
+        product, service, freight, or labor-cost aggregation.
+        """
+
+        self._load_clients_and_projects()
+        self._add_invoice_revenue()
+        return self._finalize()
+
+    def normalized_client_id(self, client_id: int | None) -> int | None:
+        """Return the canonical client owner after report clients are loaded."""
+
+        return self._normalized_client_id(client_id)
+
     def _load_clients_and_projects(self) -> None:
         all_clients = list(
             User.objects.filter(role=UserRoleChoices.CLIENT)
