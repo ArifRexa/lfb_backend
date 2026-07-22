@@ -15,7 +15,6 @@ from quoting.models import ProposalInterview
 from quoting.serializers import (
     ProposalInterviewDetailSerializer,
     ProposalInterviewSubmitSerializer,
-    ProposalSerializer,
 )
 from quoting.services.proposal_interview import (
     resolve_client_for_interview,
@@ -91,7 +90,6 @@ class ProposalInterviewSubmitView(APIView):
         if result.get("error"):
             return Response(result, status=status.HTTP_400_BAD_REQUEST)
 
-        proposal = result["proposal"]
         interview = ProposalInterview.objects.filter(id=result.get("interview_id")).first()
         payload = {
             "interview_id": result.get("interview_id"),
@@ -105,9 +103,6 @@ class ProposalInterviewSubmitView(APIView):
                 result.get("generated_sections")
                 or (interview.generated_sections if interview else {})
             ),
-            "proposal": ProposalSerializer(
-                proposal, context={"request": request}
-            ).data,
         }
         return Response(
             payload,

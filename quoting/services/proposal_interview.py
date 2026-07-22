@@ -859,7 +859,7 @@ def submit_proposal_interview(
     template_id: int | None = None,
 ) -> dict[str, Any]:
     """
-    One-shot: validate all answers, create interview, generate sections, create Proposal.
+    One-shot: validate all answers, create interview, and generate sections.
     No layers, draft, or resume required.
     """
     validation = validate_answers(answers)
@@ -875,7 +875,17 @@ def submit_proposal_interview(
             primary_type=derive_primary_type(answers),
         )
 
-    return create_proposal_from_interview(
-        interview,
-        template_id=template_id,
-    )
+    _ = template_id
+
+    gen_result = generate_sections_for_interview(interview)
+    if gen_result.get("error"):
+        return gen_result
+
+    sections_payload = gen_result.get("sections") or interview.generated_sections or {}
+    return {
+        "interview_id": interview.id,
+        "already_exists": False,
+        "generated_sections": sections_payload,
+        "sections": to_sections_array(sections_payload),
+        "llm_fallback": bool(gen_result.get("llm_fallback")),
+    }
