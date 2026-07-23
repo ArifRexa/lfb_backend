@@ -1,7 +1,7 @@
 import logging
 from typing import Any
 
-from django.db.models.signals import post_save, pre_delete
+from django.db.models.signals import post_save
 from django.dispatch import receiver
 
 from client.constants import (
@@ -15,7 +15,6 @@ from client.models import (
     ClientTeamRoleChoices,
     OnboardingChecklist,
     Order,
-    RestockSuggestion,
     Shipment,
     default_onboarding_steps,
     default_permissions_for,
@@ -26,36 +25,6 @@ from project.models import Task
 from user.models import User
 
 logger = logging.getLogger(__name__)
-
-
-@receiver(pre_delete, sender=RestockSuggestion)
-def release_active_restock_reservations_before_delete(
-    sender: Any,
-    instance: RestockSuggestion,
-    **kwargs: Any,
-):
-    """Release persisted reservation markers for every Django deletion path."""
-    from client.services.restock_suggestion import (
-        ACTIVE_RESTOCK_STATUSES,
-        synchronize_restock_reservations,
-    )
-
-    # Read and lock the current row instead of relying on the collector's
-    # potentially stale instance. Persisting the cleared markers makes this
-    # receiver idempotent if it is invoked more than once in one transaction.
-    current = (
-        RestockSuggestion.objects.select_for_update().filter(pk=instance.pk).first()
-    )
-    if current is None or current.status not in ACTIVE_RESTOCK_STATUSES:
-        return
-
-    current.items = synchronize_restock_reservations(
-        current,
-        previous_items=current.items,
-        release=True,
-    )
-    RestockSuggestion.objects.filter(pk=current.pk).update(items=current.items)
-    instance.items = current.items
 
 
 def _get_user_to_process_shipment() -> User | None:
