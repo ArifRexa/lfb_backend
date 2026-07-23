@@ -1,7 +1,7 @@
 """
 Toast Daily Sales Summary email parser.
 
-Processes Toast/Ctuit sales summary emails with CSV attachments
+Processes Toast/Ctuit sales summary emails with XLSX or CSV attachments
 containing merchandise sales data by store.
 
 Follows the C4 specification with:
@@ -16,22 +16,25 @@ import hashlib
 import io
 import logging
 import re
-from datetime import datetime, date
-from typing import Dict, Any, List, Optional, Tuple
+from datetime import datetime, timedelta
 from decimal import Decimal
+from typing import Any, Dict, List, Optional, Tuple
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from integration.models import (
-    ToastSalesEmail,
-    ToastItemMapping,
     DemandSignal,
     GmailEmail,
     ProcessingStatus,
+    ToastItemMapping,
+    ToastSalesEmail,
 )
 
 logger = logging.getLogger(__name__)
+
+PROCESSING_LEASE = timedelta(minutes=30)
 
 
 TOAST_SENDER_PATTERNS = [
@@ -51,7 +54,7 @@ class ToastEmailParser:
     Parser for Toast Daily Sales Summary emails.
 
     Detects emails from noreply@compeat.com with subject containing
-    "Hattie B's Merch Sales Prior Week By Store" and parses CSV attachments.
+    "Hattie B's Merch Sales Prior Week By Store" and parses spreadsheet attachments.
     """
 
     def __init__(self):
@@ -85,24 +88,28 @@ class ToastEmailParser:
         Returns:
             Processing result dict
         """
-        toast_record, created = ToastSalesEmail.objects.get_or_create(
-            gmail_email=gmail_email,
-            defaults={
-                "processing_status": ProcessingStatus.PROCESSING,
-            }
-        )
-
-        if not created and toast_record.processing_status == ProcessingStatus.COMPLETED:
+        toast_record, skip_reason = self._claim_processing(gmail_email)
+        if skip_reason:
             return {
                 "status": "skipped",
-                "reason": "already_processed",
+                "reason": skip_reason,
                 "toast_record_id": toast_record.id,
             }
 
-        toast_record.mark_processing()
-
         try:
             metadata = self._extract_metadata(gmail_email)
+
+            # XLSX/CSV report attachments use the same canonical persistence
+            # path as the authenticated upload API. That path splits the report
+            # by store, applies MOQ, creates client suggestions, and reserves
+            # matched inventory exactly once for this Gmail record.
+            report_result = self._process_canonical_sales_report(
+                gmail_email,
+                toast_record,
+                metadata,
+            )
+            if report_result is not None:
+                return report_result
 
             csv_data = self._extract_csv_from_email(gmail_email)
             if not csv_data:
@@ -122,9 +129,7 @@ class ToastEmailParser:
 
             total_items = len(line_items)
             unmapped_count = len(unmapped_items)
-            confidence = (
-                1 - (unmapped_count / total_items) if total_items > 0 else 0.0
-            )
+            confidence = 1 - (unmapped_count / total_items) if total_items > 0 else 0.0
 
             idempotency_hash = self._generate_idempotency_hash(
                 metadata.get("store_name"),
@@ -132,12 +137,16 @@ class ToastEmailParser:
                 line_items,
             )
 
-            existing = DemandSignal.objects.filter(idempotency_hash=idempotency_hash).exists()
+            existing = DemandSignal.objects.filter(
+                idempotency_hash=idempotency_hash
+            ).exists()
             if existing:
-                toast_record.mark_completed({
-                    "status": "skipped",
-                    "reason": "duplicate_email",
-                })
+                toast_record.mark_completed(
+                    {
+                        "status": "skipped",
+                        "reason": "duplicate_email",
+                    }
+                )
                 return {"status": "skipped", "reason": "duplicate_email"}
 
             toast_record.idempotency_hash = idempotency_hash
@@ -179,7 +188,9 @@ class ToastEmailParser:
 
                 if toast_record.requires_review:
                     toast_record.processing_status = ProcessingStatus.PENDING
-                    self._create_unmapped_item_actions(unmapped_items, toast_record, gmail_email)
+                    self._create_unmapped_item_actions(
+                        unmapped_items, toast_record, gmail_email
+                    )
                 else:
                     toast_record.mark_completed(toast_record.processing_result)
 
@@ -200,9 +211,155 @@ class ToastEmailParser:
             }
 
         except Exception as e:
-            logger.error(f"Error processing Toast email {gmail_email.id}: {e}", exc_info=True)
+            logger.error(
+                f"Error processing Toast email {gmail_email.id}: {e}", exc_info=True
+            )
             toast_record.mark_failed(str(e))
             return {"status": "failed", "error": str(e)}
+
+    def _claim_processing(
+        self, gmail_email: GmailEmail
+    ) -> tuple[ToastSalesEmail, Optional[str]]:
+        """Atomically claim one Gmail record for processing.
+
+        Failed records and abandoned processing leases can be retried. Pending
+        records awaiting manual review remain untouched.
+        """
+        now = timezone.now()
+        toast_record, created = ToastSalesEmail.objects.get_or_create(
+            gmail_email=gmail_email,
+            defaults={
+                "processing_status": ToastSalesEmail.ProcessingStatus.PROCESSING,
+                "idempotency_hash": f"gmail-email:{gmail_email.id}",
+            },
+        )
+        if created:
+            return toast_record, None
+
+        stale_before = now - PROCESSING_LEASE
+        claimed = (
+            ToastSalesEmail.objects.filter(pk=toast_record.pk)
+            .filter(
+                Q(processing_status=ToastSalesEmail.ProcessingStatus.FAILED)
+                | Q(
+                    processing_status=ToastSalesEmail.ProcessingStatus.PENDING,
+                    requires_review=False,
+                )
+                | Q(
+                    processing_status=ToastSalesEmail.ProcessingStatus.PROCESSING,
+                    updated_at__lt=stale_before,
+                )
+            )
+            .update(
+                processing_status=ToastSalesEmail.ProcessingStatus.PROCESSING,
+                updated_at=now,
+            )
+        )
+        toast_record.refresh_from_db()
+        if claimed:
+            return toast_record, None
+
+        if toast_record.processing_status == ToastSalesEmail.ProcessingStatus.COMPLETED:
+            return toast_record, "already_processed"
+        if (
+            toast_record.processing_status
+            == ToastSalesEmail.ProcessingStatus.PROCESSING
+        ):
+            return toast_record, "already_processing"
+        if (
+            toast_record.processing_status == ToastSalesEmail.ProcessingStatus.PENDING
+            and toast_record.requires_review
+        ):
+            return toast_record, "awaiting_review"
+        return toast_record, f"not_retryable:{toast_record.processing_status}"
+
+    def _process_canonical_sales_report(
+        self,
+        gmail_email: GmailEmail,
+        toast_record: ToastSalesEmail,
+        metadata: Dict[str, Any],
+    ) -> Optional[Dict[str, Any]]:
+        """Persist a structured report and its completion marker atomically."""
+        claimed_at = toast_record.updated_at
+        with transaction.atomic():
+            toast_record = ToastSalesEmail.objects.select_for_update().get(
+                pk=toast_record.pk
+            )
+            if (
+                toast_record.processing_status
+                != ToastSalesEmail.ProcessingStatus.PROCESSING
+                or toast_record.updated_at != claimed_at
+            ):
+                return {
+                    "status": "skipped",
+                    "reason": "processing_claim_lost",
+                    "toast_record_id": toast_record.id,
+                }
+
+            report_result = self._process_sales_report_attachment(gmail_email)
+            if report_result is None:
+                return None
+
+            extracted = report_result["extracted"]
+            database_result = report_result["database"]
+            stores = next(iter(extracted["data"][0].values()), {})
+            total_items = sum(len(items) for items in stores.values())
+            suggestion_ids = [
+                row["restock_suggestion_id"]
+                for row in database_result.get("updated_stores", [])
+            ]
+            processing_result = {
+                "source": "sales_report_attachment",
+                "week_key": database_result.get("week_key"),
+                "date_sheet": database_result.get("date_sheet"),
+                "restock_suggestion_ids": suggestion_ids,
+                "unmapped_stores": database_result.get("unmapped_stores", []),
+            }
+            toast_record.raw_payload = {
+                "parser": "canonical_sales_report",
+                "version": "3.0",
+                "sender_email": gmail_email.sender_email,
+                "subject": gmail_email.subject,
+                "attachment": report_result["filename"],
+            }
+            toast_record.sales_date = metadata.get("sales_date")
+            if metadata.get("location"):
+                toast_record.store = metadata["location"]
+            toast_record.total_items = total_items
+            toast_record.mapped_items = total_items
+            toast_record.unmapped_items = []
+            toast_record.confidence = 1.0
+            toast_record.demands_created = 0
+            toast_record.requires_review = False
+            toast_record.processing_result = processing_result
+            toast_record.processing_status = ToastSalesEmail.ProcessingStatus.COMPLETED
+            toast_record.save(
+                update_fields=[
+                    "raw_payload",
+                    "sales_date",
+                    "store",
+                    "total_items",
+                    "mapped_items",
+                    "unmapped_items",
+                    "confidence",
+                    "demands_created",
+                    "requires_review",
+                    "processing_result",
+                    "processing_status",
+                    "updated_at",
+                ]
+            )
+            return {
+                "status": "success",
+                "toast_record_id": toast_record.id,
+                "total_items": total_items,
+                "mapped_items": total_items,
+                "unmapped_items": 0,
+                "demands_created": 0,
+                "restock_suggestions_created": len(suggestion_ids),
+                "restock_suggestion_ids": suggestion_ids,
+                "requires_review": False,
+            }
 
     def _extract_metadata(self, gmail_email: GmailEmail) -> Dict[str, Any]:
         """
@@ -228,6 +385,7 @@ class ToastEmailParser:
             metadata["store_name"] = store_name
 
             from inventory.models import Location
+
             location = Location.objects.filter(name__iexact=store_name).first()
             if location:
                 metadata["location"] = location
@@ -263,6 +421,7 @@ class ToastEmailParser:
 
         if gmail_email.body_html:
             from bs4 import BeautifulSoup
+
             try:
                 soup = BeautifulSoup(gmail_email.body_html, "html.parser")
                 text = soup.get_text()
@@ -285,9 +444,45 @@ class ToastEmailParser:
 
         return None
 
+    def _process_sales_report_attachment(
+        self, gmail_email: GmailEmail
+    ) -> Optional[Dict[str, Any]]:
+        """Route a structured emailed spreadsheet through the upload service."""
+        from client.services.sales_report_extractor import (
+            SalesReportFormatError,
+            extract_sales_report,
+            persist_sales_report,
+        )
+        from library.models import Asset
+
+        for attachment in gmail_email.attachments_metadata or []:
+            filename = str(attachment.get("filename") or "")
+            if not filename.lower().endswith((".xlsx", ".csv")):
+                continue
+            asset_id = attachment.get("asset_id")
+            if not asset_id:
+                continue
+            try:
+                asset = Asset.objects.get(pk=asset_id)
+                asset.file.open("rb")
+                try:
+                    extracted = extract_sales_report(asset.file)
+                finally:
+                    asset.file.close()
+            except (Asset.DoesNotExist, SalesReportFormatError):
+                continue
+
+            return {
+                "filename": filename,
+                "extracted": extracted,
+                "database": persist_sales_report(extracted),
+            }
+        return None
+
     def _get_csv_from_asset(self, asset_id: str) -> Optional[str]:
         """Get CSV content from an asset."""
         from library.models import Asset
+
         try:
             asset = Asset.objects.get(id=asset_id)
             if asset.file:
@@ -382,7 +577,9 @@ class ToastEmailParser:
             gross_idx = qty_idx - 1
             if gross_idx >= 0 and gross_idx < len(row):
                 try:
-                    revenue = float(row[gross_idx].strip()) if row[gross_idx].strip() else 0.0
+                    revenue = (
+                        float(row[gross_idx].strip()) if row[gross_idx].strip() else 0.0
+                    )
                     total_revenue += revenue
                 except (ValueError, IndexError):
                     pass
@@ -414,23 +611,27 @@ class ToastEmailParser:
             )
 
             if product:
-                mapped_items.append({
-                    "product": product,
-                    "item_name": item["item_name"],
-                    "quantity_sold": item["quantity_sold"],
-                    "revenue": item["revenue"],
-                    "mapping_type": mapping_type,
-                    "confidence": confidence,
-                })
+                mapped_items.append(
+                    {
+                        "product": product,
+                        "item_name": item["item_name"],
+                        "quantity_sold": item["quantity_sold"],
+                        "revenue": item["revenue"],
+                        "mapping_type": mapping_type,
+                        "confidence": confidence,
+                    }
+                )
             else:
-                unmapped_items.append({
-                    "item_name": item["item_name"],
-                    "item_number": item.get("item_number"),
-                    "department": item.get("department"),
-                    "quantity_sold": item["quantity_sold"],
-                    "revenue": item["revenue"],
-                    "suggested_action": "map_toast_item",
-                })
+                unmapped_items.append(
+                    {
+                        "item_name": item["item_name"],
+                        "item_number": item.get("item_number"),
+                        "department": item.get("department"),
+                        "quantity_sold": item["quantity_sold"],
+                        "revenue": item["revenue"],
+                        "suggested_action": "map_toast_item",
+                    }
+                )
 
         return mapped_items, unmapped_items
 
@@ -443,7 +644,6 @@ class ToastEmailParser:
         Returns:
             Tuple of (product, mapping_type, confidence)
         """
-        from inventory.models import Product
 
         mapping = self._find_exact_mapping(item_name, store_name)
         if mapping:
@@ -451,7 +651,11 @@ class ToastEmailParser:
 
         fuzzy_result = self._fuzzy_match_product(item_name)
         if fuzzy_result:
-            return fuzzy_result["product"], ToastItemMapping.MappingType.FUZZY, fuzzy_result["confidence"]
+            return (
+                fuzzy_result["product"],
+                ToastItemMapping.MappingType.FUZZY,
+                fuzzy_result["confidence"],
+            )
 
         return None, "", 0.0
 
@@ -494,12 +698,10 @@ class ToastEmailParser:
         Per C4 spec: Score > 90 to match.
         """
         try:
-            from thefuzz import fuzz, process
+            from thefuzz import fuzz
         except ImportError:
             logger.warning("thefuzz not installed, skipping fuzzy matching")
             return None
-
-        from inventory.models import Product
 
         global_mappings = ToastItemMapping.objects.filter(
             store__isnull=True,
@@ -510,8 +712,7 @@ class ToastEmailParser:
             return None
 
         choices = {
-            mapping.toast_item_name: mapping.product
-            for mapping in global_mappings
+            mapping.toast_item_name: mapping.product for mapping in global_mappings
         }
 
         if not choices:
@@ -542,13 +743,18 @@ class ToastEmailParser:
         return None
 
     def _generate_idempotency_hash(
-        self, store_name: Optional[str], sales_date: Optional[str], line_items: List[dict]
+        self,
+        store_name: Optional[str],
+        sales_date: Optional[str],
+        line_items: List[dict],
     ) -> str:
         """Generate idempotency hash per C4 spec: (store, date_range, line_items)."""
         hash_data = f"{store_name or ''}|{sales_date or ''}"
         sorted_items = sorted(line_items, key=lambda x: x["item_name"])
         for item in sorted_items:
-            hash_data += f"|{item['item_name']}:{item['quantity_sold']}:{item['revenue']}"
+            hash_data += (
+                f"|{item['item_name']}:{item['quantity_sold']}:{item['revenue']}"
+            )
         return hashlib.sha256(hash_data.encode()).hexdigest()[:32]
 
     def _create_demand_signals(
@@ -576,7 +782,9 @@ class ToastEmailParser:
                     location=location,
                     client=client,
                     quantity_sold=item["quantity_sold"],
-                    revenue=Decimal(str(item["revenue"])) if item.get("revenue") else None,
+                    revenue=Decimal(str(item["revenue"]))
+                    if item.get("revenue")
+                    else None,
                     sales_date=toast_record.sales_date or timezone.now().date(),
                     source=DemandSignal.SourceType.TOAST,
                     source_email=toast_record,
@@ -586,12 +794,17 @@ class ToastEmailParser:
                 )
                 demands_created += 1
             except Exception as e:
-                logger.error(f"Failed to create DemandSignal for product {item['product'].id}: {e}")
+                logger.error(
+                    f"Failed to create DemandSignal for product {item['product'].id}: {e}"
+                )
 
         return demands_created
 
     def _create_unmapped_item_actions(
-        self, unmapped_items: List[dict], toast_record: ToastSalesEmail, gmail_email: GmailEmail
+        self,
+        unmapped_items: List[dict],
+        toast_record: ToastSalesEmail,
+        gmail_email: GmailEmail,
     ):
         """
         Log unmapped items for review by Bravo agent.

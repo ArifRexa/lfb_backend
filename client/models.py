@@ -1107,14 +1107,27 @@ class RestockSuggestion(ModelMixin):
         anchor = self.email_sent_at or self.pending_at
         return timezone.now() > anchor + timedelta(seconds=RESTOCK_LINK_MAX_AGE_SECONDS)
 
+    def on_status_approved(self):
+        from client.services.restock_suggestion import (
+            create_co_order_from_restock_suggestion,
+        )
+
+        self.items = self._default_accepted_quantities(self.items)
+        co = create_co_order_from_restock_suggestion(self)
+        if co:
+            self.customer_order = co
+
+        # Persist approval side effects without re-entering save(), which
+        # rejects item changes once status is already approved.
+        type(self).objects.filter(pk=self.pk).update(
+            items=self.items,
+            customer_order_id=self.customer_order_id,
+            updated_at=timezone.now(),
+        )
+
     @transaction.atomic
     def save(self, *args, **kwargs):
-        from client.services.restock_suggestion import (
-            ACTIVE_RESTOCK_STATUSES,
-            consume_restock_suggestion_inventory,
-            create_co_order_from_restock_suggestion,
-            synchronize_restock_reservations,
-        )
+        from client.services.restock_suggestion import ACTIVE_RESTOCK_STATUSES
 
         adding = self._state.adding
         previous = None
@@ -1138,7 +1151,8 @@ class RestockSuggestion(ModelMixin):
                 "A new restock suggestion must start in an active status."
             )
 
-        self.items = self._default_accepted_quantities(self.items)
+        if adding:
+            self.items = self._default_accepted_quantities(self.items)
 
         if previous is not None:
             status_changed = self.status != previous.status
@@ -1174,47 +1188,6 @@ class RestockSuggestion(ModelMixin):
 
         super().save(*args, **kwargs)
 
-        previous_items = previous.items if previous is not None else []
-        previous_status = previous.status if previous is not None else None
-        items_changed = previous is not None and self.items != previous.items
-
-        if adding:
-            self.items = synchronize_restock_reservations(
-                self,
-                previous_items=[],
-                creating=True,
-            )
-        elif self.status == self.RestockSuggestionStatusChoices.APPROVED and (
-            previous_status != self.status
-        ):
-            if items_changed:
-                self.items = synchronize_restock_reservations(
-                    self,
-                    previous_items=previous_items,
-                )
-            consume_restock_suggestion_inventory(self)
-            self.items = synchronize_restock_reservations(
-                self,
-                previous_items=self.items,
-                release=True,
-            )
-            self.customer_order = create_co_order_from_restock_suggestion(self)
-        elif self.status == self.RestockSuggestionStatusChoices.REJECTED and (
-            previous_status != self.status
-        ):
-            self.items = synchronize_restock_reservations(
-                self,
-                previous_items=previous_items,
-                release=True,
-            )
-        elif self.status in ACTIVE_RESTOCK_STATUSES and items_changed:
-            self.items = synchronize_restock_reservations(
-                self,
-                previous_items=previous_items,
-            )
-
-        side_effect_updates = {"items": self.items, "updated_at": timezone.now()}
-        if self.customer_order_id:
-            side_effect_updates["customer_order_id"] = self.customer_order_id
-        type(self).objects.filter(pk=self.pk).update(**side_effect_updates)
-        self._old_status = self.status
+        old_status, self._old_status = self._old_status, self.status
+        if old_status != self.status and hasattr(self, f"on_status_{self.status}"):
+            getattr(self, f"on_status_{self.status}")()

@@ -44,11 +44,8 @@ class OrderItemSerializer(BaseModelSerializer):
 
     @staticmethod
     def quantity_at_or_above_moq(product, quantity: int) -> int:
-        """Raise a positive restock recommendation to the configured MOQ."""
-        minimum = product.minimum_order_quantity
-        if quantity > 0 and minimum and quantity < minimum:
-            return minimum
-        return quantity
+        """Return the larger of sold quantity and the configured MOQ."""
+        return max(int(product.minimum_order_quantity or 0), int(quantity))
 
     def validate(self, attrs):
         quantity = attrs.get("quantity", getattr(self.instance, "quantity", None))

@@ -68,8 +68,7 @@ def build_restock_email(
 ):
     """Build the client restock email from one store's extracted sales data."""
     client_email = (
-        getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", "")
-        or client.email
+        getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", "") or client.email
     )
     store_name = str(store_name).strip()
     escaped_store_name = escape(store_name)
@@ -95,9 +94,7 @@ def build_restock_email(
         first_row_padding = "24px" if index == 0 else "15px"
         border = "none" if index == len(displayed_items) - 1 else "1px solid #252422"
         product_color = "#EFEDE8" if should_restock else "#A8A399"
-        restock_value = (
-            escape(str(suggested_quantity)) if should_restock else "&mdash;"
-        )
+        restock_value = escape(str(suggested_quantity)) if should_restock else "&mdash;"
         restock_color = "#FF3D10" if should_restock else "#6A655C"
 
         item_rows.append(
@@ -109,9 +106,6 @@ def build_restock_email(
               <td width="54" align="right" style="padding:{first_row_padding} 10px 15px;background:{background};border-bottom:{border};font-family:{BODY_FONT};font-size:14px;color:#A8A399;">
                 {escape(str(quantity))}
               </td>
-              <td width="76" align="right" style="padding:{first_row_padding} 10px 15px;background:{background};border-bottom:{border};font-family:{BODY_FONT};font-size:14px;color:#6A655C;white-space:nowrap;">
-                &mdash;
-              </td>
               <td width="72" align="right" class="rowpadr" style="padding:{first_row_padding} 44px 15px 10px;background:{background};border-bottom:{border};white-space:nowrap;">
                 <span style="font-family:{BODY_FONT};font-size:14px;color:{restock_color};">{restock_value}</span>
               </td>
@@ -120,7 +114,7 @@ def build_restock_email(
         )
 
     item_rows_html = "".join(item_rows) or (
-        f'<tr><td colspan="4" style="padding:24px 48px;font-family:{BODY_FONT};'
+        f'<tr><td colspan="3" style="padding:24px 48px;font-family:{BODY_FONT};'
         'font-size:14px;color:#6A655C;">No product detail found.</td></tr>'
     )
     approve_url = build_restock_approval_url(restock_suggestion)
@@ -216,16 +210,10 @@ def build_restock_email(
                     <tr>
                       <td class="rowpadl" style="padding:0 10px 18px 44px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">PRODUCT</td>
                       <td width="54" align="right" style="padding:0 10px 18px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">SOLD</td>
-                      <td width="76" align="right" style="padding:0 10px 18px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;white-space:nowrap;">EST. STOCK</td>
                       <td width="72" align="right" class="rowpadr" style="padding:0 44px 18px 10px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">RESTOCK</td>
                     </tr>
                     {item_rows_html}
                   </table>
-                </td>
-              </tr>
-              <tr>
-                <td class="pad" style="padding:18px 48px 0;font-family:{DISPLAY_FONT};font-size:13px;line-height:1.65;color:#6A655C;">
-                  Stock figures are estimates. A dash means no stock estimate or reorder quantity is available for that item.
                 </td>
               </tr>
 
@@ -297,7 +285,12 @@ def send_sales_report_restock_emails(email_contexts: list[dict]) -> None:
     try:
         send_gmail_emails(emails)
         RestockSuggestion.objects.filter(
-            id__in=[context["restock_suggestion"].id for context in email_contexts]
-        ).update(email_sent_at=timezone.now())
+            id__in=[context["restock_suggestion"].id for context in email_contexts],
+            status=RestockSuggestion.RestockSuggestionStatusChoices.PENDING,
+        ).update(
+            status=RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+            email_sent_at=timezone.now(),
+            updated_at=timezone.now(),
+        )
     except Exception:
         logger.exception("Failed to send sales report restock emails")
