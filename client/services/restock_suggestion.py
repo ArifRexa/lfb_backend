@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from collections import defaultdict
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
@@ -12,6 +13,7 @@ from django.db.models import Q
 from django.utils import timezone
 from environs import Env
 from rest_framework.exceptions import ValidationError
+from rest_framework_simplejwt.tokens import AccessToken
 
 from client.constants import RESTOCK_LINK_MAX_AGE_SECONDS
 from client.models import Order as COrder
@@ -56,10 +58,23 @@ def build_restock_action_token(restock_suggestion, action: str) -> str:
     )
 
 
+def build_restock_access_token(restock_suggestion) -> str:
+    token = AccessToken.for_user(restock_suggestion.client)
+    token.set_exp(from_time=timezone.now(), lifetime=timedelta(days=7))
+    return str(token)
+
+
 def build_restock_action_url(restock_suggestion, action: str) -> str:
     frontend_url = _get_frontend_url()
     token = build_restock_action_token(restock_suggestion, action)
-    query = urlencode({"action": action, "token": token})
+    access_token = build_restock_access_token(restock_suggestion)
+    query = urlencode(
+        {
+            "action": action,
+            "token": token,
+            "access_token": access_token,
+        }
+    )
     return f"{frontend_url}/restock-suggestion/{restock_suggestion.id}/?{query}"
 
 
