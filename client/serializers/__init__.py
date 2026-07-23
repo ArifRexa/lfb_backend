@@ -333,7 +333,6 @@ class RestockSuggestionSerializer(BaseModelSerializer):
         model = RestockSuggestion
         fields = "__all__"
         read_only_fields = [
-            "public_token",
             "customer_order",
             "pending_at",
             "review_at",

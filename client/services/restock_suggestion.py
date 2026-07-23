@@ -58,10 +58,9 @@ def build_restock_action_token(restock_suggestion, action: str) -> str:
 
 def build_restock_action_url(restock_suggestion, action: str) -> str:
     frontend_url = _get_frontend_url()
-    query = urlencode({"action": action})
-    return (
-        f"{frontend_url}/restock-suggestion/{restock_suggestion.public_token}/?{query}"
-    )
+    token = build_restock_action_token(restock_suggestion, action)
+    query = urlencode({"action": action, "token": token})
+    return f"{frontend_url}/restock-suggestion/{restock_suggestion.id}/?{query}"
 
 
 def build_restock_approval_url(restock_suggestion) -> str:
