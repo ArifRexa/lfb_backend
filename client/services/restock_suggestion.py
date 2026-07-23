@@ -275,31 +275,31 @@ def create_co_order_from_restock_suggestion(
             raise ValidationError({"items": [message]})
         quantities_by_product[product.pk] += accepted
         products_by_id[product.pk] = product
-
+    print("*** quantities_by_product:", quantities_by_product)  # Debugging line
     if not quantities_by_product:
         return None
 
-    restock_project = Project.objects.filter(
-        client=client,
-        name=f"Restock: {client.name}",
-    ).first()
-    if not restock_project:
-        restock_project = Project.objects.create(
-            client=client,
-            name=f"Restock: {client.name}",
-        )
+    # restock_project = Project.objects.filter(
+    #     client=client,
+    #     name=f"Restock: {client.name}",
+    # ).first()
+    # if not restock_project:
+    #     restock_project = Project.objects.create(
+    #         client=client,
+    #         name=f"Restock: {client.name}",
+    #     )
 
-    task = Task.objects.create(
-        project=restock_project,
-        name=f"Restock: {client.name}-{restock_suggestion.date}",
-        description="",
-        assignee=client,
-    )
+    # task = Task.objects.create(
+    #     project=restock_project,
+    #     name=f"Restock: {client.name}-{restock_suggestion.date}",
+    #     description="",
+    #     assignee=client,
+    # )
 
     corder = COrder(
         client=client,
         order_date=timezone.now(),
-        task=task,
+        # task=task,
     )
     co_items = []
     for product_id, quantity in quantities_by_product.items():
