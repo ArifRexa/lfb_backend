@@ -218,7 +218,7 @@ class Migration(migrations.Migration):
         ("client", "0054_alter_restocksuggestion_date"),
         (
             "inventory",
-            "0021_location_height_location_length_location_max_weight_and_more",
+            "0022_product_dynamic_cost",
         ),
     ]
 
