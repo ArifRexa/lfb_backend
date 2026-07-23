@@ -11,7 +11,7 @@ from app.utils.serializers import BaseModelSerializer
 from inventory.constants import MovementTypeChoices, VariantTypeChoices
 from inventory.models import Product, StockMovement
 from purchase_order.constants import OrderStatusChoices
-from purchase_order.models import OrderItem
+from purchase_order.models import Order, OrderItem
 from purchase_order.models.receive_shipment import ReceiveShipment, ReceiveShipmentItem
 from user.constants import UserRoleChoices
 from user.models import User
@@ -199,3 +199,25 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
         self._upsert_items(items)
         self._create_stock_movements(items)
         return receive_shipment
+
+
+class ReceiveShipmentPOSerializer(BaseModelSerializer):
+    has_receive_shipments = serializers.BooleanField(read_only=True)
+    vendor = serializers.JSONField(read_only=True)
+    count_items = serializers.IntegerField(read_only=True)
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "code",
+            "name",
+            "vendor",
+            "has_receive_shipments",
+            "tracking_number",
+            "due_date",
+            "out_for_delivery_at",
+            "due_date",
+            "count_items",
+            "ship_via",
+        ]

@@ -52,7 +52,9 @@ class OrderItemFilterSet(BaseModelFilterSet):
     def filter_by_product_supplier(self, queryset, name, value):
         if value:
             return queryset.filter(
-                Q(product__supplier=value) | Q(product__parent__supplier=value)
+                Q(product__supplier=value)
+                | Q(product__parent__supplier=value)
+                | Q(product__parent__parent__supplier=value)
             )
 
     def filter_is_order_completed(self, queryset, name, value):
