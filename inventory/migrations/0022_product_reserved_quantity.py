@@ -215,7 +215,7 @@ def reverse_active_restock_reservations(apps, schema_editor):
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("client", "0055_restocksuggestion_public_token"),
+        ("client", "0054_alter_restocksuggestion_date"),
         (
             "inventory",
             "0021_location_height_location_length_location_max_weight_and_more",
