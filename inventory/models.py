@@ -134,8 +134,31 @@ class ProductModelQuerySet(ModelQuerySet):
             .annotate(total=Count("id"))
             .values("total")[:1]
         )
+        reserved_variants = (
+            Product.objects.filter(parent_id=OuterRef("pk"))
+            .values("parent_id")
+            .annotate(total=Sum("reserved_quantity"))
+            .values("total")[:1]
+        )
+        reserved_sub_variants = (
+            Product.objects.filter(parent__parent_id=OuterRef("pk"))
+            .values("parent__parent_id")
+            .annotate(total=Sum("reserved_quantity"))
+            .values("total")[:1]
+        )
         return self.annotate(
             total_quantity=qty_variants + qty_sub_variants,
+            total_reserved_quantity=(
+                F("reserved_quantity")
+                + Coalesce(
+                    Subquery(reserved_variants, output_field=IntegerField()),
+                    Value(0),
+                )
+                + Coalesce(
+                    Subquery(reserved_sub_variants, output_field=IntegerField()),
+                    Value(0),
+                )
+            ),
             count_variant=Coalesce(
                 Subquery(variant_count, output_field=IntegerField()),
                 Value(0),
@@ -397,6 +420,12 @@ class Product(ModelMixin):
         help_text="Minimum order quantity for the product",
     )
 
+    reserved_quantity = models.PositiveIntegerField(
+        default=0,
+        editable=False,
+        help_text="Quantity reserved by pending restock suggestions",
+    )
+
     case_info = SchemaField(
         schema=ProductCaseInfoSchema,
         help_text="Case information for the product",
@@ -520,14 +549,21 @@ class Product(ModelMixin):
             return 0
         if self.parent_id is None:
             total = (
-                InventoryLocation.objects.filter(product__parent_id=self.id)
+                InventoryLocation.objects.filter(
+                    Q(product__parent_id=self.id)
+                    | Q(product__parent__parent_id=self.id)
+                )
                 .aggregate(total=Sum("quantity"))
                 .get("total")
                 or 0
             )
         else:
             total = (
-                self.inventory_locations.aggregate(total=Sum("quantity")).get("total")
+                InventoryLocation.objects.filter(
+                    Q(product_id=self.id) | Q(product__parent_id=self.id)
+                )
+                .aggregate(total=Sum("quantity"))
+                .get("total")
                 or 0
             )
         self._quantity_cache = int(total or 0)
@@ -541,6 +577,10 @@ class Product(ModelMixin):
             return
         self._quantity_cache = int(value)
         self.__dict__["quantity"] = self._quantity_cache
+
+    @property
+    def available_quantity(self) -> int:
+        return self.quantity - self.reserved_quantity
 
     def _create_low_stock_task_and_notification(self, managers):
         from project.models import Task

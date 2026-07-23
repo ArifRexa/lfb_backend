@@ -126,7 +126,8 @@ def process_toast_email_task(email_id: int):
     Process a Gmail email as a Toast Daily Sales Summary.
 
     Detects if the email is a Toast sales summary email and processes it
-    to create DemandSignal records for the replenishment system.
+    to create client restock suggestions from structured spreadsheet reports,
+    with DemandSignal records retained as the fallback for legacy inline CSVs.
 
     Args:
         email_id: Database ID of the GmailEmail to process

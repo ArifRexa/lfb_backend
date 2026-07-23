@@ -50,11 +50,35 @@ def _positive_quantity(value) -> bool:
 
 
 def _suggestions_by_product(restock_suggestion) -> dict[str, dict]:
+    from inventory.models import Product
+
+    rows = getattr(restock_suggestion, "items", []) or []
+    product_ids = set()
+    for row in rows:
+        try:
+            product_ids.add(int(row.get("product_id")))
+        except (AttributeError, TypeError, ValueError):
+            continue
+
+    products = {
+        product.id: product
+        for product in Product.objects.filter(pk__in=product_ids).prefetch_related(
+            "inventory_locations",
+            "variants__inventory_locations",
+        )
+    }
     suggestions = {}
-    for row in getattr(restock_suggestion, "items", []) or []:
+    for row in rows:
         product_name = str(row.get("product_name") or "").strip()
         if product_name:
-            suggestions[product_name.casefold()] = row
+            suggestion = dict(row)
+            try:
+                product = products.get(int(row.get("product_id")))
+            except (TypeError, ValueError):
+                product = None
+            if product is not None:
+                suggestion["available_quantity"] = product.available_quantity
+            suggestions[product_name.casefold()] = suggestion
     return suggestions
 
 
@@ -68,8 +92,7 @@ def build_restock_email(
 ):
     """Build the client restock email from one store's extracted sales data."""
     client_email = (
-        getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", "")
-        or client.email
+        getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", "") or client.email
     )
     store_name = str(store_name).strip()
     escaped_store_name = escape(store_name)
@@ -90,15 +113,20 @@ def build_restock_email(
     for index, (item_name, quantity) in enumerate(displayed_items):
         suggestion = suggestions.get(str(item_name).strip().casefold(), {})
         suggested_quantity = suggestion.get("quantity_suggested")
+        available_quantity = suggestion.get("available_quantity")
         should_restock = _positive_quantity(suggested_quantity)
         background = "#171716" if index % 2 == 0 else "#1C1C1A"
         first_row_padding = "24px" if index == 0 else "15px"
         border = "none" if index == len(displayed_items) - 1 else "1px solid #252422"
         product_color = "#EFEDE8" if should_restock else "#A8A399"
-        restock_value = (
-            escape(str(suggested_quantity)) if should_restock else "&mdash;"
-        )
+        restock_value = escape(str(suggested_quantity)) if should_restock else "&mdash;"
         restock_color = "#FF3D10" if should_restock else "#6A655C"
+        available_value = (
+            escape(str(available_quantity))
+            if available_quantity is not None
+            else "&mdash;"
+        )
+        available_color = "#EFEDE8" if available_quantity is not None else "#6A655C"
 
         item_rows.append(
             f"""
@@ -110,7 +138,7 @@ def build_restock_email(
                 {escape(str(quantity))}
               </td>
               <td width="76" align="right" style="padding:{first_row_padding} 10px 15px;background:{background};border-bottom:{border};font-family:{BODY_FONT};font-size:14px;color:#6A655C;white-space:nowrap;">
-                &mdash;
+                <span style="color:{available_color};">{available_value}</span>
               </td>
               <td width="72" align="right" class="rowpadr" style="padding:{first_row_padding} 44px 15px 10px;background:{background};border-bottom:{border};white-space:nowrap;">
                 <span style="font-family:{BODY_FONT};font-size:14px;color:{restock_color};">{restock_value}</span>
@@ -216,7 +244,7 @@ def build_restock_email(
                     <tr>
                       <td class="rowpadl" style="padding:0 10px 18px 44px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">PRODUCT</td>
                       <td width="54" align="right" style="padding:0 10px 18px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">SOLD</td>
-                      <td width="76" align="right" style="padding:0 10px 18px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;white-space:nowrap;">EST. STOCK</td>
+                      <td width="76" align="right" style="padding:0 10px 18px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;white-space:nowrap;">AVAILABLE</td>
                       <td width="72" align="right" class="rowpadr" style="padding:0 44px 18px 10px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">RESTOCK</td>
                     </tr>
                     {item_rows_html}
@@ -225,7 +253,7 @@ def build_restock_email(
               </tr>
               <tr>
                 <td class="pad" style="padding:18px 48px 0;font-family:{DISPLAY_FONT};font-size:13px;line-height:1.65;color:#6A655C;">
-                  Stock figures are estimates. A dash means no stock estimate or reorder quantity is available for that item.
+                  Available stock is current inventory less units reserved by pending suggestions. A dash means no matched inventory item is available.
                 </td>
               </tr>
 
@@ -297,7 +325,12 @@ def send_sales_report_restock_emails(email_contexts: list[dict]) -> None:
     try:
         send_gmail_emails(emails)
         RestockSuggestion.objects.filter(
-            id__in=[context["restock_suggestion"].id for context in email_contexts]
-        ).update(email_sent_at=timezone.now())
+            id__in=[context["restock_suggestion"].id for context in email_contexts],
+            status=RestockSuggestion.RestockSuggestionStatusChoices.PENDING,
+        ).update(
+            status=RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+            email_sent_at=timezone.now(),
+            updated_at=timezone.now(),
+        )
     except Exception:
         logger.exception("Failed to send sales report restock emails")
