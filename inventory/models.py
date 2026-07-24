@@ -416,7 +416,7 @@ class Product(ModelMixin):
     )
 
     minimum_order_quantity = models.PositiveIntegerField(
-        default=0,
+        default=1,
         help_text="Minimum order quantity for the product",
     )
 
