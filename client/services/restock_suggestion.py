@@ -74,7 +74,7 @@ def build_restock_action_url(restock_suggestion, action: str) -> str:
             "access_token": access_token,
         }
     )
-    return f"{frontend_url}/restock-suggestion/{restock_suggestion.id}/?{query}"
+    return f"{frontend_url}/client/restock-suggestions/{restock_suggestion.id}/?{query}"
 
 
 def build_restock_approval_url(restock_suggestion) -> str:
