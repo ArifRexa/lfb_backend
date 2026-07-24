@@ -294,3 +294,71 @@ def send_sales_report_restock_emails(email_contexts: list[dict]) -> None:
         )
     except Exception:
         logger.exception("Failed to send sales report restock emails")
+
+
+def _week_key_from_store_info(last_week_sells_info) -> str | None:
+    """Best-effort week label for the email header (items come from the suggestion)."""
+    if not isinstance(last_week_sells_info, dict) or not last_week_sells_info:
+        return None
+
+    # Legacy flat shape from older notebook exports.
+    if last_week_sells_info.get("week") and isinstance(
+        last_week_sells_info.get("items"), dict
+    ):
+        return str(last_week_sells_info["week"])
+
+    return str(next(reversed(list(last_week_sells_info.keys()))))
+
+
+def _items_from_restock_suggestion(restock_suggestion) -> dict:
+    items = {}
+    for row in getattr(restock_suggestion, "items", []) or []:
+        product_name = str(row.get("product_name") or "").strip()
+        if product_name:
+            items[product_name] = row.get("quantity_sold")
+    return items
+
+
+def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
+    """Build and send the restock email for a single existing suggestion."""
+    from client.models import AdditionalStoreInfo
+
+    try:
+        store_info = AdditionalStoreInfo.objects.get(client=restock_suggestion.client)
+    except AdditionalStoreInfo.DoesNotExist as exc:
+        raise ValueError(
+            "Additional store info is missing for this restock suggestion's client."
+        ) from exc
+
+    items = _items_from_restock_suggestion(restock_suggestion)
+    if not items:
+        raise ValueError("No sold items found to include in the restock email.")
+
+    week_key = _week_key_from_store_info(store_info.last_week_sells_info)
+    if not week_key:
+        week_key = (
+            restock_suggestion.date.isoformat()
+            if restock_suggestion.date
+            else "Restock report"
+        )
+
+    email = build_restock_email(
+        client=restock_suggestion.client,
+        store_name=store_info.store_name,
+        week_key=week_key,
+        items=items,
+        restock_suggestion=restock_suggestion,
+    )
+    send_gmail_emails([email])
+    now = timezone.now()
+    RestockSuggestion.objects.filter(id=restock_suggestion.id).update(
+        status=RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+        email_sent_at=now,
+        updated_at=now,
+    )
+    restock_suggestion.status = (
+        RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT
+    )
+    restock_suggestion.email_sent_at = now
+    restock_suggestion.updated_at = now
+    return restock_suggestion

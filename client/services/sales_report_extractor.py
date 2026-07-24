@@ -296,9 +296,11 @@ def persist_sales_report(extracted: dict) -> dict:
             }
         )
 
-    transaction.on_commit(
-        lambda contexts=email_contexts: send_sales_report_restock_emails(contexts)
-    )
+    # Auto-send muted: restocks are still created; send via
+    # POST /api/v1/client/restock-suggestions/{id}/send-email/ instead.
+    # transaction.on_commit(
+    #     lambda contexts=email_contexts: send_sales_report_restock_emails(contexts)
+    # )
 
     return {
         "week_key": week_key,
