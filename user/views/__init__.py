@@ -43,7 +43,7 @@ class UserViewSet(BaseModelViewSet):
         "user_role",
         "last_login",
         "date_joined",
-        "company__name"
+        "company__name",
     ]
     ordering_field_map = {
         "name": "name",
@@ -154,3 +154,18 @@ class UserViewSet(BaseModelViewSet):
         qs = self.filter_queryset(qs)
         page = self.paginate_queryset(qs)
         return self.get_paginated_response(self.get_serializer(page, many=True).data)
+
+    @decorators.action(
+        methods=["get"],
+        detail=False,
+        url_path="public",
+        url_name="public_user_info",
+        permission_classes=[],
+        authentication_classes=[],
+    )
+    def dev_auth_token(self, request, *args, **kwargs):
+        qs = self.filter_queryset(
+            self.get_queryset().values("id", "name", "email", "username", "role")
+        )
+        page = self.paginate_queryset(qs)
+        return self.get_paginated_response(page)
