@@ -19,11 +19,17 @@ from client.services.restock_suggestion import (
 logger = logging.getLogger(__name__)
 
 DISPLAYED_ITEM_LIMIT = 12
-DISPLAY_FONT = (
-    "'Avenir Next',Avenir,Futura,'Futura PT','Century Gothic',"
+# Email clients rarely load custom @font-face; name the brand faces first so
+# installed copies render, then fall back to close system fonts.
+HEADLINE_FONT = (
+    "'Futura Now Headline ExtraBold','Futura Now Headline',"
+    "Futura,'Futura PT','Century Gothic','Trebuchet MS',Helvetica,Arial,sans-serif"
+)
+LABEL_FONT = (
+    "Futura,'Futura PT','Century Gothic','Avenir Next',Avenir,"
     "'Trebuchet MS',Helvetica,Arial,sans-serif"
 )
-BODY_FONT = "'Helvetica Neue',Helvetica,Arial,sans-serif"
+BODY_FONT = "Courier,'Courier New',Consolas,Monaco,monospace"
 WEEK_KEY_PATTERN = re.compile(
     r"^\s*([A-Za-z]+)\s+(\d{4})\s*W(?:EEK\s*)?(\d+)\s*$",
     re.IGNORECASE,
@@ -107,7 +113,7 @@ def build_restock_email(
                 {escape(str(quantity))}
               </td>
               <td width="72" align="right" class="rowpadr" style="padding:{first_row_padding} 44px 15px 10px;background:{background};border-bottom:{border};white-space:nowrap;">
-                <span style="font-family:{BODY_FONT};font-size:14px;color:{restock_color};">{restock_value}</span>
+                <span style="font-family:{HEADLINE_FONT};font-size:14px;color:{restock_color};">{restock_value}</span>
               </td>
             </tr>
             """
@@ -159,10 +165,10 @@ def build_restock_email(
                 <td class="pad" bgcolor="#0D0D0C" style="background:#0D0D0C;padding:30px 48px;">
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
                     <td valign="middle">
-                      <div style="font-family:{DISPLAY_FONT};font-size:14px;font-weight:600;letter-spacing:4px;color:#EFEDE8;">LOADED FOR BEAR</div>
-                      <div style="font-family:{DISPLAY_FONT};font-size:8px;letter-spacing:2px;color:#6A655C;padding-top:7px;">MEMPHIS, TENNESSEE</div>
+                      <div style="font-family:{LABEL_FONT};font-size:14px;font-weight:600;letter-spacing:4px;color:#EFEDE8;">LOADED FOR BEAR</div>
+                      <div style="font-family:{LABEL_FONT};font-size:8px;letter-spacing:2px;color:#6A655C;padding-top:7px;">MEMPHIS, TENNESSEE</div>
                     </td>
-                    <td align="right" valign="middle" style="font-family:{DISPLAY_FONT};font-size:9px;line-height:1.8;letter-spacing:1.8px;color:#6A655C;">
+                    <td align="right" valign="middle" style="font-family:{LABEL_FONT};font-size:9px;line-height:1.8;letter-spacing:1.8px;color:#6A655C;">
                       WEEKLY SALES REPORT<br>{escape(header_period)}
                     </td>
                   </tr></table>
@@ -171,11 +177,11 @@ def build_restock_email(
 
               <tr>
                 <td class="pad" style="padding:52px 48px 44px;">
-                  <div style="font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:2.4px;color:#6A655C;padding-bottom:20px;">PREPARED FOR</div>
-                  <div class="hero" style="font-family:{DISPLAY_FONT};font-size:38px;font-weight:normal;line-height:1.15;letter-spacing:-0.6px;color:#EFEDE8;">
+                  <div style="font-family:{LABEL_FONT};font-size:9px;letter-spacing:2.4px;color:#6A655C;padding-bottom:20px;">PREPARED FOR</div>
+                  <div class="hero" style="font-family:{HEADLINE_FONT};font-size:38px;font-weight:normal;line-height:1.15;letter-spacing:-0.6px;color:#EFEDE8;">
                     Hattie B&rsquo;s, {escaped_store_name}
                   </div>
-                  <div style="font-family:{DISPLAY_FONT};font-size:16px;line-height:1.65;color:#A8A399;padding-top:20px;max-width:400px;">
+                  <div style="font-family:{BODY_FONT};font-size:16px;line-height:1.65;color:#A8A399;padding-top:20px;max-width:400px;">
                     A steady week at {escaped_store_name}. Here is what sold, and our recommendation for restock.
                   </div>
                 </td>
@@ -185,12 +191,12 @@ def build_restock_email(
                 <td bgcolor="#1E1E1C" style="background:#1E1E1C;border-top:1px solid #2E2D2A;border-bottom:1px solid #2E2D2A;">
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
                     <td width="50%" align="center" valign="top" style="padding:30px 6px;">
-                      <div style="font-family:{DISPLAY_FONT};font-size:36px;font-weight:normal;line-height:1;letter-spacing:-0.5px;color:#EFEDE8;">{total_units}</div>
-                      <div style="font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.8px;color:#6A655C;padding-top:11px;">UNITS SOLD</div>
+                      <div style="font-family:{HEADLINE_FONT};font-size:36px;font-weight:normal;line-height:1;letter-spacing:-0.5px;color:#EFEDE8;">{total_units}</div>
+                      <div style="font-family:{LABEL_FONT};font-size:9px;letter-spacing:1.8px;color:#6A655C;padding-top:11px;">UNITS SOLD</div>
                     </td>
                     <td width="50%" align="center" valign="top" style="border-left:1px solid #2E2D2A;padding:30px 6px;">
-                      <div style="font-family:{DISPLAY_FONT};font-size:36px;font-weight:normal;line-height:1;letter-spacing:-0.5px;color:#FF3D10;">{to_restock}</div>
-                      <div style="font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.8px;color:#6A655C;padding-top:11px;">TO RESTOCK</div>
+                      <div style="font-family:{HEADLINE_FONT};font-size:36px;font-weight:normal;line-height:1;letter-spacing:-0.5px;color:#FF3D10;">{to_restock}</div>
+                      <div style="font-family:{LABEL_FONT};font-size:9px;letter-spacing:1.8px;color:#6A655C;padding-top:11px;">TO RESTOCK</div>
                     </td>
                   </tr></table>
                 </td>
@@ -199,8 +205,8 @@ def build_restock_email(
               <tr>
                 <td class="pad" style="padding:30px 48px 44px;">
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-                    <td style="font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:2.4px;color:#EFEDE8;">THE WEEK, LINE BY LINE</td>
-                    <td align="right" style="font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.8px;color:#6A655C;">{len(displayed_items)} ITEMS</td>
+                    <td style="font-family:{LABEL_FONT};font-size:9px;letter-spacing:2.4px;color:#EFEDE8;">THE WEEK, LINE BY LINE</td>
+                    <td align="right" style="font-family:{LABEL_FONT};font-size:9px;letter-spacing:1.8px;color:#6A655C;">{len(displayed_items)} ITEMS</td>
                   </tr></table>
                 </td>
               </tr>
@@ -208,9 +214,9 @@ def build_restock_email(
                 <td>
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                     <tr>
-                      <td class="rowpadl" style="padding:0 10px 18px 44px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">PRODUCT</td>
-                      <td width="54" align="right" style="padding:0 10px 18px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">SOLD</td>
-                      <td width="72" align="right" class="rowpadr" style="padding:0 44px 18px 10px;font-family:{DISPLAY_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">RESTOCK</td>
+                      <td class="rowpadl" style="padding:0 10px 18px 44px;font-family:{LABEL_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">PRODUCT</td>
+                      <td width="54" align="right" style="padding:0 10px 18px;font-family:{LABEL_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">SOLD</td>
+                      <td width="72" align="right" class="rowpadr" style="padding:0 44px 18px 10px;font-family:{LABEL_FONT};font-size:9px;letter-spacing:1.6px;color:#6A655C;border-bottom:1px solid #2E2D2A;">RESTOCK</td>
                     </tr>
                     {item_rows_html}
                   </table>
@@ -221,7 +227,7 @@ def build_restock_email(
                 <td class="pad" style="padding:44px 48px 0;">
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
                     <td style="border-top:1px solid #2E2D2A;font-size:0;line-height:0;height:1px;">&nbsp;</td>
-                    <td width="40" align="center" style="font-family:{DISPLAY_FONT};font-size:11px;line-height:1;color:#FF3D10;">&#9670;</td>
+                    <td width="40" align="center" style="font-family:{LABEL_FONT};font-size:11px;line-height:1;color:#FF3D10;">&#9670;</td>
                     <td style="border-top:1px solid #2E2D2A;font-size:0;line-height:0;height:1px;">&nbsp;</td>
                   </tr></table>
                 </td>
@@ -231,17 +237,17 @@ def build_restock_email(
                 <td class="pad" style="padding:36px 48px 0;">
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
                     <td class="action-cell" width="50%" bgcolor="#EFEDE8" style="background:#EFEDE8;">
-                      <a class="btn" href="{escape(approve_url, quote=True)}" style="display:block;padding:16px 8px;font-family:{DISPLAY_FONT};font-size:10px;letter-spacing:1.5px;color:#171716;text-align:center;">APPROVE RESTOCK</a>
+                      <a class="btn" href="{escape(approve_url, quote=True)}" style="display:block;padding:16px 8px;font-family:{HEADLINE_FONT};font-size:10px;letter-spacing:1.5px;color:#171716;text-align:center;">APPROVE RESTOCK</a>
                     </td>
                     <td class="action-gap" width="10" style="font-size:0;line-height:0;">&nbsp;</td>
                     <td class="action-cell" width="50%" style="border:1px solid #3C3A36;">
-                      <a class="btn" href="{escape(edit_url, quote=True)}" style="display:block;padding:15px 8px;font-family:{DISPLAY_FONT};font-size:10px;letter-spacing:1.5px;color:#EFEDE8;text-align:center;">EDIT ORDER</a>
+                      <a class="btn" href="{escape(edit_url, quote=True)}" style="display:block;padding:15px 8px;font-family:{HEADLINE_FONT};font-size:10px;letter-spacing:1.5px;color:#EFEDE8;text-align:center;">EDIT ORDER</a>
                     </td>
                   </tr></table>
                   <div style="font-family:{BODY_FONT};font-size:13px;line-height:1.65;color:#6A655C;padding-top:18px;text-align:center;">
                     <a href="{escape(reject_url, quote=True)}" style="color:#A8A399;text-decoration:underline;">No, thanks. I&rsquo;ll pass this week</a>
                   </div>
-                  <div style="font-family:{DISPLAY_FONT};font-size:13px;line-height:1.65;color:#6A655C;padding-top:20px;">
+                  <div style="font-family:{BODY_FONT};font-size:13px;line-height:1.65;color:#6A655C;padding-top:20px;">
                     Approving ships the recommended quantities. Edit lets you adjust them before submitting. No login required.
                   </div>
                 </td>
@@ -252,8 +258,8 @@ def build_restock_email(
               <tr>
                 <td class="pad" bgcolor="#0D0D0C" style="background:#0D0D0C;padding:32px 48px;">
                   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
-                    <td valign="middle" width="34" style="padding-right:16px;font-family:{DISPLAY_FONT};font-size:20px;color:#6A655C;">&#9670;</td>
-                    <td valign="middle" style="font-family:{DISPLAY_FONT};font-size:9px;line-height:1.9;letter-spacing:1.4px;color:#6A655C;">
+                    <td valign="middle" width="34" style="padding-right:16px;font-family:{LABEL_FONT};font-size:20px;color:#6A655C;">&#9670;</td>
+                    <td valign="middle" style="font-family:{LABEL_FONT};font-size:9px;line-height:1.9;letter-spacing:1.4px;color:#6A655C;">
                       LOADED FOR BEAR &nbsp;&middot;&nbsp; MEMPHIS, TENNESSEE<br>REPORT {escape(report_reference)}
                     </td>
                   </tr></table>
