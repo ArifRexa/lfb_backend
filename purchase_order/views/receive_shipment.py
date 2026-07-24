@@ -5,9 +5,8 @@ from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import decorators
 
 from app.utils.views import BaseModelViewSet
-from client.models import Order
 from purchase_order.filters import OrderFilterSet, ReceiveShipmentItemFilterSet
-from purchase_order.models import ReceiveShipment
+from purchase_order.models import Order, ReceiveShipment
 from purchase_order.models.receive_shipment import ReceiveShipmentItem
 from purchase_order.serializers.receive_shipment import (
     ReceiveShipmentItemSerializer,
@@ -60,7 +59,7 @@ class ReceiveShipmentViewSet(BaseModelViewSet):
                         purchase_order=OuterRef("pk"),
                     )
                 ),
-                vendor=JSONObject(
+                _vendor=JSONObject(
                     id=F("vendor__id"),
                     name=F("vendor__name"),
                     vendor_type=F("vendor__vendor_type"),

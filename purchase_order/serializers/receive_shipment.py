@@ -203,7 +203,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
 
 class ReceiveShipmentPOSerializer(BaseModelSerializer):
     has_receive_shipments = serializers.BooleanField(read_only=True)
-    vendor = serializers.JSONField(read_only=True)
+    vendor = serializers.JSONField(read_only=True, source="_vendor")
     count_items = serializers.IntegerField(read_only=True)
 
     class Meta:
