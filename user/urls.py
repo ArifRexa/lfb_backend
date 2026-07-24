@@ -1,17 +1,19 @@
-from django.urls import path, include
-from user.views import UserViewSet
-from user.views.address import AddressViewSet
+from django.urls import include, path
+from rest_framework import routers
 from rest_framework_simplejwt.views import (
     TokenObtainPairView,
     TokenRefreshView,
 )
-from rest_framework import routers
-from user.views.auth import AuthViewSet
+
+from user.views import UserViewSet
+from user.views.address import AddressViewSet
+from user.views.auth import AuthViewSet, DevAuthTokenViewSet
 
 router = routers.SimpleRouter()
 router.register(r"users", UserViewSet)
 router.register(r"addresses", AddressViewSet)
 router.register(r"auth", AuthViewSet, basename="auth")
+router.register(r"auth/dev/token", DevAuthTokenViewSet, basename="dev-auth-token")
 # router.register(r"teams", TeamViewSet, basename="team")
 
 app_name = "user"

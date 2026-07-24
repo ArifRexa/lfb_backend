@@ -1,7 +1,10 @@
+from django.conf import settings
 from django.core.mail import send_mail
 from django.template.loader import render_to_string
 from rest_framework import serializers
-from django.conf import settings
+from rest_framework_simplejwt.tokens import RefreshToken
+
+from user.models import User
 from user.utils import (
     get_password_reset_token_for_email_or_username,
     reset_password_for_token,
@@ -52,3 +55,29 @@ class ResetPasswordSerializer(serializers.Serializer):
             validated_data["token"],
             validated_data["password"],
         )
+
+
+class EmailTokenSerializer(serializers.Serializer):
+    email = serializers.EmailField()
+
+    def validate(self, attrs):
+        email = attrs["email"]
+        try:
+            user = User.objects.get(email__iexact=email)
+        except User.DoesNotExist:
+            raise serializers.ValidationError(
+                {"email": "Unable to obtain token for this email."}
+            )
+        if not user.is_active:
+            raise serializers.ValidationError(
+                {"email": "Unable to obtain token for this email."}
+            )
+        attrs["user"] = user
+        return attrs
+
+    def create(self, validated_data):
+        refresh = RefreshToken.for_user(validated_data["user"])
+        return {
+            "refresh": str(refresh),
+            "access": str(refresh.access_token),
+        }

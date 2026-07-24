@@ -1,10 +1,57 @@
-from rest_framework import decorators, response
+from urllib.parse import urlparse
+
+from rest_framework import decorators, exceptions, response
 from rest_framework.viewsets import GenericViewSet
 
 from user.serializers.auth import (
-    SendResetPasswordEmailSerializer,
+    EmailTokenSerializer,
     ResetPasswordSerializer,
+    SendResetPasswordEmailSerializer,
 )
+
+
+class DevAuthTokenViewSet(GenericViewSet):
+    """
+    This view is used to get the email token for the development environment.
+    It is used to get the email token for the development environment.
+    """
+
+    ALLOWED_ORIGINS = {
+        "lfb-staging-api.new901.io",
+        "lfb.new901.io:5173",
+        "localhost:8000",
+    }
+    permission_classes = []
+    authentication_classes = []
+    serializer_class = EmailTokenSerializer
+
+    def _get_request_origin_host(self, request) -> str | None:
+        origin = request.META.get("HTTP_ORIGIN") or request.META.get("HTTP_REFERER")
+        if not origin:
+            return None
+        parsed = urlparse(origin)
+        if not parsed.netloc:
+            return None
+        return parsed.netloc.lower()
+
+    def _ensure_allowed_origin(self, request):
+        host = self._get_request_origin_host(request)
+        if not host or host not in self.ALLOWED_ORIGINS:
+            raise exceptions.PermissionDenied(
+                "Requests from this origin are not allowed."
+            )
+
+    @decorators.action(
+        methods=["post"],
+        detail=False,
+        url_path="email",
+        url_name="email",
+    )
+    def email(self, request):
+        self._ensure_allowed_origin(request)
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        return response.Response(serializer.save())
 
 
 class AuthViewSet(GenericViewSet):
@@ -22,7 +69,9 @@ class AuthViewSet(GenericViewSet):
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return response.Response(
-            {"message": "If an account exists with this email, a password reset link has been sent."}
+            {
+                "message": "If an account exists with this email, a password reset link has been sent."
+            }
         )
 
     @decorators.action(
