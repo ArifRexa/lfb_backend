@@ -781,7 +781,7 @@ def _fmt_currency(value) -> str:
     if value is None:
         return "$0.00"
     try:
-        return f"${Decimal(str(value)):,.2f}"
+        return f"${Decimal(str(value)):,.3f}"
     except Exception:
         return str(value)
 

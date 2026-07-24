@@ -29,7 +29,7 @@ from typing import Any
 from quoting.models import PricingRule, ShippingMarkupRule
 
 
-_TWO_PLACES = Decimal("0.01")
+_THREE_PLACES = Decimal("0.001")
 
 
 def _as_decimal(value: Any) -> Decimal:
@@ -41,7 +41,7 @@ def _as_decimal(value: Any) -> Decimal:
 
 
 def _quantize(value: Decimal) -> Decimal:
-    return value.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP)
+    return value.quantize(_THREE_PLACES, rounding=ROUND_HALF_UP)
 
 
 def price_line(line: dict) -> dict:

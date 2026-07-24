@@ -40,7 +40,7 @@ def _fmt_currency(value: Any, *, include_cents: bool = False) -> str:
     except (TypeError, ValueError):
         return str(value)
     if include_cents or dec != dec.to_integral_value():
-        return f"${dec:,.2f}"
+        return f"${dec:,.3f}"
     return f"${int(dec):,}"
 
 

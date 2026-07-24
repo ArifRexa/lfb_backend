@@ -57,7 +57,7 @@ class Opportunity(CodeModelMixin):
     )
     estimated_budget = models.DecimalField(
         max_digits=12,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
     )

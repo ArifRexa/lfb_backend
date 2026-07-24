@@ -172,7 +172,7 @@ class QuoteLineItemSerializer(serializers.ModelSerializer):
     def get_margin_amount(self, obj):
         revenue = obj.client_unit_price * obj.quantity
         cost = obj.assembled_cost * obj.quantity
-        return str((revenue - cost).quantize(Decimal("0.01")))
+        return str((revenue - cost).quantize(Decimal("0.001")))
 
     def get_margin_percent(self, obj):
         cost = obj.assembled_cost * obj.quantity
@@ -425,7 +425,7 @@ class QuoteSerializer(serializers.ModelSerializer):
             cost += sl.vendor_rate * sl.quantity
         margin = revenue - cost
         return {
-            "amount": str(margin.quantize(Decimal("0.01"))),
+            "amount": str(margin.quantize(Decimal("0.001"))),
             "percent": str(
                 (
                     (margin / cost * 100).quantize(Decimal("0.01"))
@@ -487,28 +487,28 @@ class QuoteListSerializer(serializers.ModelSerializer):
 class PriceCalcRequestSerializer(serializers.Serializer):
     category = serializers.CharField(default="shirts")
     blank_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=2, required=False, default=Decimal("0")
+        max_digits=16, decimal_places=3, required=False, default=Decimal("0")
     )
     print_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=2, required=False, default=Decimal("0")
+        max_digits=16, decimal_places=3, required=False, default=Decimal("0")
     )
     tagging_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=2, required=False, default=Decimal("0")
+        max_digits=16, decimal_places=3, required=False, default=Decimal("0")
     )
     decoration_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=2, required=False, default=Decimal("0")
+        max_digits=16, decimal_places=3, required=False, default=Decimal("0")
     )
     item_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=2, required=False, default=Decimal("0")
+        max_digits=16, decimal_places=3, required=False, default=Decimal("0")
     )
     range_price = serializers.DecimalField(
-        max_digits=16, decimal_places=2, required=False, allow_null=True
+        max_digits=16, decimal_places=3, required=False, allow_null=True
     )
     quantity = serializers.IntegerField(default=1)
 
 
 class ShippingCalcRequestSerializer(serializers.Serializer):
-    actual_cost = serializers.DecimalField(max_digits=16, decimal_places=2)
+    actual_cost = serializers.DecimalField(max_digits=16, decimal_places=3)
 
 
 class MerchItemMiniSerializer(serializers.ModelSerializer):

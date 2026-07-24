@@ -69,7 +69,7 @@ def convert_to_webp(value, quality=80) -> ContentFile | None:
 
 
 def as_money(v: Decimal):
-    return v.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return v.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
 
 def format_duration_hhmmss(value):

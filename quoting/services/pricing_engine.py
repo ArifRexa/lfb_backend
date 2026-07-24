@@ -179,7 +179,7 @@ class PricingEngine:
             client_price = cost_basis + value
         elif method == "percentage":
             client_price = (cost_basis * (1 + value)).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+                Decimal("0.001"), rounding=ROUND_HALF_UP
             )
         elif method == "fixed_price":
             client_price = value
@@ -220,7 +220,7 @@ class PricingEngine:
         rule = self._load_shipping_rule()
         client_shipping = (
             actual_cost * (1 + rule["percentage"]) + rule["flat_fee"]
-        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
         return {
             "client_shipping": client_shipping,
@@ -252,7 +252,7 @@ class PricingEngine:
         )
         pricing["quantity"] = quantity
         pricing["line_total"] = (pricing["client_unit_price"] * quantity).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+            Decimal("0.001"), rounding=ROUND_HALF_UP
         )
         pricing["product_id"] = product.pk
         pricing["product_name"] = product.name
@@ -576,7 +576,7 @@ class QuoteConverter:
                 
                 for service_line in services:
                     service_amount = (service_line.client_rate * service_line.quantity).quantize(
-                        Decimal("0.01"), rounding=ROUND_HALF_UP
+                        Decimal("0.001"), rounding=ROUND_HALF_UP
                     )
                     OrderVendorService.objects.create(
                         order=po,

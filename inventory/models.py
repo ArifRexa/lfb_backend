@@ -332,14 +332,14 @@ class Product(ModelMixin):
     unit_cost = models.DecimalField(
         blank=True,
         null=True,
-        decimal_places=2,
+        decimal_places=3,
         max_digits=16,
         help_text="Cost per unit of the product",
     )
     unit_price = models.DecimalField(
         blank=True,
         null=True,
-        decimal_places=2,
+        decimal_places=3,
         max_digits=16,
         help_text="Selling price per unit of the product",
     )
@@ -371,7 +371,7 @@ class Product(ModelMixin):
     unit_weight = models.DecimalField(
         blank=True,
         null=True,
-        decimal_places=2,
+        decimal_places=3,
         max_digits=16,
         help_text="Weight per unit of the product",
     )
@@ -670,7 +670,7 @@ class Location(ModelMixin):
     )
     max_weight = models.DecimalField(
         max_digits=10,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Maximum weight capacity of the location in pounds (lbs)",

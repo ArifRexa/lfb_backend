@@ -1591,7 +1591,7 @@ def _fmt_money(value) -> str:
         return str(value)
     if dec == dec.to_integral_value():
         return f"${int(dec):,}"
-    return f"${dec:,.2f}"
+    return f"${dec:,.3f}"
 
 
 def _render_design_dev_markdown(proposal, version) -> str:

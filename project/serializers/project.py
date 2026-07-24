@@ -537,7 +537,7 @@ class UploadAsanaProjectSerializer(serializers.Serializer):
 
 
 class ProjectAdditionalFeeSerializer(BaseModelSerializer):
-    amount = serializers.DecimalField(max_digits=10, decimal_places=2)
+    amount = serializers.DecimalField(max_digits=10, decimal_places=3)
 
     class Meta:
         model = ProjectAdditionalFee

@@ -1182,7 +1182,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 amt_total_service=Coalesce(F("co_services_total"), Decimal(0)),
                 amt_total_time=ExpressionWrapper(
                     F("total_elapsed_hour") * F("project__hourly_rate"),
-                    output_field=DecimalField(max_digits=16, decimal_places=2),
+                    output_field=DecimalField(max_digits=16, decimal_places=3),
                 ),
                 amt_total_shipping=Coalesce(F("shipment__amount"), Decimal(0))
                 + Coalesce(F("co_po_shipping_total"), Decimal(0)),
@@ -1287,7 +1287,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             invoice_total=Coalesce(
                 Sum("total_amount"),
                 Decimal("0.00"),
-                output_field=DecimalField(max_digits=16, decimal_places=2),
+                output_field=DecimalField(max_digits=16, decimal_places=3),
             ),
             paid_total=Coalesce(
                 Sum(
@@ -1295,7 +1295,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                     filter=Q(status=BillStatusChoices.PAID),
                 ),
                 Decimal("0.00"),
-                output_field=DecimalField(max_digits=16, decimal_places=2),
+                output_field=DecimalField(max_digits=16, decimal_places=3),
             ),
         )
         total_amount = summary["invoice_total"]
@@ -1617,7 +1617,7 @@ class InvoiceReportView(viewsets.GenericViewSet, ExportMixin):
                 invoice_total_bill=Coalesce(
                     Sum("report_bills__total_amount"),
                     Value(Decimal("0.00")),
-                    output_field=DecimalField(max_digits=18, decimal_places=2),
+                    output_field=DecimalField(max_digits=18, decimal_places=3),
                 ),
             )
             .filter(invoice_count__gt=0)
@@ -1651,7 +1651,7 @@ class InvoiceReportView(viewsets.GenericViewSet, ExportMixin):
                         "order__items__product__unit_price",
                         "order__items__product__parent__unit_price",
                     ),
-                    output_field=DecimalField(max_digits=16, decimal_places=2),
+                    output_field=DecimalField(max_digits=16, decimal_places=3),
                 ),
             )
             .values(
@@ -1708,7 +1708,7 @@ class InvoiceReportView(viewsets.GenericViewSet, ExportMixin):
                         "customer_order_lines__items__product__parent__unit_price",
                         "customer_order_lines__unit_price",
                     ),
-                    output_field=DecimalField(max_digits=16, decimal_places=2),
+                    output_field=DecimalField(max_digits=16, decimal_places=3),
                 ),
                 co_order_id=F("customer_order_lines__customer_order_id"),
                 co_order_code=F("customer_order_lines__customer_order__code"),
@@ -1767,14 +1767,14 @@ class InvoiceReportView(viewsets.GenericViewSet, ExportMixin):
         value = cls._invoice_report_decimal(value)
         if not value:
             return ""
-        return f"$ {value:,.2f}"
+        return f"$ {value:,.3f}"
 
     @classmethod
     def _invoice_report_unit_price(cls, value):
         if value is None:
             return ""
         value = cls._invoice_report_decimal(value)
-        return f"$ {value:,.2f}"
+        return f"$ {value:,.3f}"
 
     @staticmethod
     def _invoice_report_client_id(row):
@@ -2434,7 +2434,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
                 total_invoice_amount=Coalesce(
                     Sum("bills__total_amount"),
                     Value(Decimal("0.00")),
-                    output_field=DecimalField(max_digits=18, decimal_places=2),
+                    output_field=DecimalField(max_digits=18, decimal_places=3),
                 ),
                 invoice_count=Count("bills", distinct=True),
                 bill_ids=ArrayAgg(
@@ -2624,7 +2624,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         value = cls._sales_report_decimal(value)
         if not value:
             return ""
-        return f"$ {value:,.2f}"
+        return f"$ {value:,.3f}"
 
     @classmethod
     def prepare_sales_report_pdf_rows(cls, rows):

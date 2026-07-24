@@ -141,7 +141,7 @@ class Bill(ModelMixin):
 
     tax_value = models.DecimalField(
         max_digits=10,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal("0.00"),
         help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)",
     )
@@ -168,7 +168,7 @@ class Bill(ModelMixin):
 
     discount_value = models.DecimalField(
         max_digits=10,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal("0.00"),
         help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)",
     )
@@ -395,7 +395,7 @@ class PayableBill(NameModelMixin):
     )
     tax_value = models.DecimalField(
         max_digits=10,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal(0),
         help_text="Tax value (percentage if tax_type is percentage, fixed amount if tax_type is amount)",
     )
@@ -411,7 +411,7 @@ class PayableBill(NameModelMixin):
     )
     discount_value = models.DecimalField(
         max_digits=10,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal(0),
         help_text="Discount value (percentage if discount_type is percentage, fixed amount if discount_type is amount)",
     )
@@ -684,7 +684,7 @@ class InvoicePOLine(ModelMixin):
                 markup_type=DiscountTypeChoices.PERCENTAGE,
                 then=(
                     F("unit_cost")
-                    * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2))
+                    * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=3))
                     * F("markup")
                     / Value(100)
                 ),
@@ -692,7 +692,7 @@ class InvoicePOLine(ModelMixin):
             When(
                 markup_type=DiscountTypeChoices.AMOUNT,
                 then=F("markup")
-                * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2)),
+                * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=3)),
             ),
             default=Value(Decimal("0.00")),
             output_field=MoneyField(),
@@ -806,7 +806,7 @@ class InvoiceCOLine(ModelMixin):
                 markup_type=DiscountTypeChoices.PERCENTAGE,
                 then=(
                     F("unit_cost")
-                    * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2))
+                    * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=3))
                     * F("markup")
                     / Value(100)
                 ),
@@ -814,7 +814,7 @@ class InvoiceCOLine(ModelMixin):
             When(
                 markup_type=DiscountTypeChoices.AMOUNT,
                 then=F("markup")
-                * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=2)),
+                * Cast(F("quantity"), DecimalField(max_digits=16, decimal_places=3)),
             ),
             default=Value(Decimal("0.00")),
             output_field=MoneyField(),

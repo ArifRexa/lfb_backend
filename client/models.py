@@ -733,7 +733,7 @@ class OrderItem(ModelMixin):
     )
     unit_price = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="rate the customer pays per unit",
@@ -754,7 +754,7 @@ class OrderItem(ModelMixin):
     unit_cost = models.DecimalField(
         blank=True,
         null=True,
-        decimal_places=2,
+        decimal_places=3,
         max_digits=16,
         help_text="Cost per unit of the product LFB pays",
     )
@@ -914,22 +914,22 @@ class Shipment(ModelMixin):
 
     subtotal = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal(0),
     )
     tax_amount = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal(0),
     )
     amount = models.GeneratedField(
         expression=F("subtotal") + F("tax_amount"),
-        output_field=models.DecimalField(max_digits=16, decimal_places=2),
+        output_field=models.DecimalField(max_digits=16, decimal_places=3),
         db_persist=True,
     )
     shipping_amount = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal(0),
     )
 
@@ -1006,11 +1006,11 @@ class ShipmentItem(ModelMixin):
     )
     quantity = models.PositiveIntegerField()
     unit_price = models.DecimalField(
-        max_digits=20, decimal_places=2, null=True, blank=True
+        max_digits=20, decimal_places=3, null=True, blank=True
     )
     amount = models.GeneratedField(
         expression=F("unit_price") * F("quantity"),
-        output_field=models.DecimalField(max_digits=10, decimal_places=2),
+        output_field=models.DecimalField(max_digits=10, decimal_places=3),
         db_persist=True,
     )
 

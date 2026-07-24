@@ -940,9 +940,9 @@ class InvoiceMatchingService:
         )
 
         badge_type = BadgeType.WARNING if within_tolerance else BadgeType.BLOCKING
-        po_total_display = f"${po_total:,.2f}"
-        inv_total_display = f"${inv_total:,.2f}"
-        diff_display = f"${difference:,.2f}"
+        po_total_display = f"${po_total:,.3f}"
+        inv_total_display = f"${inv_total:,.3f}"
+        diff_display = f"${difference:,.3f}"
 
         if within_tolerance:
             description = (

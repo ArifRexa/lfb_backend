@@ -108,7 +108,7 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
 
     retainer_amount = models.DecimalField(
         max_digits=10,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="billing amount",
@@ -129,7 +129,7 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     )
     shopify_store_code = models.CharField(max_length=255, default="", blank=True)
 
-    tax_value = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    tax_value = models.DecimalField(max_digits=10, decimal_places=3, default=0)
     tax_type = models.CharField(
         max_length=20,
         choices=ValueTypeChoices.choices,
@@ -137,7 +137,7 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
     )
 
     service_markup_value = models.DecimalField(
-        max_digits=10, decimal_places=2, default=0
+        max_digits=10, decimal_places=3, default=0
     )
     service_markup_type = models.CharField(
         max_length=20, choices=ValueTypeChoices.choices, default=ValueTypeChoices.AMOUNT

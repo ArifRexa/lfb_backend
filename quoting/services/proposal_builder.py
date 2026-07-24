@@ -747,7 +747,7 @@ def _fmt_currency(value) -> str:
         return "—"
     try:
         d = Decimal(str(value))
-        return f"${d:,.2f}"
+        return f"${d:,.3f}"
     except Exception:
         return str(value)
 

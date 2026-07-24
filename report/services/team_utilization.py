@@ -41,9 +41,10 @@ from user.models import User
 
 logger = logging.getLogger(__name__)
 
-ZERO = Decimal("0.00")
+ZERO = Decimal("0.000")
 HOUR_QUANTUM = Decimal("0.01")
 RATE_QUANTUM = Decimal("0.01")
+MONEY_QUANTUM = Decimal("0.001")
 DEFAULT_DAILY_HOURS = Decimal("8.00")
 DEFAULT_WEEKLY_HOURS = Decimal("40.00")
 TARGET_UTILIZATION_RATE = Decimal("75.00")
@@ -97,9 +98,9 @@ def allocate_revenue_by_hours(
     amount: Decimal,
     weights: Iterable[tuple[int, Decimal]],
 ) -> list[tuple[int, Decimal]]:
-    """Allocate cent-rounded revenue without rounding hour weights."""
+    """Allocate money-quantum-rounded revenue without rounding hour weights."""
 
-    amount = rounded(amount)
+    amount = rounded(amount, MONEY_QUANTUM)
     targets = [(target, weight) for target, weight in weights if weight > ZERO]
     if not targets:
         return []
@@ -108,22 +109,22 @@ def allocate_revenue_by_hours(
 
     total_weight = sum((weight for _target, weight in targets), ZERO)
     sign = Decimal("-1") if amount < ZERO else Decimal("1")
-    total_cents = int((abs(amount) / Decimal("0.01")).to_integral_value())
+    total_units = int((abs(amount) / MONEY_QUANTUM).to_integral_value())
     bases: list[int] = []
     remainders: list[tuple[Decimal, int]] = []
     for index, (_target, weight) in enumerate(targets):
-        exact_cents = Decimal(total_cents) * weight / total_weight
-        base_cents = int(exact_cents.to_integral_value(rounding=ROUND_DOWN))
-        bases.append(base_cents)
-        remainders.append((exact_cents - Decimal(base_cents), index))
+        exact_units = Decimal(total_units) * weight / total_weight
+        base_units = int(exact_units.to_integral_value(rounding=ROUND_DOWN))
+        bases.append(base_units)
+        remainders.append((exact_units - Decimal(base_units), index))
 
     for _remainder, index in sorted(remainders, key=lambda item: (-item[0], item[1]))[
-        : total_cents - sum(bases)
+        : total_units - sum(bases)
     ]:
         bases[index] += 1
     return [
-        (target, rounded(sign * Decimal(base_cents) * Decimal("0.01")))
-        for (target, _weight), base_cents in zip(targets, bases, strict=True)
+        (target, rounded(sign * Decimal(base_units) * MONEY_QUANTUM, MONEY_QUANTUM))
+        for (target, _weight), base_units in zip(targets, bases, strict=True)
     ]
 
 

@@ -270,7 +270,7 @@ class GetQuoteDetailsTool(BaseTool):
             margin = quote.total - total_cost
             margin_percent = margin / total_cost * 100 if total_cost > 0 else 0
             result["margin"] = {
-                "amount": str(margin.quantize(__import__('decimal').Decimal("0.01"))),
+                "amount": str(margin.quantize(__import__('decimal').Decimal("0.001"))),
                 "percent": str(margin_percent.quantize(__import__('decimal').Decimal("0.01"))),
             }
 
@@ -523,7 +523,7 @@ class CreateQuoteTool(BaseTool):
         acting_user = get_acting_user()
 
         # Calculate shipping with markup — quantize to 2dp to pass model validation
-        shipping_markup = (shipping_cost * Decimal("1.15") + Decimal("2.00")).quantize(Decimal("0.01"))
+        shipping_markup = (shipping_cost * Decimal("1.15") + Decimal("2.00")).quantize(Decimal("0.001"))
 
         # Create quote
         quote = Quote.objects.create(

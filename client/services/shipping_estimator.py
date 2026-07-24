@@ -176,7 +176,7 @@ class ShippingEstimator:
 
         cost = rates["base"] + (rates["per_lb"] * weight_lbs)
         cost = max(cost, rates["min_charge"])
-        cost = cost.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        cost = cost.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
         return {
             "actual_cost": cost,

@@ -131,10 +131,10 @@ class PricingRule(ModelMixin):
 
     # Price range bounds (price_range type only)
     price_min = models.DecimalField(
-        max_digits=16, decimal_places=2, null=True, blank=True
+        max_digits=16, decimal_places=3, null=True, blank=True
     )
     price_max = models.DecimalField(
-        max_digits=16, decimal_places=2, null=True, blank=True
+        max_digits=16, decimal_places=3, null=True, blank=True
     )
 
     # Cost basis
@@ -160,7 +160,7 @@ class PricingRule(ModelMixin):
 
     def calculate_unit_price(self, component_costs: dict, range_price=None) -> Decimal:
         if self.margin_type == MarginTypeChoices.FIXED_PRICE:
-            return self.margin_value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            return self.margin_value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
         if self.margin_type == MarginTypeChoices.PRICE_RANGE:
             price = (
@@ -172,7 +172,7 @@ class PricingRule(ModelMixin):
                 self.price_min or Decimal("0"),
                 min(self.price_max or Decimal("9999"), price),
             )
-            return clamped.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            return clamped.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
         assembled = sum(
             component_costs.get(c, Decimal("0")) for c in self.cost_components
@@ -180,15 +180,15 @@ class PricingRule(ModelMixin):
 
         if self.margin_type == MarginTypeChoices.FIXED_MARGIN:
             return (assembled + self.margin_value).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+                Decimal("0.001"), rounding=ROUND_HALF_UP
             )
 
         if self.margin_type == MarginTypeChoices.PERCENT_MARGIN:
             return (assembled * (1 + self.margin_value)).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP
+                Decimal("0.001"), rounding=ROUND_HALF_UP
             )
 
-        return assembled.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return assembled.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
     def calculate_one_time_fees(self, fee_overrides=None) -> Decimal:
         total = Decimal("0")
@@ -206,13 +206,13 @@ class ShippingMarkupRule(ModelMixin):
         max_digits=5, decimal_places=4, default=Decimal("0.1500")
     )
     flat_fee = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal("2.00")
+        max_digits=16, decimal_places=3, default=Decimal("2.00")
     )
     is_active = models.BooleanField(default=True)
 
     def calculate(self, actual_cost: Decimal) -> Decimal:
         return (actual_cost * (1 + self.percentage_markup) + self.flat_fee).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+            Decimal("0.001"), rounding=ROUND_HALF_UP
         )
 
     def __str__(self):
@@ -262,17 +262,17 @@ class Quote(ModelMixin):
 
     # Financials
     subtotal = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal("0.00")
+        max_digits=16, decimal_places=3, default=Decimal("0.00")
     )
     shipping_estimate = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal("0.00"),
         help_text="Client-facing shipping (with markup)",
     )
     shipping_cost = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal("0.00"),
         help_text="Actual carrier cost",
     )
@@ -280,10 +280,10 @@ class Quote(ModelMixin):
         max_digits=5, decimal_places=4, default=Decimal("0.0000")
     )
     tax_amount = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal("0.00")
+        max_digits=16, decimal_places=3, default=Decimal("0.00")
     )
     total = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal("0.00")
+        max_digits=16, decimal_places=3, default=Decimal("0.00")
     )
 
     # Status
@@ -363,7 +363,7 @@ class Quote(ModelMixin):
             svc_total += sl.line_total
         self.subtotal = item_total + svc_total
         self.tax_amount = (self.subtotal * self.tax_rate).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+            Decimal("0.001"), rounding=ROUND_HALF_UP
         )
         self.total = self.subtotal + self.shipping_estimate + self.tax_amount
         self.save(update_fields=["subtotal", "tax_amount", "total", "updated_at"])
@@ -414,35 +414,35 @@ class QuoteLineItem(ModelMixin):
     # Cost components (all nullable — only relevant ones populated per rule)
     blank_cost = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Blank garment cost/unit",
     )
     print_cost = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Print/screen cost/unit",
     )
     tagging_cost = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Tagging cost/unit",
     )
     decoration_cost = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Embroidery/DTG cost/unit",
     )
     item_cost = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Total item cost (giveaways)",
@@ -451,7 +451,7 @@ class QuoteLineItem(ModelMixin):
     # Price range selection
     range_price = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Jana's selected price within range",
@@ -463,26 +463,26 @@ class QuoteLineItem(ModelMixin):
     # Calculated fields
     assembled_cost = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal("0.00"),
         help_text="Sum of components before margin",
     )
     client_unit_price = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal("0.00"),
         help_text="Final per-unit price client sees",
     )
     is_price_override = models.BooleanField(default=False)
     override_price = models.DecimalField(
-        max_digits=16, decimal_places=2, null=True, blank=True
+        max_digits=16, decimal_places=3, null=True, blank=True
     )
     one_time_fee_total = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal("0.00")
+        max_digits=16, decimal_places=3, default=Decimal("0.00")
     )
     line_total = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal("0.00"),
         help_text="(unit_price × qty) + one_time_fees",
     )
@@ -551,7 +551,7 @@ class QuoteLineItem(ModelMixin):
         # Calculate line total
         self.line_total = (
             self.client_unit_price * self.quantity + self.one_time_fee_total
-        ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
 
     def save(self, *args, **kwargs):
         self.calculate_price()
@@ -573,10 +573,10 @@ class QuoteServiceLine(ModelMixin):
     description = models.CharField(max_length=512)
     quantity = models.PositiveIntegerField(default=1)
     vendor_rate = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal("0.00")
+        max_digits=16, decimal_places=3, default=Decimal("0.00")
     )
     client_rate = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal("0.00")
+        max_digits=16, decimal_places=3, default=Decimal("0.00")
     )
     markup_method = models.CharField(
         max_length=32,
@@ -587,7 +587,7 @@ class QuoteServiceLine(ModelMixin):
         max_digits=16, decimal_places=4, default=Decimal("0.00")
     )
     line_total = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal("0.00")
+        max_digits=16, decimal_places=3, default=Decimal("0.00")
     )
 
     def save(self, *args, **kwargs):
@@ -601,10 +601,10 @@ class QuoteServiceLine(ModelMixin):
             self.client_rate = self.vendor_rate
 
         self.client_rate = Decimal(self.client_rate or Decimal("0.00")).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+            Decimal("0.001"), rounding=ROUND_HALF_UP
         )
         self.line_total = (self.client_rate * self.quantity).quantize(
-            Decimal("0.01"), rounding=ROUND_HALF_UP
+            Decimal("0.001"), rounding=ROUND_HALF_UP
         )
         super().save(*args, **kwargs)
 
