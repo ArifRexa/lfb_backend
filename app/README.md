@@ -88,7 +88,7 @@ This module does not define business-domain models. It provides abstract/shared 
 
 Shared field primitives:
 
-- `MoneyField`: decimal field defaulting to `max_digits=16`, `decimal_places=2`.
+- `MoneyField`: decimal field defaulting to `max_digits=16`, `decimal_places=3`.
 - `StatusField`: integer field bound to `ActivityStatusChoices`.
 
 ## Background Jobs / Async Processing

@@ -14,7 +14,7 @@ class MoneyField(DecimalField):
         *args: Any,
         **kwargs: Any,
     ) -> None:
-        kwargs["decimal_places"] = kwargs.pop("decimal_places", 2)
+        kwargs["decimal_places"] = kwargs.pop("decimal_places", 3)
         kwargs["max_digits"] = kwargs.pop("max_digits", 16)
         super().__init__(*args, **kwargs)
 

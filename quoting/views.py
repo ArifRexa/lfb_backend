@@ -370,7 +370,7 @@ class QuoteViewSet(viewsets.ModelViewSet):
             client_cost = rule.calculate(actual)
         else:
             client_cost = (actual * Decimal("1.15") + Decimal("2.00")).quantize(
-                Decimal("0.01")
+                Decimal("0.001")
             )
         return Response(
             {

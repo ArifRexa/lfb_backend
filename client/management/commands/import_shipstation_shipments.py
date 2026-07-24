@@ -399,7 +399,7 @@ class Command(BaseCommand):
             return None
 
         try:
-            return Decimal(str(value)).quantize(Decimal("0.01"))
+            return Decimal(str(value)).quantize(Decimal("0.001"))
         except (InvalidOperation, TypeError, ValueError):
             return None
 

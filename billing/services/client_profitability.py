@@ -43,8 +43,8 @@ from purchase_order.models import OrderVendorService
 from user.constants import UserRoleChoices
 from user.models import User
 
-ZERO = Decimal("0.00")
-CENT = Decimal("0.01")
+ZERO = Decimal("0.000")
+MONEY_QUANTUM = Decimal("0.001")
 PERCENT = Decimal("0.01")
 
 REVENUE_STATUSES = (
@@ -80,7 +80,7 @@ def money(value: Any) -> Decimal:
         return ZERO
     if not isinstance(value, Decimal):
         value = Decimal(str(value))
-    return value.quantize(CENT, rounding=ROUND_HALF_UP)
+    return value.quantize(MONEY_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def margin_percent(profit: Decimal, revenue: Decimal) -> Decimal | None:
@@ -196,7 +196,7 @@ def allocate_amount(
     amount: Decimal,
     targets: Iterable[tuple[Any, Decimal]],
 ) -> list[tuple[Any, Decimal]]:
-    """Allocate an amount by largest remainder, preserving its exact cent total."""
+    """Allocate an amount by largest remainder, preserving its exact money-quantum total."""
 
     amount = money(amount)
     target_list = list(targets)
@@ -214,28 +214,28 @@ def allocate_amount(
         total_weight = Decimal(len(target_list))
 
     sign = Decimal("-1") if amount < 0 else Decimal("1")
-    total_cents = int((abs(amount) / CENT).to_integral_value())
+    total_units = int((abs(amount) / MONEY_QUANTUM).to_integral_value())
     bases: list[int] = []
     remainders: list[tuple[Decimal, int]] = []
     for index, (_target, weight) in enumerate(target_list):
-        exact_cents = Decimal(total_cents) * max(money(weight), ZERO) / total_weight
-        base_cents = int(exact_cents.to_integral_value(rounding=ROUND_DOWN))
-        bases.append(base_cents)
-        remainders.append((exact_cents - Decimal(base_cents), index))
+        exact_units = Decimal(total_units) * max(money(weight), ZERO) / total_weight
+        base_units = int(exact_units.to_integral_value(rounding=ROUND_DOWN))
+        bases.append(base_units)
+        remainders.append((exact_units - Decimal(base_units), index))
 
-    cents_remaining = total_cents - sum(bases)
+    units_remaining = total_units - sum(bases)
     for _remainder, index in sorted(
         remainders,
         key=lambda item: (-item[0], item[1]),
-    )[:cents_remaining]:
+    )[:units_remaining]:
         bases[index] += 1
 
     return [
         (
             target,
-            ZERO if base_cents == 0 else money(sign * Decimal(base_cents) * CENT),
+            ZERO if base_units == 0 else money(sign * Decimal(base_units) * MONEY_QUANTUM),
         )
-        for (target, _weight), base_cents in zip(target_list, bases, strict=True)
+        for (target, _weight), base_units in zip(target_list, bases, strict=True)
     ]
 
 

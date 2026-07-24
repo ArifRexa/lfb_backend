@@ -37,7 +37,7 @@ class ReceiveShipment(ModelMixin):
     )
     total_weight = models.DecimalField(
         max_digits=10,
-        decimal_places=2,
+        decimal_places=3,
         help_text="The total weight of the shipment in pounds (lbs)",
         blank=True,
         null=True,

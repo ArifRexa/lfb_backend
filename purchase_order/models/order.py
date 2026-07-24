@@ -130,10 +130,10 @@ class Order(ModelMixin):
     )
 
     shipping_cost = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
+        max_digits=16, decimal_places=3, default=Decimal(0)
     )
     tax_amount = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
+        max_digits=16, decimal_places=3, default=Decimal(0)
     )
 
     attn_to = models.CharField(max_length=255, blank=True, default="")
@@ -254,9 +254,9 @@ class OrderVendorService(ModelMixin):
         on_delete=models.DO_NOTHING,
     )
     description = models.TextField(default="", blank=True)
-    rate = models.DecimalField(max_digits=20, decimal_places=2)
+    rate = models.DecimalField(max_digits=20, decimal_places=3)
     quantity = models.PositiveIntegerField(default=0)
-    amount = models.DecimalField(max_digits=20, decimal_places=2)
+    amount = models.DecimalField(max_digits=20, decimal_places=3)
     ordering = models.PositiveSmallIntegerField(
         default=0
     )  # for manual ordering of services within an order
@@ -276,11 +276,11 @@ class OrderItem(ModelMixin):
     )
 
     unit_cost = models.DecimalField(
-        max_digits=20, decimal_places=2, null=True, blank=True
+        max_digits=20, decimal_places=3, null=True, blank=True
     )
     amount = models.GeneratedField(
         expression=F("unit_cost") * F("quantity"),
-        output_field=models.DecimalField(max_digits=10, decimal_places=2),
+        output_field=models.DecimalField(max_digits=10, decimal_places=3),
         db_persist=True,
     )
     quantity = models.PositiveIntegerField(help_text="Ordered quantity")

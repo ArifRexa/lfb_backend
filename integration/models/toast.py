@@ -233,7 +233,7 @@ class DemandSignal(ModelMixin):
     )
     revenue = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
     )

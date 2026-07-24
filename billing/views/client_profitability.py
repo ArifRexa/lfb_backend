@@ -292,7 +292,7 @@ def response_decimal_field(*, allow_null: bool = False) -> serializers.DecimalFi
 
     return serializers.DecimalField(
         max_digits=24,
-        decimal_places=2,
+        decimal_places=3,
         allow_null=allow_null,
         coerce_to_string=False,
         read_only=True,

@@ -283,7 +283,7 @@ class CreatePurchaseOrderTool(BaseTool):
                 pass
 
         unit_cost_dec = (
-            Decimal(str(unit_cost_override)).quantize(Decimal("0.01"))
+            Decimal(str(unit_cost_override)).quantize(Decimal("0.001"))
             if unit_cost_override is not None else None
         )
 
@@ -301,9 +301,9 @@ class CreatePurchaseOrderTool(BaseTool):
                     sale_order=sale_order,
                 )
                 if shipping_cost is not None:
-                    po.shipping_cost = Decimal(str(shipping_cost)).quantize(Decimal("0.01"))
+                    po.shipping_cost = Decimal(str(shipping_cost)).quantize(Decimal("0.001"))
                 if tax_amount is not None:
-                    po.tax_amount = Decimal(str(tax_amount)).quantize(Decimal("0.01"))
+                    po.tax_amount = Decimal(str(tax_amount)).quantize(Decimal("0.001"))
                 po.save()
 
                 created_items = []
@@ -312,7 +312,7 @@ class CreatePurchaseOrderTool(BaseTool):
                         continue
                     item_cost = unit_cost_dec
                     if item_cost is None and co_item.unit_cost is not None:
-                        item_cost = Decimal(str(co_item.unit_cost)).quantize(Decimal("0.01"))
+                        item_cost = Decimal(str(co_item.unit_cost)).quantize(Decimal("0.001"))
                     oi = OrderItem(
                         order=po,
                         product=co_item.product,

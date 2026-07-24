@@ -1181,7 +1181,7 @@ class AgentOrchestrator:
         if entities.get("title"):
             summary_parts.append(f"Title: {entities['title']}")
         if preview.get("est_price"):
-            summary_parts.append(f"Est. Price: ${preview['est_price']:,.2f}")
+            summary_parts.append(f"Est. Price: ${preview['est_price']:,.3f}")
         if preview.get("total_chars"):
             summary_parts.append(f"Content: {preview['total_chars']:,} chars generated")
 

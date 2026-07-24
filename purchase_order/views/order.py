@@ -106,7 +106,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
                 t=Coalesce(
                     Sum("amount"),
                     Value(
-                        0, output_field=DecimalField(max_digits=20, decimal_places=2)
+                        0, output_field=DecimalField(max_digits=20, decimal_places=3)
                     ),
                 )
             )
@@ -119,7 +119,7 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
                 t=Coalesce(
                     Sum("amount"),
                     Value(
-                        0, output_field=DecimalField(max_digits=20, decimal_places=2)
+                        0, output_field=DecimalField(max_digits=20, decimal_places=3)
                     ),
                 )
             )
@@ -132,13 +132,13 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
                 raw_items_total=Coalesce(
                     Subquery(items_total_sq),
                     Value(
-                        0, output_field=DecimalField(max_digits=20, decimal_places=2)
+                        0, output_field=DecimalField(max_digits=20, decimal_places=3)
                     ),
                 ),
                 vendor_services_total=Coalesce(
                     Subquery(vendor_services_total_sq),
                     Value(
-                        0, output_field=DecimalField(max_digits=20, decimal_places=2)
+                        0, output_field=DecimalField(max_digits=20, decimal_places=3)
                     ),
                 ),
             )
@@ -148,11 +148,11 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
                         vendor__vendor_type="service",
                         then=Value(
                             0,
-                            output_field=DecimalField(max_digits=20, decimal_places=2),
+                            output_field=DecimalField(max_digits=20, decimal_places=3),
                         ),
                     ),
                     default=F("raw_items_total"),
-                    output_field=DecimalField(max_digits=20, decimal_places=2),
+                    output_field=DecimalField(max_digits=20, decimal_places=3),
                 ),
             )
             .annotate(

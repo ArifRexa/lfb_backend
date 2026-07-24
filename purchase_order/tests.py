@@ -153,7 +153,7 @@ class OrderFollowUpFieldTests(TestCase):
         qs = Order.objects.annotate(
             total=Coalesce(
                 Sum("items__amount"),
-                Value(0, output_field=DecimalField(max_digits=20, decimal_places=2)),
+                Value(0, output_field=DecimalField(max_digits=20, decimal_places=3)),
             )
         )
         orders = list(qs.filter(id=self.order.id))

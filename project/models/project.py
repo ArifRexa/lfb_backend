@@ -169,7 +169,7 @@ class Project(ModelMixin):
     )
     billing_amount = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="adhoc/proposal amount",
@@ -200,7 +200,7 @@ class Project(ModelMixin):
         help_text="The most recent invoice generated for this project, if any.",
     )
     hourly_rate = models.DecimalField(
-        max_digits=16, decimal_places=2, default=Decimal(0)
+        max_digits=16, decimal_places=3, default=Decimal(0)
     )
     order = models.PositiveIntegerField(default=0, help_text="Order of the project in the list")
     objects: ProjectModelManager = ProjectModelManager()
@@ -359,7 +359,7 @@ class ProjectProposal(ModelMixin):
     )
     est_price = models.DecimalField(
         max_digits=16,
-        decimal_places=2,
+        decimal_places=3,
         default=Decimal(0),
         help_text="Estimated price for the project",
     )
@@ -499,10 +499,10 @@ class ProjectAdditionalFee(NameModelMixin):
         Project, related_name="additional_fees", on_delete=models.CASCADE
     )
     details = models.TextField(blank=True, default="")
-    unit_price = models.DecimalField(max_digits=16, decimal_places=2)
+    unit_price = models.DecimalField(max_digits=16, decimal_places=3)
     quantity = models.PositiveSmallIntegerField(default=1)
     amount = models.GeneratedField(
         expression=F("quantity") * F("unit_price"),
         db_persist=True,
-        output_field=models.DecimalField(max_digits=16, decimal_places=2),
+        output_field=models.DecimalField(max_digits=16, decimal_places=3),
     )

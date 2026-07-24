@@ -36,7 +36,7 @@ class ProposalVersion(ModelMixin):
     )
     est_price = models.DecimalField(
         max_digits=12,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Estimated price for this version of the proposal",
@@ -104,7 +104,7 @@ class ProposalVersion(ModelMixin):
     )
     hourly_rate = models.DecimalField(
         max_digits=8,
-        decimal_places=2,
+        decimal_places=3,
         null=True,
         blank=True,
         help_text="Hourly rate for out-of-scope work",

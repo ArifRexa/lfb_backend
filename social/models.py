@@ -437,7 +437,7 @@ class AdsPerformanceMetric(models.Model):
 
     impressions = models.IntegerField(default=0)
     reach = models.IntegerField(default=0)
-    spend = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    spend = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     clicks = models.IntegerField(default=0)
     cpc = models.DecimalField(max_digits=12, decimal_places=4, default=0)
     cpm = models.DecimalField(max_digits=12, decimal_places=4, default=0)
@@ -449,7 +449,7 @@ class AdsPerformanceMetric(models.Model):
     prior_period_end = models.DateField(null=True, blank=True)
     prior_impressions = models.IntegerField(default=0)
     prior_reach = models.IntegerField(default=0)
-    prior_spend = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    prior_spend = models.DecimalField(max_digits=12, decimal_places=3, default=0)
     prior_clicks = models.IntegerField(default=0)
 
     raw_payload = models.JSONField(default=dict)

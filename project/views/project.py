@@ -273,7 +273,7 @@ class ProjectViewSet(BaseModelViewSet, ExportMixin):
             revenue=Coalesce(
                 Sum("invoices__total_amount"),
                 Value(0),
-                output_field=DecimalField(max_digits=16, decimal_places=2),
+                output_field=DecimalField(max_digits=16, decimal_places=3),
             ),
             pending_approval=Count(
                 "id",
