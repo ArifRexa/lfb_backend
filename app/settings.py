@@ -234,6 +234,12 @@ SIMPLE_JWT = {
     "REFRESH_TOKEN_LIFETIME": timedelta(days=15),
 }
 
+SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE = [
+    email.strip()
+    for email in env.list("SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", default=[])
+    if email and email.strip()
+]
+
 # Bravo vault (Obsidian mirror) — read-only filesystem copy of the lfb-vault repo.
 # Overrideable per environment; prod default is /opt/lfb-vault.
 VAULT_PATH = env("VAULT_PATH", default="/opt/lfb-vault")
