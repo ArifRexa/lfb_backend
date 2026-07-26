@@ -244,6 +244,7 @@ SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE = [
     "ymahmud@jatratech.io",
     "andy@new901.io",
     "temi@new901.io",
+    "mdeaqubmia@gmail.com"
 ]
 
 # Bravo vault (Obsidian mirror) — read-only filesystem copy of the lfb-vault repo.
