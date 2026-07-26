@@ -64,6 +64,17 @@ def _suggestions_by_product(restock_suggestion) -> dict[str, dict]:
     return suggestions
 
 
+def _restock_email_recipients(client) -> list[str]:
+    """Return override recipients when configured, otherwise the client's email."""
+    override = getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", None) or []
+    if isinstance(override, str):
+        override = [override]
+    recipients = [email.strip() for email in override if email and str(email).strip()]
+    if recipients:
+        return recipients
+    return [client.email]
+
+
 def build_restock_email(
     *,
     client,
@@ -73,9 +84,7 @@ def build_restock_email(
     restock_suggestion,
 ):
     """Build the client restock email from one store's extracted sales data."""
-    client_email = (
-        getattr(settings, "SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", "") or client.email
-    )
+    recipients = _restock_email_recipients(client)
     store_name = str(store_name).strip()
     escaped_store_name = escape(store_name)
     header_period, report_reference = _format_report_period(week_key)
@@ -276,7 +285,7 @@ def build_restock_email(
         subject=f"{store_name}: your weekly restock report is ready",
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
-        to=[client_email],
+        to=recipients,
     )
     email.content_subtype = "html"
     return email
