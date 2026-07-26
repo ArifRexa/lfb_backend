@@ -20,6 +20,7 @@ class DevAuthTokenViewSet(GenericViewSet):
         "lfb-staging-api.new901.io",
         "lfb.new901.io:5173",
         "localhost:8000",
+        "localhost:5173",
     }
     permission_classes = []
     authentication_classes = []

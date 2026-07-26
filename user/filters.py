@@ -18,7 +18,16 @@ class UserFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = User
-        fields = ["user_role", "username", "superior", "role", "is_active", "company"]
+        fields = [
+            "id",
+            "name",
+            "user_role",
+            "username",
+            "superior",
+            "role",
+            "is_active",
+            "company",
+        ]
 
     def filter_superior(self, queryset, name, value):
         """* Keep the commented code for future usage. They might be needed later.
