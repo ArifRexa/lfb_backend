@@ -275,7 +275,6 @@ def create_co_order_from_restock_suggestion(
             raise ValidationError({"items": [message]})
         quantities_by_product[product.pk] += accepted
         products_by_id[product.pk] = product
-    print("*** quantities_by_product:", quantities_by_product)  # Debugging line
     if not quantities_by_product:
         return None
 
