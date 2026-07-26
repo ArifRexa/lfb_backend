@@ -234,10 +234,16 @@ SIMPLE_JWT = {
     "REFRESH_TOKEN_LIFETIME": timedelta(days=15),
 }
 
+# SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE = [
+#     email.strip()
+#     for email in env.list("SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", default=[])
+#     if email and email.strip()
+# ]
+
 SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE = [
-    email.strip()
-    for email in env.list("SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", default=[])
-    if email and email.strip()
+    "ymahmud@jatratech.io",
+    "andy@new901.io",
+    "temi@new901.io",
 ]
 
 # Bravo vault (Obsidian mirror) — read-only filesystem copy of the lfb-vault repo.
