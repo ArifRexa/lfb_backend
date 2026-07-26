@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.db.models import Q
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.decorators import action
@@ -12,6 +13,7 @@ from client.filters import RestockSuggestionFilterSet
 from client.models import RestockSuggestion
 from client.serializers import RestockSuggestionSerializer
 from client.services.sales_report_email import send_restock_suggestion_email
+from user.constants import UserRoleChoices
 
 
 class RestockSuggestionViewSet(BaseModelViewSet):
@@ -20,7 +22,24 @@ class RestockSuggestionViewSet(BaseModelViewSet):
     filterset_class = RestockSuggestionFilterSet
     search_fields = ["client__name", "client__email"]
     ordering = ["-id"]
-    audience_lookups = client_company_audience_lookups("client")
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        user = self.request.user
+        if user and getattr(user, "role", None) in [
+            UserRoleChoices.CLIENT,
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            qs = qs.filter(Q(client=user) | Q(client__company=user.company)).filter(
+                status__in=[
+                    RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+                    RestockSuggestion.RestockSuggestionStatusChoices.REVIEW,
+                    RestockSuggestion.RestockSuggestionStatusChoices.APPROVED,
+                    RestockSuggestion.RestockSuggestionStatusChoices.REJECTED,
+                ]
+            )
+        return qs
 
     @extend_schema(
         summary="Send restock email for one suggestion",
