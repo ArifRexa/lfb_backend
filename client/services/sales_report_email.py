@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 from html import escape
+import calendar
 
 from django.conf import settings
 from django.core.mail import EmailMessage
@@ -311,18 +312,31 @@ def send_sales_report_restock_emails(email_contexts: list[dict]) -> None:
         logger.exception("Failed to send sales report restock emails")
 
 
-def _week_key_from_store_info(last_week_sells_info) -> str | None:
-    """Best-effort week label for the email header (items come from the suggestion)."""
-    if not isinstance(last_week_sells_info, dict) or not last_week_sells_info:
+def _week_key_from_store_info(restock_suggestion) -> str | None:
+    """
+    Returns a string like:
+    - January 1st week
+    - February 2nd week
+    - July 4th week
+    - March 5th week
+    """
+    if restock_suggestion.created_at is None:
         return None
 
-    # Legacy flat shape from older notebook exports.
-    if last_week_sells_info.get("week") and isinstance(
-        last_week_sells_info.get("items"), dict
-    ):
-        return str(last_week_sells_info["week"])
+    created_at = restock_suggestion.created_at
 
-    return str(next(reversed(list(last_week_sells_info.keys()))))
+    month_name = created_at.strftime("%B")
+    week_number = ((created_at.day - 1) // 7) + 1
+
+    week_suffix = {
+        1: "1st",
+        2: "2nd",
+        3: "3rd",
+        4: "4th",
+        5: "5th",
+    }[week_number]
+
+    return f"{month_name} {week_suffix} week"
 
 
 def _items_from_restock_suggestion(restock_suggestion) -> dict:
@@ -348,7 +362,7 @@ def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
     if not items:
         raise ValueError("No sold items found to include in the restock email.")
 
-    week_key = _week_key_from_store_info(store_info.last_week_sells_info)
+    week_key = _week_key_from_store_info(restock_suggestion)
     if not week_key:
         week_key = (
             restock_suggestion.date.isoformat()
@@ -358,7 +372,7 @@ def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
 
     email = build_restock_email(
         client=restock_suggestion.client,
-        store_name=store_info.store_name,
+        store_name=store_info,
         week_key=week_key,
         items=items,
         restock_suggestion=restock_suggestion,
