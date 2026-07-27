@@ -296,16 +296,15 @@ def create_co_order_from_restock_suggestion(
         order_date=timezone.now(),
         task=task,
     )
-    co_items = []
-    for product_id, quantity in quantities_by_product.items():
-        co_item = COItem(
+    corder.save()
+    Task.objects.filter(pk=task.pk).update(customer_order=corder)
+    co_items = [
+        COItem(
             order=corder,
             product=products_by_id[product_id],
             quantity=quantity,
         )
-        co_items.append(co_item)
-    task.customer_order = corder
-    task.save()
-    corder.save()
+        for product_id, quantity in quantities_by_product.items()
+    ]
     COItem.objects.bulk_create(co_items)
     return corder
