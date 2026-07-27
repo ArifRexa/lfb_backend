@@ -248,13 +248,20 @@ def create_co_order_from_restock_suggestion(
     )
     quantities_by_product: dict[int, int] = defaultdict(int)
     products_by_id: dict[int, Product] = {}
+    unmatched_items: list[tuple[str, int]] = []
     for _, row, product in resolved:
-        if product is None:
-            continue
         accepted = _nonnegative_integer(
             row.get("quantity_accepted", row.get("quantity_suggested", 0)),
             "quantity_accepted",
         )
+        if product is None:
+            name = (
+                row.get("product_name")
+                or row.get("toast_product_identifier")
+                or "Unknown product"
+            )
+            unmatched_items.append((str(name), accepted))
+            continue
         if message := _minimum_order_quantity_message(product, accepted):
             raise ValidationError({"items": [message]})
         quantities_by_product[product.pk] += accepted
@@ -282,6 +289,15 @@ def create_co_order_from_restock_suggestion(
         description_rows.append(
             f"<tr><td>{product_name}</td><td>{quantity}</td></tr>"
         )
+    if unmatched_items:
+        description_rows.append('<tr><td colspan="2">&nbsp;</td></tr>')
+        description_rows.append(
+            '<tr><td colspan="2"><em>These products are not in the system:</em></td></tr>'
+        )
+        for name, quantity in unmatched_items:
+            description_rows.append(
+                f"<tr><td>{escape(name)}</td><td>{quantity}</td></tr>"
+            )
     description_rows.extend(["</tbody>", "</table>"])
 
     task = Task.objects.create(
