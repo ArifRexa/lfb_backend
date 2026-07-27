@@ -241,9 +241,9 @@ SIMPLE_JWT = {
 # ]
 
 SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE = [
-    "ymahmud@jatratech.io",
-    "andy@new901.io",
-    "temi@new901.io",
+    # "ymahmud@jatratech.io",
+    # "andy@new901.io",
+    # "temi@new901.io",
     "mdeaqubmia@gmail.com"
 ]
 
