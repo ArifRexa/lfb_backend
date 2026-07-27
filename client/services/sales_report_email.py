@@ -338,12 +338,11 @@ def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
     """Build and send the restock email for a single existing suggestion."""
     from client.models import AdditionalStoreInfo
 
-    try:
-        store_info = AdditionalStoreInfo.objects.get(client=restock_suggestion.client)
-    except AdditionalStoreInfo.DoesNotExist as exc:
+    store_info = restock_suggestion.client.additional_info.get("toast_store_identifier")
+    if not store_info:
         raise ValueError(
-            "Additional store info is missing for this restock suggestion's client."
-        ) from exc
+            "Toast store identifier is missing for this restock suggestion's client."
+        )
 
     items = _items_from_restock_suggestion(restock_suggestion)
     if not items:
