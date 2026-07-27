@@ -531,7 +531,7 @@ class QuoteConverter:
             po = PurchaseOrder.objects.create(
                 vendor=vendor,
                 sale_order=client_order,
-                order_date=timezone.now().date(),
+                order_date=timezone.localdate(),
                 status="pending",
             )
             for co_item, line in items:
@@ -569,7 +569,7 @@ class QuoteConverter:
                     po = PurchaseOrder.objects.create(
                         vendor=vendor,
                         sale_order=client_order,
-                        order_date=timezone.now().date(),
+                        order_date=timezone.localdate(),
                         status="pending",
                     )
                     purchase_orders.append(po)

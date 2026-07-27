@@ -304,7 +304,7 @@ def create_co_order_from_restock_suggestion(
 
     corder = COrder(
         client=client,
-        order_date=timezone.now(),
+        order_date=timezone.localdate(),
         task=task,
     )
     corder.save()

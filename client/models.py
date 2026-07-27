@@ -810,7 +810,7 @@ class Shipment(ModelMixin):
     order = models.ForeignKey(
         Order, on_delete=models.CASCADE, related_name="shipments", null=True, blank=True
     )
-    order_date = models.DateField(null=True, blank=True, default=timezone.now)
+    order_date = models.DateField(null=True, blank=True, default=timezone.localdate)
     status = models.CharField(
         max_length=32,
         choices=ShipmentStatusChoices.choices,
