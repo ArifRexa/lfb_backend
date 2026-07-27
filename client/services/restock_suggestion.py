@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from datetime import timedelta
 import os
 from collections import defaultdict
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation
 from urllib.parse import urlencode
 
@@ -22,28 +22,21 @@ from client.models import RestockSuggestion
 from inventory.models import Product
 from project.models import Project, Task
 
+env = Env()
+env.read_env()
+
 # Keep the original salt so approval links from already-sent emails remain valid.
 RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
 RESTOCK_ACTION_MAX_AGE = RESTOCK_LINK_MAX_AGE_SECONDS
 
-env = Env()
-env.read_env()
+ACTIVE_RESTOCK_STATUSES = {
+    RestockSuggestion.RestockSuggestionStatusChoices.PENDING,
+    RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+    RestockSuggestion.RestockSuggestionStatusChoices.REVIEW,
+}
 
 
-def _get_frontend_url() -> str:
-    frontend_url = (
-        os.getenv("FRONTEND_URL")
-        or os.getenv("FRONTENT_URL")
-        or env.str("FRONTEND_URL", "")
-        or env.str("FRONTENT_URL", "")
-        or getattr(settings, "FRONTEND_URL", "")
-        or "http://localhost:5173"
-    ).strip()
-
-    frontend_url = frontend_url.rstrip("/")
-    if frontend_url and "://" not in frontend_url:
-        frontend_url = f"https://{frontend_url}"
-    return frontend_url
+frontend_url = env.str("FRONTEND_URL", "http://localhost:5173")
 
 
 def build_restock_action_token(restock_suggestion, action: str) -> str:
@@ -67,26 +60,14 @@ def build_restock_auth_tokens(restock_suggestion) -> str:
 
     return str(access)
 
+
 def build_restock_action_url(restock_suggestion, action: str) -> str:
-    frontend_url = _get_frontend_url()
     # token = build_restock_action_token(restock_suggestion, action)
     access_token = build_restock_auth_tokens(restock_suggestion)
     return (
         f"{frontend_url}/client/restock-suggestions/{restock_suggestion.id}/"
         f"?action={action}&access_token={access_token}"
-)
-
-
-def build_restock_approval_url(restock_suggestion) -> str:
-    return build_restock_action_url(restock_suggestion, "approve")
-
-
-def build_restock_edit_url(restock_suggestion) -> str:
-    return build_restock_action_url(restock_suggestion, "edit")
-
-
-def build_restock_rejection_url(restock_suggestion) -> str:
-    return build_restock_action_url(restock_suggestion, "reject")
+    )
 
 
 def validate_restock_action_token(
@@ -116,13 +97,6 @@ def validate_restock_edit_token(token: str, restock_suggestion_id: int) -> None:
 
 def validate_restock_rejection_token(token: str, restock_suggestion_id: int) -> None:
     validate_restock_action_token(token, restock_suggestion_id, "reject")
-
-
-ACTIVE_RESTOCK_STATUSES = {
-    RestockSuggestion.RestockSuggestionStatusChoices.PENDING,
-    RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
-    RestockSuggestion.RestockSuggestionStatusChoices.REVIEW,
-}
 
 
 def _nonnegative_integer(value, field_name: str) -> int:
@@ -253,10 +227,7 @@ def create_co_order_from_restock_suggestion(
     restock_suggestion: RestockSuggestion,
 ) -> COrder | None:
     """Convert one approved suggestion into a customer order."""
-    client_model = restock_suggestion._meta.get_field("client").remote_field.model
-    client = client_model.objects.select_for_update().get(
-        pk=restock_suggestion.client_id
-    )
+    client = restock_suggestion.client
     resolved, _ = _resolve_restock_rows(
         restock_suggestion,
         restock_suggestion.items,
@@ -278,27 +249,27 @@ def create_co_order_from_restock_suggestion(
     if not quantities_by_product:
         return None
 
-    # restock_project = Project.objects.filter(
-    #     client=client,
-    #     name=f"Restock: {client.name}",
-    # ).first()
-    # if not restock_project:
-    #     restock_project = Project.objects.create(
-    #         client=client,
-    #         name=f"Restock: {client.name}",
-    #     )
+    restock_project = Project.objects.filter(
+        client=client,
+        name=f"Restock: {client.name}",
+    ).first()
+    if not restock_project:
+        restock_project = Project.objects.create(
+            client=client,
+            name=f"Restock: {client.name}",
+        )
 
-    # task = Task.objects.create(
-    #     project=restock_project,
-    #     name=f"Restock: {client.name}-{restock_suggestion.date}",
-    #     description="",
-    #     assignee=client,
-    # )
+    task = Task.objects.create(
+        project=restock_project,
+        name=f"Restock: {client.name}-{restock_suggestion.date}",
+        description="",
+        assignee=client,
+    )
 
     corder = COrder(
         client=client,
         order_date=timezone.now(),
-        # task=task,
+        task=task,
     )
     co_items = []
     for product_id, quantity in quantities_by_product.items():

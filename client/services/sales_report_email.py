@@ -1,9 +1,9 @@
 from __future__ import annotations
 
+import calendar
 import logging
 import re
 from html import escape
-import calendar
 
 from django.conf import settings
 from django.core.mail import EmailMessage
@@ -11,11 +11,7 @@ from django.utils import timezone
 
 from app.tasks import send_gmail_emails
 from client.models import RestockSuggestion
-from client.services.restock_suggestion import (
-    build_restock_approval_url,
-    build_restock_edit_url,
-    build_restock_rejection_url,
-)
+from client.services.restock_suggestion import build_restock_action_url
 
 logger = logging.getLogger(__name__)
 
@@ -133,9 +129,9 @@ def build_restock_email(
         f'<tr><td colspan="3" style="padding:24px 48px;font-family:{BODY_FONT};'
         'font-size:14px;color:#6A655C;">No product detail found.</td></tr>'
     )
-    approve_url = build_restock_approval_url(restock_suggestion)
-    edit_url = build_restock_edit_url(restock_suggestion)
-    reject_url = build_restock_rejection_url(restock_suggestion)
+    approve_url = build_restock_action_url(restock_suggestion, "approve")
+    edit_url = build_restock_action_url(restock_suggestion, "edit")
+    reject_url = build_restock_action_url(restock_suggestion, "reject")
 
     html_body = f"""
     <!DOCTYPE html>
@@ -350,7 +346,6 @@ def _items_from_restock_suggestion(restock_suggestion) -> dict:
 
 def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
     """Build and send the restock email for a single existing suggestion."""
-    from client.models import AdditionalStoreInfo
 
     store_info = restock_suggestion.client.additional_info.get("toast_store_identifier")
     if not store_info:
