@@ -56,7 +56,7 @@ def build_restock_action_token(restock_suggestion, action: str) -> str:
     )
 
 
-def build_restock_auth_tokens(restock_suggestion) -> tuple[str, str]:
+def build_restock_auth_tokens(restock_suggestion) -> str:
     """Issue JWT access + refresh so email links can auto-login the client."""
     refresh = RefreshToken.for_user(restock_suggestion.client)
     return str(refresh)
