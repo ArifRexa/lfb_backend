@@ -255,12 +255,7 @@ def create_co_order_from_restock_suggestion(
             "quantity_accepted",
         )
         if product is None:
-            name = (
-                row.get("product_name")
-                or row.get("toast_product_identifier")
-                or "Unknown product"
-            )
-            unmatched_items.append((str(name), accepted))
+            unmatched_items.append((str(row.get("product_name") or ""), accepted))
             continue
         if message := _minimum_order_quantity_message(product, accepted):
             raise ValidationError({"items": [message]})
