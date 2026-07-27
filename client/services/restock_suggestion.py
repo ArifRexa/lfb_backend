@@ -4,6 +4,7 @@ import os
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal, InvalidOperation
+from html import escape
 from urllib.parse import urlencode
 
 from django.conf import settings
@@ -272,12 +273,16 @@ def create_co_order_from_restock_suggestion(
         )
 
     description_rows = [
-        "| Product | Quantity |",
-        "| --- | --- |",
+        "<table>",
+        "<thead><tr><th>Product</th><th>Quantity</th></tr></thead>",
+        "<tbody>",
     ]
     for product_id, quantity in quantities_by_product.items():
-        product_name = products_by_id[product_id].name.replace("|", "\\|")
-        description_rows.append(f"| {product_name} | {quantity} |")
+        product_name = escape(products_by_id[product_id].name)
+        description_rows.append(
+            f"<tr><td>{product_name}</td><td>{quantity}</td></tr>"
+        )
+    description_rows.extend(["</tbody>", "</table>"])
 
     task = Task.objects.create(
         project=restock_project,
