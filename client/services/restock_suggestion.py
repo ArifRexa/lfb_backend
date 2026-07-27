@@ -21,6 +21,7 @@ from client.models import OrderItem as COItem
 from client.models import RestockSuggestion
 from inventory.models import Product
 from project.models import Project, Task
+from purchase_order.signals import _get_katie_user
 
 env = Env()
 env.read_env()
@@ -37,6 +38,17 @@ ACTIVE_RESTOCK_STATUSES = {
 
 
 frontend_url = env.str("FRONTEND_URL", "http://localhost:5173")
+
+
+def format_restock_week_label(value) -> str:
+    """Format a date as week-of-month label, e.g. 'W4, Jul 26'."""
+    if value is None:
+        return ""
+    date_value = (
+        value.date() if hasattr(value, "date") and callable(value.date) else value
+    )
+    week_number = ((date_value.day - 1) // 7) + 1
+    return f"W{week_number}, {date_value.strftime('%b')} {date_value.day}"
 
 
 def build_restock_action_token(restock_suggestion, action: str) -> str:
@@ -259,11 +271,19 @@ def create_co_order_from_restock_suggestion(
             name=f"Restock: {client.name}",
         )
 
+    description_rows = [
+        "| Product | Quantity |",
+        "| --- | --- |",
+    ]
+    for product_id, quantity in quantities_by_product.items():
+        product_name = products_by_id[product_id].name.replace("|", "\\|")
+        description_rows.append(f"| {product_name} | {quantity} |")
+
     task = Task.objects.create(
         project=restock_project,
-        name=f"Restock: {client.name}-{restock_suggestion.date}",
-        description="",
-        assignee=client,
+        name=f"{format_restock_week_label(restock_suggestion.date)}-{client.name} :Restock",
+        description="\n".join(description_rows),
+        assignee=_get_katie_user(),  # Manually Assign to Katie
     )
 
     corder = COrder(
