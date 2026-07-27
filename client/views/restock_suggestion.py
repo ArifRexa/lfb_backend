@@ -22,6 +22,7 @@ class RestockSuggestionViewSet(BaseModelViewSet):
     filterset_class = RestockSuggestionFilterSet
     search_fields = ["client__name", "client__email"]
     ordering = ["-id"]
+    audience_lookups = client_company_audience_lookups("client")
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -31,10 +32,11 @@ class RestockSuggestionViewSet(BaseModelViewSet):
             UserRoleChoices.COMPANY_ADMIN,
             UserRoleChoices.COMPANY_MANAGER,
         ]:
-            qs = qs.filter(Q(client=user) | Q(client__company=user.company)).filter(
+            qs = qs.filter(
                 status__in=[
                     RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
                     RestockSuggestion.RestockSuggestionStatusChoices.REVIEW,
+                    RestockSuggestion.RestockSuggestionStatusChoices.CLIENT_APPROVED,
                     RestockSuggestion.RestockSuggestionStatusChoices.APPROVED,
                     RestockSuggestion.RestockSuggestionStatusChoices.REJECTED,
                 ]

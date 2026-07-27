@@ -1027,8 +1027,10 @@ class RestockSuggestion(ModelMixin):
         PENDING = "pending", "Pending"
         EMAIL_SENT = "email_sent", "Email Sent"
         REVIEW = "review", "Review Requested"
-        APPROVED = "approved", "Approved"
+        CLIENT_APPROVED = "client_approved", "Approved by Client"
+        APPROVED = "approved", "Approved by LFB"
         REJECTED = "rejected", "Rejected"
+
         # APPROVED_WITH_EDITS = "approved_with_edits", "Approved with Edits"
 
     client = models.ForeignKey(
@@ -1057,6 +1059,7 @@ class RestockSuggestion(ModelMixin):
     review_at = models.DateTimeField(null=True, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
+    client_approved_at = models.DateTimeField(null=True, blank=True)
     # approved_with_edits_at = models.DateTimeField(null=True, blank=True)
 
     customer_order = models.ForeignKey(

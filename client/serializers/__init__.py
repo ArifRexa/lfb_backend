@@ -29,6 +29,7 @@ from client.services.sales_report_extractor import (
 from project.constants import TaskStatusChoices
 from project.models import Project, Task
 from project.serializers.project import ProjectSerializer
+from user.constants import UserRoleChoices
 from user.serializers import UserBasicInfoSerializer
 
 __all__ = [
@@ -340,6 +341,23 @@ class RestockSuggestionSerializer(BaseModelSerializer):
             "rejected_at",
             "email_sent_at",
         ]
+
+    def validate_status(self, value):
+        request = self.context.get("request")
+        # if the user is a client, company admin, or company manager, the approval status becomes client approved
+        if (
+            request
+            and request.user
+            and request.user.role
+            in [
+                UserRoleChoices.CLIENT,
+                UserRoleChoices.COMPANY_ADMIN,
+                UserRoleChoices.COMPANY_MANAGER,
+            ]
+        ):
+            if value == RestockSuggestion.RestockSuggestionStatusChoices.APPROVED:
+                return RestockSuggestion.RestockSuggestionStatusChoices.CLIENT_APPROVED
+        return value
 
     @transaction.atomic
     def update(self, instance, validated_data):

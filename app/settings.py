@@ -234,18 +234,6 @@ SIMPLE_JWT = {
     "REFRESH_TOKEN_LIFETIME": timedelta(days=15),
 }
 
-# SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE = [
-#     email.strip()
-#     for email in env.list("SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE", default=[])
-#     if email and email.strip()
-# ]
-
-SALES_REPORT_EMAIL_RECIPIENT_OVERRIDE = [
-    # "ymahmud@jatratech.io",
-    # "andy@new901.io",
-    # "temi@new901.io",
-    "mdeaqubmia@gmail.com"
-]
 
 # Bravo vault (Obsidian mirror) — read-only filesystem copy of the lfb-vault repo.
 # Overrideable per environment; prod default is /opt/lfb-vault.
@@ -432,12 +420,20 @@ BADGE_EVALUATION_MODE = env("BADGE_EVALUATION_MODE", default="async")
 BADGE_RULES_DISABLED = env.list("BADGE_RULES_DISABLED", default=[])
 
 # Badge-1 / Badge-3 thresholds
-TIME_EMAIL_MISMATCH_THRESHOLD_HOURS = env.float("TIME_EMAIL_MISMATCH_THRESHOLD_HOURS", default=4.0)
-TIME_EMAIL_MISMATCH_NEW_HIRE_DAYS = env.int("TIME_EMAIL_MISMATCH_NEW_HIRE_DAYS", default=14)
+TIME_EMAIL_MISMATCH_THRESHOLD_HOURS = env.float(
+    "TIME_EMAIL_MISMATCH_THRESHOLD_HOURS", default=4.0
+)
+TIME_EMAIL_MISMATCH_NEW_HIRE_DAYS = env.int(
+    "TIME_EMAIL_MISMATCH_NEW_HIRE_DAYS", default=14
+)
 BURNOUT_THRESHOLD_PCT = env.float("BURNOUT_THRESHOLD_PCT", default=35.0)
 BURNOUT_STREAK_DAYS = env.int("BURNOUT_STREAK_DAYS", default=3)
-WAREHOUSE_INACTIVITY_STREAK_DAYS = env.int("WAREHOUSE_INACTIVITY_STREAK_DAYS", default=3)
-BURNOUT_AUTO_RESOLVE_BELOW_AVG_DAYS = env.int("BURNOUT_AUTO_RESOLVE_BELOW_AVG_DAYS", default=2)
+WAREHOUSE_INACTIVITY_STREAK_DAYS = env.int(
+    "WAREHOUSE_INACTIVITY_STREAK_DAYS", default=3
+)
+BURNOUT_AUTO_RESOLVE_BELOW_AVG_DAYS = env.int(
+    "BURNOUT_AUTO_RESOLVE_BELOW_AVG_DAYS", default=2
+)
 
 # ---------------------------------------------------------------------------
 # Audit System Configuration
