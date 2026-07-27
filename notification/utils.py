@@ -35,7 +35,27 @@ def send_notification(
 
 
 def _create_recipients(notification, users):
-    recipients = [
-        NotificationRecipient(notification=notification, user=user) for user in users
+    user_list = list(users)
+    if not user_list:
+        return
+
+    user_ids = [user.pk for user in user_list]
+    existing_user_ids = set(
+        NotificationRecipient.objects.filter(
+            notification=notification,
+            user_id__in=user_ids,
+        ).values_list("user_id", flat=True)
+    )
+    to_create = [
+        NotificationRecipient(notification=notification, user=user)
+        for user in user_list
+        if user.pk not in existing_user_ids
     ]
-    NotificationRecipient.objects.bulk_create(recipients, ignore_conflicts=True)
+    if not to_create:
+        return
+
+    created = NotificationRecipient.objects.bulk_create(to_create)
+
+    from .realtime import enqueue_realtime_delivery
+
+    enqueue_realtime_delivery([r.pk for r in created])
