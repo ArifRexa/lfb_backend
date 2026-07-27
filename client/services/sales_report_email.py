@@ -122,6 +122,9 @@ def build_restock_email(
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
+        cc=["warehouse@wearelfb.com"]
+        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
+        else [],
     )
     email.content_subtype = "html"
     return email
