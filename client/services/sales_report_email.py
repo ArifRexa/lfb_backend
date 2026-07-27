@@ -77,7 +77,9 @@ def build_restock_email(
     """Build the client restock email from one store's extracted sales data."""
     recipients = _restock_email_recipients(client)
     store_name = str(store_name).strip()
-    header_period, report_reference = _format_report_period(week_key)
+    _, report_reference = _format_report_period(week_key)
+    restock_date = getattr(restock_suggestion, "date", None) or timezone.localdate()
+    header_period = f"{restock_date.strftime('%B')} {restock_date.day}"
 
     total_units = sum(
         quantity for quantity in items.values() if isinstance(quantity, (int, float))
