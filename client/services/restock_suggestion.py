@@ -299,7 +299,8 @@ def create_co_order_from_restock_suggestion(
             quantity=quantity,
         )
         co_items.append(co_item)
-
+    task.customer_order = corder
+    task.save()
     corder.save()
     COItem.objects.bulk_create(co_items)
     return corder
