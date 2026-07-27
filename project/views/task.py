@@ -601,7 +601,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         try:
-            if task.customer_order | task.purchase_order | task.shipment:
+            if task.customer_order_id or task.purchase_order_id or task.shipment_id:
                 raise ValidationError(
                     "Task cannot be deleted because it is used in other records, i.e. Customer Order, Purchase Order, Shipment."
                 )
