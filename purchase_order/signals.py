@@ -13,32 +13,18 @@ from purchase_order.services.customer_order_status import (
     get_customer_order_ids_for_po,
     set_customer_order_po_received_if_all_pos_processed,
 )
-from user.models import User
+from user.lookups import (
+    get_jacqueline_user,
+    get_jana_user,
+    get_katie_user,
+    get_user_to_process_po_delivery,
+)
 
 BLIND_SHIPPING_BILLING_STATUSES = (
     OrderStatusChoices.SENT,
     OrderStatusChoices.IN_TRANSIT,
     OrderStatusChoices.OUT_FOR_DELIVERY,
 )
-
-
-def _get_user_to_process_po_delivery() -> User | None:
-    return User.objects.filter(
-        is_active=True,
-        additional_roles__warehouse_process_po_delivery=True,
-    ).first()
-
-
-def _get_jacqueline_user() -> User | None:
-    return User.objects.filter(email="jacqueline@wearelfb.com", is_active=True).first()
-
-
-def _get_jana_user() -> User | None:
-    return User.objects.filter(email="jana@wearelfb.com", is_active=True).first()
-
-
-def _get_katie_user() -> User | None:
-    return User.objects.filter(email="katie@wearelfb.com", is_active=True).first()
 
 
 @receiver(post_save, sender="purchase_order.Order")
@@ -64,7 +50,7 @@ def create_task_to_process_po(sender, instance: Order, created: bool, **kwargs):
         name=f"Process Delivery for PO {instance.code}",
         description=f"The delivery of the PO <b>#{instance.code}</b> has been received. Please process the delivery.",
         status=TaskStatusChoices.PENDING,
-        assignee=_get_user_to_process_po_delivery(),
+        assignee=get_user_to_process_po_delivery(),
         purchase_order=instance,
     )
 
@@ -96,7 +82,7 @@ def create_task_to_track_blind_shipment(
             name=f"Track blind shipment for {instance.name or f'#PO-{instance.code}'} — vendor is shipping directly to {instance.ship_to_address.name}.",
             description=f"Track blind shipment for {instance.name or f'#PO-{instance.code}'} — vendor is shipping directly to {instance.ship_to_address.name}.",
             status=TaskStatusChoices.PENDING,
-            assignee=_get_jana_user(),
+            assignee=get_jana_user(),
             purchase_order=instance,
         )
         return task
@@ -107,7 +93,7 @@ def create_badge_for_returned_blind_shipment(sender, instance: Order, **kwargs):
     if instance.is_blind_shipping and instance.status == OrderStatusChoices.RETURNED:
         content_type = ContentType.objects.get_for_model(instance)
         if instance.status == OrderStatusChoices.RETURNED:
-            routed_users = [u for u in (_get_katie_user(), _get_jana_user()) if u]
+            routed_users = [u for u in (get_katie_user(), get_jana_user()) if u]
             if not routed_users:
                 return
 
@@ -136,7 +122,7 @@ def create_badge_for_returned_blind_shipment(sender, instance: Order, **kwargs):
         if instance.status not in BLIND_SHIPPING_BILLING_STATUSES:
             return
 
-        jacqueline = _get_jacqueline_user()
+        jacqueline = get_jacqueline_user()
         if not jacqueline:
             return
 

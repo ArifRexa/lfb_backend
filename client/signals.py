@@ -22,16 +22,9 @@ from client.models import (
 from client.services.shipment_creation import create_pending_shipment_for_customer_order
 from project.constants import TaskStatusChoices
 from project.models import Task
-from user.models import User
+from user.lookups import get_user_to_process_shipment
 
 logger = logging.getLogger(__name__)
-
-
-def _get_user_to_process_shipment() -> User | None:
-    return User.objects.filter(
-        is_active=True,
-        additional_roles__warehouse_process_shipment=True,
-    ).first()
 
 
 @receiver(post_save, sender=Order)
@@ -55,7 +48,7 @@ def create_shipment_for_customer_order_on_po_received(
         status=TaskStatusChoices.PENDING,
         customer_order=instance,
         shipment=shipment,
-        assignee=_get_user_to_process_shipment(),
+        assignee=get_user_to_process_shipment(),
     )
 
 
