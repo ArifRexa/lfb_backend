@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import timedelta
 import os
 from collections import defaultdict
 from decimal import Decimal, InvalidOperation
@@ -57,18 +58,22 @@ def build_restock_action_token(restock_suggestion, action: str) -> str:
 
 
 def build_restock_auth_tokens(restock_suggestion) -> str:
-    """Issue JWT access + refresh so email links can auto-login the client."""
+    """Issue a JWT access token valid for 7 days."""
     refresh = RefreshToken.for_user(restock_suggestion.client)
-    return str(refresh)
+    access = refresh.access_token
 
+    # Override the default expiration
+    access.set_exp(from_time=timezone.now(), lifetime=timedelta(days=7))
+
+    return str(access)
 
 def build_restock_action_url(restock_suggestion, action: str) -> str:
     frontend_url = _get_frontend_url()
     # token = build_restock_action_token(restock_suggestion, action)
-    refresh_token = build_restock_auth_tokens(restock_suggestion)
+    access_token = build_restock_auth_tokens(restock_suggestion)
     return (
         f"{frontend_url}/client/restock-suggestions/{restock_suggestion.id}/"
-        f"?action={action}&refresh_token={refresh_token}"
+        f"?action={action}&access_token={access_token}"
 )
 
 
