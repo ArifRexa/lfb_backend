@@ -189,6 +189,7 @@ def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
                 or item_name,
                 "quantity_sold": int(qty),
                 "quantity_suggested": quantity_suggested,
+                "quantity_accepted": quantity_suggested,  # initially accepted quantity is the same as the quantity suggested
                 "image": inventory_product.get("image"),
                 "minimum_order_quantity": inventory_product.get(
                     "minimum_order_quantity"
