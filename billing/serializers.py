@@ -2,8 +2,8 @@ from decimal import Decimal
 
 import pandas as pd
 from django.db import transaction
-from django.db.models import When, Case, Sum, F, DecimalField, Value
-from django.db.models.functions import Round, Coalesce, Concat
+from django.db.models import Case, DecimalField, F, Sum, Value, When
+from django.db.models.functions import Coalesce, Concat, Round
 from rest_framework import serializers
 from rest_framework.exceptions import ValidationError
 
@@ -14,44 +14,75 @@ from billing.models import (
     Invoice,
     InvoiceAdditionalFeeLine,
     InvoiceAsset,
-    InvoicePOLine,
+    InvoiceCOLine,
     InvoicePayment,
+    InvoicePOLine,
     InvoiceProductLineItem,
     InvoiceShipmentLine,
     InvoiceTaskLine,
     InvoiceVendorServiceLine,
     PayableBill,
     ProjectTimeTrackerLine,
-    InvoiceCOLine,
 )
 from client.models import OrderItem
 from client.serializers import OrderItemSerializer as COItemSerializers
 from client.serializers import ShipmentMiniSerializer
 from inventory.serializers import (
+    MiniProductSerializerNoInventoryLocation,
     ProductOnlyMiniSerializer,
     ProductVariantOnlyMiniSerializer,
-    MiniProductSerializerNoInventoryLocation,
 )
 from library.serializers import AssetSerializer
 from project.models import Project
 from project.serializers.project import (
-    ProjectMiniSerializer,
     OnlyProjectDetailsMiniSerializer,
+    ProjectMiniSerializer,
 )
 from project.serializers.task import TaskMiniSerializer
 from purchase_order.models import OrderItem as POItem
 from purchase_order.serializers.order import (
     OrderItemSerializer as POItemSerializer,
-    OrderVendorServiceSerializer as POServiceSerializer,
-    OrderVendorService as POServiceItem,
 )
 from purchase_order.serializers.order import OrderMiniSerializer as POMiniSerializer
+from purchase_order.serializers.order import (
+    OrderVendorService as POServiceItem,
+)
+from purchase_order.serializers.order import (
+    OrderVendorServiceSerializer as POServiceSerializer,
+)
 from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
 )
+from user.models import User
 from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
+
+
+class ClientProfitabilityReportSerializer(serializers.ModelSerializer):
+    client_name = serializers.CharField(source="name", read_only=True)
+    client_type = serializers.CharField(source="revenue_type", read_only=True)
+    revenue = serializers.DecimalField(
+        max_digits=16, decimal_places=3, read_only=True
+    )
+    product_costs = serializers.DecimalField(
+        max_digits=16, decimal_places=3, read_only=True
+    )
+    service_costs = serializers.DecimalField(
+        max_digits=16, decimal_places=3, read_only=True
+    )
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "client_name",
+            "client_type",
+            "revenue",
+            "product_costs",
+            "service_costs",
+        ]
+
 
 
 class BillMiniSerializer(BaseModelSerializer):
