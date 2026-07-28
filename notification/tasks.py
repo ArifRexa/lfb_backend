@@ -88,3 +88,26 @@ def deliver_realtime_notifications(recipient_ids: list[int]) -> dict:
         "requested": len(recipient_ids),
         "delivered": delivered,
     }
+
+
+@shared_task(name="notification.clear_old_notifications")
+def clear_old_notifications() -> dict:
+    """Delete notifications older than 45 days. Recipients cascade-delete."""
+    from datetime import timedelta
+
+    from django.utils import timezone
+
+    from notification.models import Notification
+
+    cutoff = timezone.now() - timedelta(days=45)
+    deleted_count, _ = Notification.objects.filter(created_at__lt=cutoff).delete()
+    logger.info(
+        "clear_old_notifications: deleted %s rows older than %s",
+        deleted_count,
+        cutoff,
+    )
+    return {
+        "status": "ok",
+        "deleted": deleted_count,
+        "cutoff": cutoff.isoformat(),
+    }

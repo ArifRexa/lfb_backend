@@ -351,6 +351,10 @@ CELERY_BEAT_SCHEDULE = {
         "task": "social.tasks.generate_monthly_insights",
         "schedule": crontab(hour=22, minute=0, day_of_month="1"),
     },
+    "clear-old-notifications": {
+        "task": "notification.clear_old_notifications",
+        "schedule": crontab(hour=3, minute=0, day_of_month="1"),
+    },
     "social-monday-ready-check": {
         "task": "social.tasks.monday_ready_check",
         "schedule": crontab(hour=8, minute=0, day_of_week="mon"),
