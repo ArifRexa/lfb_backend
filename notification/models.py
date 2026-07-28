@@ -55,7 +55,7 @@ class Notification(models.Model):
         recipients: Iterable[User] | None = None,
         message="",
         content_object: Model | None = None,
-        notification_type: NotificationTypeChoices | None = None,
+        notification_type: NotificationTypeChoices = NotificationTypeChoices.OTHER,
         *args,
         **kwargs,
     ):

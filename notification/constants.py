@@ -1,8 +1,7 @@
-from django.db.models import Model
-from django.db.models.enums import TextChoices
-
 from typing import Type
 
+from django.db.models import Model
+from django.db.models.enums import TextChoices
 from django.template import Context, Template
 
 
