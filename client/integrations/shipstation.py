@@ -4,16 +4,29 @@ import os
 from datetime import date, datetime
 from typing import Any
 
+import httpx
 import requests
-from django.conf import settings
+from environs import Env
 
 from client.constants import ShipmentStatusChoices
 from client.models import Shipment
 from user.models import Address
 
+env = Env()
+
 logger = logging.getLogger(__name__)
-SHIPSTATION_API_URL = "https://api.shipstation.com"
+
+SHIPSTATION_API_URL_V1 = "https://ssapi.shipstation.com"
+SHIPSTATION_API_URL_V2 = "https://api.shipstation.com"
+
+v1_api_key = env.str("SHIPSTATION_V1_API_KEY", "")
+v1_api_secret = env.str("SHIPSTATION_V1_API_SECRET", "")
+
+v2_api_key = env.str("SHIPSTATION_V2_API_KEY", "")
+
+
 _DEFAULT_US_STATE = "TN"
+
 
 SHIPSTATION_TRACKING_STATUS_MAPPING = {
     "Accepted": ShipmentStatusChoices.ACCEPTED,
@@ -38,13 +51,11 @@ _SHIPMENT_STATUS_MAP = {
 
 
 def _headers() -> dict[str, str]:
-    api_key = (os.getenv("SHIPSTATION_API_KEY") or "").strip()
-    if not api_key:
-        logger.error("SHIPSTATION_API_KEY is not set")
-        raise ValueError("SHIPSTATION_API_KEY is not set")
+    if not v2_api_key:
+        raise ValueError("SHIPSTATION_V2_API_KEY is not set")
     return {
         "Content-Type": "application/json",
-        "API-Key": api_key,
+        "API-Key": v2_api_key,
     }
 
 
@@ -60,7 +71,7 @@ def _invoke(
         }
         if payload is not None:
             kwargs["json"] = payload
-        url = f"{SHIPSTATION_API_URL}{path}"
+        url = f"{SHIPSTATION_API_URL_V2}{path}"
         safe_headers = {
             **kwargs["headers"],
             "API-Key": "***",
@@ -548,3 +559,11 @@ def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] 
         **response,
         **address_validation,
     }
+
+
+def list_shipstation_stores():
+    response = httpx.get(
+        f"{SHIPSTATION_API_URL_V1}/stores", auth=(v1_api_key, v1_api_secret)
+    )
+    response.raise_for_status()
+    return response.json()

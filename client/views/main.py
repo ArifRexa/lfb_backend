@@ -942,10 +942,10 @@ class ShipmentViewSet(BaseModelViewSet):
                 "yes" if address.is_residential else "no"
             )
 
-        api_key = get_shipstation_env("SHIPSTATION_API_KEY")
+        api_key = get_shipstation_env("SHIPSTATION_V2_API_KEY")
         if not api_key:
             return Response(
-                {"detail": "SHIPSTATION_API_KEY is not configured."},
+                {"detail": "SHIPSTATION_V2_API_KEY is not configured."},
                 status=400,
             )
 
@@ -1150,7 +1150,7 @@ class ShipStationTrackingWebhookView(View):
 
     def _fetch_resource(self, url: str) -> dict | None:
         """Fetch shipment data from ShipStation resource URL."""
-        api_key = os.getenv("SHIPSTATION_API_KEY")
+        api_key = os.getenv("SHIPSTATION_V2_API_KEY")
         headers = {
             "Content-Type": "application/json",
             "api-key": api_key,

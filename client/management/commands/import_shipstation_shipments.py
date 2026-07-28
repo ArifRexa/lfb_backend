@@ -13,7 +13,6 @@ from django.db import IntegrityError, transaction
 from client.constants import ShipmentStatusChoices
 from client.models import Order, Shipment
 
-
 SHIPSTATION_SHIPMENT_STATUS_MAPPING = {
     "pending": ShipmentStatusChoices.PENDING,
     "processing": ShipmentStatusChoices.PLACED,
@@ -31,8 +30,8 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument(
             "--api-key",
-            default=os.getenv("SHIPSTATION_API_KEY"),
-            help="ShipStation API key. Defaults to SHIPSTATION_API_KEY.",
+            default=os.getenv("SHIPSTATION_V2_API_KEY"),
+            help="ShipStation API key. Defaults to SHIPSTATION_V2_API_KEY.",
         )
         parser.add_argument(
             "--api-url",
@@ -88,7 +87,7 @@ class Command(BaseCommand):
         api_key = options["api_key"]
         if not api_key:
             raise CommandError(
-                "Missing ShipStation API key. Set SHIPSTATION_API_KEY or pass --api-key."
+                "Missing ShipStation API key. Set SHIPSTATION_V2_API_KEY or pass --api-key."
             )
 
         created_at_end = options["created_at_end"] or self._current_time_iso()
@@ -125,9 +124,7 @@ class Command(BaseCommand):
             shipments = self._extract_shipments(data)
             pages_fetched += 1
 
-            self.stdout.write(
-                f"Fetched page {page}: {len(shipments)} shipment(s)."
-            )
+            self.stdout.write(f"Fetched page {page}: {len(shipments)} shipment(s).")
 
             if not shipments:
                 break

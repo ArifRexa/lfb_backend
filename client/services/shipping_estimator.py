@@ -3,9 +3,9 @@ import hmac
 import json
 import logging
 import os
-from decimal import Decimal, ROUND_HALF_UP
-import requests
+from decimal import ROUND_HALF_UP, Decimal
 
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ class ShippingEstimator:
 
         POST /v2/rates
         """
-        api_key = os.getenv("SHIPSTATION_API_KEY")
+        api_key = os.getenv("SHIPSTATION_V2_API_KEY")
         api_url = os.getenv("SHIPSTATION_API_URL", "https://api.shipstation.com")
 
         if not api_key or not destination_zip:
