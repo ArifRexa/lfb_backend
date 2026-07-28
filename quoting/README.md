@@ -61,7 +61,8 @@ Quote endpoints (`QuoteViewSet`):
   - Clones quote header + line/service rows into a new `draft` with `version + 1` and `parent_quote`.
 - `POST /quotes/{id}/convert_to_order/`:
   - Calls `QuoteConverter.convert_to_order`.
-  - Requires quote status `approved` and non-null `project`.
+  - Requires quote status `approved`.
+  - If `project` is null, auto-creates a Project (name from quote title, client from quote) then converts.
   - Returns quote code, client order id, and purchase order ids.
 - `POST /quotes/calculate_price/`:
   - Pricing preview only; no persistence.

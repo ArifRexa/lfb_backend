@@ -1031,13 +1031,13 @@ class ConvertQuoteToOrderTool(BaseTool):
     """
     Convert an APPROVED quote to a client order and purchase orders.
     This creates a Client Order and POs for each vendor.
-    Quote must be APPROVED and must have a project assigned.
+    Quote must be APPROVED. If no project is assigned, one is auto-created.
     """
     name: str = "convert_quote_to_order"
     description: str = """
     Convert an APPROVED quote to a client order and purchase orders.
     Creates a Client Order and separates Purchase Orders by vendor.
-    Quote must be APPROVED and must have a project.
+    Quote must be APPROVED. If the quote has no project, a project is auto-created.
     """
     args_schema: Type[BaseModel] = ConvertQuoteToOrderInput
 
@@ -1063,15 +1063,13 @@ class ConvertQuoteToOrderTool(BaseTool):
         if quote.status != QuoteStatusChoices.APPROVED:
             return {"error": f"Cannot convert quote in '{quote.status}' status. Only APPROVED quotes can be converted to orders."}
 
-        if not quote.project:
-            return {"error": "Quote must have a project assigned before conversion."}
-
         try:
             result = QuoteConverter.convert_to_order(quote)
             return {
                 "quote_code": result["quote"].code,
                 "client_order_id": result["client_order"].pk,
                 "purchase_order_ids": [po.pk for po in result["purchase_orders"]],
+                "project_id": result["quote"].project_id,
                 "message": f"Quote {quote.code} converted to Order #{result['client_order'].pk}.",
             }
         except (ValueError, ValidationError) as e:
