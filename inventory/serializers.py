@@ -6,7 +6,6 @@ from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
 from rest_framework import serializers
 from rest_framework.exceptions import APIException
 
-from app.celery import is_celery_running
 from app.utils.serializers import BaseModelSerializer
 from inventory.constants import VariantTypeChoices
 from inventory.integration.shopify import (
@@ -454,6 +453,8 @@ class ProductSerializer(ProductVariantSerializer):
 
     @atomic
     def create(self, validated_data):
+        from app.celery import is_celery_running
+
         variants_data = validated_data.pop("variants", [])
         stock_movement_data = validated_data.pop("stock_movement", None)
 

@@ -16,7 +16,10 @@ from environs import Env
 from rest_framework.exceptions import ValidationError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from client.constants import RESTOCK_LINK_MAX_AGE_SECONDS
+from client.constants import (
+    RESTOCK_LINK_MAX_AGE_SECONDS,
+    RestockSuggestionStatusChoices,
+)
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion
@@ -32,9 +35,9 @@ RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
 RESTOCK_ACTION_MAX_AGE = RESTOCK_LINK_MAX_AGE_SECONDS
 
 ACTIVE_RESTOCK_STATUSES = {
-    RestockSuggestion.RestockSuggestionStatusChoices.PENDING,
-    RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
-    RestockSuggestion.RestockSuggestionStatusChoices.REVIEW,
+    RestockSuggestionStatusChoices.PENDING,
+    RestockSuggestionStatusChoices.EMAIL_SENT,
+    RestockSuggestionStatusChoices.REVIEW,
 }
 
 
@@ -42,14 +45,17 @@ frontend_url = env.str("FRONTEND_URL", "http://localhost:5173")
 
 
 def format_restock_week_label(value) -> str:
-    """Format a date as week-of-month label, e.g. 'W4, Jul 26'."""
+    """Format a date as week-of-month label, e.g. W4, Jul 26 '26."""
     if value is None:
         return ""
     date_value = (
         value.date() if hasattr(value, "date") and callable(value.date) else value
     )
     week_number = ((date_value.day - 1) // 7) + 1
-    return f"W{week_number}, {date_value.strftime('%b')} {date_value.day}"
+    return (
+        f"W{week_number}, {date_value.strftime('%b')} {date_value.day}"
+        f" '{date_value.strftime('%y')}"
+    )
 
 
 def build_restock_action_token(restock_suggestion, action: str) -> str:

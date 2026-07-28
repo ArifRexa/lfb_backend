@@ -3,6 +3,7 @@ from django.db import transaction
 from rest_framework import serializers
 
 from app.utils.serializers import BaseModelSerializer
+from client.constants import RestockSuggestionStatusChoices
 from client.models import (
     AdditionalStoreInfo,
     BrandKit,
@@ -355,8 +356,8 @@ class RestockSuggestionSerializer(BaseModelSerializer):
                 UserRoleChoices.COMPANY_MANAGER,
             ]
         ):
-            if value == RestockSuggestion.RestockSuggestionStatusChoices.APPROVED:
-                return RestockSuggestion.RestockSuggestionStatusChoices.CLIENT_APPROVED
+            if value == RestockSuggestionStatusChoices.APPROVED:
+                return RestockSuggestionStatusChoices.CLIENT_APPROVED
         return value
 
     @transaction.atomic

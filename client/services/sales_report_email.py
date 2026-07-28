@@ -10,6 +10,7 @@ from django.utils import timezone
 from environs import Env
 
 from app.tasks import send_gmail_emails
+from client.constants import RestockSuggestionStatusChoices
 from client.models import RestockSuggestion
 from client.services.restock_suggestion import build_restock_action_url
 
@@ -142,9 +143,9 @@ def send_sales_report_restock_emails(email_contexts: list[dict]) -> None:
         send_gmail_emails(emails)
         RestockSuggestion.objects.filter(
             id__in=[context["restock_suggestion"].id for context in email_contexts],
-            status=RestockSuggestion.RestockSuggestionStatusChoices.PENDING,
+            status=RestockSuggestionStatusChoices.PENDING,
         ).update(
-            status=RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+            status=RestockSuggestionStatusChoices.EMAIL_SENT,
             email_sent_at=timezone.now(),
             updated_at=timezone.now(),
         )
@@ -219,12 +220,12 @@ def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
     send_gmail_emails([email])
     now = timezone.now()
     RestockSuggestion.objects.filter(id=restock_suggestion.id).update(
-        status=RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+        status=RestockSuggestionStatusChoices.EMAIL_SENT,
         email_sent_at=now,
         updated_at=now,
     )
     restock_suggestion.status = (
-        RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT
+        RestockSuggestionStatusChoices.EMAIL_SENT
     )
     restock_suggestion.email_sent_at = now
     restock_suggestion.updated_at = now

@@ -1,6 +1,22 @@
 """Shared helpers for resolving well-known staff users and role-based assignees."""
 
+from functools import wraps
+
+from rest_framework.exceptions import ValidationError
+
 from user.models import User
+
+
+def raise_error_if_user_not_found(function):
+    @wraps(function)
+    def wrapper(*args, **kwargs):
+        result = function(*args, **kwargs)
+        if result is None:
+            identifier = args[0] if args else kwargs.get("email", function.__name__)
+            raise ValidationError(f"No active user found for {identifier}")
+        return result
+
+    return wrapper
 
 
 def get_user_to_process_po_delivery() -> User | None:
@@ -27,13 +43,18 @@ def get_user_to_process_shipment() -> User | None:
     ).first()
 
 
+@raise_error_if_user_not_found
+def get_specific_user(email: str) -> User | None:
+    return User.objects.filter(email=email, is_active=True).first()
+
+
 def get_jacqueline_user() -> User | None:
-    return User.objects.filter(email="jacqueline@wearelfb.com", is_active=True).first()
+    return get_specific_user("jacqueline@wearelfb.com")
 
 
 def get_jana_user() -> User | None:
-    return User.objects.filter(email="jana@wearelfb.com", is_active=True).first()
+    return get_specific_user("jana@wearelfb.com")
 
 
 def get_katie_user() -> User | None:
-    return User.objects.filter(email="katie@wearelfb.com", is_active=True).first()
+    return get_specific_user("katie@wearelfb.com")
