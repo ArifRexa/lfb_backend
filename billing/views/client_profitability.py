@@ -3,6 +3,7 @@
 from decimal import Decimal
 
 from django.db.models import (
+    Case,
     DecimalField,
     ExpressionWrapper,
     F,
@@ -10,6 +11,7 @@ from django.db.models import (
     Subquery,
     Sum,
     Value,
+    When,
 )
 from django.db.models.functions import Coalesce
 
@@ -34,6 +36,12 @@ class ClientProfitabilityReportViewSet(BaseModelViewSet):
         "revenue",
         "product_costs",
         "service_costs",
+        "shipping_costs",
+        "labor_costs",
+        "gross_profit",
+        "net_profit",
+        "gross_margin_percent",
+        "net_margin_percent",
     ]
     ordering = ["name"]
 
@@ -90,6 +98,49 @@ class ClientProfitabilityReportViewSet(BaseModelViewSet):
                     Subquery(service_cost_total),
                     Value(Decimal("0.000")),
                     output_field=DecimalField(max_digits=16, decimal_places=3),
+                ),
+                shipping_costs=Value(
+                    Decimal("0.000"),
+                    output_field=DecimalField(max_digits=16, decimal_places=3),
+                ), #todo: add shipping costs to the report
+                labor_costs=Value(
+                    Decimal("0.000"),
+                    output_field=DecimalField(max_digits=16, decimal_places=3),
+                ), #todo: add labor costs to the report after taking the decision how labor cost will be calculated and stored in the database
+            )
+            .annotate(
+                gross_profit=ExpressionWrapper(
+                    F("revenue")
+                    - F("product_costs")
+                    - F("service_costs")
+                    - F("shipping_costs"),
+                    output_field=DecimalField(max_digits=16, decimal_places=3),
+                ),
+            )
+            .annotate(
+                net_profit=ExpressionWrapper(
+                    F("gross_profit") - F("labor_costs"),
+                    output_field=DecimalField(max_digits=16, decimal_places=3),
+                ),
+                gross_margin_percent=Case(
+                    When(revenue=0, then=None),
+                    default=ExpressionWrapper(
+                        F("gross_profit") * Value(Decimal("100.000")) / F("revenue"),
+                        output_field=DecimalField(max_digits=16, decimal_places=3),
+                    ),
+                    output_field=DecimalField(
+                        max_digits=16, decimal_places=3, null=True
+                    ),
+                ),
+                net_margin_percent=Case(
+                    When(revenue=0, then=None),
+                    default=ExpressionWrapper(
+                        F("net_profit") * Value(Decimal("100.000")) / F("revenue"),
+                        output_field=DecimalField(max_digits=16, decimal_places=3),
+                    ),
+                    output_field=DecimalField(
+                        max_digits=16, decimal_places=3, null=True
+                    ),
                 ),
             )
             .order_by("name")

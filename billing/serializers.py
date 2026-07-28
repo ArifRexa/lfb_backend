@@ -71,6 +71,24 @@ class ClientProfitabilityReportSerializer(serializers.ModelSerializer):
     service_costs = serializers.DecimalField(
         max_digits=16, decimal_places=3, read_only=True
     )
+    shipping_costs = serializers.DecimalField(
+        max_digits=16, decimal_places=3, read_only=True
+    )
+    labor_costs = serializers.DecimalField(
+        max_digits=16, decimal_places=3, read_only=True
+    )
+    gross_profit = serializers.DecimalField(
+        max_digits=16, decimal_places=3, read_only=True
+    )
+    net_profit = serializers.DecimalField(
+        max_digits=16, decimal_places=3, read_only=True
+    )
+    gross_margin_percent = serializers.DecimalField(
+        max_digits=16, decimal_places=3, allow_null=True, read_only=True
+    )
+    net_margin_percent = serializers.DecimalField(
+        max_digits=16, decimal_places=3, allow_null=True, read_only=True
+    )
 
     class Meta:
         model = User
@@ -81,6 +99,12 @@ class ClientProfitabilityReportSerializer(serializers.ModelSerializer):
             "revenue",
             "product_costs",
             "service_costs",
+            "shipping_costs",
+            "labor_costs",
+            "gross_profit",
+            "net_profit",
+            "gross_margin_percent",
+            "net_margin_percent",
         ]
 
 
