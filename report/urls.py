@@ -1,6 +1,7 @@
 from rest_framework.routers import DefaultRouter
 
 from report.views import (
+    ProposalPipelineReportViewSet,
     VerticalProfitabilityReportViewSet,
     WeeklyStatusReportViewSet,
 )
@@ -18,6 +19,11 @@ router.register(
     r"vertical-profitability",
     VerticalProfitabilityReportViewSet,
     basename="vertical-profitability",
+)
+router.register(
+    r"proposal-pipeline",
+    ProposalPipelineReportViewSet,
+    basename="proposal-pipeline",
 )
 # router.register(
 #     r"team-utilization",
