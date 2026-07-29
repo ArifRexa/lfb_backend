@@ -57,7 +57,7 @@ from client.filters import (
 )
 from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
-    create_shipstation_order_for_shipment,
+    create_or_update_shipstation_order_for_shipment,
     format_shipment_update_for_shipstation,
     get_shipstation_carriers,
     update_shipstation_shipment,

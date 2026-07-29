@@ -961,8 +961,11 @@ class Shipment(ModelMixin):
         help_text=(
             "Shipment packages sent to ShipStation. Each entry supports "
             "weight.value, weight.unit, and optional dimensions "
-            "(length, width, height, unit)."
+            "(length, width, height)."
         ),
+    )
+    total_weight = models.FloatField(
+        null=True, blank=True, help_text="Total weight of the shipment in ounces"
     )
 
     def clean_client(self, value):

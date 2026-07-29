@@ -63,6 +63,7 @@ def _invoke(
     method: str,
     path: str,
     payload: Any | None = None,
+    params: Any | None = None,
 ) -> Any | None:
     try:
         kwargs: dict[str, Any] = {
@@ -86,6 +87,7 @@ def _invoke(
         response = requests.request(
             method.upper(),
             url,
+            params=params,
             **kwargs,
         )
         response.raise_for_status()
@@ -290,7 +292,7 @@ def _packages_payload_for_shipment(shipment: Shipment) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {
             "weight": {
                 "value": float(weight_value),
-                "unit": weight.get("unit") or "pound",
+                "unit": "pound",
             }
         }
 
@@ -299,7 +301,7 @@ def _packages_payload_for_shipment(shipment: Shipment) -> list[dict[str, Any]]:
             dimensions.get(key) is not None for key in ("length", "width", "height")
         ):
             payload["dimensions"] = {
-                "unit": dimensions.get("unit") or "inch",
+                "unit": "inch",
                 "length": float(dimensions["length"]),
                 "width": float(dimensions["width"]),
                 "height": float(dimensions["height"]),
@@ -390,7 +392,9 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
     shipstation_data = shipment.shipstation_data or {}
     data: dict[str, Any] = {
         "validate_address": "no_validation",
-        "external_shipment_id": str(shipment.id) if shipment.id else None,
+        "external_shipment_id": (shipment.order.code)
+        if shipment.order
+        else shipment.pk,
         "shipment_status": _SHIPMENT_STATUS_MAP.get(shipment.status.lower(), "pending"),
         "create_sales_order": True,
         "carrier_id": shipstation_data.get("carrier_id", ""),
@@ -514,15 +518,22 @@ def update_shipstation_shipment(
     return _invoke("PUT", f"/v2/shipments/{shipment_id}", shipment_data)
 
 
-def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
+def create_or_update_shipstation_order_for_shipment(
+    shipment: Shipment,
+) -> dict[str, Any] | None:
     shipment_data = format_shipment_for_shipstation(shipment)
     address_validation = _apply_validated_addresses(shipment_data)
     shipment.shipstation_data = {
         **(shipment.shipstation_data or {}),
         **address_validation,
     }
+    if shipment.shipstation_shipment_id:
+        response = create_shipstation_shipment(shipment_data)
+    else:
+        response = update_shipstation_shipment(
+            shipment.shipstation_shipment_id, shipment_data
+        )
 
-    response = create_shipstation_shipment(shipment_data)
     update_fields = ["shipstation_data", "updated_at"]
 
     if response:

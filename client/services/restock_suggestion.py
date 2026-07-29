@@ -301,13 +301,19 @@ def create_co_order_from_restock_suggestion(
     )
     corder.save()
     Task.objects.filter(pk=task.pk).update(customer_order=corder)
-    co_items = [
-        COItem(
-            order=corder,
-            product=products_by_id[product_id],
-            quantity=quantity,
+    co_items = []
+    for product_id, quantity in quantities_by_product.items():
+        product = products_by_id[product_id]
+        unit_price = product.unit_price or product.parent.unit_price
+        unit_cost = product.unit_cost or product.parent.unit_cost
+        co_items.append(
+            COItem(
+                order=corder,
+                product=product,
+                quantity=quantity,
+                unit_price=unit_price,
+                unit_cost=unit_cost,
+            )
         )
-        for product_id, quantity in quantities_by_product.items()
-    ]
     COItem.objects.bulk_create(co_items)
     return corder

@@ -59,6 +59,8 @@ def create_pending_shipment_for_customer_order(order: Order) -> Shipment:
         received_packages = ReceiveShipmentItem.objects.filter(
             purchase_order_item__client_order_item__order_id=order.pk
         ).values_list("packages", flat=True)
+        packages = [pkg for packages in received_packages for pkg in packages]
+        total_weight = sum(pkg.get("weight", 0) for pkg in packages)
         shipment = Shipment.objects.create(
             order=order,
             client_id=order.client_id,
@@ -71,6 +73,7 @@ def create_pending_shipment_for_customer_order(order: Order) -> Shipment:
             else None,
             status=ShipmentStatusChoices.PENDING,  # set due date to the desired delivery date if it is in the future
             packages=[pkg for packages in received_packages for pkg in packages],
+            total_weight=total_weight,
         )
         for item in shipment_items:
             item.shipment = shipment
