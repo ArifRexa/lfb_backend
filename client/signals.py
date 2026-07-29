@@ -60,14 +60,32 @@ def create_shipment_for_customer_order_on_po_received(
     )
 
 
-@receiver(post_save, sender=Shipment)
-def update_shipstation_shipment_on_shipment_update(
-    sender, instance: Shipment, created: bool, **kwargs
-):
-    if created or not instance.is_shipstation_order:
-        return
+SHIPSTATION_ECHO_FIELDS = frozenset(
+    {
+        "shipstation_data",
+        "shipstation_shipment_id",
+        "shipstation_sales_order_id",
+        "is_shipstation_order",
+        "tracking_number",
+        "updated_at",
+    }
+)
 
-    create_or_update_shipstation_order_for_shipment(instance)
+
+# @receiver(post_save, sender=Shipment)
+# def update_shipstation_shipment_on_shipment_update(
+#     sender, instance: Shipment, created: bool, **kwargs
+# ):
+#     if not instance.is_shipstation_order:
+#         return
+
+#     update_fields = kwargs.get("update_fields")
+#     if update_fields is not None and set(update_fields).issubset(
+#         SHIPSTATION_ECHO_FIELDS
+#     ):
+#         return
+
+#     create_or_update_shipstation_order_for_shipment(instance)
 
 
 @receiver(post_save, sender=ClientProfile)

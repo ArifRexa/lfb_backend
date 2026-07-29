@@ -1002,7 +1002,7 @@ class ShipmentViewSet(BaseModelViewSet):
             )
 
         try:
-            response = create_shipstation_order_for_shipment(shipment)
+            response = create_or_update_shipstation_order_for_shipment(shipment)
             print("response ", response)
             if not response:
                 return Response(

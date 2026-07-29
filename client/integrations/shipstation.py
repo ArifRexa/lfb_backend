@@ -527,7 +527,7 @@ def create_or_update_shipstation_order_for_shipment(
         **(shipment.shipstation_data or {}),
         **address_validation,
     }
-    if shipment.shipstation_shipment_id:
+    if not shipment.shipstation_shipment_id:
         response = create_shipstation_shipment(shipment_data)
     else:
         response = update_shipstation_shipment(
@@ -537,7 +537,9 @@ def create_or_update_shipstation_order_for_shipment(
     update_fields = ["shipstation_data", "updated_at"]
 
     if response:
-        ss_shipment = response["shipments"][0]
+        ss_shipment = (
+            response.get("shipments", [{}])[0] or response
+        )  # creates return a list of shipments, so we need to get the first one. update returns a single shipment.
         shipment.is_shipstation_order = True
         shipment.shipstation_shipment_id = ss_shipment["shipment_id"]
         update_fields.extend(["is_shipstation_order", "shipstation_shipment_id"])
