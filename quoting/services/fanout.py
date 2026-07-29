@@ -6,6 +6,7 @@ When a client approves a Proposal via the public token endpoint, this service:
 2. Calls QuoteConverter.convert_to_order() atomically (CO + POs per vendor).
    The converter auto-creates a Project when the quote has none.
 3. Marks the Proposal as CONVERTED (via QuoteConverter)
+4. Creates an INFO badge for Jana: project ready for production planning
 
 Called from PublicProposalViewSet after Proposal.mark_approved().
 """
@@ -66,6 +67,33 @@ class ProposalApprovalFanOut:
 
         client_order = result["client_order"]
         purchase_orders = result.get("purchase_orders", [])
+
+        # Converter may have attached a newly created project on quote —
+        # refresh so the badge parent FK is current.
+        quote.refresh_from_db(fields=["project"])
+
+        # --- 3. Notify Jana after this transaction commits ---
+        # on_commit keeps a badge failure from rolling back CO/PO creation.
+        from quoting.services.badges import create_proposal_approved_badge
+
+        proposal_id = proposal.pk
+        quote_id = quote.pk
+        order_id = client_order.pk
+        po_ids = [po.pk for po in purchase_orders]
+
+        def _notify():
+            from client.models import Order as ClientOrder
+            from purchase_order.models import Order as PurchaseOrder
+            from quoting.models import Proposal, Quote
+
+            create_proposal_approved_badge(
+                Proposal.objects.get(pk=proposal_id),
+                Quote.objects.select_related("client", "project").get(pk=quote_id),
+                ClientOrder.objects.get(pk=order_id),
+                list(PurchaseOrder.objects.filter(pk__in=po_ids)),
+            )
+
+        transaction.on_commit(_notify)
 
         logger.info(
             "Proposal fan-out complete: proposal=%s quote=%s order_id=%s po_count=%s",
