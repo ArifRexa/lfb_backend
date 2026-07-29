@@ -55,7 +55,7 @@ class Notification(models.Model):
         recipients: Iterable[User] | None = None,
         message="",
         content_object: Model | None = None,
-        notification_type: NotificationTypeChoices | None = None,
+        notification_type: NotificationTypeChoices = NotificationTypeChoices.OTHER,
         *args,
         **kwargs,
     ):
@@ -88,7 +88,7 @@ class Notification(models.Model):
                 notification_type=notification_type,
             )
 
-            # Bulk create for performance
+            # Bulk create for performance (does not fire post_save)
             notification_recipients = NotificationRecipient.objects.bulk_create(
                 [
                     NotificationRecipient(notification=notification, user=recipient)
@@ -96,13 +96,9 @@ class Notification(models.Model):
                 ]
             )
 
-            # Manually trigger real-time notifications
-            from .signals import send_realtime_notification
+            from .realtime import enqueue_realtime_delivery
 
-            for recipient in notification_recipients:
-                send_realtime_notification(
-                    sender=NotificationRecipient, instance=recipient, created=True, **{}
-                )
+            enqueue_realtime_delivery([r.pk for r in notification_recipients])
 
             return notification
 

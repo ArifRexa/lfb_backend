@@ -35,6 +35,17 @@ class ClientBillingTypeChoices(models.TextChoices):
 
 
 RESTOCK_LINK_MAX_AGE_SECONDS = 60 * 60 * 24 * 7
+
+
+class RestockSuggestionStatusChoices(models.TextChoices):
+    PENDING = "pending", "Pending"
+    EMAIL_SENT = "email_sent", "Email Sent"
+    REVIEW = "review", "Review Requested"
+    CLIENT_APPROVED = "client_approved", "Approved by Client"
+    APPROVED = "approved", "Approved by LFB"
+    REJECTED = "rejected", "Rejected"
+
+
 class ClientRevenueTypeChoices(models.TextChoices):
     """How a client's invoice value is treated in profitability reporting."""
 

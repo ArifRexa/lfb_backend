@@ -16,6 +16,7 @@ from app.utils.mixins.models import ModelMixin
 from client.constants import (
     RESTOCK_LINK_MAX_AGE_SECONDS,
     OrderStatusChoices,
+    RestockSuggestionStatusChoices,
     ShipmentStatusChoices,
 )
 from inventory.models import Product
@@ -810,7 +811,7 @@ class Shipment(ModelMixin):
     order = models.ForeignKey(
         Order, on_delete=models.CASCADE, related_name="shipments", null=True, blank=True
     )
-    order_date = models.DateField(null=True, blank=True, default=timezone.now)
+    order_date = models.DateField(null=True, blank=True, default=timezone.localdate)
     status = models.CharField(
         max_length=32,
         choices=ShipmentStatusChoices.choices,
@@ -1023,16 +1024,6 @@ class RestockSuggestion(ModelMixin):
         if self.pk:
             self._old_status = self.status
 
-    class RestockSuggestionStatusChoices(models.TextChoices):
-        PENDING = "pending", "Pending"
-        EMAIL_SENT = "email_sent", "Email Sent"
-        REVIEW = "review", "Review Requested"
-        CLIENT_APPROVED = "client_approved", "Approved by Client"
-        APPROVED = "approved", "Approved by LFB"
-        REJECTED = "rejected", "Rejected"
-
-        # APPROVED_WITH_EDITS = "approved_with_edits", "Approved with Edits"
-
     client = models.ForeignKey(
         "user.User", on_delete=models.CASCADE, related_name="restock_suggestions"
     )
@@ -1103,8 +1094,8 @@ class RestockSuggestion(ModelMixin):
     @property
     def is_expired(self) -> bool:
         if self.status in {
-            self.RestockSuggestionStatusChoices.APPROVED,
-            self.RestockSuggestionStatusChoices.REJECTED,
+            RestockSuggestionStatusChoices.APPROVED,
+            RestockSuggestionStatusChoices.REJECTED,
         }:
             return False
         anchor = self.email_sent_at or self.pending_at
@@ -1142,8 +1133,8 @@ class RestockSuggestion(ModelMixin):
                 )
             self._old_status = previous.status
             terminal_statuses = {
-                self.RestockSuggestionStatusChoices.APPROVED,
-                self.RestockSuggestionStatusChoices.REJECTED,
+                RestockSuggestionStatusChoices.APPROVED,
+                RestockSuggestionStatusChoices.REJECTED,
             }
             if self.client_id != previous.client_id:
                 raise ValidationError(

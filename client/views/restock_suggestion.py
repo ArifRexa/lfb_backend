@@ -9,6 +9,7 @@ from rest_framework.response import Response
 
 from app.utils.filters import client_company_audience_lookups
 from app.utils.views import BaseModelViewSet
+from client.constants import RestockSuggestionStatusChoices
 from client.filters import RestockSuggestionFilterSet
 from client.models import RestockSuggestion
 from client.serializers import RestockSuggestionSerializer
@@ -34,11 +35,11 @@ class RestockSuggestionViewSet(BaseModelViewSet):
         ]:
             qs = qs.filter(
                 status__in=[
-                    RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
-                    RestockSuggestion.RestockSuggestionStatusChoices.REVIEW,
-                    RestockSuggestion.RestockSuggestionStatusChoices.CLIENT_APPROVED,
-                    RestockSuggestion.RestockSuggestionStatusChoices.APPROVED,
-                    RestockSuggestion.RestockSuggestionStatusChoices.REJECTED,
+                    RestockSuggestionStatusChoices.EMAIL_SENT,
+                    RestockSuggestionStatusChoices.REVIEW,
+                    RestockSuggestionStatusChoices.CLIENT_APPROVED,
+                    RestockSuggestionStatusChoices.APPROVED,
+                    RestockSuggestionStatusChoices.REJECTED,
                 ]
             )
         return qs

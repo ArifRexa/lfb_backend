@@ -12,19 +12,22 @@ This module provides in-app notifications with per-recipient read tracking, REST
 - API layer:
   - `NotificationViewSet` for user-scoped listing, filtering, read actions, and count summary.
 - Real-time delivery:
-  - Post-save signal on `NotificationRecipient` -> Channels group push.
+  - Post-save signal on `NotificationRecipient` enqueues Celery delivery after commit.
+  - `deliver_realtime_notifications` Celery task publishes to Channels groups.
   - `NotificationConsumer` WebSocket endpoint and routing.
   - JWT WebSocket auth middleware.
 - Helper utility:
   - `send_notification(...)` convenience function for role/user fan-out.
+  - `enqueue_realtime_delivery(...)` schedules WS fan-out via `transaction.on_commit`.
 
 ## Main data flow
 - Creating notifications:
   - `Notification.add_notification(...)` creates one `Notification`, then sets recipients via M2M.
   - `Notification.add_notification_for_type(...)` renders title/message templates and bulk-creates `NotificationRecipient` rows directly.
 - Real-time fan-out:
-  - `post_save` on `NotificationRecipient` triggers `send_realtime_notification(...)`.
-  - Signal sends payload to Channels group `user_<user_id>`.
+  - `post_save` on `NotificationRecipient` (or bulk helpers) calls `enqueue_realtime_delivery`.
+  - After DB commit, Celery task `deliver_realtime_notifications` runs.
+  - Task sends payload to Channels group `user_<user_id>`.
   - Connected WebSocket clients in that group receive JSON event.
 - Reading notifications:
   - Per-notification read: `mark_as_read` action updates unread recipient row for current user.
@@ -56,7 +59,7 @@ WebSocket endpoint:
 - `ws/notifications/` (Channels consumer)
   - Requires JWT token in query string key `jwt`.
   - Authenticated connections join user-specific group `user_<id>`.
-  - Receives pushed notification JSON payloads from signal events.
+  - Receives pushed notification JSON payloads from Celery-delivered channel events.
 
 ## Important models and relationships
 - `Notification`
@@ -72,13 +75,19 @@ WebSocket endpoint:
   - Read-state is recipient-specific; one notification can be read by one user and unread by another.
 
 ## Background jobs / async processing
-- No Celery tasks or management commands in this module.
-- Async/realtime behavior is event-driven through Django signals + Channels:
-  - `post_save(NotificationRecipient)` triggers channel push.
+- Celery task `notification.deliver_realtime_notifications(recipient_ids)`:
+  - Loads `NotificationRecipient` rows and publishes to Channels group `user_<id>`.
+  - Retries up to 3 times with backoff on failure.
+- Enqueue path:
+  - `enqueue_realtime_delivery(recipient_ids)` wraps `transaction.on_commit` + `.delay(...)`.
+  - Used by `post_save(NotificationRecipient)` and bulk-create helpers so pushes never run inside an open transaction or on the request thread.
+- Requires a running Celery worker (same Redis broker as the rest of the app).
 
 ## External integrations and dependencies
 - Django/DRF:
   - Django ORM, GenericForeignKey, DRF ViewSet/serializers/filtering.
+- Celery:
+  - Shared task for async WebSocket fan-out (Redis broker).
 - Channels stack:
   - `channels`, channel layers, async consumer.
 - JWT auth for websockets:
@@ -89,6 +98,7 @@ WebSocket endpoint:
 
 ## Important settings, env vars, or operational assumptions
 - Realtime delivery assumes Channels and channel layer are configured at project level.
+- Celery worker must be running; otherwise DB rows are created but WS push is deferred until a worker processes the queue.
 - WebSocket auth assumes SimpleJWT setup and valid token passed as query param `jwt`.
 - API auth/permissions are inherited from global/base viewset behavior (no app-local permission class overrides in this module).
 
@@ -97,12 +107,12 @@ WebSocket endpoint:
   - `NotificationTypeChoices.get_template_text(...)` returns empty string for unknown type; `add_notification_for_type(...)` expects `(title, message)` unpacking, so unknown/missing mappings can fail.
 - Blank message behavior:
   - `add_notification_for_type(...)` only creates notification if rendered `message` template object is truthy; types with no message template may not create anything.
-- Signal reliability visibility:
-  - `send_realtime_notification` wraps errors and silently `pass`es on exceptions (delivery failures are not surfaced here).
+- Delivery failure visibility:
+  - Channel-layer errors are logged in the Celery task and retried; silent `pass` is no longer used on the request path.
 - Middleware behavior:
   - WebSocket middleware raises `ValueError` when `jwt` query param is missing, which may close handshake as server error depending on ASGI handling.
 - Duplicate event prevention:
-  - `add_notification_for_type(...)` manually invokes realtime sender after bulk insert because `bulk_create` does not emit `post_save`.
+  - `add_notification_for_type(...)` and `send_notification(...)` enqueue delivery after bulk insert because `bulk_create` does not emit `post_save`.
 
 ## Daily maintenance note
 - Review and refresh this README regularly.

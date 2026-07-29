@@ -6,6 +6,7 @@ from django.dispatch import receiver
 
 from client.constants import (
     OrderStatusChoices,
+    RestockSuggestionStatusChoices,
     ShipmentStatusChoices,
 )
 from client.integrations.shipstation import create_shipstation_order_for_shipment
@@ -15,23 +16,19 @@ from client.models import (
     ClientTeamRoleChoices,
     OnboardingChecklist,
     Order,
+    RestockSuggestion,
     Shipment,
     default_onboarding_steps,
     default_permissions_for,
 )
+from client.services.restock_suggestion import format_restock_week_label
 from client.services.shipment_creation import create_pending_shipment_for_customer_order
+from notification.models import Notification
 from project.constants import TaskStatusChoices
 from project.models import Task
-from user.models import User
+from user.lookups import get_jacqueline_user, get_user_to_process_shipment
 
 logger = logging.getLogger(__name__)
-
-
-def _get_user_to_process_shipment() -> User | None:
-    return User.objects.filter(
-        is_active=True,
-        additional_roles__warehouse_process_shipment=True,
-    ).first()
 
 
 @receiver(post_save, sender=Order)
@@ -55,7 +52,7 @@ def create_shipment_for_customer_order_on_po_received(
         status=TaskStatusChoices.PENDING,
         customer_order=instance,
         shipment=shipment,
-        assignee=_get_user_to_process_shipment(),
+        assignee=get_user_to_process_shipment(),
     )
 
 
@@ -155,3 +152,38 @@ def send_shipping_confirmation_email_and_notification_to_customer(
             and not instance.in_transit_at
         ):
             pass
+
+
+@receiver(post_save, sender=RestockSuggestion)
+def send_restock_suggestion_notification(sender, instance: RestockSuggestion, **kwargs):
+    owner = get_jacqueline_user()  # Jacqueline oversees all restock suggestions
+    client = instance.client
+    week_label = format_restock_week_label(instance.date)
+
+    if instance.status != instance._old_status:
+        if instance.status == RestockSuggestionStatusChoices.EMAIL_SENT:
+            Notification.add_notification(
+                title=f"New restock suggestion ready for {week_label}",
+                content_object=instance,
+                recipients=[client],
+            )
+        elif instance.status == RestockSuggestionStatusChoices.APPROVED:
+            Notification.add_notification(
+                title=f"Restock suggestion for {week_label} approved by LFB",
+                content_object=instance,
+                recipients=[client],
+            )
+        elif instance.status == RestockSuggestionStatusChoices.CLIENT_APPROVED:
+            Notification.add_notification(
+                title=(f"{client.name} approved restock suggestion for {week_label}"),
+                content_object=instance,
+                recipients=[owner],
+            )
+        elif instance.status == RestockSuggestionStatusChoices.REJECTED:
+            Notification.add_notification(
+                title=(
+                    f"Restock suggestion for {client.name}, {week_label} was rejected"
+                ),
+                content_object=instance,
+                recipients=[owner],
+            )

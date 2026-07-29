@@ -16,13 +16,16 @@ from environs import Env
 from rest_framework.exceptions import ValidationError
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from client.constants import RESTOCK_LINK_MAX_AGE_SECONDS
+from client.constants import (
+    RESTOCK_LINK_MAX_AGE_SECONDS,
+    RestockSuggestionStatusChoices,
+)
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion
 from inventory.models import Product
 from project.models import Project, Task
-from purchase_order.signals import _get_katie_user
+from user.lookups import get_katie_user
 
 env = Env()
 env.read_env()
@@ -32,9 +35,9 @@ RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
 RESTOCK_ACTION_MAX_AGE = RESTOCK_LINK_MAX_AGE_SECONDS
 
 ACTIVE_RESTOCK_STATUSES = {
-    RestockSuggestion.RestockSuggestionStatusChoices.PENDING,
-    RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
-    RestockSuggestion.RestockSuggestionStatusChoices.REVIEW,
+    RestockSuggestionStatusChoices.PENDING,
+    RestockSuggestionStatusChoices.EMAIL_SENT,
+    RestockSuggestionStatusChoices.REVIEW,
 }
 
 
@@ -42,14 +45,17 @@ frontend_url = env.str("FRONTEND_URL", "http://localhost:5173")
 
 
 def format_restock_week_label(value) -> str:
-    """Format a date as week-of-month label, e.g. 'W4, Jul 26'."""
+    """Format a date as week-of-month label, e.g. W4, Jul 26 '26."""
     if value is None:
         return ""
     date_value = (
         value.date() if hasattr(value, "date") and callable(value.date) else value
     )
     week_number = ((date_value.day - 1) // 7) + 1
-    return f"W{week_number}, {date_value.strftime('%b')} {date_value.day}"
+    return (
+        f"W{week_number}, {date_value.strftime('%b')} {date_value.day}"
+        f" '{date_value.strftime('%y')}"
+    )
 
 
 def build_restock_action_token(restock_suggestion, action: str) -> str:
@@ -98,18 +104,6 @@ def validate_restock_action_token(
         or payload.get("restock_suggestion_id") != restock_suggestion_id
     ):
         raise signing.BadSignature("Invalid restock action token payload")
-
-
-def validate_restock_approval_token(token: str, restock_suggestion_id: int) -> None:
-    validate_restock_action_token(token, restock_suggestion_id, "approve")
-
-
-def validate_restock_edit_token(token: str, restock_suggestion_id: int) -> None:
-    validate_restock_action_token(token, restock_suggestion_id, "edit")
-
-
-def validate_restock_rejection_token(token: str, restock_suggestion_id: int) -> None:
-    validate_restock_action_token(token, restock_suggestion_id, "reject")
 
 
 def _nonnegative_integer(value, field_name: str) -> int:
@@ -281,9 +275,7 @@ def create_co_order_from_restock_suggestion(
     ]
     for product_id, quantity in quantities_by_product.items():
         product_name = escape(products_by_id[product_id].name)
-        description_rows.append(
-            f"<tr><td>{product_name}</td><td>{quantity}</td></tr>"
-        )
+        description_rows.append(f"<tr><td>{product_name}</td><td>{quantity}</td></tr>")
     if unmatched_items:
         description_rows.append('<tr><td colspan="2">&nbsp;</td></tr>')
         description_rows.append(
@@ -297,14 +289,14 @@ def create_co_order_from_restock_suggestion(
 
     task = Task.objects.create(
         project=restock_project,
-        name=f"{format_restock_week_label(restock_suggestion.date)}-{client.name} :Restock",
+        name=f"{format_restock_week_label(restock_suggestion.date)}-{client.name}: Restock",
         description="\n".join(description_rows),
-        assignee=_get_katie_user(),  # Manually Assign to Katie
+        assignee=get_katie_user(),  # Manually Assign to Katie
     )
 
     corder = COrder(
         client=client,
-        order_date=timezone.now(),
+        order_date=timezone.localdate(),
         task=task,
     )
     corder.save()

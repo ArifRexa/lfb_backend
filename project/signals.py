@@ -1,8 +1,12 @@
 import logging
 
-from django.db.models.signals import post_save, pre_save
-from django.template import Context, Template
 from django.db.models import Q
+from django.db.models.signals import post_save, pre_save
+from django.dispatch import receiver
+from django.template import Context, Template
+from django.utils import timezone
+from rest_framework.exceptions import ValidationError
+
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.constants import ProjectStatusChoices, TaskStatusChoices
@@ -10,14 +14,10 @@ from project.models import (
     Project,
     ProjectStatusTracking,
     Task,
-    TaskStatusTracking,
     TaskComment,
+    TaskStatusTracking,
 )
 from project.utils import extract_mentions
-from django.utils import timezone
-from django.dispatch import receiver
-from rest_framework.exceptions import ValidationError
-
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -194,9 +194,7 @@ def notify_on_task_update(sender, instance: Task, created: bool, **kwargs):
             # Notify leads when a task is submitted for review
             assignee_role = instance.assignee.role if instance.assignee else None
             recipient_q = Q(id=instance.assigned_by_id)
-            if reporting_role := UserRoleChoices.get_reporting_role(
-                role=assignee_role
-            ):
+            if reporting_role := UserRoleChoices.get_reporting_role(role=assignee_role):
                 recipient_q |= Q(role=reporting_role)
             recipients = User.objects.filter(recipient_q).distinct()
             Notification.add_notification_for_type(
@@ -250,7 +248,6 @@ def notify_on_mention(sender, instance, created, **kwargs):
         pass
 
 
-
 @receiver(post_save, sender=TaskComment)
 def notify_to_asssignee_and_assigne_by_on_comment(sender, instance, created, **kwargs):
 
@@ -271,7 +268,6 @@ def notify_to_asssignee_and_assigne_by_on_comment(sender, instance, created, **k
 
         if not recipients:
             return
-        
 
         title = f"New comment on task: {task.name[:50]}{'...' if len(task.name) > 50 else ''}"
         message = f"{instance.created_by.name} commented on task: {task.name}"

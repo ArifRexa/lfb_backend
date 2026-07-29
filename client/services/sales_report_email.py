@@ -10,6 +10,7 @@ from django.utils import timezone
 from environs import Env
 
 from app.tasks import send_gmail_emails
+from client.constants import RestockSuggestionStatusChoices
 from client.models import RestockSuggestion
 from client.services.restock_suggestion import build_restock_action_url
 
@@ -77,7 +78,9 @@ def build_restock_email(
     """Build the client restock email from one store's extracted sales data."""
     recipients = _restock_email_recipients(client)
     store_name = str(store_name).strip()
-    header_period, report_reference = _format_report_period(week_key)
+    _, report_reference = _format_report_period(week_key)
+    restock_date = getattr(restock_suggestion, "date", None) or timezone.localdate()
+    header_period = f"{restock_date.strftime('%B')} {restock_date.day}"
 
     total_units = sum(
         quantity for quantity in items.values() if isinstance(quantity, (int, float))
@@ -122,6 +125,9 @@ def build_restock_email(
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
+        cc=["warehouse@wearelfb.com"]
+        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
+        else [],
     )
     email.content_subtype = "html"
     return email
@@ -137,9 +143,9 @@ def send_sales_report_restock_emails(email_contexts: list[dict]) -> None:
         send_gmail_emails(emails)
         RestockSuggestion.objects.filter(
             id__in=[context["restock_suggestion"].id for context in email_contexts],
-            status=RestockSuggestion.RestockSuggestionStatusChoices.PENDING,
+            status=RestockSuggestionStatusChoices.PENDING,
         ).update(
-            status=RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+            status=RestockSuggestionStatusChoices.EMAIL_SENT,
             email_sent_at=timezone.now(),
             updated_at=timezone.now(),
         )
@@ -214,12 +220,12 @@ def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
     send_gmail_emails([email])
     now = timezone.now()
     RestockSuggestion.objects.filter(id=restock_suggestion.id).update(
-        status=RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT,
+        status=RestockSuggestionStatusChoices.EMAIL_SENT,
         email_sent_at=now,
         updated_at=now,
     )
     restock_suggestion.status = (
-        RestockSuggestion.RestockSuggestionStatusChoices.EMAIL_SENT
+        RestockSuggestionStatusChoices.EMAIL_SENT
     )
     restock_suggestion.email_sent_at = now
     restock_suggestion.updated_at = now
