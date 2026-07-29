@@ -1,6 +1,5 @@
 """Proposal pipeline report API views."""
 
-from django.http import HttpResponse
 from rest_framework import decorators, viewsets
 from rest_framework.response import Response
 
@@ -12,8 +11,8 @@ from report.serializers.proposal_pipeline import (
     ProposalPipelineReportSerializer,
 )
 from report.services.proposal_pipeline import (
-    EXPORT_COLUMNS,
     EXPORT_COLUMN_LABELS,
+    EXPORT_COLUMNS,
     ProposalPipelineReport,
     proposal_pipeline_queryset,
 )
@@ -46,28 +45,27 @@ class ProposalPipelineReportViewSet(viewsets.GenericViewSet, ExportMixin):
     def get_queryset(self):
         return proposal_pipeline_queryset()
 
-    def list(self, request, *args, **kwargs):
+    def _get_report(self, request):
         params = self._parse_query(request)
-        report = ProposalPipelineReport(
-            self.filter_queryset(self.get_queryset()),
+        return (
+            ProposalPipelineReport(
+                self.filter_queryset(self.get_queryset()),
+                params,
+            ),
             params,
         )
+
+    def list(self, request, *args, **kwargs):
+        report, _ = self._get_report(request)
         payload = report.build()
         return Response(self.get_serializer(payload).data)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request, *args, **kwargs):
-        params = self._parse_query(request)
-        report = ProposalPipelineReport(
-            self.filter_queryset(self.get_queryset()),
-            params,
-        )
-        detail_queryset = report.export_queryset()
-        if not detail_queryset.exists():
-            return HttpResponse("No data to export", status=204)
+        report, params = self._get_report(request)
         return super().export_xlsx(
             request,
-            queryset=detail_queryset,
+            queryset=report.export_queryset(),
             columns=EXPORT_COLUMNS,
             rename_columns=EXPORT_COLUMN_LABELS,
             ordered_column=["id"],
