@@ -89,11 +89,14 @@ class ProposalApprovalFanOut:
         Ensure quote.project is set. Creates a minimal Project when missing.
 
         Quote.client is already a user.User (role=client), which matches Project.client.
-        Project is created in OWNER_APPROVED so conversion can proceed to production.
+        Project is created in APPROVED_BY_OWNER so conversion can proceed to production.
+        Project lead defaults to the Production Lead (Jana), falling back to prepared_by.
         Returns the (existing or newly created) Project.
         """
         if quote.project_id:
-            return quote.project
+            project = quote.project
+            ProposalApprovalFanOut._ensure_project_lead(project, quote)
+            return project
 
         from project.models.project import Project
         from project.constants import ProjectStatusChoices
@@ -105,6 +108,8 @@ class ProposalApprovalFanOut:
             status=ProjectStatusChoices.APPROVED_BY_OWNER,
             description=f"Auto-created from quote {quote.code} conversion.",
         )
+        ProposalApprovalFanOut._ensure_project_lead(project, quote)
+
         quote.project = project
         quote.save(update_fields=["project", "updated_at"])
         logger.info(
@@ -114,6 +119,30 @@ class ProposalApprovalFanOut:
             quote.code,
         )
         return project
+
+    @staticmethod
+    def _ensure_project_lead(project, quote):
+        """
+        Add a project lead if the project has no assignees.
+        Prefers Production Lead (Jana), falls back to quote.prepared_by.
+        """
+        if project.assignees.exists():
+            return
+
+        from user.models import User
+        from user.constants import UserRoleChoices
+
+        lead = User.objects.filter(
+            role=UserRoleChoices.PRODUCTION_LEAD, is_active=True
+        ).first()
+        if not lead and quote.prepared_by_id:
+            lead = quote.prepared_by
+        if lead:
+            project.assignees.add(lead)
+            logger.info(
+                "Assigned project lead '%s' (id=%s) to project '%s' (id=%s)",
+                lead.name, lead.pk, project.name, project.pk,
+            )
 
     # Backwards-compatible alias used by older call sites / tests
     _auto_create_project = ensure_project_for_quote
