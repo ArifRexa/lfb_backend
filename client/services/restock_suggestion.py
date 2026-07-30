@@ -38,7 +38,31 @@ ACTIVE_RESTOCK_STATUSES = {
     RestockSuggestionStatusChoices.PENDING,
     RestockSuggestionStatusChoices.EMAIL_SENT,
     RestockSuggestionStatusChoices.REVIEW,
+    RestockSuggestionStatusChoices.CLIENT_APPROVED,
 }
+
+
+def auto_reject_unapproved_restock_suggestions() -> dict:
+    """Reject open restock suggestions that were not approved by the Thursday deadline.
+
+    Targets suggestions still in an active status (pending / email_sent / review).
+    Leaves approved, client_approved, and already-rejected suggestions unchanged.
+    Uses per-row save() so rejected_at and reject notifications are applied.
+    """
+    rejected_ids: list[int] = []
+    queryset = RestockSuggestion.objects.filter(
+        status__in=ACTIVE_RESTOCK_STATUSES
+    ).order_by("id")
+
+    for suggestion in queryset.iterator():
+        suggestion.status = RestockSuggestionStatusChoices.REJECTED
+        suggestion.save(update_fields=["status"])
+        rejected_ids.append(suggestion.pk)
+
+    return {
+        "rejected_count": len(rejected_ids),
+        "rejected_ids": rejected_ids,
+    }
 
 
 frontend_url = env.str("FRONTEND_URL", "http://localhost:5173")

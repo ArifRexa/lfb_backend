@@ -1,13 +1,12 @@
-from operator import inv
-import os
 import logging
+import os
 from decimal import Decimal
-from typing import Dict, Iterable, List, Literal, Optional, Tuple, TYPE_CHECKING
+from operator import inv
+from typing import TYPE_CHECKING, Dict, Iterable, List, Literal, Optional, Tuple
 
 import httpx
 from django.core.cache import cache
 from pydantic import BaseModel, Field, field_validator
-
 
 APP_SECRET_KEY = os.getenv("SHOPIFY_APP_SECRET_KEY")
 APP_CLIENT_ID = os.getenv("SHOPIFY_APP_CLIENT_ID")
@@ -956,6 +955,7 @@ def sync_product_to_inventory(
 ):
     """Create or update a Product for the provided client from Shopify data."""
     from django.utils import timezone
+
     from inventory.models import Product
 
     now_iso = timezone.now().isoformat()
@@ -1010,6 +1010,7 @@ def sync_product_with_variants(
 ):
     """Upsert a Shopify product and variants for a particular client."""
     from django.utils import timezone
+
     from inventory.models import Product
 
     parent = sync_product_to_inventory(shopify_product, store_code, client=client)
@@ -1096,6 +1097,7 @@ def _sync_inventory_locations(
 ):
     """Upsert Shopify inventory using StockMovement so product.quantity follows locations."""
     from django.utils import timezone
+
     from inventory.constants import MovementTypeChoices, SourceChoices
     from inventory.models import InventoryLocation, Location, StockMovement
 

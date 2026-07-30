@@ -398,6 +398,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.detect_audit_patterns",
         "schedule": crontab(hour=6, minute=30, day_of_week=1),  # Monday 6:30 AM
     },
+    # Restock: Thursday 9 AM CT auto-reject unapproved suggestions
+    "auto-reject-unapproved-restock-suggestions": {
+        "task": "client.auto_reject_unapproved_restock_suggestions",
+        "schedule": crontab(hour=9, minute=0, day_of_week=4),
+    },
     # Badge-2: Thursday time review badges at 3 PM Central
     "create-thursday-time-review-badges": {
         "task": "ai_agents.create_thursday_time_review_badges",

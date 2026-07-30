@@ -73,6 +73,7 @@ from client.serializers import (
     OrderSerializer,
     ShipmentSerializer,
 )
+from client.services.shopify_order_processing import create_co_from_shopify_order
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.constants import ProjectStatusChoices, TaskStatusChoices
@@ -314,6 +315,23 @@ class OrderViewSet(BaseModelViewSet):
                 "results": results,
             }
         )
+
+    @decorators.action(
+        detail=False,
+        methods=["post"],
+        url_path="shopify-callback",
+        permission_classes=[],
+        authentication_classes=[],
+    )
+    def listen_shopify_callback(self, request):
+        headers = request.headers
+        shopify_store_code = headers.get("x-shopify-shop-domain")
+        data = request.data
+
+        topic_type = headers.get("x-shopify-topic")
+        if topic_type == "orders/create":
+            create_co_from_shopify_order(shopify_store_code, data)
+        return Response(status=200)
 
 
 class OrderItemViewSet(BaseModelViewSet):

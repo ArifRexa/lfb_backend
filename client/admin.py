@@ -26,7 +26,7 @@ class OrderAdmin(admin.ModelAdmin):
     list_display = ("id", "client", "status", "created_at")
     search_fields = ("id", "client__name", "client__email")
     list_filter = ("status", "created_at")
-    autocomplete_fields = ["client"]
+    autocomplete_fields = ["client", "task"]
     list_select_related = ["client"]
     inlines = [OrderItemInline]
     readonly_fields = ["pending_at", "confirmed_at", "delivered_at"]
@@ -49,4 +49,3 @@ class OrderItemAdmin(admin.ModelAdmin):
 class RestockSuggestionAdmin(admin.ModelAdmin):
     search_fields = ("id", "client__name", "client__email")
     list_select_related = ["client"]
-  
