@@ -109,7 +109,7 @@ Routes are registered under this app router plus one explicit webhook path.
 ## Important settings, env vars, or operational assumptions
 
 - ShipStation integration requires environment variables:
-  - `SHIPSTATION_API_KEY`
+  - `SHIPSTATION_V2_API_KEY`
   - `SHIPSTATION_API_URL`
   - `SHIPSTATION_STORE_ID`
   - optional `SHIPSTATION_CARRIER_ID` in Django settings.

@@ -9,7 +9,9 @@ from client.constants import (
     RestockSuggestionStatusChoices,
     ShipmentStatusChoices,
 )
-from client.integrations.shipstation import create_shipstation_order_for_shipment
+from client.integrations.shipstation import (
+    create_or_update_shipstation_order_for_shipment,
+)
 from client.models import (
     ClientMembership,
     ClientProfile,
@@ -33,8 +35,10 @@ logger = logging.getLogger(__name__)
 
 @receiver(post_save, sender=Order)
 def create_shipment_for_customer_order_on_po_received(
-    sender, instance: Order, **kwargs
+    sender, instance: Order, created: bool, **kwargs
 ):
+    if not created:
+        return
     if (
         instance.status != OrderStatusChoices.PO_RECEIVED
         or instance.shipments.exists()
@@ -43,7 +47,7 @@ def create_shipment_for_customer_order_on_po_received(
         return
 
     shipment = create_pending_shipment_for_customer_order(instance)
-    shipstation_shipment = create_shipstation_order_for_shipment(shipment)
+    shipstation_shipment = create_or_update_shipstation_order_for_shipment(shipment)
 
     Task.objects.create(
         project_id=instance.project_id,
@@ -54,6 +58,34 @@ def create_shipment_for_customer_order_on_po_received(
         shipment=shipment,
         assignee=get_user_to_process_shipment(),
     )
+
+
+SHIPSTATION_ECHO_FIELDS = frozenset(
+    {
+        "shipstation_data",
+        "shipstation_shipment_id",
+        "shipstation_sales_order_id",
+        "is_shipstation_order",
+        "tracking_number",
+        "updated_at",
+    }
+)
+
+
+# @receiver(post_save, sender=Shipment)
+# def update_shipstation_shipment_on_shipment_update(
+#     sender, instance: Shipment, created: bool, **kwargs
+# ):
+#     if not instance.is_shipstation_order:
+#         return
+
+#     update_fields = kwargs.get("update_fields")
+#     if update_fields is not None and set(update_fields).issubset(
+#         SHIPSTATION_ECHO_FIELDS
+#     ):
+#         return
+
+#     create_or_update_shipstation_order_for_shipment(instance)
 
 
 @receiver(post_save, sender=ClientProfile)

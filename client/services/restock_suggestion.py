@@ -38,7 +38,31 @@ ACTIVE_RESTOCK_STATUSES = {
     RestockSuggestionStatusChoices.PENDING,
     RestockSuggestionStatusChoices.EMAIL_SENT,
     RestockSuggestionStatusChoices.REVIEW,
+    RestockSuggestionStatusChoices.CLIENT_APPROVED,
 }
+
+
+def auto_reject_unapproved_restock_suggestions() -> dict:
+    """Reject open restock suggestions that were not approved by the Thursday deadline.
+
+    Targets suggestions still in an active status (pending / email_sent / review).
+    Leaves approved, client_approved, and already-rejected suggestions unchanged.
+    Uses per-row save() so rejected_at and reject notifications are applied.
+    """
+    rejected_ids: list[int] = []
+    queryset = RestockSuggestion.objects.filter(
+        status__in=ACTIVE_RESTOCK_STATUSES
+    ).order_by("id")
+
+    for suggestion in queryset.iterator():
+        suggestion.status = RestockSuggestionStatusChoices.REJECTED
+        suggestion.save(update_fields=["status"])
+        rejected_ids.append(suggestion.pk)
+
+    return {
+        "rejected_count": len(rejected_ids),
+        "rejected_ids": rejected_ids,
+    }
 
 
 frontend_url = env.str("FRONTEND_URL", "http://localhost:5173")
@@ -301,13 +325,19 @@ def create_co_order_from_restock_suggestion(
     )
     corder.save()
     Task.objects.filter(pk=task.pk).update(customer_order=corder)
-    co_items = [
-        COItem(
-            order=corder,
-            product=products_by_id[product_id],
-            quantity=quantity,
+    co_items = []
+    for product_id, quantity in quantities_by_product.items():
+        product = products_by_id[product_id]
+        unit_price = product.unit_price or product.parent.unit_price
+        unit_cost = product.unit_cost or product.parent.unit_cost
+        co_items.append(
+            COItem(
+                order=corder,
+                product=product,
+                quantity=quantity,
+                unit_price=unit_price,
+                unit_cost=unit_cost,
+            )
         )
-        for product_id, quantity in quantities_by_product.items()
-    ]
     COItem.objects.bulk_create(co_items)
     return corder

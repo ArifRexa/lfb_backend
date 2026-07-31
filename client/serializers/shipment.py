@@ -51,7 +51,7 @@ class ShipmentSerializer(BaseModelSerializer):
 
     def create(self, validated_data):
         from client.integrations.shipstation import (
-            create_shipstation_order_for_shipment,
+            create_or_update_shipstation_order_for_shipment,
         )
 
         place_in_shipstation = validated_data.pop("place_in_shipstation", False)
@@ -68,7 +68,7 @@ class ShipmentSerializer(BaseModelSerializer):
                 ShipmentItem.objects.bulk_create(items)
 
             if place_in_shipstation:
-                if not create_shipstation_order_for_shipment(shipment):
+                if not create_or_update_shipstation_order_for_shipment(shipment):
                     raise serializers.ValidationError(
                         {
                             "place_in_shipstation": (
@@ -80,6 +80,10 @@ class ShipmentSerializer(BaseModelSerializer):
         return shipment
 
     def update(self, instance, validated_data):
+        from client.integrations.shipstation import (
+            create_or_update_shipstation_order_for_shipment,
+        )
+
         shipment_items_data = validated_data.pop("items", None)
 
         for attr, value in validated_data.items():
@@ -92,9 +96,15 @@ class ShipmentSerializer(BaseModelSerializer):
         ):
             self._upsert_shipment_items(instance, shipment_items_data)
 
+        if instance.is_shipstation_order or validated_data.pop(
+            "place_in_shipstation", False
+        ):
+            create_or_update_shipstation_order_for_shipment(instance)
+
         return instance
 
     def _upsert_shipment_items(self, instance, items_data):
+
         # Handle empty list - delete all items
         if items_data == []:
             ShipmentItem.objects.filter(shipment=instance).delete()

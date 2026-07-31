@@ -160,6 +160,7 @@ class OrderSerializer(BaseModelSerializer):
                 "color",
                 "quantity",
                 "unit_cost",
+                "unit_price",
                 "delivered_quantity",
             ],
         )

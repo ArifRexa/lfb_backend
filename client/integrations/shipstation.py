@@ -4,16 +4,29 @@ import os
 from datetime import date, datetime
 from typing import Any
 
+import httpx
 import requests
-from django.conf import settings
+from environs import Env
 
 from client.constants import ShipmentStatusChoices
 from client.models import Shipment
 from user.models import Address
 
+env = Env()
+
 logger = logging.getLogger(__name__)
-SHIPSTATION_API_URL = "https://api.shipstation.com"
+
+SHIPSTATION_API_URL_V1 = "https://ssapi.shipstation.com"
+SHIPSTATION_API_URL_V2 = "https://api.shipstation.com"
+
+v1_api_key = env.str("SHIPSTATION_V1_API_KEY", "")
+v1_api_secret = env.str("SHIPSTATION_V1_API_SECRET", "")
+
+v2_api_key = env.str("SHIPSTATION_V2_API_KEY", "")
+
+
 _DEFAULT_US_STATE = "TN"
+
 
 SHIPSTATION_TRACKING_STATUS_MAPPING = {
     "Accepted": ShipmentStatusChoices.ACCEPTED,
@@ -38,13 +51,11 @@ _SHIPMENT_STATUS_MAP = {
 
 
 def _headers() -> dict[str, str]:
-    api_key = (os.getenv("SHIPSTATION_API_KEY") or "").strip()
-    if not api_key:
-        logger.error("SHIPSTATION_API_KEY is not set")
-        raise ValueError("SHIPSTATION_API_KEY is not set")
+    if not v2_api_key:
+        raise ValueError("SHIPSTATION_V2_API_KEY is not set")
     return {
         "Content-Type": "application/json",
-        "API-Key": api_key,
+        "API-Key": v2_api_key,
     }
 
 
@@ -52,6 +63,7 @@ def _invoke(
     method: str,
     path: str,
     payload: Any | None = None,
+    params: Any | None = None,
 ) -> Any | None:
     try:
         kwargs: dict[str, Any] = {
@@ -60,7 +72,7 @@ def _invoke(
         }
         if payload is not None:
             kwargs["json"] = payload
-        url = f"{SHIPSTATION_API_URL}{path}"
+        url = f"{SHIPSTATION_API_URL_V2}{path}"
         safe_headers = {
             **kwargs["headers"],
             "API-Key": "***",
@@ -75,6 +87,7 @@ def _invoke(
         response = requests.request(
             method.upper(),
             url,
+            params=params,
             **kwargs,
         )
         response.raise_for_status()
@@ -279,7 +292,7 @@ def _packages_payload_for_shipment(shipment: Shipment) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {
             "weight": {
                 "value": float(weight_value),
-                "unit": weight.get("unit") or "pound",
+                "unit": "pound",
             }
         }
 
@@ -288,7 +301,7 @@ def _packages_payload_for_shipment(shipment: Shipment) -> list[dict[str, Any]]:
             dimensions.get(key) is not None for key in ("length", "width", "height")
         ):
             payload["dimensions"] = {
-                "unit": dimensions.get("unit") or "inch",
+                "unit": "inch",
                 "length": float(dimensions["length"]),
                 "width": float(dimensions["width"]),
                 "height": float(dimensions["height"]),
@@ -379,7 +392,9 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
     shipstation_data = shipment.shipstation_data or {}
     data: dict[str, Any] = {
         "validate_address": "no_validation",
-        "external_shipment_id": str(shipment.id) if shipment.id else None,
+        "external_shipment_id": (shipment.order.code)
+        if shipment.order
+        else shipment.pk,
         "shipment_status": _SHIPMENT_STATUS_MAP.get(shipment.status.lower(), "pending"),
         "create_sales_order": True,
         "carrier_id": shipstation_data.get("carrier_id", ""),
@@ -503,19 +518,28 @@ def update_shipstation_shipment(
     return _invoke("PUT", f"/v2/shipments/{shipment_id}", shipment_data)
 
 
-def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] | None:
+def create_or_update_shipstation_order_for_shipment(
+    shipment: Shipment,
+) -> dict[str, Any] | None:
     shipment_data = format_shipment_for_shipstation(shipment)
     address_validation = _apply_validated_addresses(shipment_data)
     shipment.shipstation_data = {
         **(shipment.shipstation_data or {}),
         **address_validation,
     }
+    if not shipment.shipstation_shipment_id:
+        response = create_shipstation_shipment(shipment_data)
+    else:
+        response = update_shipstation_shipment(
+            shipment.shipstation_shipment_id, shipment_data
+        )
 
-    response = create_shipstation_shipment(shipment_data)
     update_fields = ["shipstation_data", "updated_at"]
 
     if response:
-        ss_shipment = response["shipments"][0]
+        ss_shipment = (
+            response.get("shipments", [{}])[0] or response
+        )  # creates return a list of shipments, so we need to get the first one. update returns a single shipment.
         shipment.is_shipstation_order = True
         shipment.shipstation_shipment_id = ss_shipment["shipment_id"]
         update_fields.extend(["is_shipstation_order", "shipstation_shipment_id"])
@@ -548,3 +572,11 @@ def create_shipstation_order_for_shipment(shipment: Shipment) -> dict[str, Any] 
         **response,
         **address_validation,
     }
+
+
+def list_shipstation_stores():
+    response = httpx.get(
+        f"{SHIPSTATION_API_URL_V1}/stores", auth=(v1_api_key, v1_api_secret)
+    )
+    response.raise_for_status()
+    return response.json()

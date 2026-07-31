@@ -57,7 +57,7 @@ from client.filters import (
 )
 from client.integrations.shipstation import (
     SHIPSTATION_TRACKING_STATUS_MAPPING,
-    create_shipstation_order_for_shipment,
+    create_or_update_shipstation_order_for_shipment,
     format_shipment_update_for_shipstation,
     get_shipstation_carriers,
     update_shipstation_shipment,
@@ -73,6 +73,7 @@ from client.serializers import (
     OrderSerializer,
     ShipmentSerializer,
 )
+from client.services.shopify_order_processing import create_co_from_shopify_order
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
 from project.constants import ProjectStatusChoices, TaskStatusChoices
@@ -314,6 +315,23 @@ class OrderViewSet(BaseModelViewSet):
                 "results": results,
             }
         )
+
+    @decorators.action(
+        detail=False,
+        methods=["post"],
+        url_path="shopify-callback",
+        permission_classes=[],
+        authentication_classes=[],
+    )
+    def listen_shopify_callback(self, request):
+        headers = request.headers
+        shopify_store_code = headers.get("x-shopify-shop-domain")
+        data = request.data
+
+        topic_type = headers.get("x-shopify-topic")
+        if topic_type == "orders/create":
+            create_co_from_shopify_order(shopify_store_code, data)
+        return Response(status=200)
 
 
 class OrderItemViewSet(BaseModelViewSet):
@@ -942,10 +960,10 @@ class ShipmentViewSet(BaseModelViewSet):
                 "yes" if address.is_residential else "no"
             )
 
-        api_key = get_shipstation_env("SHIPSTATION_API_KEY")
+        api_key = get_shipstation_env("SHIPSTATION_V2_API_KEY")
         if not api_key:
             return Response(
-                {"detail": "SHIPSTATION_API_KEY is not configured."},
+                {"detail": "SHIPSTATION_V2_API_KEY is not configured."},
                 status=400,
             )
 
@@ -1002,7 +1020,7 @@ class ShipmentViewSet(BaseModelViewSet):
             )
 
         try:
-            response = create_shipstation_order_for_shipment(shipment)
+            response = create_or_update_shipstation_order_for_shipment(shipment)
             print("response ", response)
             if not response:
                 return Response(
@@ -1150,7 +1168,7 @@ class ShipStationTrackingWebhookView(View):
 
     def _fetch_resource(self, url: str) -> dict | None:
         """Fetch shipment data from ShipStation resource URL."""
-        api_key = os.getenv("SHIPSTATION_API_KEY")
+        api_key = os.getenv("SHIPSTATION_V2_API_KEY")
         headers = {
             "Content-Type": "application/json",
             "api-key": api_key,
