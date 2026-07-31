@@ -9,6 +9,7 @@ Provides tools for:
 - Vendor search and details
 """
 
+from app.utils import as_money
 from decimal import Decimal
 from typing import Any, ClassVar, Dict, List, Optional, Type
 from pydantic import BaseModel, Field
@@ -283,7 +284,7 @@ class CreatePurchaseOrderTool(BaseTool):
                 pass
 
         unit_cost_dec = (
-            Decimal(str(unit_cost_override)).quantize(Decimal("0.001"))
+            as_money(Decimal(str(unit_cost_override)))
             if unit_cost_override is not None else None
         )
 
@@ -301,9 +302,9 @@ class CreatePurchaseOrderTool(BaseTool):
                     sale_order=sale_order,
                 )
                 if shipping_cost is not None:
-                    po.shipping_cost = Decimal(str(shipping_cost)).quantize(Decimal("0.001"))
+                    po.shipping_cost = as_money(Decimal(str(shipping_cost)))
                 if tax_amount is not None:
-                    po.tax_amount = Decimal(str(tax_amount)).quantize(Decimal("0.001"))
+                    po.tax_amount = as_money(Decimal(str(tax_amount)))
                 po.save()
 
                 created_items = []
@@ -312,7 +313,7 @@ class CreatePurchaseOrderTool(BaseTool):
                         continue
                     item_cost = unit_cost_dec
                     if item_cost is None and co_item.unit_cost is not None:
-                        item_cost = Decimal(str(co_item.unit_cost)).quantize(Decimal("0.001"))
+                        item_cost = as_money(Decimal(str(co_item.unit_cost)))
                     oi = OrderItem(
                         order=po,
                         product=co_item.product,

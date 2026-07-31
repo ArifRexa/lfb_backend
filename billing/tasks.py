@@ -6,6 +6,7 @@ from celery import shared_task
 import logging
 from django.core.mail import EmailMultiAlternatives
 from django.conf import settings
+from app.utils import format_money
 from billing.models import Bill, PayableBill, QBOWebhookLog
 from datetime import datetime
 from billing.integrations.quickbooks import get_qbo_client, vendor_get_or_create
@@ -168,7 +169,7 @@ def send_bill_email_task(bill_id, recipient_email, recipient_name, bill_pdf_url)
                                                     <span style="font-weight: 600; color: #495057;">Subtotal:</span>
                                                 </td>
                                                 <td align="right" style="padding: 10px 0; border-bottom: 1px solid #e9ecef;">
-                                                    <span style="color: #333333;">${bill.subtotal:,.3f}</span>
+                                                    <span style="color: #333333;">${format_money(bill.subtotal)}</span>
                                                 </td>
                                             </tr>
                                             <tr>
@@ -176,7 +177,7 @@ def send_bill_email_task(bill_id, recipient_email, recipient_name, bill_pdf_url)
                                                     <span style="font-weight: 600; color: #495057;">Tax:</span>
                                                 </td>
                                                 <td align="right" style="padding: 10px 0; border-bottom: 2px solid #667eea;">
-                                                    <span style="color: #333333;">${bill.tax_amount:,.3f}</span>
+                                                    <span style="color: #333333;">${format_money(bill.tax_amount)}</span>
                                                 </td>
                                             </tr>
                                             <tr>
@@ -184,7 +185,7 @@ def send_bill_email_task(bill_id, recipient_email, recipient_name, bill_pdf_url)
                                                     <span style="font-weight: 700; color: #333333; font-size: 18px;">Total Amount:</span>
                                                 </td>
                                                 <td align="right" style="padding: 15px 0 0 0;">
-                                                    <span style="font-weight: 700; color: #667eea; font-size: 24px;">${bill.total_amount:,.3f}</span>
+                                                    <span style="font-weight: 700; color: #667eea; font-size: 24px;">${format_money(bill.total_amount)}</span>
                                                 </td>
                                             </tr>
                                         </table>
@@ -256,10 +257,10 @@ Invoice Details:
 Invoice Number: {bill.code}
 Issue Date:     {bill.bill_date.strftime('%B %d, %Y')}
 Due Date:       {bill.due_date.strftime('%B %d, %Y') if bill.due_date else 'Upon Receipt'}
-Subtotal:       ${bill.subtotal:,.3f}
-Tax:            ${bill.tax_amount:,.3f}
+Subtotal:       ${format_money(bill.subtotal)}
+Tax:            ${format_money(bill.tax_amount)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-TOTAL AMOUNT:   ${bill.total_amount:,.3f}
+TOTAL AMOUNT:   ${format_money(bill.total_amount)}
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 {f'Note: {bill.notes}' if bill.notes else ''}

@@ -59,6 +59,7 @@ from rest_framework.response import Response
 from styleframe import StyleFrame
 
 from ai_agents.services.general_invoice_extractor import GeneralInvoiceExtractionService
+from app.utils import format_money
 from app.utils.filters import client_company_audience_lookups
 from app.utils.mixins.idempotency import IdempotencyMixin, idempotent
 from app.utils.pagination import (
@@ -1767,14 +1768,14 @@ class InvoiceReportView(viewsets.GenericViewSet, ExportMixin):
         value = cls._invoice_report_decimal(value)
         if not value:
             return ""
-        return f"$ {value:,.3f}"
+        return f"$ {format_money(value)}"
 
     @classmethod
     def _invoice_report_unit_price(cls, value):
         if value is None:
             return ""
         value = cls._invoice_report_decimal(value)
-        return f"$ {value:,.3f}"
+        return f"$ {format_money(value)}"
 
     @staticmethod
     def _invoice_report_client_id(row):
@@ -2624,7 +2625,7 @@ class SalesReportView(viewsets.GenericViewSet, ExportMixin):
         value = cls._sales_report_decimal(value)
         if not value:
             return ""
-        return f"$ {value:,.3f}"
+        return f"$ {format_money(value)}"
 
     @classmethod
     def prepare_sales_report_pdf_rows(cls, rows):

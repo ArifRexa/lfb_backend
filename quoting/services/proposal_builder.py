@@ -17,6 +17,8 @@ import re
 from decimal import Decimal
 from typing import Any
 
+from app.utils import format_money
+
 
 # ---------------------------------------------------------------------------
 # Token injection
@@ -746,8 +748,7 @@ def _fmt_currency(value) -> str:
     if value is None:
         return "—"
     try:
-        d = Decimal(str(value))
-        return f"${d:,.3f}"
+        return f"${format_money(value)}"
     except Exception:
         return str(value)
 

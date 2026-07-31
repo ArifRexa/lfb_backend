@@ -8,6 +8,7 @@ Processes GmailEmail records that contain PDF attachments for billing:
 5. Update BillingEmail processing status
 """
 from datetime import timedelta
+from app.utils import as_money
 from decimal import Decimal
 from typing import Dict, Any, List
 import logging
@@ -352,7 +353,7 @@ class BillingEmailProcessorService:
                 cost = unit_cost * Decimal(str(quantity))
                 unit_price = self.calculate_unit_price(unit_cost, markup_type, markup_value)
                 amount = unit_price * Decimal(str(quantity))
-                item_tax_amount = (amount * tax_rate / Decimal("100")).quantize(Decimal("0.001"))
+                item_tax_amount = as_money(amount * tax_rate / Decimal("100"))
 
                 products_subtotal += amount
                 total_tax_amount += item_tax_amount
@@ -373,16 +374,16 @@ class BillingEmailProcessorService:
                 markup = self.calculate_markup(cost, amount, markup_type)
 
                 product_lists.append({
-                    "cost": float(cost.quantize(Decimal("0.001"))),
+                    "cost": float(as_money(cost)),
                     "color": product.get("color"),
-                    "amount": float(amount.quantize(Decimal("0.001"))),
-                    "markup": float(markup.quantize(Decimal("0.001"))),
+                    "amount": float(as_money(amount)),
+                    "markup": float(as_money(markup)),
                     "quantity": quantity,
                     "tax_rate": float(tax_rate),
-                    "unit_cost": float(unit_cost.quantize(Decimal("0.001"))),
+                    "unit_cost": float(as_money(unit_cost)),
                     "product_id": product_id,
                     "tax_amount": float(item_tax_amount),
-                    "unit_price": float(unit_price.quantize(Decimal("0.001"))),
+                    "unit_price": float(as_money(unit_price)),
                     "variant_id": variant_id,
                     "markup_type": markup_type,
                     "product_name": product_name,
@@ -396,13 +397,13 @@ class BillingEmailProcessorService:
 
             vendor_lists.append({
                 "name": service["service"].get("name", ""),
-                "amount": float(service_amount.quantize(Decimal("0.001"))),
+                "amount": float(as_money(service_amount)),
                 "vendor_id": service["service"].get("id"),
             })
 
-        subtotal = (products_subtotal + vendor_services_subtotal).quantize(Decimal("0.001"))
-        total_tax_amount = total_tax_amount.quantize(Decimal("0.001"))
-        total_amount = (subtotal + total_tax_amount).quantize(Decimal("0.001"))
+        subtotal = as_money(products_subtotal + vendor_services_subtotal)
+        total_tax_amount = as_money(total_tax_amount)
+        total_amount = as_money(subtotal + total_tax_amount)
 
         line_items = {
             "product_lists": product_lists,
@@ -410,8 +411,8 @@ class BillingEmailProcessorService:
         }
 
         calculated_totals = {
-            "products_subtotal": products_subtotal.quantize(Decimal("0.001")),
-            "vendor_services_subtotal": vendor_services_subtotal.quantize(Decimal("0.001")),
+            "products_subtotal": as_money(products_subtotal),
+            "vendor_services_subtotal": as_money(vendor_services_subtotal),
             "subtotal": subtotal,
             "tax_amount": total_tax_amount,
             "total_amount": total_amount,
