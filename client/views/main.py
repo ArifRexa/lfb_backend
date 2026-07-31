@@ -63,11 +63,9 @@ from client.integrations.shipstation import (
     update_shipstation_shipment,
 )
 from client.models import BrandKit, Order, OrderItem, Shipment
-from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.serializers import (
     BrandKitSerializer,
-    ClientDetailsSerializer,
     ClientProjectTaskTimerElapsedSerializer,
     OrderItemSerializer,
     OrderSerializer,

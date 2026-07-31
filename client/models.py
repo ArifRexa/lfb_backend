@@ -12,6 +12,7 @@ from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 
+from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelMixin
 from client.constants import (
     RESTOCK_LINK_MAX_AGE_SECONDS,
@@ -19,6 +20,7 @@ from client.constants import (
     RestockSuggestionStatusChoices,
     ShipmentStatusChoices,
 )
+from client.schemas import CustomItemListSchema
 from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
@@ -636,7 +638,8 @@ class Order(ModelMixin):
     order_date = models.DateField(null=True, blank=True, default=timezone.localdate)
 
     shopify_order_id = models.CharField(max_length=255, blank=True, default="")
-    custom_items = models.JSONField(
+    custom_items = SchemaField(
+        schema=CustomItemListSchema,
         default=list,
         blank=True,
         help_text="Custom items added to the order (i.e. items not in the product catalog)",

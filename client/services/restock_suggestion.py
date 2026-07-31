@@ -23,6 +23,7 @@ from client.constants import (
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion
+from client.schemas import CustomItemSchema
 from inventory.models import Product
 from project.models import Project, Task
 from user.lookups import get_katie_user
@@ -266,20 +267,25 @@ def create_co_order_from_restock_suggestion(
     )
     quantities_by_product: dict[int, int] = defaultdict(int)
     products_by_id: dict[int, Product] = {}
-    unmatched_items: list[tuple[str, int]] = []
+    unmatched_items: list[dict] = []
     for _, row, product in resolved:
         accepted = _nonnegative_integer(
             row.get("quantity_accepted", row.get("quantity_suggested", 0)),
             "quantity_accepted",
         )
         if product is None:
-            unmatched_items.append((str(row.get("product_name") or ""), accepted))
+            toast_id = row.get("toast_product_identifier")
+            custom_item = CustomItemSchema(
+                name=str(row.get("product_name") or toast_id),
+                quantity=accepted,
+            )
+            unmatched_items.append(custom_item.model_dump(exclude_none=True))
             continue
         if message := _minimum_order_quantity_message(product, accepted):
             raise ValidationError({"items": [message]})
         quantities_by_product[product.pk] += accepted
         products_by_id[product.pk] = product
-    if not quantities_by_product:
+    if not quantities_by_product and not unmatched_items:
         return None
 
     restock_project = Project.objects.filter(
@@ -305,9 +311,9 @@ def create_co_order_from_restock_suggestion(
         description_rows.append(
             '<tr><td colspan="2"><em>These products are not in the system:</em></td></tr>'
         )
-        for name, quantity in unmatched_items:
+        for item in unmatched_items:
             description_rows.append(
-                f"<tr><td>{escape(name)}</td><td>{quantity}</td></tr>"
+                f"<tr><td>{escape(item['name'])}</td><td>{item['quantity']}</td></tr>"
             )
     description_rows.extend(["</tbody>", "</table>"])
 
@@ -322,6 +328,7 @@ def create_co_order_from_restock_suggestion(
         client=client,
         order_date=timezone.localdate(),
         task=task,
+        custom_items=unmatched_items,
     )
     corder.save()
     Task.objects.filter(pk=task.pk).update(customer_order=corder)
