@@ -100,7 +100,16 @@ class ProductViewSet(BaseModelViewSet):
         "upload_image": ProductImageUploadSerializer,
     }
     ordering = ["name"]
-    ordering_fields = ["name", "brand", "category", "created_at", "updated_at"]
+    ordering_fields = [
+        "name",
+        "brand",
+        "category",
+        "color",
+        "unit_cost",
+        "unit_price",
+        "created_at",
+        "updated_at",
+    ]
 
     def get_queryset(self):
         qs = super().get_queryset()
