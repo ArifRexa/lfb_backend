@@ -15,6 +15,7 @@ from langchain_core.tools import BaseTool
 from asgiref.sync import sync_to_async
 from django.db.models import Q
 
+from app.utils import as_money
 from quoting.models import Quote, QuoteLineItem, QuoteServiceLine, PricingRule, QuoteStatusChoices
 from user.models import User
 from user.constants import UserRoleChoices
@@ -270,7 +271,7 @@ class GetQuoteDetailsTool(BaseTool):
             margin = quote.total - total_cost
             margin_percent = margin / total_cost * 100 if total_cost > 0 else 0
             result["margin"] = {
-                "amount": str(margin.quantize(__import__('decimal').Decimal("0.001"))),
+                "amount": str(as_money(margin)),
                 "percent": str(margin_percent.quantize(__import__('decimal').Decimal("0.01"))),
             }
 
@@ -523,7 +524,7 @@ class CreateQuoteTool(BaseTool):
         acting_user = get_acting_user()
 
         # Calculate shipping with markup — quantize to 2dp to pass model validation
-        shipping_markup = (shipping_cost * Decimal("1.15") + Decimal("2.00")).quantize(Decimal("0.001"))
+        shipping_markup = as_money(shipping_cost * Decimal("1.15") + Decimal("2.00"))
 
         # Create quote
         quote = Quote.objects.create(

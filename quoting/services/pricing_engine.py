@@ -24,6 +24,7 @@ MARGIN RULES:
 """
 
 import logging
+from app.utils import as_money
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Optional
 
@@ -178,9 +179,7 @@ class PricingEngine:
         if method == "flat_per_unit":
             client_price = cost_basis + value
         elif method == "percentage":
-            client_price = (cost_basis * (1 + value)).quantize(
-                Decimal("0.001"), rounding=ROUND_HALF_UP
-            )
+            client_price = as_money(cost_basis * (1 + value))
         elif method == "fixed_price":
             client_price = value
         else:
@@ -218,9 +217,9 @@ class PricingEngine:
             dict with client_shipping, actual_cost, markup_amount
         """
         rule = self._load_shipping_rule()
-        client_shipping = (
+        client_shipping = as_money(
             actual_cost * (1 + rule["percentage"]) + rule["flat_fee"]
-        ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        )
 
         return {
             "client_shipping": client_shipping,
@@ -251,9 +250,7 @@ class PricingEngine:
             baseline_unit_cost=baseline_cost,
         )
         pricing["quantity"] = quantity
-        pricing["line_total"] = (pricing["client_unit_price"] * quantity).quantize(
-            Decimal("0.001"), rounding=ROUND_HALF_UP
-        )
+        pricing["line_total"] = as_money(pricing["client_unit_price"] * quantity)
         pricing["product_id"] = product.pk
         pricing["product_name"] = product.name
         pricing["sku"] = product.sku
@@ -575,8 +572,8 @@ class QuoteConverter:
                     purchase_orders.append(po)
                 
                 for service_line in services:
-                    service_amount = (service_line.client_rate * service_line.quantity).quantize(
-                        Decimal("0.001"), rounding=ROUND_HALF_UP
+                    service_amount = as_money(
+                        service_line.client_rate * service_line.quantity
                     )
                     OrderVendorService.objects.create(
                         order=po,

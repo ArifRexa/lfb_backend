@@ -22,6 +22,7 @@ class ShipmentItemSerializer(BaseModelSerializer):
         max_digits=10,
         decimal_places=3,
         read_only=True,  # Generated fields are implicitly read-only
+        normalize_output=True,
     )
 
     class Meta:
@@ -31,7 +32,7 @@ class ShipmentItemSerializer(BaseModelSerializer):
 
 class ShipmentSerializer(BaseModelSerializer):
     items = ShipmentItemSerializer(many=True, required=False)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
     place_in_shipstation = serializers.BooleanField(
         write_only=True,
         required=False,

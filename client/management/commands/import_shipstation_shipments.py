@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from datetime import datetime, timezone
+from app.utils import as_money
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -396,7 +397,7 @@ class Command(BaseCommand):
             return None
 
         try:
-            return Decimal(str(value)).quantize(Decimal("0.001"))
+            return as_money(Decimal(str(value)))
         except (InvalidOperation, TypeError, ValueError):
             return None
 

@@ -56,9 +56,16 @@ class BaseModelSerializer(ModelSerializer):
             )
             field_kwargs["read_only"] = True
             field_kwargs.pop("required", None)
+            if isinstance(output_field, models.DecimalField):
+                field_kwargs["normalize_output"] = True
             return field_class, field_kwargs
 
-        return super().build_standard_field(field_name, model_field)
+        field_class, field_kwargs = super().build_standard_field(
+            field_name, model_field
+        )
+        if isinstance(model_field, models.DecimalField):
+            field_kwargs["normalize_output"] = True
+        return field_class, field_kwargs
 
     def get_field_names(self, declared_fields, info):
         fields = super().get_field_names(declared_fields, info)

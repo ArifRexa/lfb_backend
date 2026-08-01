@@ -18,6 +18,7 @@ from typing import Any, Optional
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from ai_agents.utils.llm_content import coerce_to_text
+from app.utils import format_money
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,7 @@ def build_quote_context_text(quote) -> str:
         if value is None:
             return "$0.00"
         try:
-            return f"${Decimal(str(value)):,.3f}"
+            return f"${format_money(value)}"
         except Exception:
             return str(value)
 

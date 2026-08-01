@@ -9,6 +9,7 @@ from typing import Optional, Tuple, List
 
 from django.db import transaction
 
+from app.utils import format_money
 from purchase_order.models import Order, OrderItem
 from ai_agents.schemas.invoice_extraction import ExtractedInvoiceData, InvoiceLineItem
 from ai_agents.services.invoice_extractor import InvoiceExtractionService
@@ -940,9 +941,9 @@ class InvoiceMatchingService:
         )
 
         badge_type = BadgeType.WARNING if within_tolerance else BadgeType.BLOCKING
-        po_total_display = f"${po_total:,.3f}"
-        inv_total_display = f"${inv_total:,.3f}"
-        diff_display = f"${difference:,.3f}"
+        po_total_display = f"${format_money(po_total)}"
+        inv_total_display = f"${format_money(inv_total)}"
+        diff_display = f"${format_money(difference)}"
 
         if within_tolerance:
             description = (

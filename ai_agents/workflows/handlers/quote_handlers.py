@@ -12,6 +12,7 @@ the same QuoteLineItem.calculate_price() logic the manual frontend uses.
 """
 
 import logging
+from app.utils import as_money
 from decimal import Decimal, ROUND_HALF_UP
 
 logger = logging.getLogger(__name__)
@@ -602,7 +603,7 @@ def compute_and_preview(workflow_state: dict) -> dict:
             "client_unit_price": str(temp.client_unit_price),
             "one_time_fee_total": str(temp.one_time_fee_total),
             "line_total": str(temp.line_total),
-            "margin_amount": str(margin_amount.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)),
+            "margin_amount": str(as_money(margin_amount)),
             "margin_pct": str(margin_pct),
         }
         computed_items.append(computed_item)
@@ -612,13 +613,13 @@ def compute_and_preview(workflow_state: dict) -> dict:
     for svc in service_lines:
         hours = _to_decimal(svc.get("hours")) or Decimal("1")
         rate = _to_decimal(svc.get("rate_per_hour")) or Decimal("200")
-        svc_total = (hours * rate).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        svc_total = as_money(hours * rate)
         computed_service_lines.append({**svc, "line_total": str(svc_total)})
         subtotal += svc_total
 
     tax_rate = _to_decimal(entities.get("tax_rate")) or Decimal("0")
-    tax_amount = (subtotal * tax_rate).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-    grand_total = (subtotal + tax_amount).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    tax_amount = as_money(subtotal * tax_rate)
+    grand_total = as_money(subtotal + tax_amount)
 
     preview = _build_preview_text(
         client_name=client_name,

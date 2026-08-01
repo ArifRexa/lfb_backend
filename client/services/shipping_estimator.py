@@ -3,7 +3,8 @@ import hmac
 import json
 import logging
 import os
-from decimal import ROUND_HALF_UP, Decimal
+from app.utils import as_money
+from decimal import Decimal
 
 import requests
 
@@ -176,7 +177,7 @@ class ShippingEstimator:
 
         cost = rates["base"] + (rates["per_lb"] * weight_lbs)
         cost = max(cost, rates["min_charge"])
-        cost = cost.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        cost = as_money(cost)
 
         return {
             "actual_cost": cost,

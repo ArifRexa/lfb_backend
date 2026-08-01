@@ -22,7 +22,8 @@ QUOTE LIFECYCLE:
 import secrets
 import uuid
 from datetime import datetime, time
-from decimal import Decimal, ROUND_HALF_UP
+from app.utils import as_money
+from decimal import Decimal
 from django.contrib.postgres.fields import ArrayField
 from django.db import models
 from django.db.models import F, Sum
@@ -160,7 +161,7 @@ class PricingRule(ModelMixin):
 
     def calculate_unit_price(self, component_costs: dict, range_price=None) -> Decimal:
         if self.margin_type == MarginTypeChoices.FIXED_PRICE:
-            return self.margin_value.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            return as_money(self.margin_value)
 
         if self.margin_type == MarginTypeChoices.PRICE_RANGE:
             price = (
@@ -172,23 +173,19 @@ class PricingRule(ModelMixin):
                 self.price_min or Decimal("0"),
                 min(self.price_max or Decimal("9999"), price),
             )
-            return clamped.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+            return as_money(clamped)
 
         assembled = sum(
             component_costs.get(c, Decimal("0")) for c in self.cost_components
         )
 
         if self.margin_type == MarginTypeChoices.FIXED_MARGIN:
-            return (assembled + self.margin_value).quantize(
-                Decimal("0.001"), rounding=ROUND_HALF_UP
-            )
+            return as_money(assembled + self.margin_value)
 
         if self.margin_type == MarginTypeChoices.PERCENT_MARGIN:
-            return (assembled * (1 + self.margin_value)).quantize(
-                Decimal("0.001"), rounding=ROUND_HALF_UP
-            )
+            return as_money(assembled * (1 + self.margin_value))
 
-        return assembled.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        return as_money(assembled)
 
     def calculate_one_time_fees(self, fee_overrides=None) -> Decimal:
         total = Decimal("0")
@@ -211,9 +208,7 @@ class ShippingMarkupRule(ModelMixin):
     is_active = models.BooleanField(default=True)
 
     def calculate(self, actual_cost: Decimal) -> Decimal:
-        return (actual_cost * (1 + self.percentage_markup) + self.flat_fee).quantize(
-            Decimal("0.001"), rounding=ROUND_HALF_UP
-        )
+        return as_money(actual_cost * (1 + self.percentage_markup) + self.flat_fee)
 
     def __str__(self):
         return f"{self.name}: {self.percentage_markup * 100}% + ${self.flat_fee}"
@@ -362,9 +357,7 @@ class Quote(ModelMixin):
         for sl in self.service_lines.all():
             svc_total += sl.line_total
         self.subtotal = item_total + svc_total
-        self.tax_amount = (self.subtotal * self.tax_rate).quantize(
-            Decimal("0.001"), rounding=ROUND_HALF_UP
-        )
+        self.tax_amount = as_money(self.subtotal * self.tax_rate)
         self.total = self.subtotal + self.shipping_estimate + self.tax_amount
         self.save(update_fields=["subtotal", "tax_amount", "total", "updated_at"])
 
@@ -549,9 +542,9 @@ class QuoteLineItem(ModelMixin):
             self.one_time_fee_total = Decimal("0.00")
 
         # Calculate line total
-        self.line_total = (
+        self.line_total = as_money(
             self.client_unit_price * self.quantity + self.one_time_fee_total
-        ).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+        )
 
     def save(self, *args, **kwargs):
         self.calculate_price()
@@ -600,12 +593,8 @@ class QuoteServiceLine(ModelMixin):
         else:
             self.client_rate = self.vendor_rate
 
-        self.client_rate = Decimal(self.client_rate or Decimal("0.00")).quantize(
-            Decimal("0.001"), rounding=ROUND_HALF_UP
-        )
-        self.line_total = (self.client_rate * self.quantity).quantize(
-            Decimal("0.001"), rounding=ROUND_HALF_UP
-        )
+        self.client_rate = as_money(Decimal(self.client_rate or Decimal("0.00")))
+        self.line_total = as_money(self.client_rate * self.quantity)
         super().save(*args, **kwargs)
 
     class Meta:

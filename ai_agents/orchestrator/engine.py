@@ -54,6 +54,7 @@ from ai_agents.tools._scope import (
 )
 from ai_agents.tools.agent_handoff import is_handoff_tool
 from ai_agents.utils.llm_content import coerce_to_text
+from app.utils import format_money
 from user.constants import UserRoleChoices
 
 logger = logging.getLogger(__name__)
@@ -1181,7 +1182,7 @@ class AgentOrchestrator:
         if entities.get("title"):
             summary_parts.append(f"Title: {entities['title']}")
         if preview.get("est_price"):
-            summary_parts.append(f"Est. Price: ${preview['est_price']:,.3f}")
+            summary_parts.append(f"Est. Price: ${format_money(preview['est_price'])}")
         if preview.get("total_chars"):
             summary_parts.append(f"Content: {preview['total_chars']:,} chars generated")
 

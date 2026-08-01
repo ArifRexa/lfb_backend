@@ -22,6 +22,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
 from ai_agents.tools._scope import client_must
+from app.utils import format_money
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ def _fmt(value) -> str:
     if value is None:
         return "$0.00"
     try:
-        return f"${Decimal(str(value)):,.3f}"
+        return f"${format_money(value)}"
     except Exception:
         return str(value)
 
