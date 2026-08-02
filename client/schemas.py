@@ -13,3 +13,21 @@ class CustomItemSchema(BaseModel):
 
 class CustomItemListSchema(RootModel):
     root: list[CustomItemSchema]
+
+
+class RestockSuggestionItem(BaseModel):
+    toast_product_identifier: str
+    product_id: int | None = None
+    product_name: str = ""
+    quantity_sold: int = 0
+    quantity_suggested: int = 0
+    quantity_accepted: (
+        int  # initially accepted quantity is the same as the quantity suggested
+    )
+    image: str = ""
+    minimum_order_quantity: int = 0
+    is_qty_reserved: bool = False
+
+
+class RestockSuggestionItemList(RootModel):
+    root: list[RestockSuggestionItem]

@@ -20,7 +20,7 @@ from client.constants import (
     RestockSuggestionStatusChoices,
     ShipmentStatusChoices,
 )
-from client.schemas import CustomItemListSchema
+from client.schemas import CustomItemListSchema, RestockSuggestionItemList
 from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
@@ -1074,35 +1074,16 @@ class RestockSuggestion(ModelMixin):
         blank=True,
         help_text="Customer order created from this restock suggestion",
     )
-    items = models.JSONField(
-        default=list,
-        help_text="""[
-            {   
-                "toast_product_identifier": "...",
-                "product_id": "...", # has precedence over toast_product_identifier, if both are provided, product_id will be used. Not Required
-                "quantity_sold": "...",
-                "quantity_suggested": "...", # quantity to restock
-                "quantity_accepted": "...", # quantity accepted by the client
-            }
-        ]""",
+    items = SchemaField(
+        RestockSuggestionItemList,
+        default=RestockSuggestionItemList(root=[]),
+        help_text="List of restock suggestion items",
     )
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
             setattr(self, f"{value}_at", timezone.now())
         return value
-
-    @staticmethod
-    def _default_accepted_quantities(items):
-        accepted_items = []
-        for entry in items or []:
-            if not isinstance(entry, dict):
-                raise ValidationError("Each restock suggestion item must be an object.")
-            item = dict(entry)
-            if item.get("quantity_accepted") is None:
-                item["quantity_accepted"] = item.get("quantity_suggested")
-            accepted_items.append(item)
-        return accepted_items
 
     @property
     def is_expired(self) -> bool:
@@ -1119,18 +1100,8 @@ class RestockSuggestion(ModelMixin):
             create_co_order_from_restock_suggestion,
         )
 
-        self.items = self._default_accepted_quantities(self.items)
-        co = create_co_order_from_restock_suggestion(self)
-        if co:
-            self.customer_order = co
-
-        # Persist approval side effects without re-entering save(), which
-        # rejects item changes once status is already approved.
-        type(self).objects.filter(pk=self.pk).update(
-            items=self.items,
-            customer_order_id=self.customer_order_id,
-            updated_at=timezone.now(),
-        )
+        if not self.approved_at:
+            create_co_order_from_restock_suggestion(self)
 
     # @transaction.atomic
     # def save(self, *args, **kwargs):
