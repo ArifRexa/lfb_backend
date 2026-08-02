@@ -56,6 +56,7 @@ class SchemaField(JSONField):
     def _validate(self, value: Any) -> Any:
         if value is None:
             return None
+        print(f"value: {value}")
         if isinstance(value, self.schema):
             return self._dump(value)
         if isinstance(value, str):

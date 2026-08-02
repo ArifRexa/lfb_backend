@@ -1075,8 +1075,8 @@ class RestockSuggestion(ModelMixin):
         help_text="Customer order created from this restock suggestion",
     )
     items = SchemaField(
-        RestockSuggestionItemList,
-        default=RestockSuggestionItemList(root=[]),
+        schema=RestockSuggestionItemList,
+        default=list,
         help_text="List of restock suggestion items",
     )
 

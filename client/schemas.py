@@ -16,7 +16,7 @@ class CustomItemListSchema(RootModel):
 
 
 class RestockSuggestionItem(BaseModel):
-    toast_product_identifier: str
+    toast_product_identifier: str = ""
     product_id: int | None = None
     product_name: str = ""
     quantity_sold: int = 0
@@ -24,8 +24,8 @@ class RestockSuggestionItem(BaseModel):
     quantity_accepted: (
         int  # initially accepted quantity is the same as the quantity suggested
     )
-    image: str = ""
-    minimum_order_quantity: int = 0
+    image: str | None = None
+    minimum_order_quantity: int | None = None
     is_qty_reserved: bool = False
 
 
