@@ -4,7 +4,7 @@ import os
 
 import pandas as pd
 from django.core.files.storage import default_storage
-from django.db.models import F, Q
+from django.db.models import F, Q, Sum
 from django.utils import timezone
 
 from client.lookups import get_hattie_b_company_id
@@ -54,20 +54,26 @@ def get_clients_mapped_by_toast_store_identifier():
     return clients_mapped_by_toast_store_identifier
 
 
-def get_products_in_inventory(mapped_products: dict):
-    """
-    Returns a dictionary of toast product identifiers mapped to a dictionary of product information.
-    i.e. {
-        'Toast Product Identifier': {
-            'id': '1',
-            'minimum_order_quantity': '100',
-            'unit_cost': '100',
-            'unit_price': '100'
-        },
-        ...
-    }
-    """
+def get_products_in_inventory(mapped_products: dict) -> dict:
+    """Look up Hattie B finished products by Toast product identifier.
 
+    Filters company-scoped ``FinishedProduct`` rows whose
+    ``additional_info.toast_product_identifier`` appears in
+    ``mapped_products`` keys (typically ItemName values from a PMIX file).
+
+    Args:
+        mapped_products: Mapping keyed by Toast product identifier (e.g. from
+            ``get_mapped_pmix_data``). Only the keys are used for the lookup.
+
+    Returns:
+        ``{toast_product_identifier: product_fields}`` where each value includes
+        ``id``, ``name``, ``display_name``, ``image``, ``unit_cost``,
+        ``unit_price``, ``minimum_order_quantity``, ``reserved_quantity``, and
+        ``in_hands_quantity`` (sum of inventory-location quantities).
+
+    Note:
+        If multiple products share the same toast identifier, the last row wins.
+    """
     products_in_inventory = (
         FinishedProduct.objects.filter(
             Q(company_id=company_id) | Q(client__company_id=company_id)
@@ -83,9 +89,10 @@ def get_products_in_inventory(mapped_products: dict):
             "name",
             "display_name",
             "image",
+            "reserved_quantity",
             toast_product_identifier=F("additional_info__toast_product_identifier"),
         )
-        .distinct()
+        .annotate(in_hands_quantity=Sum("inventory_locations__quantity"))
     )
     mapped_products_by_toast_product_identifier = {
         i.pop("toast_product_identifier"): {**i} for i in products_in_inventory
@@ -93,19 +100,42 @@ def get_products_in_inventory(mapped_products: dict):
     return mapped_products_by_toast_product_identifier
 
 
-def get_mapped_pmix_data(df: pd.DataFrame, skip_items: list[str] = []):
+def _quantity_value(value) -> float:
+    """Coerce a PMIX quantity to float for sorting; NaN/None/invalid → 0."""
+    if pd.isna(value):
+        return 0.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def get_mapped_pmix_data(df: pd.DataFrame, skip_items: list[str] | None = None) -> dict:
+    """Parse a Toast PMIX DataFrame into per-product, per-store sales stats.
+
+    Expects columns ``ItemName`` plus ``{code}_Gross`` / ``{code}_Qty`` for each
+    store code in ``STORE_MAP`` that is present in the file. Store names in the
+    result are the Toast store identifiers from ``STORE_MAP`` (e.g. ``Midtown``).
+
+    Within each product, stores are ordered by quantity sold descending so
+    higher-volume stores are processed first when building restock suggestions
+    (and reserving inventory for that product).
+
+    Args:
+        df: Toast PMIX export as a pandas DataFrame.
+        skip_items: Exact ItemName values to exclude. Matching is case-sensitive.
+
+    Returns:
+        ``{
+            item_name: {
+                store_name: {"gross": ..., "quantity": ...},
+                ...
+            },
+            ...
+        }``
+        Only store codes that have both Gross and Qty columns are included.
     """
-    Returns a dictionary of product names mapped to a dictionary of store names and their gross and quantity.
-    i.e. {
-        'Product Name': {
-            'Toast Store Identifier': {
-                'gross': '100',
-                'quantity': '100'
-            }
-        },
-        ...
-    }
-    """
+    skip_items = skip_items or []
 
     store_codes = [
         code
@@ -131,7 +161,52 @@ def get_mapped_pmix_data(df: pd.DataFrame, skip_items: list[str] = []):
             for code in store_codes
         }
 
-    return result
+    return {
+        name: dict(
+            sorted(
+                stores.items(),
+                key=lambda item: _quantity_value(item[1].get("quantity")),
+                reverse=True,
+            )
+        )
+        for name, stores in result.items()
+    }
+
+
+def _build_suggestion_quantity(
+    inventory_product: dict, qty: int
+) -> int | None:
+    """Compute suggested restock qty and reserve in-memory stock across stores.
+
+    Applies MOQ first, then caps by remaining available
+    (``in_hands_quantity - reserved_quantity``) when the product is matched in
+    inventory. Always reserves the final suggested amount so later stores see
+    what's left.
+
+    Returns:
+        Final suggested quantity, or ``None`` when matched inventory has no
+        remaining available quantity (caller should skip the store line).
+        Unmatched products (no inventory id) return sold/MOQ qty with no reserve.
+    """
+    quantity_suggested = int(qty)
+
+    if inv_moq := inventory_product.get("minimum_order_quantity"):
+        if quantity_suggested < inv_moq:
+            quantity_suggested = int(inv_moq)
+
+    if not inventory_product.get("id"):
+        return quantity_suggested
+
+    in_hands = int(inventory_product.get("in_hands_quantity") or 0)
+    reserved = int(inventory_product.get("reserved_quantity") or 0)
+    available = max(0, in_hands - reserved)
+
+    if available <= 0:
+        return None
+
+    quantity_suggested = min(quantity_suggested, available)
+    inventory_product["reserved_quantity"] = reserved + quantity_suggested
+    return quantity_suggested
 
 
 def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
@@ -172,14 +247,11 @@ def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
                 item_name, {}
             )  # if product found in inventory
 
-            quantity_suggested = int(qty)
-
-            # if inventory product has a MOQ, then the suggested quantity should be at least the MOQ
-            if inv_moq := inventory_product.get("minimum_order_quantity"):
-                if quantity_suggested >= inv_moq:
-                    pass
-                elif quantity_suggested < inv_moq:
-                    quantity_suggested = inv_moq
+            quantity_suggested = _build_suggestion_quantity(
+                inventory_product, int(qty)
+            )
+            if quantity_suggested is None:
+                continue
 
             suggestion_data = {
                 "toast_product_identifier": item_name,
