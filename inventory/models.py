@@ -113,6 +113,7 @@ class ProductModelQuerySet(ModelQuerySet):
                 default=Value(0),
                 output_field=IntegerField(),
             ),
+            total_quantity=F("quantity"),
         )
 
     def with_parent_list_annotations(self):
@@ -848,15 +849,16 @@ class InventoryLocation(ModelMixin):
         #         store_code=self.product.client.shopify_store_code,
         #         quantities=shopify_quantity_change_models,
         #     )
-        is_shopify_inventory = getattr(
-            self.product.client, "is_shopify_inventory", False
-        )
-        store_code = getattr(self.product.client, "shopify_store_code", "")
-        return InventoryLocation.objects.bulk_create(
-            [self],
-            shopify_store_code=store_code,
-            update_shopify=is_shopify_inventory and bool(store_code),
-        )[0]
+        # is_shopify_inventory = getattr(
+        #     self.product.client, "is_shopify_inventory", False
+        # )
+        # store_code = getattr(self.product.client, "shopify_store_code", "")
+        # return InventoryLocation.objects.bulk_create(
+        #     [self],
+        #     shopify_store_code=store_code,
+        #     update_shopify=is_shopify_inventory and bool(store_code),
+        # )[0]
+        super().save(*args, **kwargs)
 
 
 class StockMovement(ModelMixin):

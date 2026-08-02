@@ -109,6 +109,7 @@ class ProductViewSet(BaseModelViewSet):
         "unit_price",
         "created_at",
         "updated_at",
+        "total_quantity",
     ]
 
     def get_queryset(self):
