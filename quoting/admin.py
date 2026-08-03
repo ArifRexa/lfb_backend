@@ -7,6 +7,7 @@ from quoting.models import (
     ShippingMarkupRule,
     Proposal,
     ProposalInterview,
+    ConversionInterview,
     ProposalTemplate,
 )
 
@@ -72,6 +73,20 @@ class ProposalInterviewAdmin(admin.ModelAdmin):
     readonly_fields = ["primary_type", "generated_sections", "created_at", "updated_at"]
 
 
+@admin.register(ConversionInterview)
+class ConversionInterviewAdmin(admin.ModelAdmin):
+    list_display = ["id", "proposal", "quote", "status", "completed_by", "completed_at"]
+    list_filter = ["status"]
+    raw_id_fields = ["proposal", "quote", "completed_by"]
+    readonly_fields = [
+        "questions_snapshot",
+        "answers",
+        "completed_at",
+        "created_at",
+        "updated_at",
+    ]
+
+
 @admin.register(Proposal)
 class ProposalAdmin(admin.ModelAdmin):
     list_display = [
@@ -96,6 +111,10 @@ class ProposalAdmin(admin.ModelAdmin):
         "approved_at",
         "rejected_at",
         "sent_at",
+        "failed_at",
+        "revision_at",
+        "expired_at",
+        "converted_at",
         "created_at",
         "updated_at",
     ]

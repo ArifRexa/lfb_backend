@@ -1,6 +1,10 @@
 from rest_framework.routers import DefaultRouter
 
-from report.views import  WeeklyStatusReportViewSet
+from report.views import (
+    PipelineMetricsReportViewSet,
+    VerticalProfitabilityReportViewSet,
+    WeeklyStatusReportViewSet,
+)
 
 app_name = "report"
 
@@ -10,6 +14,16 @@ router.register(
     r"weekly-status-reports",
     WeeklyStatusReportViewSet,
     basename="weekly-status-reports",
+)
+router.register(
+    r"vertical-profitability",
+    VerticalProfitabilityReportViewSet,
+    basename="vertical-profitability",
+)
+router.register(
+    r"pipeline-metrics",
+    PipelineMetricsReportViewSet,
+    basename="pipeline-metrics",
 )
 # router.register(
 #     r"team-utilization",
