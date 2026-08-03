@@ -8,6 +8,12 @@ from client.models import Order as CustomerOrder
 
 
 def create_packing_slip_file(co: CustomerOrder) -> ContentFile:
+    # Ensure product + parent are loaded so the template can fall back to parent.sku
+    co = (
+        CustomerOrder.objects.prefetch_related("items__product__parent")
+        .select_related("client", "ship_to_address")
+        .get(pk=co.pk)
+    )
     template_name = "client/packing-slip.html"
     html = get_template(template_name).render({"co": co})
     pdf_buffer = io.BytesIO()

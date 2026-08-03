@@ -92,9 +92,7 @@ def _apply_reservation_deltas(deltas: dict[int, int]) -> None:
     if not deltas:
         return
     products = list(
-        Product.objects.select_for_update()
-        .filter(pk__in=deltas.keys())
-        .order_by("pk")
+        Product.objects.select_for_update().filter(pk__in=deltas.keys()).order_by("pk")
     )
     for product in products:
         product.reserved_quantity = max(
@@ -418,27 +416,33 @@ def create_co_order_from_restock_suggestion(
 
     description_rows = [
         "<table>",
-        "<thead><tr><th>Product</th><th>Quantity</th></tr></thead>",
-        "<tbody>",
+        "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
     ]
     for product_id, quantity in quantities_by_product.items():
-        product_name = escape(products_by_id[product_id].name)
-        description_rows.append(f"<tr><td>{product_name}</td><td>{quantity}</td></tr>")
-    if unmatched_items:
-        description_rows.append('<tr><td colspan="2">&nbsp;</td></tr>')
+        product = products_by_id[product_id]
         description_rows.append(
-            '<tr><td colspan="2"><em>These products are not in the system:</em></td></tr>'
+            "<tr>"
+            f"<td>{escape(product.name)}</td>"
+            f"<td>{escape(product.sku or '')}</td>"
+            f"<td>{quantity}</td>"
+            "</tr>"
+        )
+    if unmatched_items:
+        description_rows.append('<tr><td colspan="3">&nbsp;</td></tr>')
+        description_rows.append(
+            '<tr><td colspan="3"><em>These products are not in the system:</em></td></tr>'
         )
         for item in unmatched_items:
             description_rows.append(
-                f"<tr><td>{escape(item['name'])}</td><td>{item['quantity']}</td></tr>"
+                f"<tr><td>{escape(item['name'])}</td><td></td>"
+                f"<td>{item['quantity']}</td></tr>"
             )
-    description_rows.extend(["</tbody>", "</table>"])
+    description_rows.append("</table>")
 
     task = Task.objects.create(
         project=restock_project,
         name=f"{format_restock_week_label(restock_suggestion.date)}-{client.name}: Restock",
-        description="\n".join(description_rows),
+        description="".join(description_rows),
         assignee=get_katie_user(),  # Manually Assign to Katie
     )
 

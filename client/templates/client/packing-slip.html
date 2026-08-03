@@ -108,18 +108,11 @@
     table.items {
       width: 100%;
       border-collapse: collapse;
-      table-layout: fixed;
       margin-top: 8pt;
       font-size: 8pt;
       background: #fff;
       border: none;
     }
-
-    table.items col.item { width: 18%; }
-    table.items col.description { width: 40%; }
-    table.items col.price { width: 14%; }
-    table.items col.qty { width: 10%; }
-    table.items col.ext { width: 18%; }
 
     table.items th,
     table.items td {
@@ -149,6 +142,10 @@
 
     table.items .text-right {
       text-align: right !important;
+      white-space: nowrap;
+    }
+
+    table.items .sku {
       white-space: nowrap;
     }
 
@@ -236,38 +233,33 @@
     </table>
 
     <table class="items" width="100%" cellpadding="0" cellspacing="0">
-      <colgroup>
-        <col class="item" />
-        <col class="description" />
-        <col class="price" />
-        <col class="qty" />
-        <col class="ext" />
-      </colgroup>
       <thead>
         <tr>
-          <th class="text-left">Item</th>
-          <th class="text-left">Description</th>
-          <th class="text-right">Price</th>
-          <th class="text-right">Qty</th>
-          <th class="text-right">Ext. Price</th>
+          <th class="text-left sku" width="18%">SKU</th>
+          <th class="text-left" width="42%">Description</th>
+          <th class="text-right" width="14%">Price</th>
+          <th class="text-right" width="10%">Qty</th>
+          <th class="text-right" width="16%">Ext. Price</th>
         </tr>
       </thead>
       <tbody>
       {% for item in co.items.all %}
         <tr>
-          <td class="text-left">{{ item.product.sku }}</td>
-          <td class="text-left">{{ item.product.display_name|default:item.product.name }}</td>
-          <td class="text-right">${{ item.unit_price|default_if_none:0|floatformat:2 }}</td>
-          <td class="text-right">{{ item.quantity }}</td>
-          <td class="text-right">${{ item.amount|floatformat:2 }}</td>
+          <td class="text-left sku" width="18%">
+            {% if item.product.sku %}{{ item.product.sku }}{% elif item.product.parent_id %}{{ item.product.parent.sku }}{% endif %}
+          </td>
+          <td class="text-left" width="42%">{{ item.product.display_name|default:item.product.name }}</td>
+          <td class="text-right" width="14%">${{ item.unit_price|default_if_none:0|floatformat:2 }}</td>
+          <td class="text-right" width="10%">{{ item.quantity }}</td>
+          <td class="text-right" width="16%">${{ item.amount|floatformat:2 }}</td>
         </tr>
       {% endfor %}
       </tbody>
       <tfoot>
         <tr>
-          <td colspan="3"></td>
-          <td class="label">Sub Total:</td>
-          <td class="text-right">${{ co.subtotal|floatformat:2 }}</td>
+          <td colspan="3" width="74%"></td>
+          <td class="label" width="10%">Sub Total:</td>
+          <td class="text-right" width="16%">${{ co.subtotal|floatformat:2 }}</td>
         </tr>
       </tfoot>
     </table>
