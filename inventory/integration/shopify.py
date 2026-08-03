@@ -18,6 +18,7 @@ WEBHOOK_CALLBACK_URL = (
 )
 
 WEBHOOK_TOPIC_INVENTORY_UPDATE = "inventory_levels/update"
+WEBHOOK_TOPIC_ORDERS_CREATE = "orders/create"
 GRAPHQL_API_VERSION = "2025-10"
 SHOPIFY_DEFAULT_QUANTITY_STATE = "available"
 SHOPIFY_INVENTORY_LEVELS_PAGE_SIZE = 50
@@ -241,6 +242,54 @@ def get_admin_graphql_url(store_code, api_version=GRAPHQL_API_VERSION):
     return f"https://{store_code}.myshopify.com/admin/api/{api_version}/graphql.json"
 
 
+def ensure_webhook(
+    store_code: str,
+    access_token: str,
+    topic: str,
+    callback_url: str,
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+) -> tuple[dict, bool]:
+    """
+    Ensure a webhook with the given topic and address exists for the store.
+
+    Returns a tuple of (webhook data, created_flag).
+    """
+    endpoint = (
+        f"https://{store_code}.myshopify.com/admin/api/{api_version}/webhooks.json"
+    )
+    headers = {"X-Shopify-Access-Token": access_token}
+
+    with httpx.Client(timeout=timeout) as client:
+        response = client.get(
+            endpoint,
+            headers=headers,
+            params={"topic": topic},
+        )
+        response.raise_for_status()
+        existing = response.json().get("webhooks", [])
+
+        for webhook in existing:
+            if webhook.get("topic") == topic and webhook.get("address") == callback_url:
+                return webhook, False
+
+        create_response = client.post(
+            endpoint,
+            headers=headers,
+            json={
+                "webhook": {
+                    "topic": topic,
+                    "address": callback_url,
+                    "format": "json",
+                }
+            },
+        )
+        create_response.raise_for_status()
+        payload = create_response.json()
+        return payload.get("webhook", payload), True
+
+
 def ensure_inventory_webhook(
     store_code: str,
     access_token: str,
@@ -254,41 +303,37 @@ def ensure_inventory_webhook(
 
     Returns a tuple of (webhook data, created_flag).
     """
-    endpoint = (
-        f"https://{store_code}.myshopify.com/admin/api/{api_version}/webhooks.json"
+    return ensure_webhook(
+        store_code,
+        access_token,
+        WEBHOOK_TOPIC_INVENTORY_UPDATE,
+        callback_url,
+        api_version=api_version,
+        timeout=timeout,
     )
-    headers = {"X-Shopify-Access-Token": access_token}
 
-    with httpx.Client(timeout=timeout) as client:
-        response = client.get(
-            endpoint,
-            headers=headers,
-            params={"topic": WEBHOOK_TOPIC_INVENTORY_UPDATE},
-        )
-        response.raise_for_status()
-        existing = response.json().get("webhooks", [])
 
-        for webhook in existing:
-            if (
-                webhook.get("topic") == WEBHOOK_TOPIC_INVENTORY_UPDATE
-                and webhook.get("address") == callback_url
-            ):
-                return webhook, False
+def ensure_order_create_webhook(
+    store_code: str,
+    access_token: str,
+    callback_url: str,
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+) -> tuple[dict, bool]:
+    """
+    Ensure an orders/create webhook exists for the store.
 
-        create_response = client.post(
-            endpoint,
-            headers=headers,
-            json={
-                "webhook": {
-                    "topic": WEBHOOK_TOPIC_INVENTORY_UPDATE,
-                    "address": callback_url,
-                    "format": "json",
-                }
-            },
-        )
-        create_response.raise_for_status()
-        payload = create_response.json()
-        return payload.get("webhook", payload), True
+    Returns a tuple of (webhook data, created_flag).
+    """
+    return ensure_webhook(
+        store_code,
+        access_token,
+        WEBHOOK_TOPIC_ORDERS_CREATE,
+        callback_url,
+        api_version=api_version,
+        timeout=timeout,
+    )
 
 
 def _parse_inventory_locations(inventory_item_node: dict | None) -> list[dict]:

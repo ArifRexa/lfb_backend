@@ -100,7 +100,17 @@ class ProductViewSet(BaseModelViewSet):
         "upload_image": ProductImageUploadSerializer,
     }
     ordering = ["name"]
-    ordering_fields = ["name", "brand", "category", "created_at", "updated_at"]
+    ordering_fields = [
+        "name",
+        "brand",
+        "category",
+        "color",
+        "unit_cost",
+        "unit_price",
+        "created_at",
+        "updated_at",
+        "total_quantity",
+    ]
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -443,6 +453,7 @@ class ProductViewSet(BaseModelViewSet):
 
     @action(detail=True, methods=["get"], url_path="colors")
     def get_product_colors(self, request, pk, *args, **kwargs):
+        "grouped by color"
         qs = (
             Product.objects.filter(parent_id=pk)
             .values("color")
@@ -465,6 +476,30 @@ class ProductViewSet(BaseModelViewSet):
             )
         ).values("color", "count_variants", "variants")
         return Response(qs)
+
+    @action(detail=True, methods=["get"], url_path="color-list")
+    def get_product_color_list(self, request, pk, *args, **kwargs):
+        "list of distinct colors"
+        qs = (
+            Product.objects.filter(parent_id=pk)
+            .exclude(color="")
+            .order_by("color")
+            .values_list("color", flat=True)
+            .distinct()
+        )
+        return Response(list(qs))
+
+    @action(detail=True, methods=["get"], url_path="list-variant-names")
+    def get_product_variant_names(self, request, pk, *args, **kwargs):
+        "list of distinct variant names"
+        qs = (
+            Product.objects.filter(parent_id=pk)
+            .exclude(name="")
+            .order_by("name")
+            .values_list("name", flat=True)
+            .distinct()
+        )
+        return Response(list(qs))
 
 
 # New addition to inventory app FOR STORE REORDER EMAIL GENERATION:

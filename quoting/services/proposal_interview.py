@@ -9,6 +9,7 @@ from typing import Any
 
 from django.db import transaction
 
+from app.utils import format_money
 from quoting.interview_schema import (
     map_engagement_to_project_type,
     validate_answers,
@@ -776,12 +777,10 @@ def create_proposal_from_interview(
 
 
 def _fmt_currency(value) -> str:
-    from decimal import Decimal
-
     if value is None:
         return "$0.00"
     try:
-        return f"${Decimal(str(value)):,.3f}"
+        return f"${format_money(value)}"
     except Exception:
         return str(value)
 

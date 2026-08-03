@@ -17,6 +17,7 @@ from langchain_core.tools import BaseTool
 from asgiref.sync import sync_to_async
 from django.db.models import Q
 
+from app.utils import format_money
 from ai_agents.tools._scope import (
     client_must,
     client_owns,
@@ -1585,13 +1586,9 @@ def _fmt_money(value) -> str:
     if value in (None, "", 0, "0", "0.00"):
         return "$0"
     try:
-        from decimal import Decimal
-        dec = Decimal(str(value))
+        return f"${format_money(value)}"
     except Exception:
         return str(value)
-    if dec == dec.to_integral_value():
-        return f"${int(dec):,}"
-    return f"${dec:,.3f}"
 
 
 def _render_design_dev_markdown(proposal, version) -> str:

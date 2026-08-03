@@ -46,7 +46,7 @@ class OrderVendorServiceSerializer(BaseModelSerializer):
 
 class OrderItemSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
-    amount = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True, normalize_output=True)
     project = ProjectMiniSerializer(
         source="client_order_item.order.project", read_only=True
     )

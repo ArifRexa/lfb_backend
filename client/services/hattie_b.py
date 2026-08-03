@@ -195,8 +195,6 @@ def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
                     "minimum_order_quantity"
                 ),
             }
-            if suggestion_data.get("product_id"):
-                print(suggestion_data)
             by_store.setdefault(
                 (clients_mapped_by_toast_store_identifier.get(store_name)), []
             ).append(suggestion_data)

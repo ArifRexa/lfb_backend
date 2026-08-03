@@ -26,6 +26,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterable
 
+from app.utils import format_money
 from project.constants import OpportunityTypeChoices
 
 
@@ -36,12 +37,9 @@ def _fmt_currency(value: Any, *, include_cents: bool = False) -> str:
     if value in (None, "", 0, "0", "0.00"):
         return "$0"
     try:
-        dec = Decimal(str(value))
+        return f"${format_money(value)}"
     except (TypeError, ValueError):
         return str(value)
-    if include_cents or dec != dec.to_integral_value():
-        return f"${dec:,.3f}"
-    return f"${int(dec):,}"
 
 
 def _fmt_percent(value: Any) -> str:

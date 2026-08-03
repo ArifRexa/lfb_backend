@@ -3,6 +3,7 @@ from django.utils import timezone
 
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
+from client.schemas import CustomItemSchema
 from inventory.models import Product
 from user.models import ClientUser
 
@@ -42,14 +43,16 @@ def create_co_from_shopify_order(
                 ),
                 products,
             ),
-            {
-                "name": i.get("name"),
-                "sku": i.get("sku"),
-                "quantity": i.get("quantity"),
-                "unit_price": i.get("price"),
-                "unit_cost": i.get("price"),
-                "size": i.get("variant_title"),
-            },
+            CustomItemSchema(
+                **{
+                    "name": i.get("name"),
+                    "sku": i.get("sku"),
+                    "quantity": i.get("quantity"),
+                    "unit_price": i.get("price"),
+                    "unit_cost": i.get("price"),
+                    "size": i.get("variant_title"),
+                },
+            ),
         )
         if isinstance(product, dict):
             custom_items.append(product)

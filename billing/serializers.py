@@ -99,8 +99,7 @@ class BillableProjectSerializer(BaseModelSerializer):
 
 class PayableBillSerializer(BaseModelSerializer):
     total_amount = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
+        max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
     content_type = ContentTypeByNameSerializer(required=False)
 
     class Meta:
@@ -229,7 +228,7 @@ class BillableOrderItemSerializer(BaseModelSerializer):
 
 class InvoiceTaskLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
 
     representor_serializers = {"task": TaskMiniSerializer}
 
@@ -254,7 +253,7 @@ class InvoiceVendorServiceLineSerializer(BaseModelSerializer):
 
 class InvoiceAdditionalFeeLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
 
     class Meta:
         model = InvoiceAdditionalFeeLine
@@ -263,7 +262,7 @@ class InvoiceAdditionalFeeLineSerializer(BaseModelSerializer):
 
 class ProjectTrackerLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
 
     class Meta:
         model = ProjectTimeTrackerLine
@@ -284,7 +283,7 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
             ]
 
     id = serializers.IntegerField(required=False)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
     representor_serializers = {
         "product": ProductVariantOnlyMiniSerializer,
         "ref_co_item": BillingCOItemMiniSerializer,
@@ -298,7 +297,7 @@ class InvoiceProductSubLineItemSerializer(BaseModelSerializer):
 class InvoiceProductLineItemSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     sub_lines = InvoiceProductSubLineItemSerializer(many=True)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
     representor_serializers = {"product": ProductOnlyMiniSerializer}
 
     class Meta:
@@ -317,7 +316,7 @@ class InvoiceProductLineItemSerializer(BaseModelSerializer):
 
 class InvoicePOLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
     items = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         required=False,
@@ -346,7 +345,7 @@ class InvoicePOLineSerializer(BaseModelSerializer):
 
 class InvoiceCOLineSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True)
+    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
     items = serializers.ListField(
         child=serializers.IntegerField(min_value=1),
         required=False,
@@ -415,14 +414,11 @@ class InvoiceSerializer(BaseModelSerializer):
     )
 
     tax_total = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
+        max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
     discount_total = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
+        max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
     total_amount = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
+        max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
 
     representor_serializers = {
         "project": ProjectMiniSerializer,

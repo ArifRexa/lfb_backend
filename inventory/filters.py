@@ -61,6 +61,8 @@ class ProductFilterSet(BaseModelFilterSet):
             "brand",
             "category",
             "has_stock",
+            "name",
+            "color",
         ]
 
 

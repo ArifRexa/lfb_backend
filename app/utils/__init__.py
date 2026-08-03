@@ -68,8 +68,42 @@ def convert_to_webp(value, quality=80) -> ContentFile | None:
     return ContentFile(buffer.getvalue(), name=new_name)
 
 
-def as_money(v: Decimal):
-    return v.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+def _strip_trailing_zeros(v: Decimal) -> Decimal:
+    """Strip trailing zeros without scientific notation (e.g. 100.000 → 100)."""
+    formatted = format(v, "f")
+    if "." in formatted:
+        formatted = formatted.rstrip("0").rstrip(".")
+    return Decimal(formatted)
+
+
+def as_money(v: Decimal) -> Decimal:
+    """Cap money at 3dp only when needed; preserve provided precision otherwise."""
+    if not isinstance(v, Decimal):
+        v = Decimal(str(v))
+    exp = v.as_tuple().exponent
+    if isinstance(exp, int) and exp < -3:
+        v = v.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+    return _strip_trailing_zeros(v)
+
+
+def format_money(value) -> str:
+    """Format money with thousand separators; up to 3dp, no forced trailing zeros."""
+    if value is None or value == "":
+        return ""
+    d = as_money(value if isinstance(value, Decimal) else Decimal(str(value)))
+    formatted = format(d, "f")
+    if "." in formatted:
+        whole, frac = formatted.split(".", 1)
+    else:
+        whole, frac = formatted, ""
+    sign = ""
+    if whole.startswith("-"):
+        sign = "-"
+        whole = whole[1:]
+    whole_with_commas = f"{int(whole):,}" if whole else "0"
+    if frac:
+        return f"{sign}{whole_with_commas}.{frac}"
+    return f"{sign}{whole_with_commas}"
 
 
 def format_duration_hhmmss(value):

@@ -2,7 +2,7 @@ from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import DecimalField, JSONField
-from pydantic import BaseModel
+from pydantic import BaseModel, RootModel
 from pydantic import ValidationError as PydanticValidationError
 
 
@@ -17,6 +17,15 @@ class MoneyField(DecimalField):
         kwargs["decimal_places"] = kwargs.pop("decimal_places", 3)
         kwargs["max_digits"] = kwargs.pop("max_digits", 16)
         super().__init__(*args, **kwargs)
+
+
+def _omit_none_keys(value: Any) -> Any:
+    """Drop dict entries whose value is None so Pydantic field defaults apply."""
+    if isinstance(value, list):
+        return [_omit_none_keys(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _omit_none_keys(v) for k, v in value.items() if v is not None}
+    return value
 
 
 class SchemaField(JSONField):
@@ -38,16 +47,21 @@ class SchemaField(JSONField):
             kwargs["schema"] = self.schema
         return name, path, args, kwargs
 
-    def _validate(self, value: Any) -> dict | None:
+    def _dump(self, instance: BaseModel) -> Any:
+        dumped = instance.model_dump()
+        if isinstance(instance, RootModel) and isinstance(dumped, dict):
+            return dumped.get("root", dumped)
+        return dumped
+
+    def _validate(self, value: Any) -> Any:
         if value is None:
             return None
         if isinstance(value, self.schema):
-            return value.model_dump()
-        if isinstance(value, dict):
-            return self.schema.model_validate(value).model_dump()
+            return self._dump(value)
         if isinstance(value, str):
-            return self.schema.model_validate_json(value).model_dump()
-        return self.schema.model_validate(value).model_dump()
+            # Decode via JSONField so we can omit nulls before Pydantic sees them.
+            value = super().to_python(value)
+        return self._dump(self.schema.model_validate(_omit_none_keys(value)))
 
     def validate(self, value: Any, model_instance: Any) -> None:
         try:
@@ -57,6 +71,7 @@ class SchemaField(JSONField):
         super().validate(value, model_instance)
 
     def from_db_value(self, value: Any, expression: Any, connection: Any) -> Any:
+        value = super().from_db_value(value, expression, connection)
         return self._validate(value)
 
     def to_python(self, value: Any) -> Any:
