@@ -611,6 +611,48 @@ class ProposalViewSet(viewsets.ModelViewSet):
             status=status.HTTP_202_ACCEPTED,
         )
 
+    @action(detail=True, methods=["get"], url_path="conversion-questions")
+    def conversion_questions(self, request, pk=None):
+        """GET interactive conversion Q&A cards for Jana."""
+        proposal = self.get_object()
+        from quoting.services.conversion_interview import get_conversion_questions
+
+        return Response(get_conversion_questions(proposal))
+
+    @action(detail=True, methods=["post"], url_path="conversion-answers")
+    def conversion_answers(self, request, pk=None):
+        """
+        Jana submits conversion Q&A answers, then convert_to_order runs.
+        Body: { "answers": { "ship_to": 12, "is_rush": false, "vendor_instructions": "..." } }
+        """
+        proposal = self.get_object()
+        answers = request.data.get("answers")
+        if not isinstance(answers, dict):
+            return Response(
+                {"error": "answers object is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from quoting.services.conversion_interview import submit_conversion_answers
+
+        try:
+            result = submit_conversion_answers(
+                proposal, answers, user=request.user
+            )
+        except ValueError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        if not result.get("success"):
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+
+        proposal.refresh_from_db()
+        return Response(
+            {
+                **result,
+                "proposal": ProposalSerializer(proposal, context={"request": request}).data,
+            }
+        )
+
 
 @extend_schema_view(
     retrieve=extend_schema(
@@ -685,20 +727,37 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                     proposal.mark_approved()
                     proposal.save()
                     if proposal.quote_id is not None:
-                        # Fan-out: create CO + POs atomically (runs inside this same transaction)
                         import logging as _logging
 
+                        from quoting.services.conversion_interview import (
+                            needs_conversion_qa,
+                            start_conversion_interview,
+                        )
+                        from quoting.services.badges import create_conversion_qa_badge
                         from quoting.services.fanout import ProposalApprovalFanOut
-                        fan_result = ProposalApprovalFanOut.execute(proposal)
-                        if not fan_result.get("success"):
-                            _logging.getLogger(__name__).warning(
-                                "Proposal %s approved but fan-out failed: %s",
-                                proposal.pk, fan_result.get("error"),
-                            )
+
+                        if needs_conversion_qa(proposal):
+                            # Gate: Jana must answer conversion Q&A before CO/PO creation
+                            start_conversion_interview(proposal)
+                            proposal_id = proposal.pk
+
+                            def _qa_badge():
+                                from quoting.models import Proposal as ProposalModel
+
+                                create_conversion_qa_badge(
+                                    ProposalModel.objects.get(pk=proposal_id)
+                                )
+
+                            transaction.on_commit(_qa_badge)
                         else:
-                            # QuoteConverter set proposal.status=converted on a fresh DB instance;
-                            # refresh so the response reflects the final state.
-                            proposal.refresh_from_db()
+                            fan_result = ProposalApprovalFanOut.execute(proposal)
+                            if not fan_result.get("success"):
+                                _logging.getLogger(__name__).warning(
+                                    "Proposal %s approved but fan-out failed: %s",
+                                    proposal.pk, fan_result.get("error"),
+                                )
+                            else:
+                                proposal.refresh_from_db()
                 elif action == "reject":
                     proposal.mark_rejected()
                     proposal.save()
@@ -710,7 +769,24 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-        return Response(self.get_serializer(proposal).data)
+        data = self.get_serializer(proposal).data
+        from quoting.models import ConversionInterview
+
+        interview = ConversionInterview.objects.filter(proposal=proposal).first()
+        if (
+            action == "approve"
+            and interview is not None
+            and interview.is_pending
+            and proposal.status != "converted"
+        ):
+            from quoting.services.conversion_interview import get_conversion_questions
+
+            data = {
+                **data,
+                "needs_conversion_answers": True,
+                "conversion_qa": get_conversion_questions(proposal),
+            }
+        return Response(data)
 
 
 @extend_schema(

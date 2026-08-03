@@ -968,3 +968,65 @@ class ProposalInterview(ModelMixin):
     @property
     def client_email(self) -> str:
         return self.client.email if self.client else ""
+
+
+# ============================================================
+# Conversion Interview — Q&A gate before convert_to_order
+# ============================================================
+
+
+class ConversionInterviewStatusChoices(models.TextChoices):
+    PENDING = "pending", "Pending"
+    COMPLETED = "completed", "Completed"
+
+
+class ConversionInterview(ModelMixin):
+    """
+    Jana answers conversion questions after client approval, before CO/PO creation.
+    """
+
+    proposal = models.OneToOneField(
+        Proposal,
+        on_delete=models.CASCADE,
+        related_name="conversion_interview",
+    )
+    quote = models.OneToOneField(
+        Quote,
+        on_delete=models.CASCADE,
+        related_name="conversion_interview",
+        null=True,
+        blank=True,
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=ConversionInterviewStatusChoices.choices,
+        default=ConversionInterviewStatusChoices.PENDING,
+    )
+    questions_snapshot = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="Questions shown when the interview was created",
+    )
+    answers = models.JSONField(default=dict, blank=True)
+    completed_by = models.ForeignKey(
+        "user.User",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    completed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self) -> str:
+        return f"ConversionInterview {self.pk} ({self.status}) proposal={self.proposal_id}"
+
+    @property
+    def is_pending(self) -> bool:
+        return self.status == ConversionInterviewStatusChoices.PENDING
+
+    @property
+    def is_completed(self) -> bool:
+        return self.status == ConversionInterviewStatusChoices.COMPLETED

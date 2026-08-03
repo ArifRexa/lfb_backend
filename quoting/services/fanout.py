@@ -6,6 +6,7 @@ When a client approves a Proposal via the public token endpoint, this service:
 2. Calls QuoteConverter.convert_to_order() atomically (CO + POs per vendor).
    The converter auto-creates a Project when the quote has none.
 3. Marks the Proposal as CONVERTED (via QuoteConverter)
+4. Creates an INFO badge for Jana: project ready for production planning
 
 Called from PublicProposalViewSet after Proposal.mark_approved().
 """
@@ -67,6 +68,33 @@ class ProposalApprovalFanOut:
         client_order = result["client_order"]
         purchase_orders = result.get("purchase_orders", [])
 
+        # Converter may have attached a newly created project on quote —
+        # refresh so the badge parent FK is current.
+        quote.refresh_from_db(fields=["project"])
+
+        # --- 3. Notify Jana after this transaction commits ---
+        # on_commit keeps a badge failure from rolling back CO/PO creation.
+        from quoting.services.badges import create_proposal_approved_badge
+
+        proposal_id = proposal.pk
+        quote_id = quote.pk
+        order_id = client_order.pk
+        po_ids = [po.pk for po in purchase_orders]
+
+        def _notify():
+            from client.models import Order as ClientOrder
+            from purchase_order.models import Order as PurchaseOrder
+            from quoting.models import Proposal, Quote
+
+            create_proposal_approved_badge(
+                Proposal.objects.get(pk=proposal_id),
+                Quote.objects.select_related("client", "project").get(pk=quote_id),
+                ClientOrder.objects.get(pk=order_id),
+                list(PurchaseOrder.objects.filter(pk__in=po_ids)),
+            )
+
+        transaction.on_commit(_notify)
+
         logger.info(
             "Proposal fan-out complete: proposal=%s quote=%s order_id=%s po_count=%s",
             proposal.pk,
@@ -89,22 +117,41 @@ class ProposalApprovalFanOut:
         Ensure quote.project is set. Creates a minimal Project when missing.
 
         Quote.client is already a user.User (role=client), which matches Project.client.
-        Project is created in OWNER_APPROVED so conversion can proceed to production.
+        Project is created in APPROVED_BY_OWNER so conversion can proceed to production.
+        Project lead defaults to the Production Lead (Jana), falling back to prepared_by.
         Returns the (existing or newly created) Project.
         """
         if quote.project_id:
-            return quote.project
+            project = quote.project
+            ProposalApprovalFanOut._ensure_project_lead(project, quote)
+            ProposalApprovalFanOut._apply_conversion_context(project, quote)
+            return project
 
         from project.models.project import Project
         from project.constants import ProjectStatusChoices
+        from quoting.models import ConversionInterview
 
         title = quote.title or f"Order from {quote.code}"
+        description = f"Auto-created from quote {quote.code} conversion."
+        priority = 3
+
+        interview = ConversionInterview.objects.filter(quote=quote).first()
+        answers = (interview.answers if interview else None) or {}
+        if answers.get("is_rush"):
+            priority = 1
+        instructions = (answers.get("vendor_instructions") or "").strip()
+        if instructions:
+            description = f"{description}\n\nVendor instructions:\n{instructions}"
+
         project = Project.objects.create(
             name=title,
             client=quote.client,
             status=ProjectStatusChoices.APPROVED_BY_OWNER,
-            description=f"Auto-created from quote {quote.code} conversion.",
+            description=description,
+            priority=priority,
         )
+        ProposalApprovalFanOut._ensure_project_lead(project, quote)
+
         quote.project = project
         quote.save(update_fields=["project", "updated_at"])
         logger.info(
@@ -114,6 +161,56 @@ class ProposalApprovalFanOut:
             quote.code,
         )
         return project
+
+    @staticmethod
+    def _apply_conversion_context(project, quote):
+        """Apply rush / vendor instructions from conversion Q&A onto an existing project."""
+        from quoting.models import ConversionInterview
+
+        interview = ConversionInterview.objects.filter(quote=quote).first()
+        answers = (interview.answers if interview else None) or {}
+        update_fields = []
+
+        if answers.get("is_rush") and project.priority != 1:
+            project.priority = 1
+            update_fields.append("priority")
+
+        instructions = (answers.get("vendor_instructions") or "").strip()
+        if instructions and instructions not in (project.description or ""):
+            project.description = (
+                f"{project.description.rstrip()}\n\nVendor instructions:\n{instructions}"
+                if project.description
+                else f"Vendor instructions:\n{instructions}"
+            )
+            update_fields.append("description")
+
+        if update_fields:
+            update_fields.append("updated_at")
+            project.save(update_fields=update_fields)
+
+    @staticmethod
+    def _ensure_project_lead(project, quote):
+        """
+        Add a project lead if the project has no assignees.
+        Prefers Production Lead (Jana), falls back to quote.prepared_by.
+        """
+        if project.assignees.exists():
+            return
+
+        from user.models import User
+        from user.constants import UserRoleChoices
+
+        lead = User.objects.filter(
+            role=UserRoleChoices.PRODUCTION_LEAD, is_active=True
+        ).first()
+        if not lead and quote.prepared_by_id:
+            lead = quote.prepared_by
+        if lead:
+            project.assignees.add(lead)
+            logger.info(
+                "Assigned project lead '%s' (id=%s) to project '%s' (id=%s)",
+                lead.name, lead.pk, project.name, project.pk,
+            )
 
     # Backwards-compatible alias used by older call sites / tests
     _auto_create_project = ensure_project_for_quote

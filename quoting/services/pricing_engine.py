@@ -495,7 +495,7 @@ class QuoteConverter:
         client_order = ClientOrder.objects.create(
             client=quote.client,
             project=quote.project,
-            ship_to_address=None,  # to be set during fulfillment
+            ship_to_address=quote.ship_to_address,
             status="confirmed",
         )
 
