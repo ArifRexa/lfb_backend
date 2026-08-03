@@ -43,6 +43,120 @@ ACTIVE_RESTOCK_STATUSES = {
 }
 
 
+def _as_item_dict(item) -> dict:
+    if isinstance(item, dict):
+        return dict(item)
+    if hasattr(item, "model_dump"):
+        return item.model_dump()
+    return dict(item)
+
+
+def _item_product_id(row: dict) -> int | None:
+    raw = row.get("product_id")
+    if raw in (None, ""):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def _item_reserved_quantity(row: dict) -> int:
+    raw = row.get("quantity_reserved")
+    if raw in (None, "", False):
+        return 0
+    try:
+        return max(0, int(raw))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _desired_reserved_quantity(row: dict) -> int:
+    if row.get("quantity_accepted") is not None:
+        try:
+            return max(0, int(row["quantity_accepted"]))
+        except (TypeError, ValueError):
+            pass
+    try:
+        return max(0, int(row.get("quantity_suggested") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _apply_reservation_deltas(deltas: dict[int, int]) -> None:
+    """Apply signed deltas to Product.reserved_quantity (floored at 0)."""
+    if not deltas:
+        return
+    products = list(
+        Product.objects.select_for_update()
+        .filter(pk__in=deltas.keys())
+        .order_by("pk")
+    )
+    for product in products:
+        product.reserved_quantity = max(
+            0, int(product.reserved_quantity or 0) + deltas[product.pk]
+        )
+    Product.objects.bulk_update(products, ["reserved_quantity"])
+
+
+def sync_restock_item_reservations(old_items, new_items) -> list[dict]:
+    """Sync Product.reserved_quantity to match edited suggestion lines.
+
+    Desired reserve per line is ``quantity_accepted`` when set, else
+    ``quantity_suggested``. Matched by ``product_id``. Returns new items with
+    ``quantity_reserved`` rewritten to the desired amounts.
+    """
+    old_by_product: dict[int, int] = defaultdict(int)
+    for item in old_items or []:
+        row = _as_item_dict(item)
+        product_id = _item_product_id(row)
+        if product_id is None:
+            continue
+        old_by_product[product_id] += _item_reserved_quantity(row)
+
+    normalized: list[dict] = []
+    new_by_product: dict[int, int] = defaultdict(int)
+    for item in new_items or []:
+        row = _as_item_dict(item)
+        product_id = _item_product_id(row)
+        if product_id is None:
+            normalized.append(row)
+            continue
+        desired = _desired_reserved_quantity(row)
+        row["quantity_reserved"] = desired
+        new_by_product[product_id] += desired
+        normalized.append(row)
+
+    deltas: dict[int, int] = {}
+    for product_id in set(old_by_product) | set(new_by_product):
+        delta = new_by_product.get(product_id, 0) - old_by_product.get(product_id, 0)
+        if delta:
+            deltas[product_id] = delta
+    _apply_reservation_deltas(deltas)
+    return normalized
+
+
+def release_restock_item_reservations(items) -> list[dict]:
+    """Release all line reservations from Product and zero ``quantity_reserved``.
+
+    Safe to call repeatedly: lines with ``quantity_reserved`` already 0/None
+    are skipped.
+    """
+    normalized: list[dict] = []
+    deltas: dict[int, int] = defaultdict(int)
+    for item in items or []:
+        row = _as_item_dict(item)
+        product_id = _item_product_id(row)
+        reserved = _item_reserved_quantity(row)
+        if product_id is not None and reserved:
+            deltas[product_id] -= reserved
+        if product_id is not None:
+            row["quantity_reserved"] = 0
+        normalized.append(row)
+    _apply_reservation_deltas(dict(deltas))
+    return normalized
+
+
 def auto_reject_unapproved_restock_suggestions() -> dict:
     """Reject open restock suggestions that were not approved by the Thursday deadline.
 

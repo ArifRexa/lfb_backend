@@ -1,12 +1,15 @@
 from __future__ import annotations
-from pydantic import BaseModel
+
 import os
 from collections import defaultdict
+
 import pandas as pd
 from django.core.files.storage import default_storage
 from django.db import transaction
 from django.db.models import F, Q, Sum
 from django.utils import timezone
+from pydantic import BaseModel
+
 from client.lookups import get_hattie_b_company_id
 from client.models import RestockSuggestion
 from client.schemas import RestockSuggestionItem
@@ -176,7 +179,7 @@ def get_mapped_pmix_data(df: pd.DataFrame, skip_items: list[str] | None = None) 
 
 def _build_suggestion_quantity(
     inventory_product: dict, qty: int
-) -> tuple[int | None, bool]:
+) -> tuple[int | None, int | None]:
     """Compute suggested restock qty and reserve in-memory stock across stores.
 
     Applies MOQ first, then caps by remaining available
@@ -185,10 +188,10 @@ def _build_suggestion_quantity(
     what's left.
 
     Returns:
-        ``(quantity_suggested, is_qty_reserved)``. ``quantity_suggested`` is
+        ``(quantity_suggested, quantity_reserved)``. ``quantity_suggested`` is
         ``None`` when matched inventory has no remaining available quantity
         (caller should skip the store line). Unmatched products (no inventory
-        id) return sold/MOQ qty with ``is_qty_reserved=False``.
+        id) return sold/MOQ qty with ``quantity_reserved=None``.
     """
     quantity_suggested = int(qty)
 
@@ -197,18 +200,18 @@ def _build_suggestion_quantity(
             quantity_suggested = int(inv_moq)
 
     if not inventory_product.get("id"):
-        return quantity_suggested, False
+        return quantity_suggested, None
 
     in_hands = int(inventory_product.get("in_hands_quantity") or 0)
     reserved = int(inventory_product.get("reserved_quantity") or 0)
     available = max(0, in_hands - reserved)
 
     if available <= 0:
-        return None, False
+        return None, None
 
     quantity_suggested = min(quantity_suggested, available)
     inventory_product["reserved_quantity"] = reserved + quantity_suggested
-    return quantity_suggested, True
+    return quantity_suggested, quantity_suggested
 
 
 def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
@@ -249,7 +252,7 @@ def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
                 item_name, {}
             )  # if product found in inventory
 
-            quantity_suggested, is_qty_reserved = _build_suggestion_quantity(
+            quantity_suggested, quantity_reserved = _build_suggestion_quantity(
                 inventory_product, int(qty)
             )
             if quantity_suggested is None:
@@ -266,7 +269,7 @@ def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
                 quantity_accepted=quantity_suggested,
                 image=inventory_product.get("image"),
                 minimum_order_quantity=inventory_product.get("minimum_order_quantity"),
-                is_qty_reserved=is_qty_reserved,
+                quantity_reserved=quantity_reserved,
             )
             by_store.setdefault(
                 (clients_mapped_by_toast_store_identifier.get(store_name)), []
@@ -287,9 +290,9 @@ def create_restock_suggestions_from_pmix_data(
         for item in items:
             data = item.model_dump()
             serialized_items.append(data)
-            if data.get("is_qty_reserved") and data.get("product_id"):
+            if data.get("product_id") and data.get("quantity_reserved"):
                 reservation_deltas[data["product_id"]] += int(
-                    data.get("quantity_suggested") or 0
+                    data["quantity_reserved"]
                 )
         restock_suggestions.append(
             RestockSuggestion(

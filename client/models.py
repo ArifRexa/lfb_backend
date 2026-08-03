@@ -1098,82 +1098,48 @@ class RestockSuggestion(ModelMixin):
     def on_status_approved(self):
         from client.services.restock_suggestion import (
             create_co_order_from_restock_suggestion,
+            release_restock_item_reservations,
         )
 
+        self.items = release_restock_item_reservations(self.items)
         co = create_co_order_from_restock_suggestion(self)
         self.customer_order = co
-        super().save(update_fields=["customer_order"])
+        super().save(update_fields=["customer_order", "items"])
+
+    def on_status_rejected(self):
+        from client.services.restock_suggestion import (
+            release_restock_item_reservations,
+        )
+
+        self.items = release_restock_item_reservations(self.items)
+
+    def delete(self, *args, **kwargs):
+        from client.services.restock_suggestion import (
+            release_restock_item_reservations,
+        )
+
+        release_restock_item_reservations(self.items)
+        return super().delete(*args, **kwargs)
 
     @transaction.atomic
     def save(self, *args, **kwargs):
         if self.status != self._old_status:
             if hasattr(self, f"on_status_{self.status}"):
                 getattr(self, f"on_status_{self.status}")()
+            # Status hooks may mutate items (reservation release). Also persist
+            # the status timestamp set by clean_status when callers pass a narrow
+            # update_fields list (e.g. auto-reject with update_fields=["status"]).
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                extras = set()
+                if self.status in {
+                    RestockSuggestionStatusChoices.APPROVED,
+                    RestockSuggestionStatusChoices.REJECTED,
+                }:
+                    extras.add("items")
+                ts_field = f"{self.status}_at"
+                if hasattr(self, ts_field):
+                    extras.add(ts_field)
+                if extras:
+                    kwargs["update_fields"] = {*update_fields, *extras}
         super().save(*args, **kwargs)
-
-    # @transaction.atomic
-    # def save(self, *args, **kwargs):
-    #     from client.services.restock_suggestion import ACTIVE_RESTOCK_STATUSES
-
-    #     adding = self._state.adding
-    #     previous = None
-    #     if not adding:
-    #         previous = type(self).objects.select_for_update().filter(pk=self.pk).first()
-    #         if previous is None:
-    #             raise ValidationError(
-    #                 "Cannot update a restock suggestion that no longer exists."
-    #             )
-    #         self._old_status = previous.status
-    #         terminal_statuses = {
-    #             RestockSuggestionStatusChoices.APPROVED,
-    #             RestockSuggestionStatusChoices.REJECTED,
-    #         }
-    #         if self.client_id != previous.client_id:
-    #             raise ValidationError(
-    #                 "The client on a restock suggestion cannot be changed."
-    #             )
-    #     elif self.status not in ACTIVE_RESTOCK_STATUSES:
-    #         raise ValidationError(
-    #             "A new restock suggestion must start in an active status."
-    #         )
-
-    #     if adding:
-    #         self.items = self._default_accepted_quantities(self.items)
-
-    #     if previous is not None:
-    #         status_changed = self.status != previous.status
-    #         items_changed = self.items != previous.items
-    #         if previous.status in terminal_statuses and (
-    #             status_changed or items_changed
-    #         ):
-    #             raise ValidationError(
-    #                 f"Cannot change a {previous.status} restock suggestion."
-    #             )
-
-    #         update_fields = kwargs.get("update_fields")
-    #         if update_fields is not None:
-    #             update_fields = set(update_fields)
-    #             omitted_fields = []
-    #             if status_changed and "status" not in update_fields:
-    #                 omitted_fields.append("status")
-    #             if items_changed and "items" not in update_fields:
-    #                 omitted_fields.append("items")
-    #             if omitted_fields:
-    #                 omitted = ", ".join(omitted_fields)
-    #                 raise ValidationError(
-    #                     f"Changed field(s) omitted from update_fields: {omitted}."
-    #                 )
-
-    #             # ModelMixin.clean_status sets the transition timestamp during
-    #             # full_clean(). Ensure a partial status save persists it too.
-    #             if status_changed:
-    #                 timestamp_field = f"{self.status}_at"
-    #                 if hasattr(self, timestamp_field):
-    #                     update_fields.add(timestamp_field)
-    #             kwargs["update_fields"] = update_fields
-
-    #     super().save(*args, **kwargs)
-
-    #     old_status, self._old_status = self._old_status, self.status
-    #     if old_status != self.status and hasattr(self, f"on_status_{self.status}"):
-    #         getattr(self, f"on_status_{self.status}")()

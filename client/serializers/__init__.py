@@ -24,6 +24,11 @@ from client.serializers.shipment import (
 from client.services.hattie_b import (
     create_restock_suggestions_from_pmix_csv as hattie_b_create_restock_suggestions_from_pmix_csv,
 )
+from client.services.restock_suggestion import (
+    ACTIVE_RESTOCK_STATUSES,
+    release_restock_item_reservations,
+    sync_restock_item_reservations,
+)
 from project.constants import TaskStatusChoices
 from project.models import Project, Task
 from project.serializers.project import ProjectSerializer
@@ -344,4 +349,24 @@ class RestockSuggestionSerializer(BaseModelSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
+        items = validated_data.get("items")
+        new_status = validated_data.get("status", instance.status)
+
+        if items is not None and instance.status in ACTIVE_RESTOCK_STATUSES:
+            items = sync_restock_item_reservations(instance.items, items)
+            validated_data["items"] = items
+
+        if new_status in {
+            RestockSuggestionStatusChoices.APPROVED,
+            RestockSuggestionStatusChoices.REJECTED,
+        }:
+            items_to_release = (
+                validated_data["items"]
+                if "items" in validated_data
+                else instance.items
+            )
+            validated_data["items"] = release_restock_item_reservations(
+                items_to_release
+            )
+
         return super().update(instance, validated_data)

@@ -26,7 +26,7 @@ class RestockSuggestionItem(BaseModel):
     )
     image: str | None = None
     minimum_order_quantity: int | None = None
-    is_qty_reserved: bool = False
+    quantity_reserved: int | None = None
 
 
 class RestockSuggestionItemList(RootModel):
