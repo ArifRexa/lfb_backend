@@ -226,6 +226,7 @@ class ProductVariantSerializer(ClientProductNameSerializer):
     quantity = serializers.SerializerMethodField(read_only=True)
     reserved_quantity = serializers.IntegerField(read_only=True)
     available_quantity = serializers.IntegerField(read_only=True)
+    count_children = serializers.IntegerField(read_only=True)
 
     stock_movement = StockMovementSerializer(write_only=True)
 

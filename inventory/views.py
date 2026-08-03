@@ -68,6 +68,7 @@ logger = logging.getLogger(__name__)
 class ProductViewSet(BaseModelViewSet):
     queryset = (
         Product.objects.with_mismatch_annotations()
+        .annotate(count_children=Count("variants", distinct=True))
         .select_related("client")
         .prefetch_related(
             "variants", "inventory_locations", "variants__inventory_locations"
@@ -111,6 +112,7 @@ class ProductViewSet(BaseModelViewSet):
         "updated_at",
         "total_quantity",
         "reserved_quantity",
+        "count_children",
     ]
 
     def get_queryset(self):
@@ -262,6 +264,7 @@ class ProductViewSet(BaseModelViewSet):
                 Product.objects.with_mismatch_annotations()
                 .select_related("client")
                 .prefetch_related("variants", "inventory_locations")
+                .annotate(count_children=Count("variants", distinct=True))
                 .filter(parent_id=pk)
                 .order_by("order", "id")
             ),
