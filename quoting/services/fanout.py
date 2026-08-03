@@ -124,17 +124,31 @@ class ProposalApprovalFanOut:
         if quote.project_id:
             project = quote.project
             ProposalApprovalFanOut._ensure_project_lead(project, quote)
+            ProposalApprovalFanOut._apply_conversion_context(project, quote)
             return project
 
         from project.models.project import Project
         from project.constants import ProjectStatusChoices
+        from quoting.models import ConversionInterview
 
         title = quote.title or f"Order from {quote.code}"
+        description = f"Auto-created from quote {quote.code} conversion."
+        priority = 3
+
+        interview = ConversionInterview.objects.filter(quote=quote).first()
+        answers = (interview.answers if interview else None) or {}
+        if answers.get("is_rush"):
+            priority = 1
+        instructions = (answers.get("vendor_instructions") or "").strip()
+        if instructions:
+            description = f"{description}\n\nVendor instructions:\n{instructions}"
+
         project = Project.objects.create(
             name=title,
             client=quote.client,
             status=ProjectStatusChoices.APPROVED_BY_OWNER,
-            description=f"Auto-created from quote {quote.code} conversion.",
+            description=description,
+            priority=priority,
         )
         ProposalApprovalFanOut._ensure_project_lead(project, quote)
 
@@ -147,6 +161,32 @@ class ProposalApprovalFanOut:
             quote.code,
         )
         return project
+
+    @staticmethod
+    def _apply_conversion_context(project, quote):
+        """Apply rush / vendor instructions from conversion Q&A onto an existing project."""
+        from quoting.models import ConversionInterview
+
+        interview = ConversionInterview.objects.filter(quote=quote).first()
+        answers = (interview.answers if interview else None) or {}
+        update_fields = []
+
+        if answers.get("is_rush") and project.priority != 1:
+            project.priority = 1
+            update_fields.append("priority")
+
+        instructions = (answers.get("vendor_instructions") or "").strip()
+        if instructions and instructions not in (project.description or ""):
+            project.description = (
+                f"{project.description.rstrip()}\n\nVendor instructions:\n{instructions}"
+                if project.description
+                else f"Vendor instructions:\n{instructions}"
+            )
+            update_fields.append("description")
+
+        if update_fields:
+            update_fields.append("updated_at")
+            project.save(update_fields=update_fields)
 
     @staticmethod
     def _ensure_project_lead(project, quote):

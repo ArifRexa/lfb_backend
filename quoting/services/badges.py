@@ -9,6 +9,7 @@ from user.lookups import get_jana_user
 from user.models import User
 
 RULE_KEY_PROPOSAL_APPROVED_READY = "proposal_approved_ready"
+RULE_KEY_CONVERSION_QA_PENDING = "conversion_qa_pending"
 
 
 def _resolve_jana():
@@ -18,6 +19,59 @@ def _resolve_jana():
         return User.objects.filter(
             role=UserRoleChoices.PRODUCTION_LEAD, is_active=True
         ).first()
+
+
+def create_conversion_qa_badge(proposal):
+    """WARNING badge: Jana must answer conversion Q&A before convert."""
+    try:
+        jana = _resolve_jana()
+        if not jana:
+            return None
+
+        ct = ContentType.objects.get_for_model(proposal)
+        if Badge.objects.filter(
+            content_type=ct,
+            object_id=proposal.pk,
+            rule_key=RULE_KEY_CONVERSION_QA_PENDING,
+            resolved_at__isnull=True,
+        ).exists():
+            return None
+
+        client = proposal.client or (
+            proposal.quote.client if proposal.quote_id else None
+        )
+        client_name = getattr(client, "name", None) or "client"
+
+        badge = Badge.objects.create(
+            badge_type=BadgeType.WARNING,
+            content_type=ct,
+            object_id=proposal.pk,
+            description=(
+                f"Conversion Q&A needed: {proposal.display_title} for {client_name}. "
+                f"Answer ship-to / rush / vendor questions before production starts."
+            ),
+            rule_key=RULE_KEY_CONVERSION_QA_PENDING,
+            owner=jana,
+            resolution_data={"proposal_id": proposal.pk, "quote_id": proposal.quote_id},
+        )
+        badge.routed_to.set([jana])
+        return badge
+    except Exception:
+        return None
+
+
+def resolve_conversion_qa_badge(proposal):
+    try:
+        ct = ContentType.objects.get_for_model(proposal)
+        for badge in Badge.objects.filter(
+            content_type=ct,
+            object_id=proposal.pk,
+            rule_key=RULE_KEY_CONVERSION_QA_PENDING,
+            resolved_at__isnull=True,
+        ):
+            badge.resolve(method="auto", note="Conversion Q&A completed")
+    except Exception:
+        return None
 
 
 def create_proposal_approved_badge(proposal, quote, client_order, purchase_orders):
