@@ -28,7 +28,11 @@ from client.services.shipment_creation import create_pending_shipment_for_custom
 from notification.models import Notification
 from project.constants import TaskStatusChoices
 from project.models import Task
-from user.lookups import get_jacqueline_user, get_user_to_process_shipment
+from user.lookups import (
+    get_jacqueline_user,
+    get_katie_user,
+    get_user_to_process_shipment,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -56,7 +60,7 @@ def create_shipment_for_customer_order_on_po_received(
         status=TaskStatusChoices.PENDING,
         customer_order=instance,
         shipment=shipment,
-        assignee=get_user_to_process_shipment(),
+        assignee=get_katie_user(),
     )
 
 

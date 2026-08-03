@@ -8,6 +8,7 @@ from html import escape
 from urllib.parse import urlencode
 
 from django.conf import settings
+from django.contrib.contenttypes.models import ContentType
 from django.core import signing
 from django.db import transaction
 from django.db.models import Q
@@ -24,8 +25,11 @@ from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion
 from client.schemas import CustomItemSchema
+from client.services.packing_slip import create_packing_slip_file
 from inventory.models import Product
-from project.models import Project, Task
+from library.constants import AssetTypeChoices, FileTypeChoices
+from library.models import Asset
+from project.models import Project, Task, TaskAsset
 from user.lookups import get_katie_user
 
 env = Env()
@@ -461,4 +465,17 @@ def create_co_order_from_restock_suggestion(
             )
         )
     COItem.objects.bulk_create(co_items)
+
+    packing_slip_file = create_packing_slip_file(corder)
+    asset = Asset.objects.create(
+        file=packing_slip_file,
+        asset_type=AssetTypeChoices.TASK_ATTACHMENT,
+        file_type=FileTypeChoices.DOCUMENT,
+        content_type=ContentType.objects.get_for_model(task),
+        object_id=task.pk,
+        details=f"Packing slip for {corder.code}",
+        tags=["packing_slip", corder.code],
+    )
+    TaskAsset.objects.create(task=task, asset=asset)
+
     return corder
