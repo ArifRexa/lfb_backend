@@ -646,6 +646,8 @@ class ProposalTemplate(models.Model):
 
 
 class Proposal(ModelMixin):
+    _old_status = ""
+
     PROPOSAL_TO_QUOTE_STATUS = {
         ProposalStatusChoices.DRAFT: QuoteStatusChoices.DRAFT,
         ProposalStatusChoices.SENT: QuoteStatusChoices.SENT,
@@ -689,6 +691,10 @@ class Proposal(ModelMixin):
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    failed_at = models.DateTimeField(null=True, blank=True, editable=False)
+    revision_at = models.DateTimeField(null=True, blank=True, editable=False)
+    expired_at = models.DateTimeField(null=True, blank=True, editable=False)
+    converted_at = models.DateTimeField(null=True, blank=True, editable=False)
     send_error = models.TextField(blank=True, default="")
     expiry_date = models.DateTimeField(
         null=True,
@@ -699,6 +705,40 @@ class Proposal(ModelMixin):
 
     class Meta:
         ordering = ["-created_at"]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.pk:
+            self._old_status = self.status
+
+    def clean_status(self, value):
+        """Stamp the first time the proposal enters each non-draft status."""
+        if self.status != self._old_status:
+            timestamp_field = f"{value}_at"
+            if hasattr(self, timestamp_field) and not getattr(
+                self, timestamp_field, None
+            ):
+                setattr(self, timestamp_field, timezone.now())
+        return value
+
+    def save(self, *args, **kwargs):
+        status_changed = self.status != self._old_status
+        self.clean_status(self.status)
+
+        # ModelMixin.full_clean() stamps the timestamp, but Django only writes
+        # fields named in update_fields. Include the lifecycle timestamp when
+        # callers perform a partial status update.
+        update_fields = kwargs.get("update_fields")
+        if status_changed and update_fields is not None:
+            timestamp_field = f"{self.status}_at"
+            if hasattr(self, timestamp_field):
+                kwargs["update_fields"] = list(
+                    dict.fromkeys([*update_fields, timestamp_field])
+                )
+
+        result = super().save(*args, **kwargs)
+        self._old_status = self.status
+        return result
 
     def __str__(self):
         return f"Proposal {self.pk} ({self.status}) — {self.client_email}"
