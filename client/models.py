@@ -1100,8 +1100,16 @@ class RestockSuggestion(ModelMixin):
             create_co_order_from_restock_suggestion,
         )
 
-        if not self.approved_at:
-            create_co_order_from_restock_suggestion(self)
+        co = create_co_order_from_restock_suggestion(self)
+        self.customer_order = co
+        super().save(update_fields=["customer_order"])
+
+    @transaction.atomic
+    def save(self, *args, **kwargs):
+        if self.status != self._old_status:
+            if hasattr(self, f"on_status_{self.status}"):
+                getattr(self, f"on_status_{self.status}")()
+        super().save(*args, **kwargs)
 
     # @transaction.atomic
     # def save(self, *args, **kwargs):
