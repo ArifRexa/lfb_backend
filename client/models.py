@@ -1123,6 +1123,7 @@ class RestockSuggestion(ModelMixin):
 
         self.items = release_restock_item_reservations(self.items)
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
         from client.services.restock_suggestion import (
             release_restock_item_reservations,
