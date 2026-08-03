@@ -663,7 +663,7 @@ def _execute_graphql(
     )
     response.raise_for_status()
     payload = response.json()
-    print(payload)
+    logger.info(f"Shopify GraphQL response: {payload}")
     if payload.get("errors"):
         raise httpx.HTTPStatusError(
             message=str(payload["errors"]),

@@ -43,7 +43,6 @@ def pull_shopify_inventory_quantities(shopify_store_code: str) -> None:
                 product=fp,
                 location=loc,
             ).first()
-            print(inv_loc)
             if inv_loc:
                 inv_loc.quantity = i[1]
                 inv_loc.save(update_fields=["quantity"])

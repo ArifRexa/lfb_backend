@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from collections import defaultdict
 
@@ -14,10 +15,13 @@ from client.lookups import get_hattie_b_company_id
 from client.models import RestockSuggestion
 from client.schemas import RestockSuggestionItem
 from inventory.models import FinishedProduct
+from inventory.services.shopify_pull_inventory import pull_shopify_inventory_quantities
 from user.models import ClientUser
 
+logger = logging.getLogger(__name__)
 company_id = get_hattie_b_company_id()
 
+SHOPIFY_HBS_STORE_CODE = "hattie-bs-online-shop"
 STORE_MAP = {
     "1": "Midtown",
     "2": "Charlotte",
@@ -281,19 +285,25 @@ def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
 def create_restock_suggestions_from_pmix_data(
     df: pd.DataFrame, skip_items: list[str] = []
 ):
-    by_store = map_products_to_stores(df, skip_items)
+
     reservation_deltas: dict[int, int] = defaultdict(int)
     restock_suggestions = []
 
+    # pull Shopify inventory quantities to get the most up to date inventory
+
+    try:
+        pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
+    except Exception as e:
+        logger.error(f"Error pulling shopify inventory: {e}")
+
+    by_store = map_products_to_stores(df, skip_items)
     for client_id, items in by_store.items():
         serialized_items = []
         for item in items:
             data = item.model_dump()
             serialized_items.append(data)
             if data.get("product_id") and data.get("quantity_reserved"):
-                reservation_deltas[data["product_id"]] += int(
-                    data["quantity_reserved"]
-                )
+                reservation_deltas[data["product_id"]] += int(data["quantity_reserved"])
         restock_suggestions.append(
             RestockSuggestion(
                 client_id=client_id,
