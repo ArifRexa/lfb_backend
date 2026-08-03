@@ -6,7 +6,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ("quoting", "0016_decimal_places_to_3"),
+        ("quoting", "0017_conversioninterview"),
     ]
 
     operations = [
