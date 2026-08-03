@@ -54,59 +54,8 @@ from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
 )
-from user.models import User
 from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
-
-
-class ClientProfitabilityReportSerializer(serializers.ModelSerializer):
-    client_name = serializers.CharField(source="name", read_only=True)
-    client_type = serializers.CharField(source="revenue_type", read_only=True)
-    revenue = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
-    product_costs = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
-    service_costs = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
-    shipping_costs = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
-    labor_costs = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
-    gross_profit = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
-    net_profit = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True
-    )
-    gross_margin_percent = serializers.DecimalField(
-        max_digits=16, decimal_places=3, allow_null=True, read_only=True
-    )
-    net_margin_percent = serializers.DecimalField(
-        max_digits=16, decimal_places=3, allow_null=True, read_only=True
-    )
-
-    class Meta:
-        model = User
-        fields = [
-            "id",
-            "client_name",
-            "client_type",
-            "revenue",
-            "product_costs",
-            "service_costs",
-            "shipping_costs",
-            "labor_costs",
-            "gross_profit",
-            "net_profit",
-            "gross_margin_percent",
-            "net_margin_percent",
-        ]
-
 
 
 class BillMiniSerializer(BaseModelSerializer):

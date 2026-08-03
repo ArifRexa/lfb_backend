@@ -14,11 +14,11 @@ from django.db.models import (
     When,
 )
 from django.db.models.functions import Coalesce
+from rest_framework.response import Response
 
 from app.utils.views import BaseModelViewSet
 from billing.constants import BillStatusChoices
 from billing.models import Invoice
-from billing.serializers import ClientProfitabilityReportSerializer
 from client.models import OrderItem as ClientOrderItem
 from purchase_order.models import OrderItem as PurchaseOrderItem
 from user.constants import UserRoleChoices
@@ -28,7 +28,6 @@ from user.models import User
 class ClientProfitabilityReportViewSet(BaseModelViewSet):
     """Basic per-client profitability report."""
 
-    serializer_class = ClientProfitabilityReportSerializer
     http_method_names = ["get", "head", "options"]
     ordering_fields = [
         "name",
@@ -44,6 +43,33 @@ class ClientProfitabilityReportViewSet(BaseModelViewSet):
         "net_margin_percent",
     ]
     ordering = ["name"]
+    decimal_fields = (
+        "revenue",
+        "product_costs",
+        "service_costs",
+        "shipping_costs",
+        "labor_costs",
+        "gross_profit",
+        "net_profit",
+        "gross_margin_percent",
+        "net_margin_percent",
+    )
+
+    def list(self, request, *args, **kwargs):
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        rows = page if page is not None else queryset
+        data = [self._format_report_row(row) for row in rows]
+
+        if page is not None:
+            return self.get_paginated_response(data)
+        return Response(data)
+
+    def _format_report_row(self, row):
+        for field in self.decimal_fields:
+            value = row[field]
+            row[field] = None if value is None else f"{value:.3f}"
+        return row
 
     def get_queryset(self):
         invoice_total = (
@@ -84,6 +110,8 @@ class ClientProfitabilityReportViewSet(BaseModelViewSet):
         return (
             User.objects.filter(role=UserRoleChoices.CLIENT)
             .annotate(
+                client_name=F("name"),
+                client_type=F("revenue_type"),
                 revenue=Coalesce(
                     Subquery(invoice_total),
                     Value(Decimal("0.000")),
@@ -142,6 +170,20 @@ class ClientProfitabilityReportViewSet(BaseModelViewSet):
                         max_digits=16, decimal_places=3, null=True
                     ),
                 ),
+            )
+            .values(
+                "id",
+                "client_name",
+                "client_type",
+                "revenue",
+                "product_costs",
+                "service_costs",
+                "shipping_costs",
+                "labor_costs",
+                "gross_profit",
+                "net_profit",
+                "gross_margin_percent",
+                "net_margin_percent",
             )
             .order_by("name")
         )
