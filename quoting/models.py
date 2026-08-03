@@ -958,6 +958,15 @@ class Proposal(ModelMixin):
             return f"Cannot {action} a proposal that has not been sent."
         return f"Cannot {action} proposal in '{self.status}' status."
 
+    def clean_status(self, value):
+        """Stamp the first time the proposal enters each non-draft status."""
+        if self.status != self._old_status:
+            timestamp_field = f"{value}_at"
+            if hasattr(self, timestamp_field) and not getattr(
+                self, timestamp_field, None
+            ):
+                setattr(self, timestamp_field, timezone.now())
+        return value
 
 # ============================================================
 # Proposal Interview — Q&A intake for proposal generation
