@@ -13,7 +13,10 @@ from client.constants import RestockSuggestionStatusChoices
 from client.filters import RestockSuggestionFilterSet
 from client.models import RestockSuggestion
 from client.serializers import RestockSuggestionSerializer
-from client.services.sales_report_email import send_restock_suggestion_email
+from client.services.sales_report_email import (
+    send_low_quantity_rejection_email,
+    send_restock_suggestion_email,
+)
 from user.constants import UserRoleChoices
 
 
@@ -82,6 +85,55 @@ class RestockSuggestionViewSet(BaseModelViewSet):
             raise ValidationError(
                 {"detail": f"Failed to send restock email: {exc}"}
             ) from exc
+
+        restock_suggestion.refresh_from_db()
+        serializer = self.get_serializer(restock_suggestion)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Reject suggestion for low quantity and email the client",
+        description=(
+            "Send the low-quantity rejection email to the client linked to this "
+            "RestockSuggestion, then mark the suggestion as rejected. Releases any "
+            "reserved inventory via the existing reject status hooks."
+        ),
+        request=None,
+        responses={
+            200: RestockSuggestionSerializer,
+            400: OpenApiResponse(
+                description="Already terminal, missing store info, or send failure."
+            ),
+            404: OpenApiResponse(description="Restock suggestion not found."),
+        },
+        tags=["Client - Restock Suggestions"],
+    )
+    @action(detail=True, methods=["post"], url_path="reject-low-quantity")
+    def reject_low_quantity(self, request, *args, **kwargs):
+        restock_suggestion = self.get_object()
+        if restock_suggestion.status in {
+            RestockSuggestionStatusChoices.APPROVED,
+            RestockSuggestionStatusChoices.REJECTED,
+        }:
+            raise ValidationError(
+                {
+                    "detail": (
+                        f"Cannot reject a suggestion with status "
+                        f"'{restock_suggestion.status}'."
+                    )
+                }
+            )
+
+        try:
+            send_low_quantity_rejection_email(restock_suggestion)
+        except ValueError as exc:
+            raise ValidationError({"detail": str(exc)}) from exc
+        except Exception as exc:
+            raise ValidationError(
+                {"detail": f"Failed to send rejection email: {exc}"}
+            ) from exc
+
+        restock_suggestion.status = RestockSuggestionStatusChoices.REJECTED
+        restock_suggestion.save()
 
         restock_suggestion.refresh_from_db()
         serializer = self.get_serializer(restock_suggestion)

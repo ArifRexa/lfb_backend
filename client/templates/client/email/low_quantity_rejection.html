@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="color-scheme" content="dark only">
+    <meta name="supported-color-schemes" content="dark only">
+    <title>{{ store_name }} &mdash; sales update</title>
+    <style>
+      body { margin:0; padding:0; width:100% !important; background:#070707; }
+      a { text-decoration:none; }
+      @media (max-width:620px) {
+        .wrap { width:100% !important; }
+        .pad { padding-left:26px !important; padding-right:26px !important; }
+        .hero { font-size:31px !important; }
+      }
+    </style>
+  </head>
+  <body style="margin:0;padding:0;background:#070707;">
+    {# Email clients rarely load custom @font-face; name the brand faces first so installed copies render, then fall back to close system fonts. #}
+    {% with headline_font="'Futura Now Headline ExtraBold','Futura Now Headline',Futura,'Futura PT','Century Gothic','Trebuchet MS',Helvetica,Arial,sans-serif" label_font="Futura,'Futura PT','Century Gothic','Avenir Next',Avenir,'Trebuchet MS',Helvetica,Arial,sans-serif" body_font="Courier,'Courier New',Consolas,Monaco,monospace" %}
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0;">
+      Sales are steady &mdash; no restock needed this week.
+    </div>
+
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#070707;">
+      <tr><td align="center" style="padding:40px 12px;">
+        <table role="presentation" class="wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background:#171716;">
+          <tr><td height="4" bgcolor="#FF3D10" style="background:#FF3D10;font-size:0;line-height:0;">&nbsp;</td></tr>
+
+          <tr>
+            <td class="pad" bgcolor="#0D0D0C" style="background:#0D0D0C;padding:30px 48px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+                <td valign="middle">
+                  <div style="font-family:{{ label_font }};font-size:14px;font-weight:600;letter-spacing:4px;color:#EFEDE8;">LOADED FOR BEAR</div>
+                  <div style="font-family:{{ label_font }};font-size:8px;letter-spacing:2px;color:#6A655C;padding-top:7px;">MEMPHIS, TENNESSEE</div>
+                </td>
+                <td align="right" valign="middle" style="font-family:{{ label_font }};font-size:9px;line-height:1.8;letter-spacing:1.8px;color:#6A655C;">
+                  SALES UPDATE<br>{{ header_period }}
+                </td>
+              </tr></table>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="pad" style="padding:52px 48px 44px;">
+              <div style="font-family:{{ label_font }};font-size:9px;letter-spacing:2.4px;color:#6A655C;padding-bottom:20px;">PREPARED FOR</div>
+              <div class="hero" style="font-family:{{ headline_font }};font-size:38px;font-weight:normal;line-height:1.15;letter-spacing:-0.6px;color:#EFEDE8;">
+                Hattie B&rsquo;s, {{ store_name }}
+              </div>
+              <div style="font-family:{{ body_font }};font-size:16px;line-height:1.65;color:#A8A399;padding-top:20px;max-width:460px;">
+                Hey {{ store_name }}, we pulled your latest sales numbers and it looks like things are holding steady &mdash; not quite enough movement yet to trigger a restock. We&rsquo;re keeping an eye on it and will reach out as soon as the numbers add up for a fresh shipment.
+              </div>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="pad" style="padding:0 48px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+                <td style="border-top:1px solid #2E2D2A;font-size:0;line-height:0;height:1px;">&nbsp;</td>
+                <td width="40" align="center" style="font-family:{{ label_font }};font-size:11px;line-height:1;color:#FF3D10;">&#9670;</td>
+                <td style="border-top:1px solid #2E2D2A;font-size:0;line-height:0;height:1px;">&nbsp;</td>
+              </tr></table>
+            </td>
+          </tr>
+
+          <tr>
+            <td class="pad" style="padding:36px 48px 0;">
+              <div style="font-family:{{ label_font }};font-size:11px;letter-spacing:2px;color:#EFEDE8;text-align:center;">
+                NOTHING TO DO ON YOUR END
+              </div>
+            </td>
+          </tr>
+
+          <tr><td height="52" style="font-size:0;line-height:0;">&nbsp;</td></tr>
+
+          <tr>
+            <td class="pad" bgcolor="#0D0D0C" style="background:#0D0D0C;padding:32px 48px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
+                <td valign="middle" width="34" style="padding-right:16px;font-family:{{ label_font }};font-size:20px;color:#6A655C;">&#9670;</td>
+                <td valign="middle" style="font-family:{{ label_font }};font-size:9px;line-height:1.9;letter-spacing:1.4px;color:#6A655C;">
+                  LOADED FOR BEAR &nbsp;&middot;&nbsp; MEMPHIS, TENNESSEE<br>REPORT {{ report_reference }}
+                </td>
+              </tr></table>
+            </td>
+          </tr>
+        </table>
+      </td></tr>
+    </table>
+    {% endwith %}
+  </body>
+</html>

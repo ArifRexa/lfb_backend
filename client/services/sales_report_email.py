@@ -25,6 +25,7 @@ RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE = env.list(
 
 DISPLAYED_ITEM_LIMIT = 12
 RESTOCK_EMAIL_TEMPLATE = "client/email/restock_report.html"
+LOW_QUANTITY_REJECTION_EMAIL_TEMPLATE = "client/email/low_quantity_rejection.html"
 WEEK_KEY_PATTERN = re.compile(
     r"^\s*([A-Za-z]+)\s+(\d{4})\s*W(?:EEK\s*)?(\d+)\s*$",
     re.IGNORECASE,
@@ -229,4 +230,58 @@ def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
     )
     restock_suggestion.email_sent_at = now
     restock_suggestion.updated_at = now
+    return restock_suggestion
+
+
+def _store_name_and_week_key(restock_suggestion: RestockSuggestion) -> tuple[str, str]:
+    store_info = (restock_suggestion.client.additional_info or {}).get(
+        "toast_store_identifier"
+    )
+    if not store_info:
+        raise ValueError(
+            "Toast store identifier is missing for this restock suggestion's client."
+        )
+
+    week_key = _week_key_from_store_info(restock_suggestion)
+    if not week_key:
+        week_key = (
+            restock_suggestion.date.isoformat()
+            if restock_suggestion.date
+            else "Restock report"
+        )
+    return str(store_info).strip(), week_key
+
+
+def build_low_quantity_rejection_email(restock_suggestion: RestockSuggestion):
+    """Build the low-quantity rejection email for one suggestion."""
+    store_name, week_key = _store_name_and_week_key(restock_suggestion)
+    recipients = _restock_email_recipients(restock_suggestion.client)
+    _, report_reference = _format_report_period(week_key)
+    restock_date = getattr(restock_suggestion, "date", None) or timezone.localdate()
+    header_period = f"{restock_date.strftime('%B')} {restock_date.day}"
+
+    context = {
+        "store_name": store_name,
+        "header_period": header_period,
+        "report_reference": report_reference,
+    }
+    html_body = render_to_string(LOW_QUANTITY_REJECTION_EMAIL_TEMPLATE, context)
+
+    email = EmailMessage(
+        subject=f"{store_name}: sales update — no restock this week",
+        body=html_body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=recipients,
+        cc=["warehouse@wearelfb.com"]
+        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
+        else [],
+    )
+    email.content_subtype = "html"
+    return email
+
+
+def send_low_quantity_rejection_email(restock_suggestion: RestockSuggestion):
+    """Build and send the low-quantity rejection email for one suggestion."""
+    email = build_low_quantity_rejection_email(restock_suggestion)
+    send_gmail_emails([email])
     return restock_suggestion
