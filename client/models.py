@@ -688,6 +688,10 @@ class Order(ModelMixin):
         #     )
         # raise ValidationError("Client is required.")
 
+    @property
+    def subtotal(self) -> Decimal:
+        return sum((item.amount for item in self.items.all()), start=Decimal("0"))
+
     def can_activate(self):
         """
         CO can move from Draft (pending) to Active (confirmed) only when
@@ -787,6 +791,12 @@ class OrderItem(ModelMixin):
     #             name="unique_color_variant_for_customer_order_item",
     #         )
     #     ]
+
+    @property
+    def amount(self) -> Decimal:
+        if self.unit_price is None:
+            return Decimal("0")
+        return self.unit_price * self.quantity
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):

@@ -1,0 +1,283 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Packing Slip</title>
+  <style>
+    @page {
+      size: 6in 8in;
+      margin: 0.15in;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: Helvetica, Arial, sans-serif;
+      color: #111;
+      background: #f5f5f5;
+      padding: 16px;
+    }
+
+    .page {
+      width: 6in;
+      min-height: 8in;
+      margin: 0 auto;
+      background: #fff;
+      padding: 0.15in;
+      font-size: 8pt;
+      line-height: 1.35;
+      color: #111;
+    }
+
+    .page .title {
+      text-align: center;
+      font-size: 13pt;
+      font-weight: bold;
+      margin-bottom: 0.24in;
+    }
+
+    .page .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 0.2in;
+      margin-bottom: 0.12in;
+    }
+
+    .page .left {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .page .company-name {
+      font-weight: bold;
+      font-size: 8.5pt;
+      margin-bottom: 0.13in;
+    }
+
+    .page .company-lines {
+      margin-bottom: 0.13in;
+    }
+
+    .page .ship-to {
+      margin-top: 0.1in;
+    }
+
+    .page .ship-to-label {
+      font-weight: bold;
+    }
+
+    .page .ship-to-address {
+      margin-left: 0.38in;
+      margin-top: 0.05in;
+    }
+
+    .page .meta {
+      width: 2.2in;
+      border-left: 1px solid #bebebe;
+      padding-left: 0.08in;
+    }
+
+    .page .meta-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.08in;
+      margin-bottom: 0.13in;
+    }
+
+    .page .meta-label {
+      font-weight: bold;
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .page .meta-value {
+      text-align: left;
+      min-width: 1.35in;
+      word-break: break-word;
+    }
+
+    .page table.items {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      margin-top: 0.12in;
+      font-size: 8pt;
+      background: #fff;
+      border: none;
+    }
+
+    .page table.items col.item { width: 18%; }
+    .page table.items col.description { width: 40%; }
+    .page table.items col.price { width: 14%; }
+    .page table.items col.qty { width: 10%; }
+    .page table.items col.ext { width: 18%; }
+
+    .page table.items th,
+    .page table.items td {
+      background: #fff !important;
+      color: #111;
+      border: none;
+      vertical-align: top;
+      padding: 0.05in 0.04in;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+    }
+
+    .page table.items thead th {
+      font-weight: bold;
+      border-top: 1px solid #111;
+      border-bottom: 1px solid #111;
+      padding-top: 0.06in;
+      padding-bottom: 0.06in;
+    }
+
+    .page table.items tbody tr:last-child td {
+      border-bottom: 1px solid #111;
+    }
+
+    .page table.items .text-left {
+      text-align: left !important;
+    }
+
+    .page table.items .text-right {
+      text-align: right !important;
+      white-space: nowrap;
+    }
+
+    .page table.items tfoot td {
+      padding-top: 0.04in;
+      padding-bottom: 0.04in;
+    }
+
+    .page table.items tfoot .label,
+    .page table.items tfoot .total-label,
+    .page table.items tfoot .total-value {
+      font-weight: bold;
+      text-align: right !important;
+      white-space: nowrap;
+    }
+
+    .page table.items tfoot tr.total-row td {
+      border-top: 1px solid #111;
+      padding-top: 0.06in;
+    }
+
+    @media print {
+      body {
+        background: #fff;
+        padding: 0;
+      }
+
+      .page {
+        margin: 0;
+        box-shadow: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <h1 class="title">Packing Slip</h1>
+
+    <div class="header">
+      <div class="left">
+        <div class="company-name">Loaded For Bear</div>
+        <div class="company-lines">
+          <div>673 S. Cooper St</div>
+          <div>Memphis, TN 38104</div>
+        </div>
+
+        <div class="ship-to">
+          <div>
+            <span class="ship-to-label">Ship To:</span>
+            <span class="ship-to-name">
+              {% if co.ship_to_address.name %}
+                {{ co.ship_to_address.name }}
+              {% elif co.client.name %}
+                {{ co.client.name }}
+              {% else %}
+                {{ co.client.email }}
+              {% endif %}
+            </span>
+          </div>
+          {% if co.ship_to_address %}
+          <div class="ship-to-address">
+            <div>{{ co.ship_to_address.address_line1 }}</div>
+            {% if co.ship_to_address.address_line2 %}
+            <div>{{ co.ship_to_address.address_line2 }}</div>
+            {% endif %}
+            <div>
+              {{ co.ship_to_address.city }},
+              {{ co.ship_to_address.state }}
+              {{ co.ship_to_address.postal_code }}
+            </div>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="meta">
+        <div class="meta-row">
+          <div class="meta-label">Order#</div>
+          <div class="meta-value">{{ co.code }}</div>
+        </div>
+        <div class="meta-row">
+          <div class="meta-label">Date</div>
+          <div class="meta-value">{{ co.order_date }}</div>
+        </div>
+        <div class="meta-row">
+          <div class="meta-label">User</div>
+          <div class="meta-value">{{ co.client.email }}</div>
+        </div>
+        <div class="meta-row">
+          <div class="meta-label">Ship Date</div>
+          <div class="meta-value">{{ co.desired_delivery_date|default_if_none:"" }}</div>
+        </div>
+      </div>
+    </div>
+
+    <table class="items">
+      <colgroup>
+        <col class="item" />
+        <col class="description" />
+        <col class="price" />
+        <col class="qty" />
+        <col class="ext" />
+      </colgroup>
+      <thead>
+        <tr>
+          <th class="text-left">Item</th>
+          <th class="text-left">Description</th>
+          <th class="text-right">Price</th>
+          <th class="text-right">Qty</th>
+          <th class="text-right">Ext. Price</th>
+        </tr>
+      </thead>
+      <tbody>
+      {% for item in co.items.all %}
+        <tr>
+          <td class="text-left">{{ item.product.sku }}</td>
+          <td class="text-left">{{ item.product.display_name|default:item.product.name }}</td>
+          <td class="text-right">${{ item.unit_price|default_if_none:0|floatformat:2 }}</td>
+          <td class="text-right">{{ item.quantity }}</td>
+          <td class="text-right">${{ item.amount|floatformat:2 }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+      <tfoot>
+        <tr>
+          <td colspan="3"></td>
+          <td class="label">Sub Total:</td>
+          <td class="text-right">${{ co.subtotal|floatformat:2 }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</body>
+</html>
