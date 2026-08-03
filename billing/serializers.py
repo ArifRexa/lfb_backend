@@ -54,32 +54,8 @@ from purchase_order.serializers.vendor import (
     MiniVendorServiceSerializer,
     VendorMiniSerializer,
 )
-from user.models import User
 from user.serializers import UserBasicInfoSerializer
 from user.serializers.address import AddressSerializer
-
-
-class ClientProfitabilityReportSerializer(serializers.ModelSerializer):
-    client_name = serializers.CharField(source="name", read_only=True)
-    client_type = serializers.CharField(source="revenue_type", read_only=True)
-    revenue = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
-    product_costs = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
-    service_costs = serializers.DecimalField(
-        max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
-
-    class Meta:
-        model = User
-        fields = [
-            "id",
-            "client_name",
-            "client_type",
-            "revenue",
-            "product_costs",
-            "service_costs",
-        ]
-
 
 
 class BillMiniSerializer(BaseModelSerializer):

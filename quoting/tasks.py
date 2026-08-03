@@ -49,7 +49,10 @@ def expire_old_quotes():
                 ProposalStatusChoices.SENT,
                 ProposalStatusChoices.REVISION,
             ],
-        ).update(status=ProposalStatusChoices.EXPIRED)
+        ).update(
+            status=ProposalStatusChoices.EXPIRED,
+            expired_at=now,
+        )
 
     proposal_qs = Proposal.objects.filter(
         status__in=[
@@ -63,7 +66,8 @@ def expire_old_quotes():
         proposal_qs.values_list("quote_id", flat=True)
     )
     expired_proposal_direct = proposal_qs.update(
-        status=ProposalStatusChoices.EXPIRED
+        status=ProposalStatusChoices.EXPIRED,
+        expired_at=now,
     )
     expired_proposal_count += expired_proposal_direct
 

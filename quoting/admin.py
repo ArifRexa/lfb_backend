@@ -111,6 +111,10 @@ class ProposalAdmin(admin.ModelAdmin):
         "approved_at",
         "rejected_at",
         "sent_at",
+        "failed_at",
+        "revision_at",
+        "expired_at",
+        "converted_at",
         "created_at",
         "updated_at",
     ]
