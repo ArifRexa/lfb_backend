@@ -7,6 +7,7 @@ When a client approves a Proposal via the public token endpoint, this service:
    The converter auto-creates a Project when the quote has none.
 3. Marks the Proposal as CONVERTED (via QuoteConverter)
 4. Creates an INFO badge for Jana: project ready for production planning
+5. Emails the client a thank-you / "order in production" confirmation
 
 Called from PublicProposalViewSet after Proposal.mark_approved().
 """
@@ -72,9 +73,9 @@ class ProposalApprovalFanOut:
         # refresh so the badge parent FK is current.
         quote.refresh_from_db(fields=["project"])
 
-        # --- 3. Notify Jana after this transaction commits ---
-        # on_commit keeps a badge failure from rolling back CO/PO creation.
+        # --- 3. Notify after commit: Jana badge + client confirmation email ---
         from quoting.services.badges import create_proposal_approved_badge
+        from quoting.services.email_service import send_proposal_approval_confirmation_email
 
         proposal_id = proposal.pk
         quote_id = quote.pk
@@ -86,12 +87,22 @@ class ProposalApprovalFanOut:
             from purchase_order.models import Order as PurchaseOrder
             from quoting.models import Proposal, Quote
 
+            p = Proposal.objects.select_related(
+                "quote",
+                "quote__client",
+                "quote__prepared_by",
+                "quote__project",
+                "client",
+            ).prefetch_related("quote__project__assignees").get(pk=proposal_id)
+
             create_proposal_approved_badge(
-                Proposal.objects.get(pk=proposal_id),
+                p,
                 Quote.objects.select_related("client", "project").get(pk=quote_id),
                 ClientOrder.objects.get(pk=order_id),
                 list(PurchaseOrder.objects.filter(pk__in=po_ids)),
             )
+            # send proposal approval confirmation email
+            send_proposal_approval_confirmation_email(p)
 
         transaction.on_commit(_notify)
 
