@@ -800,8 +800,14 @@ class FinishedProductViewSet(BaseModelViewSet):
     serializer_class = FinishedProductSerializer
     queryset = FinishedProduct.objects.prefetch_related("inventory_locations")
     filterset_class = FinishedProductFilterSet
-    search_fields = ["name", "sku", "id"]
-    ordering = ["order", "parent__parent__name"]
+    search_fields = [
+        "name",
+        "sku",
+        "id",
+        "display_name",
+        "additional_info__toast_product_identifier",
+    ]
+    ordering = ["order", "display_name"]
 
     def get_queryset(self):
         qs = super().get_queryset()
