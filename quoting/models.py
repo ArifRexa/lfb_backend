@@ -696,6 +696,10 @@ class Proposal(ModelMixin):
     expired_at = models.DateTimeField(null=True, blank=True, editable=False)
     converted_at = models.DateTimeField(null=True, blank=True, editable=False)
     send_error = models.TextField(blank=True, default="")
+    # Optional partial-approval selections from the public approve action.
+    # Null means "full approval" (all quote items/services are approved).
+    approved_line_item_ids = models.JSONField(null=True, blank=True, default=None)
+    approved_service_line_ids = models.JSONField(null=True, blank=True, default=None)
     expiry_date = models.DateTimeField(
         null=True,
         blank=True,

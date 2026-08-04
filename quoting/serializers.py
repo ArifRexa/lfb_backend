@@ -659,6 +659,8 @@ class ProposalSerializer(serializers.ModelSerializer):
             "expired_at",
             "converted_at",
             "send_error",
+            "approved_line_item_ids",
+            "approved_service_line_ids",
             "expiry_date",
             "is_password_protected",
             "password",
@@ -678,6 +680,8 @@ class ProposalSerializer(serializers.ModelSerializer):
             "expired_at",
             "converted_at",
             "send_error",
+            "approved_line_item_ids",
+            "approved_service_line_ids",
             "created_at",
             "updated_at",
         ]
@@ -821,6 +825,19 @@ class ProposalListSerializer(serializers.ModelSerializer):
 
 class ProposalRevisionSerializer(serializers.Serializer):
     comment = serializers.CharField(allow_blank=False, trim_whitespace=True)
+
+
+class ProposalPartialApprovalSerializer(serializers.Serializer):
+    approved_line_item_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+    )
+    approved_service_line_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+    )
 
 
 # ---------------------------------------------------------------------------
