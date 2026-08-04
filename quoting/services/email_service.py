@@ -61,3 +61,63 @@ def send_proposal_email(proposal: Proposal) -> None:
     # Bypass GmailBackend.send_messages() async queue. send in-process so the 
     # proposal task only complete after the Gmail API run and we can log any exceptions.
     send_gmail_emails([email])
+
+
+def _resolve_pm_display_name(proposal: Proposal) -> str:
+    """Project manager name for client confirmation — Jana, else project lead / prepared_by."""
+    from rest_framework.exceptions import ValidationError
+
+    from user.constants import UserRoleChoices
+    from user.lookups import get_jana_user
+    from user.models import User
+
+    try:
+        jana = get_jana_user()
+        if jana:
+            return jana.name or "Jana"
+    except ValidationError:
+        pass
+
+    quote = proposal.quote if proposal.quote_id else None
+    if quote and quote.project_id:
+        lead = quote.project.assignees.filter(is_active=True).first()
+        if lead:
+            return lead.name or lead.email
+    if quote and quote.prepared_by_id:
+        return quote.prepared_by.name or quote.prepared_by.email
+
+    lead = User.objects.filter(
+        role=UserRoleChoices.PRODUCTION_LEAD, is_active=True
+    ).first()
+    if lead:
+        return lead.name or "Jana"
+    return "Jana"
+
+
+def send_proposal_approval_confirmation_email(proposal: Proposal) -> None:
+    to_email = (proposal.client_email or "").strip()
+    if not to_email and proposal.quote_id and proposal.quote.client_id:
+        to_email = (proposal.quote.client.email or "").strip()
+    if not to_email:
+        logger.warning(
+            "No client email for approval confirmation (proposal_id=%s)",
+            proposal.pk,
+        )
+        return
+
+    pm_name = _resolve_pm_display_name(proposal)
+    title = proposal.display_title
+    subject = f"Thank you — {title} is in production"
+    plain_body = (
+        f"Thank you for approving the proposal \"{title}\". "
+        f"Your order is now in production. "
+        f"Your project manager is {pm_name} — she'll be in touch with next steps."
+    )
+
+    email = EmailMultiAlternatives(
+        subject=subject,
+        body=plain_body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=[to_email],
+    )
+    send_gmail_emails([email])
