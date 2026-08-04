@@ -164,21 +164,32 @@ def release_restock_item_reservations(items) -> list[dict]:
     return normalized
 
 
+# Statuses auto-rejected on the Thursday deadline. Intentionally narrower than
+# ACTIVE_RESTOCK_STATUSES (which includes client_approved for reservation sync).
+AUTO_REJECT_RESTOCK_STATUSES = {
+    RestockSuggestionStatusChoices.PENDING,
+    RestockSuggestionStatusChoices.EMAIL_SENT,
+    RestockSuggestionStatusChoices.REVIEW,
+}
+
+
 def auto_reject_unapproved_restock_suggestions() -> dict:
     """Reject open restock suggestions that were not approved by the Thursday deadline.
 
-    Targets suggestions still in an active status (pending / email_sent / review).
+    Targets suggestions still in pending / email_sent / review.
     Leaves approved, client_approved, and already-rejected suggestions unchanged.
-    Uses per-row save() so rejected_at and reject notifications are applied.
+    Releases Product.reserved_quantity for each suggestion's items, then uses
+    per-row save() so rejected_at and reject notifications are applied.
     """
     rejected_ids: list[int] = []
     queryset = RestockSuggestion.objects.filter(
-        status__in=ACTIVE_RESTOCK_STATUSES
+        status__in=AUTO_REJECT_RESTOCK_STATUSES
     ).order_by("id")
 
     for suggestion in queryset.iterator():
+        suggestion.items = release_restock_item_reservations(suggestion.items)
         suggestion.status = RestockSuggestionStatusChoices.REJECTED
-        suggestion.save(update_fields=["status"])
+        suggestion.save(update_fields=["status", "items"])
         rejected_ids.append(suggestion.pk)
 
     return {

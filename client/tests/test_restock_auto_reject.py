@@ -11,6 +11,8 @@ from client.models import RestockSuggestion
 from client.services.restock_suggestion import (
     auto_reject_unapproved_restock_suggestions,
 )
+from inventory.constants import VariantTypeChoices
+from inventory.models import FinishedProduct
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -27,6 +29,16 @@ def _make_client_user(name="RestockClient"):
         name=name,
         password="testpass",
         role=UserRoleChoices.CLIENT,
+    )
+
+
+def _make_product(client, *, reserved_quantity=0, name=None):
+    return FinishedProduct.objects.create(
+        name=name or f"Product {_uid()}",
+        client=client,
+        reserved_quantity=reserved_quantity,
+        is_active=True,
+        variant_type=VariantTypeChoices.FINISHED,
     )
 
 
@@ -129,6 +141,37 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         rejected.refresh_from_db()
         self.assertEqual(rejected.status, RestockSuggestionStatusChoices.REJECTED)
         self.assertEqual(rejected.rejected_at, original_rejected_at)
+
+    def test_releases_reserved_quantity(self):
+        product = _make_product(self.client_user, reserved_quantity=7)
+        suggestion = _make_suggestion(
+            self.client_user,
+            RestockSuggestionStatusChoices.PENDING,
+            items=[
+                {
+                    "product_id": product.pk,
+                    "product_name": product.name,
+                    "quantity_sold": 5,
+                    "quantity_suggested": 5,
+                    "quantity_accepted": 5,
+                    "quantity_reserved": 5,
+                    "toast_product_identifier": product.name,
+                }
+            ],
+        )
+
+        result = auto_reject_unapproved_restock_suggestions()
+
+        self.assertEqual(result["rejected_count"], 1)
+        self.assertEqual(result["rejected_ids"], [suggestion.pk])
+
+        product.refresh_from_db()
+        suggestion.refresh_from_db()
+        self.assertEqual(
+            suggestion.status, RestockSuggestionStatusChoices.REJECTED
+        )
+        self.assertEqual(product.reserved_quantity, 2)
+        self.assertEqual(suggestion.items[0]["quantity_reserved"], 0)
 
 
 class AutoRejectRestockBeatScheduleTests(TestCase):
