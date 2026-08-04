@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from collections import defaultdict
 from datetime import timedelta
@@ -34,6 +35,8 @@ from user.lookups import get_katie_user
 
 env = Env()
 env.read_env()
+
+logger = logging.getLogger(__name__)
 
 # Keep the original salt so approval links from already-sent emails remain valid.
 RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
@@ -180,7 +183,13 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
     Leaves approved, client_approved, and already-rejected suggestions unchanged.
     Releases Product.reserved_quantity for each suggestion's items, then uses
     per-row save() so rejected_at and reject notifications are applied.
+    Sends a missed-restock email per rejected suggestion; email failures are
+    logged and do not roll back the rejection.
     """
+    from client.services.sales_report_email import (
+        send_auto_reject_missed_restock_email,
+    )
+
     rejected_ids: list[int] = []
     queryset = RestockSuggestion.objects.filter(
         status__in=AUTO_REJECT_RESTOCK_STATUSES
@@ -191,6 +200,16 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
         suggestion.status = RestockSuggestionStatusChoices.REJECTED
         suggestion.save(update_fields=["status", "items"])
         rejected_ids.append(suggestion.pk)
+
+        try:
+            send_auto_reject_missed_restock_email(suggestion)
+        except Exception:
+            logger.exception(
+                "Failed to send auto-reject missed-restock email for "
+                "suggestion_id=%s client_id=%s",
+                suggestion.pk,
+                suggestion.client_id,
+            )
 
     return {
         "rejected_count": len(rejected_ids),
