@@ -119,6 +119,13 @@ class QuoteLineItemSerializer(serializers.ModelSerializer):
     rule_name = serializers.CharField(
         source="pricing_rule.name", read_only=True, default=""
     )
+    color = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        max_length=128,
+    )
 
     class Meta:
         model = QuoteLineItem
@@ -169,6 +176,9 @@ class QuoteLineItemSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def validate_color(self, value):
+        return value or ""
 
     def get_margin_amount(self, obj):
         revenue = obj.client_unit_price * obj.quantity
