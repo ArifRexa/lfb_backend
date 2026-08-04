@@ -87,8 +87,13 @@ def _desired_reserved_quantity(row: dict) -> int:
         return 0
 
 
+@transaction.atomic
 def _apply_reservation_deltas(deltas: dict[int, int]) -> None:
-    """Apply signed deltas to Product.reserved_quantity (floored at 0)."""
+    """Apply signed deltas to Product.reserved_quantity (floored at 0).
+
+    Must run inside a transaction because ``select_for_update`` requires one.
+    Nested ``atomic`` (e.g. from serializer/model ``save``) is fine (savepoint).
+    """
     if not deltas:
         return
     products = list(
