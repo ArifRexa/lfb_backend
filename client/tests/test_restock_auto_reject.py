@@ -108,7 +108,10 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
             )
             self.assertIsNotNone(suggestion.rejected_at)
 
-        self.assertEqual(mock_send.call_count, 3)
+        # Pending is rejected silently; email only for email_sent / review.
+        self.assertEqual(mock_send.call_count, 2)
+        emailed_ids = {call.args[0].pk for call in mock_send.call_args_list}
+        self.assertEqual(emailed_ids, {email_sent.pk, review.pk})
 
     @patch(
         "client.services.sales_report_email.send_auto_reject_missed_restock_email"
@@ -196,7 +199,24 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         )
         self.assertEqual(product.reserved_quantity, 2)
         self.assertEqual(suggestion.items[0]["quantity_reserved"], 0)
-        mock_send.assert_called_once()
+        mock_send.assert_not_called()
+
+    @patch(
+        "client.services.sales_report_email.send_auto_reject_missed_restock_email"
+    )
+    def test_pending_reject_skips_missed_restock_email(self, mock_send):
+        suggestion = _make_suggestion(
+            self.client_user, RestockSuggestionStatusChoices.PENDING
+        )
+
+        result = auto_reject_unapproved_restock_suggestions()
+
+        self.assertEqual(result["rejected_count"], 1)
+        suggestion.refresh_from_db()
+        self.assertEqual(
+            suggestion.status, RestockSuggestionStatusChoices.REJECTED
+        )
+        mock_send.assert_not_called()
 
     @patch(
         "client.services.sales_report_email.send_auto_reject_missed_restock_email",
@@ -206,7 +226,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         product = _make_product(self.client_user, reserved_quantity=4)
         suggestion = _make_suggestion(
             self.client_user,
-            RestockSuggestionStatusChoices.PENDING,
+            RestockSuggestionStatusChoices.EMAIL_SENT,
             items=[
                 {
                     "product_id": product.pk,

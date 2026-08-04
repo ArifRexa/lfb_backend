@@ -183,8 +183,8 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
     Leaves approved, client_approved, and already-rejected suggestions unchanged.
     Releases Product.reserved_quantity for each suggestion's items, then uses
     per-row save() so rejected_at and reject notifications are applied.
-    Sends a missed-restock email per rejected suggestion; email failures are
-    logged and do not roll back the rejection.
+    Sends a missed-restock email for email_sent / review rejections (not pending);
+    email failures are logged and do not roll back the rejection.
     """
     from client.services.sales_report_email import (
         send_auto_reject_missed_restock_email,
@@ -196,10 +196,14 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
     ).order_by("id")
 
     for suggestion in queryset.iterator():
+        prior_status = suggestion.status
         suggestion.items = release_restock_item_reservations(suggestion.items)
         suggestion.status = RestockSuggestionStatusChoices.REJECTED
         suggestion.save(update_fields=["status", "items"])
         rejected_ids.append(suggestion.pk)
+
+        if prior_status == RestockSuggestionStatusChoices.PENDING:
+            continue
 
         try:
             send_auto_reject_missed_restock_email(suggestion)
