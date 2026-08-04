@@ -6,7 +6,9 @@ When a client approves a Proposal via the public token endpoint, this service:
 2. Calls QuoteConverter.convert_to_order() atomically (CO + POs per vendor).
    The converter auto-creates a Project when the quote has none.
 3. Marks the Proposal as CONVERTED (via QuoteConverter)
-4. Creates an INFO badge for Jana: project ready for production planning
+4. Auto-applies task template (PROD-8) when quote type is inferable
+5. Creates an INFO badge for Jana: project ready for production planning
+6. Emails the client a thank-you / "order in production" confirmation
 
 Called from PublicProposalViewSet after Proposal.mark_approved().
 """
@@ -72,9 +74,10 @@ class ProposalApprovalFanOut:
         # refresh so the badge parent FK is current.
         quote.refresh_from_db(fields=["project"])
 
-        # --- 3. Notify Jana after this transaction commits ---
-        # on_commit keeps a badge failure from rolling back CO/PO creation.
+        # --- 3. After commit: task template + Jana badge + client confirmation email ---
         from quoting.services.badges import create_proposal_approved_badge
+        from quoting.services.email_service import send_proposal_approval_confirmation_email
+        from quoting.services.task_template_apply import apply_task_template_for_quote
 
         proposal_id = proposal.pk
         quote_id = quote.pk
@@ -86,12 +89,28 @@ class ProposalApprovalFanOut:
             from purchase_order.models import Order as PurchaseOrder
             from quoting.models import Proposal, Quote
 
+            p = Proposal.objects.select_related(
+                "quote",
+                "quote__client",
+                "quote__prepared_by",
+                "quote__project",
+                "client",
+            ).prefetch_related("quote__project__assignees").get(pk=proposal_id)
+
+            q = Quote.objects.select_related(
+                "client", "project", "ship_to_address"
+            ).prefetch_related("line_items", "service_lines").get(pk=quote_id)
+
+            if q.project_id:
+                apply_task_template_for_quote(q.project, q)
+
             create_proposal_approved_badge(
-                Proposal.objects.get(pk=proposal_id),
-                Quote.objects.select_related("client", "project").get(pk=quote_id),
+                p,
+                q,
                 ClientOrder.objects.get(pk=order_id),
                 list(PurchaseOrder.objects.filter(pk__in=po_ids)),
             )
+            send_proposal_approval_confirmation_email(p)
 
         transaction.on_commit(_notify)
 
@@ -125,6 +144,13 @@ class ProposalApprovalFanOut:
             project = quote.project
             ProposalApprovalFanOut._ensure_project_lead(project, quote)
             ProposalApprovalFanOut._apply_conversion_context(project, quote)
+            if quote.line_items.exists() or quote.service_lines.exists():
+                from quoting.services.proposal_builder import determine_investment_section_type
+                from quoting.services.task_template_apply import enrich_project_from_quote
+
+                enrich_project_from_quote(
+                    project, quote, determine_investment_section_type(quote)
+                )
             return project
 
         from project.models.project import Project
@@ -151,6 +177,15 @@ class ProposalApprovalFanOut:
             priority=priority,
         )
         ProposalApprovalFanOut._ensure_project_lead(project, quote)
+        from quoting.services.task_template_apply import enrich_project_from_quote
+
+        quote_type = None
+        if quote.line_items.exists() or quote.service_lines.exists():
+            from quoting.services.proposal_builder import determine_investment_section_type
+
+            quote_type = determine_investment_section_type(quote)
+        if quote_type:
+            enrich_project_from_quote(project, quote, quote_type)
 
         quote.project = project
         quote.save(update_fields=["project", "updated_at"])

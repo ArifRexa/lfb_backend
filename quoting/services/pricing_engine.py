@@ -476,7 +476,7 @@ class QuoteConverter:
         """
         from client.models import Order as ClientOrder, OrderItem as ClientOrderItem
         from purchase_order.models import Order as PurchaseOrder, OrderItem as POItem, OrderVendorService
-        from quoting.models import QuoteStatusChoices
+        from quoting.models import Proposal, QuoteStatusChoices
         from django.utils import timezone
 
         if quote.status != QuoteStatusChoices.APPROVED:
@@ -499,9 +499,30 @@ class QuoteConverter:
             status="confirmed",
         )
 
+        proposal = None
+        try:
+            proposal = quote.proposal
+        except Proposal.DoesNotExist:
+            proposal = None
+
+        approved_line_ids = (
+            proposal.approved_line_item_ids
+            if proposal and proposal.approved_line_item_ids is not None
+            else None
+        )
+        approved_service_ids = (
+            proposal.approved_service_line_ids
+            if proposal and proposal.approved_service_line_ids is not None
+            else None
+        )
+
+        line_items_qs = quote.line_items.select_related("product", "vendor").all()
+        if approved_line_ids is not None:
+            line_items_qs = line_items_qs.filter(id__in=approved_line_ids)
+
         # Create client order items from quote line items
         co_items = []
-        for line in quote.line_items.select_related("product", "vendor").all():
+        for line in line_items_qs:
             unit_cost = line.assembled_cost or Decimal("0.00")
             co_item = ClientOrderItem.objects.create(
                 order=client_order,
@@ -545,6 +566,8 @@ class QuoteConverter:
 
         # Create OrderVendorService records from quote service lines
         service_lines = quote.service_lines.select_related("vendor_service").all()
+        if approved_service_ids is not None:
+            service_lines = service_lines.filter(id__in=approved_service_ids)
         
         if service_lines.exists():
             # Group service lines by vendor

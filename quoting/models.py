@@ -398,7 +398,7 @@ class QuoteLineItem(ModelMixin):
     description = models.CharField(max_length=512)
     sku = models.CharField(max_length=128, default="", blank=True)
     color = models.CharField(max_length=128, default="", blank=True)
-    size = models.CharField(max_length=64, default="", blank=True)
+    size = models.CharField(max_length=128, default="", blank=True)
     category = models.CharField(max_length=64, default="shirts", db_index=True)
 
     # Quantity
@@ -696,6 +696,10 @@ class Proposal(ModelMixin):
     expired_at = models.DateTimeField(null=True, blank=True, editable=False)
     converted_at = models.DateTimeField(null=True, blank=True, editable=False)
     send_error = models.TextField(blank=True, default="")
+    # Optional partial-approval selections from the public approve action.
+    # Null means "full approval" (all quote items/services are approved).
+    approved_line_item_ids = models.JSONField(null=True, blank=True, default=None)
+    approved_service_line_ids = models.JSONField(null=True, blank=True, default=None)
     expiry_date = models.DateTimeField(
         null=True,
         blank=True,
