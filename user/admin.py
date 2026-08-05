@@ -116,6 +116,7 @@ class ClientUserAdmin(UserAdmin):
                 "fields": (
                     "is_active",
                     "superior",
+                    "company",
                 ),
             },
         ),
