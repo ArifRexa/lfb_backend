@@ -11,6 +11,7 @@ from app.utils.serializers import (
     BaseModelSerializer,
     ExtendableModelSerializer,
 )
+from client.models import ClientMembership, ClientProfile
 from user.constants import UserRoleChoices
 from user.models import AccessHaltReasonChoices, Address, User
 
@@ -134,8 +135,27 @@ class UserBasicInfoSerializer(BaseModelSerializer):
         ignore_always_exclude_fields = ["is_active"]
 
 
+class ClientMembershipSerializer(BaseModelSerializer):
+    class Meta:
+        model = ClientMembership
+        fields = "__all__"
+
+
+class ClientProfileSerializer(BaseModelSerializer):
+    client_members = ClientMembershipSerializer(
+        source="memberships",
+        many=True,
+        read_only=True,
+    )
+
+    class Meta:
+        model = ClientProfile
+        fields = "__all__"
+
+
 class ClientUserListSerializer(BaseModelSerializer):
     company_name = serializers.CharField(read_only=True, source="company.name")
+    client_profile = ClientProfileSerializer(read_only=True)
 
     @property
     def representor_serializers(self):
@@ -162,6 +182,7 @@ class ClientUserListSerializer(BaseModelSerializer):
             "service_markup_value",
             "service_markup_type",
             "revenue_type",
+            "client_profile",
         ]
 
 

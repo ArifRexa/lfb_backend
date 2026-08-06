@@ -131,7 +131,7 @@ class UserViewSet(BaseModelViewSet):
     )
     def get_clients(self, request, *args, **kwargs):
         qs = self.filter_queryset(
-            User.objects.prefetch_related("client_profile")
+            User.objects.prefetch_related("client_profile__memberships")
             .filter(superior=None, role=UserRoleChoices.CLIENT)
             .order_by(Lower("name"), "id")
             .only(

@@ -52,6 +52,13 @@ class ClientProfile(ModelMixin):
     address = models.TextField(blank=True, default="")
     website = models.URLField(blank=True, null=True)
     email = models.EmailField(unique=True, blank=True, null=True)
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="client_profiles",
+    )
 
     # WF16: one-off clients (single-project, no retainer) get a shorter
     # checklist — skip portal activation and brand-kit steps.
