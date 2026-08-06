@@ -69,6 +69,17 @@ class UserSerializer(ExtendableModelSerializer):
         ),
     }
 
+    @property
+    def representor_serializers(self):
+        if getattr(self.context.get("view"), "action", None) != "me":
+            return {}
+
+        from client.serializers import ClientAdditionalRoleSerializer
+
+        return {
+            "client_additional_role": ClientAdditionalRoleSerializer,
+        }
+
     class Meta:
         model = User
         exclude = [
