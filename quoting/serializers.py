@@ -924,3 +924,33 @@ class ProposalInterviewSubmitSerializer(serializers.Serializer):
                 "Provide quote_id, client_id, or client_email."
             )
         return attrs
+
+
+class ProposalInterviewExtractFromFirefliesSerializer(serializers.Serializer):
+    """
+    Extract partial proposal-interview answers from Fireflies meeting transcript(s).
+    Read-only — does not create an interview or proposal.
+    """
+
+    meeting_db_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        default=list,
+    )
+    fireflies_ids = serializers.ListField(
+        child=serializers.CharField(max_length=100),
+        required=False,
+        allow_empty=True,
+        default=list,
+    )
+
+    def validate(self, attrs):
+        meeting_db_ids = attrs.get("meeting_db_ids") or []
+        fireflies_ids = [fid.strip() for fid in (attrs.get("fireflies_ids") or []) if fid and str(fid).strip()]
+        attrs["fireflies_ids"] = fireflies_ids
+        if not meeting_db_ids and not fireflies_ids:
+            raise serializers.ValidationError(
+                "Provide meeting_db_ids and/or fireflies_ids."
+            )
+        return attrs
