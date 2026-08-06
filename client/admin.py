@@ -7,6 +7,7 @@ from client.models import (
     Order,
     OrderItem,
     RestockSuggestion,
+    Company,
 )
 
 admin.site.register([BrandKit])
@@ -71,3 +72,9 @@ class OrderItemAdmin(admin.ModelAdmin):
 class RestockSuggestionAdmin(admin.ModelAdmin):
     search_fields = ("id", "client__name", "client__email")
     list_select_related = ["client"]
+
+
+@admin.register(Company)
+class CompanyAdmin(admin.ModelAdmin):
+    list_display = ("id", "name", "email", "phone")
+    search_fields = ("id", "name", "email", "phone")
