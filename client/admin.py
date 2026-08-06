@@ -1,6 +1,13 @@
 from django.contrib import admin
 
-from client.models import BrandKit, ClientProfile, Order, OrderItem, RestockSuggestion
+from client.models import (
+    BrandKit,
+    ClientMembership,
+    ClientProfile,
+    Order,
+    OrderItem,
+    RestockSuggestion,
+)
 
 admin.site.register([BrandKit])
 
@@ -19,6 +26,21 @@ class OrderItemInline(admin.TabularInline):
 class ClientProfileAdmin(admin.ModelAdmin):
     list_display = ("user", "company_name", "email")
     search_fields = ("user__username", "company_name", "email")
+
+
+@admin.register(ClientMembership)
+class ClientMembershipAdmin(admin.ModelAdmin):
+    list_display = ("user", "client", "role", "invited_by", "is_active", "created_at")
+    list_filter = ("role", "is_active", "created_at")
+    search_fields = (
+        "user__name",
+        "user__email",
+        "client__company_name",
+        "client__user__name",
+        "client__user__email",
+    )
+    autocomplete_fields = ("user", "client", "invited_by")
+    list_select_related = ("user", "client", "client__user", "invited_by")
 
 
 @admin.register(Order)
