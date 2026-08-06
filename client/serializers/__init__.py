@@ -105,7 +105,14 @@ class BrandKitSerializer(BaseModelSerializer):
 class ClientAdditionalRoleSerializer(BaseModelSerializer):
     class Meta:
         model = clientAdditionalRole
-        fields = "__all__"
+        fields = [
+            "id",
+            "role",
+            "permission",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
 
 
 class CompanySerializer(BaseModelSerializer):

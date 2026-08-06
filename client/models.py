@@ -82,22 +82,11 @@ class ClientProfile(ModelMixin):
 
 
 class clientAdditionalRole(ModelMixin):
-    """Additional roles for a client user, beyond the default CLIENT role.
+    """An additional role that can be assigned to client users."""
 
-    This is a many-to-many relationship to allow for multiple roles per client.
-    """
-
-    user = models.ForeignKey(
-        CLIENT_USER_MODEL,
-        on_delete=models.CASCADE,
-        limit_choices_to={"role": UserRoleChoices.CLIENT},
-        related_name="additional_roles_and_permissions",
-    )
     role = models.CharField(max_length=32, help_text="Additional role name")
     permission = models.JSONField(default=dict, blank=True)
 
-    class Meta:
-        unique_together = [("user", "role")]
 
 class AdditionalStoreInfo(ModelMixin):
     # DEPRECATED
