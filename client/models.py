@@ -81,6 +81,24 @@ class ClientProfile(ModelMixin):
     )
 
 
+class clientAdditionalRole(ModelMixin):
+    """Additional roles for a client user, beyond the default CLIENT role.
+
+    This is a many-to-many relationship to allow for multiple roles per client.
+    """
+
+    user = models.ForeignKey(
+        CLIENT_USER_MODEL,
+        on_delete=models.CASCADE,
+        limit_choices_to={"role": UserRoleChoices.CLIENT},
+        related_name="additional_roles_and_permissions",
+    )
+    role = models.CharField(max_length=32, help_text="Additional role name")
+    permission = models.JSONField(default=dict, blank=True)
+
+    class Meta:
+        unique_together = [("user", "role")]
+
 class AdditionalStoreInfo(ModelMixin):
     # DEPRECATED
     store_name = models.CharField(max_length=255)
@@ -91,6 +109,8 @@ class AdditionalStoreInfo(ModelMixin):
         related_name="additional_store_info",
     )
     last_week_sells_info = models.JSONField(default=dict, blank=True)
+
+
 
     class Meta:
         ordering = ["store_name"]

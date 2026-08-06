@@ -10,6 +10,7 @@ from client.models import (
     Company,
     Order,
     RestockSuggestion,
+    clientAdditionalRole,
 )
 from client.serializers.order import (
     OrderItemSerializer,
@@ -39,6 +40,7 @@ __all__ = [
     "AdditionalStoreInfoSerializer",
     "SalesReportUploadSerializer",
     "BrandKitSerializer",
+    "ClientAdditionalRoleSerializer",
     "CompanySerializer",
     "ClientProfilePublicSerializer",
     "BrandKitPublicSerializer",
@@ -97,6 +99,12 @@ class SalesReportUploadSerializer(serializers.Serializer):
 class BrandKitSerializer(BaseModelSerializer):
     class Meta:
         model = BrandKit
+        fields = "__all__"
+
+
+class ClientAdditionalRoleSerializer(BaseModelSerializer):
+    class Meta:
+        model = clientAdditionalRole
         fields = "__all__"
 
 
