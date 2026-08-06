@@ -74,7 +74,7 @@ class RestockSuggestionAdmin(admin.ModelAdmin):
     list_select_related = ["client"]
 
 
-# @admin.register(Company)
-# class CompanyAdmin(admin.ModelAdmin):
-#     list_display = ("id", "name")
-#     search_fields = ("id", "name")
+@admin.register(Company)
+class CompanyAdmin(admin.ModelAdmin):
+    list_display = ("id", "name")
+    search_fields = ("id", "name")
