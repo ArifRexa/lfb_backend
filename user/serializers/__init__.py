@@ -41,7 +41,27 @@ class MiniUserSerializer(BaseModelSerializer):
         ignore_always_exclude_fields = ["is_active"]
 
 
+class ClientMembershipSerializer(BaseModelSerializer):
+    class Meta:
+        model = ClientMembership
+        fields = "__all__"
+
+
+class ClientProfileSerializer(BaseModelSerializer):
+    client_members = ClientMembershipSerializer(
+        source="memberships",
+        many=True,
+        read_only=True,
+    )
+
+    class Meta:
+        model = ClientProfile
+        fields = "__all__"
+
+
 class UserSerializer(ExtendableModelSerializer):
+    client_profile = serializers.SerializerMethodField()
+
     extend_field_serializers = {
         "permissions": UserPermissionSerializer(
             many=True,
@@ -58,6 +78,24 @@ class UserSerializer(ExtendableModelSerializer):
         extra_kwargs = {"password": {"write_only": True}}
         read_only_fields = ["revenue_type"]
         ignore_always_exclude_fields = ["is_active"]
+
+    def get_client_profile(self, obj):
+        if obj.role != UserRoleChoices.CLIENT:
+            return None
+
+        profile = (
+            ClientProfile.objects.filter(
+                Q(user=obj) | Q(memberships__user=obj, memberships__is_active=True)
+            )
+            .prefetch_related("memberships")
+            .distinct()
+            .first()
+        )
+        return (
+            ClientProfileSerializer(profile, context=self.context).data
+            if profile
+            else None
+        )
 
     def validate(self, attrs):
         valid_data = super().validate(attrs)
@@ -133,24 +171,6 @@ class UserBasicInfoSerializer(BaseModelSerializer):
         model = User
         fields = ["id", "name", "image", "email", "role", "is_active", "last_login"]
         ignore_always_exclude_fields = ["is_active"]
-
-
-class ClientMembershipSerializer(BaseModelSerializer):
-    class Meta:
-        model = ClientMembership
-        fields = "__all__"
-
-
-class ClientProfileSerializer(BaseModelSerializer):
-    client_members = ClientMembershipSerializer(
-        source="memberships",
-        many=True,
-        read_only=True,
-    )
-
-    class Meta:
-        model = ClientProfile
-        fields = "__all__"
 
 
 class ClientUserListSerializer(BaseModelSerializer):

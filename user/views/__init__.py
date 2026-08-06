@@ -23,7 +23,7 @@ from user.serializers import (
 
 
 class UserViewSet(BaseModelViewSet):
-    queryset = User.objects.prefetch_related("client_profile").all()
+    queryset = User.objects.all()
     serializer_class = UserSerializer
     action_serializers = {
         "list": UserBasicInfoSerializer,
