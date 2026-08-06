@@ -2,6 +2,7 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 from quoting.interview_views import (
     ProposalInterviewDetailView,
+    ProposalInterviewExtractFromFirefliesView,
     ProposalInterviewSchemaView,
     ProposalInterviewSubmitView,
 )
@@ -38,6 +39,11 @@ urlpatterns = [
         "proposal-interviews/submit/",
         ProposalInterviewSubmitView.as_view(),
         name="proposal-interview-submit",
+    ),
+    path(
+        "proposal-interviews/extract-from-fireflies/",
+        ProposalInterviewExtractFromFirefliesView.as_view(),
+        name="proposal-interview-extract-from-fireflies",
     ),
     path(
         "proposal-interviews/<int:pk>/",
