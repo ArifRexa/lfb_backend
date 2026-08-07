@@ -16,15 +16,6 @@ logger = logging.getLogger(__name__)
 _ENGAGEMENT_VALUES = {opt["value"] for opt in ENGAGEMENT_TYPE_OPTIONS}
 _CATALYST_VALUES = {opt["value"] for opt in CATALYST_OPTIONS}
 
-_ANSWER_KEYS = (
-    "client_problem",
-    "deliverables",
-    "timeline",
-    "custom_exclusions",
-    "engagement_types",
-    "catalyst",
-)
-
 _MAX_TRANSCRIPT_CHARS = 60_000
 
 _SYSTEM_PROMPT = """You extract proposal interview inputs from discovery-call transcripts
@@ -45,20 +36,11 @@ Return ONLY valid JSON with this exact shape:
     "custom_exclusions": "string or null — constraints, materials they reject, brand rules, out-of-scope asks",
     "engagement_types": ["merchandise"|"brand_identity"|"website"|"campaign"|"social_program"|"environmental"|"retainer"|"other"],
     "catalyst": "client_reached_out"|"we_pitched"|"referral"|"follow_up"|"seasonal"|"renewal"|null
-  },
-  "sources": {
-    "client_problem": [{"quote": "verbatim transcript snippet", "timestamp": "MM:SS or null"}],
-    "deliverables": [{"quote": "...", "timestamp": null}],
-    "timeline": [{"quote": "...", "timestamp": null}],
-    "custom_exclusions": [{"quote": "...", "timestamp": null}],
-    "engagement_types": [{"quote": "...", "timestamp": null}],
-    "catalyst": [{"quote": "...", "timestamp": null}]
   }
 }
 
 Rules:
 - Only extract what is clearly supported by the transcript. Prefer null / [] over guessing.
-- Always attach a short VERBATIM quote for every non-empty answer field.
 - Focus on proposal-relevant content: goals, deliverables, budget signals (fold into client_problem),
   timeline/deadlines, constraints, engagement type. Skip small talk.
 - If the call is a follow-up / discovery after meeting the client, catalyst is often "follow_up".
@@ -168,48 +150,6 @@ def _normalize_catalyst(value: Any) -> str | None:
     return None
 
 
-def _normalize_sources(
-    sources_raw: Any,
-    *,
-    meeting_meta: list[dict[str, Any]],
-) -> dict[str, list[dict[str, Any]]]:
-    if not isinstance(sources_raw, dict):
-        sources_raw = {}
-    default_meeting_id = meeting_meta[0]["meeting_db_id"] if meeting_meta else None
-    out: dict[str, list[dict[str, Any]]] = {k: [] for k in _ANSWER_KEYS}
-    for key in _ANSWER_KEYS:
-        items = sources_raw.get(key) or []
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            if isinstance(item, str) and item.strip():
-                out[key].append(
-                    {
-                        "quote": item.strip()[:500],
-                        "timestamp": None,
-                        "meeting_db_id": default_meeting_id,
-                    }
-                )
-                continue
-            if not isinstance(item, dict):
-                continue
-            quote = _strip(item.get("quote"))
-            if not quote:
-                continue
-            ts = _strip(item.get("timestamp")) or None
-            mid = item.get("meeting_db_id")
-            if mid is None:
-                mid = default_meeting_id
-            out[key].append(
-                {
-                    "quote": quote[:500],
-                    "timestamp": ts,
-                    "meeting_db_id": mid,
-                }
-            )
-    return out
-
-
 def _normalize_answers(raw: Any) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raw = {}
@@ -289,8 +229,7 @@ def extract_interview_answers_from_meetings(
     Returns:
       {
         "success": bool,
-        "answers": dict,          # partial interview answers
-        "sources": dict,          # per-field source quotes
+        "answers": dict,
         "meetings": list[dict],
         "error": str | None,
       }
@@ -305,7 +244,6 @@ def extract_interview_answers_from_meetings(
             "success": False,
             "error": "Provide meeting_db_ids and/or fireflies_ids",
             "answers": {},
-            "sources": {},
             "meetings": [],
         }
 
@@ -330,7 +268,6 @@ def extract_interview_answers_from_meetings(
             "success": False,
             "error": "; ".join(parts),
             "answers": {},
-            "sources": {},
             "meetings": [],
         }
 
@@ -352,7 +289,6 @@ def extract_interview_answers_from_meetings(
             "success": False,
             "error": "Selected meeting(s) have no transcript or summary yet",
             "answers": {},
-            "sources": {k: [] for k in _ANSWER_KEYS},
             "meetings": meeting_meta,
         }
 
@@ -376,7 +312,6 @@ def extract_interview_answers_from_meetings(
             "success": False,
             "error": f"Extraction failed: {exc}",
             "answers": {},
-            "sources": {k: [] for k in _ANSWER_KEYS},
             "meetings": meeting_meta,
         }
 
@@ -385,20 +320,9 @@ def extract_interview_answers_from_meetings(
     if answers and "catalyst" not in answers:
         answers["catalyst"] = "follow_up"
 
-    sources = _normalize_sources(parsed.get("sources"), meeting_meta=meeting_meta)
-    # Drop sources for fields we did not keep
-    for key in list(sources.keys()):
-        if key not in answers:
-            sources[key] = []
-
     return {
         "success": True,
         "answers": answers,
-        "sources": sources,
         "meetings": meeting_meta,
         "error": None,
-        "note": (
-            "Partial interview answers only. User must complete remaining Q&A fields "
-            "before submit / section generation."
-        ),
     }

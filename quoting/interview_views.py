@@ -43,7 +43,7 @@ class ProposalInterviewExtractFromFirefliesView(APIView):
         description=(
             "Read-only. Pulls transcript(s) from stored FirefliesMeeting rows and "
             "returns partial ProposalInterview answers (client_problem, deliverables, "
-            "timeline, custom_exclusions, engagement_types, catalyst) plus source quotes. "
+            "timeline, custom_exclusions, engagement_types, catalyst). "
             "Frontend should pre-fill the Q&A form; user completes remaining fields and "
             "submits via proposal-interviews/submit/."
         ),
