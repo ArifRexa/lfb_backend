@@ -25,9 +25,7 @@ Return ONLY valid JSON with this exact shape:
 {
   "answers": {
     "client_problem": "string or null — client's goal / problem / opportunity in 1-3 sentences",
-    "deliverables": [
-      {"name": "short name", "description": "what was discussed"}
-    ] or [],
+    "deliverables": "comma-separated short deliverable names only, no descriptions — e.g. \\"500 custom tees, 200 koozies, trade show booth backdrop\\" — or null",
     "timeline": {
       "start_date": "YYYY-MM-DD or null",
       "target_end_date": "YYYY-MM-DD or null",
@@ -46,7 +44,8 @@ Rules:
 - If the call is a follow-up / discovery after meeting the client, catalyst is often "follow_up".
 - If seasonal event / conference timing drives the work, catalyst may be "seasonal".
 - engagement_types: only values from the allowed list; empty list if unclear.
-- deliverables: one object per distinct product/service discussed; empty list if none.
+- deliverables: a single comma-separated string of short names/phrases only (no descriptions);
+  null if none discussed.
 - custom_exclusions: constraints ("cotton only", "no polyester") belong here; use "" only when
   you are sure there are none — otherwise null if not discussed.
 - Do not invent LFB point of view, billing model, design grade, or familiarity.
@@ -85,26 +84,29 @@ def _strip(value: Any) -> str:
     return str(value).strip()
 
 
-def _normalize_deliverables(value: Any) -> list[dict[str, str]]:
+def _normalize_deliverables(value: Any) -> str:
+    """Return comma-separated deliverable names (no descriptions)."""
     if not value:
-        return []
+        return ""
     if isinstance(value, str):
-        text = value.strip()
-        return [{"name": text[:80], "description": text}] if text else []
+        # Already a string — normalize spacing around commas
+        parts = [p.strip() for p in value.split(",") if p.strip()]
+        return ", ".join(parts)
     if not isinstance(value, list):
-        return []
-    out: list[dict[str, str]] = []
+        text = _strip(value)
+        return text
+    names: list[str] = []
     for item in value:
         if isinstance(item, str) and item.strip():
-            out.append({"name": item.strip()[:80], "description": item.strip()})
+            names.append(item.strip())
             continue
         if not isinstance(item, dict):
             continue
-        name = _strip(item.get("name")) or _strip(item.get("description"))
-        description = _strip(item.get("description")) or name
-        if name or description:
-            out.append({"name": name[:120] or "Deliverable", "description": description})
-    return out
+        # Prefer short name only; never append description
+        name = _strip(item.get("name")) or _strip(item.get("title"))
+        if name:
+            names.append(name[:120])
+    return ", ".join(names)
 
 
 def _normalize_timeline(value: Any) -> dict[str, Any] | None:
