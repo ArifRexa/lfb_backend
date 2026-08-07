@@ -210,12 +210,12 @@ fireflies_urlpatterns = [
     ),
     # Meeting management
     path(
-        "fireflies/meetings",
+        "fireflies/meetings/",
         FirefliesViewSet.as_view({"get": "list_meetings"}),
         name="fireflies-meetings",
     ),
     path(
-        "fireflies/meetings/<str:meeting_id>",
+        "fireflies/meetings/<str:meeting_id>/",
         FirefliesViewSet.as_view({"get": "meeting_detail"}),
         name="fireflies-meeting-detail",
     ),
