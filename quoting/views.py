@@ -292,6 +292,7 @@ class QuoteViewSet(viewsets.ModelViewSet):
                     "one_time_fees": serializers.CharField(),
                     "line_total": serializers.CharField(),
                     "margin_per_unit": serializers.CharField(),
+                    "markup_base": serializers.CharField(allow_null=True),
                 },
             ),
             400: OpenApiResponse(
@@ -302,6 +303,8 @@ class QuoteViewSet(viewsets.ModelViewSet):
     @action(detail=False, methods=["post"])
     def calculate_price(self, request):
         """Preview price calculation without saving."""
+        from quoting.services.markup_basis import apply_product_cost_to_components
+
         ser = PriceCalcRequestSerializer(data=request.data)
         ser.is_valid(raise_exception=True)
         d = ser.validated_data
@@ -323,9 +326,19 @@ class QuoteViewSet(viewsets.ModelViewSet):
                 "decoration_cost",
                 "item_cost",
             ]
-            if d.get(k)
+            if d.get(k) is not None
         }
-        assembled = sum(components.values())
+        product = d.get("product_id")
+        if product is not None:
+            components = apply_product_cost_to_components(
+                components,
+                product,
+                client=d.get("client_id"),
+                project=d.get("project_id"),
+                cost_components=rule.cost_components,
+                use_baseline=rule.use_baseline_cost,
+            )
+        assembled = sum(components.values()) if components else Decimal("0")
         unit_price = rule.calculate_unit_price(components, d.get("range_price"))
         qty = d["quantity"]
         fees = rule.calculate_one_time_fees()
@@ -342,6 +355,11 @@ class QuoteViewSet(viewsets.ModelViewSet):
                 "one_time_fees": str(fees),
                 "line_total": str(unit_price * qty + fees),
                 "margin_per_unit": str(unit_price - assembled),
+                "markup_base": (
+                    str(components.get("blank_cost") or components.get("item_cost") or "")
+                    if product is not None
+                    else None
+                ),
             }
         )
 

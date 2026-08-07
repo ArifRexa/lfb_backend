@@ -497,28 +497,61 @@ class QuoteListSerializer(serializers.ModelSerializer):
 
 class PriceCalcRequestSerializer(serializers.Serializer):
     category = serializers.CharField(default="shirts")
+    product_id = serializers.PrimaryKeyRelatedField(
+        queryset=Product.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    client_id = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.all(),
+        required=False,
+        allow_null=True,
+    )
+    project_id = serializers.PrimaryKeyRelatedField(
+        queryset=Project.objects.all(),
+        required=False,
+        allow_null=True,
+    )
     blank_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=3, required=False, default=Decimal("0"),
+        max_digits=16,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
         normalize_output=True,
     )
     print_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=3, required=False, default=Decimal("0"),
+        max_digits=16,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
         normalize_output=True,
     )
     tagging_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=3, required=False, default=Decimal("0"),
+        max_digits=16,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
         normalize_output=True,
     )
     decoration_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=3, required=False, default=Decimal("0"),
+        max_digits=16,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
         normalize_output=True,
     )
     item_cost = serializers.DecimalField(
-        max_digits=16, decimal_places=3, required=False, default=Decimal("0"),
+        max_digits=16,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
         normalize_output=True,
     )
     range_price = serializers.DecimalField(
-        max_digits=16, decimal_places=3, required=False, allow_null=True,
+        max_digits=16,
+        decimal_places=3,
+        required=False,
+        allow_null=True,
         normalize_output=True,
     )
     quantity = serializers.IntegerField(default=1)

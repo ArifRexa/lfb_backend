@@ -233,27 +233,58 @@ class PricingEngine:
         self,
         product: Product,
         quantity: int = 1,
+        client=None,
+        project=None,
     ) -> dict:
         """
         Look up a product in the catalog and return full pricing.
 
-        Uses product.unit_cost as vendor cost and product.unit_price as baseline
-        if available.
+        Uses Product.unit_price as market baseline for cash clients and
+        Product.unit_cost for pro bono / barter (see markup_basis).
         """
-        vendor_cost = product.unit_cost or Decimal("0.00")
-        baseline_cost = product.unit_price or vendor_cost
-        category = product.category or "apparel"
-
-        pricing = self.calculate_unit_price(
-            category=category,
-            vendor_unit_cost=vendor_cost,
-            baseline_unit_cost=baseline_cost,
+        from quoting.services.markup_basis import (
+            resolve_product_markup_base,
+            uses_vendor_cost_basis,
         )
+
+        vendor_cost = product.unit_cost or Decimal("0.00")
+        category = product.category or "apparel"
+        rules = self._load_rules()
+        rule = (
+            rules.get(category)
+            or rules.get("apparel")
+            or DEFAULT_MARKUP_RULES["apparel"]
+        )
+        use_baseline = rule.get("use_baseline", True)
+        markup_base = (
+            resolve_product_markup_base(
+                product,
+                client=client,
+                project=project,
+                use_baseline=use_baseline,
+            )
+            or vendor_cost
+        )
+
+        if uses_vendor_cost_basis(client, project, use_baseline=use_baseline):
+            pricing = self.calculate_unit_price(
+                category=category,
+                vendor_unit_cost=markup_base,
+                baseline_unit_cost=None,
+            )
+        else:
+            pricing = self.calculate_unit_price(
+                category=category,
+                vendor_unit_cost=vendor_cost,
+                baseline_unit_cost=markup_base,
+            )
+
         pricing["quantity"] = quantity
         pricing["line_total"] = as_money(pricing["client_unit_price"] * quantity)
         pricing["product_id"] = product.pk
         pricing["product_name"] = product.name
         pricing["sku"] = product.sku
+        pricing["markup_base"] = markup_base
 
         return pricing
 
@@ -320,10 +351,32 @@ class QuoteBuilder:
         override_price: Optional[Decimal] = None,
     ):
         """Add a product line item to the quote."""
+        from quoting.services.markup_basis import (
+            resolve_product_markup_base,
+            uses_vendor_cost_basis,
+        )
+
         if product:
             v_cost = vendor_unit_cost or product.unit_cost or Decimal("0.00")
-            b_cost = baseline_unit_cost or product.unit_price or v_cost
             cat = category or product.category or "apparel"
+            rules = self.engine._load_rules()
+            rule = rules.get(cat) or rules.get("apparel") or {}
+            use_baseline = rule.get("use_baseline", True)
+            resolved = resolve_product_markup_base(
+                product,
+                client=self.client,
+                project=self.project,
+                use_baseline=use_baseline,
+            )
+            if baseline_unit_cost is not None:
+                b_cost = baseline_unit_cost
+            elif uses_vendor_cost_basis(
+                self.client, self.project, use_baseline=use_baseline
+            ):
+                b_cost = None  # force vendor_unit_cost path in engine
+                v_cost = resolved or v_cost
+            else:
+                b_cost = resolved or v_cost
             desc = description or product.name
             sku_val = sku or product.sku
             vnd = vendor or product.supplier
