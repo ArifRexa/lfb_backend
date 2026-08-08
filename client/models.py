@@ -1,3 +1,4 @@
+from simple_history.models import HistoricalRecords
 import logging
 import uuid
 from datetime import timedelta
@@ -1089,6 +1090,8 @@ class RestockSuggestion(ModelMixin):
         default=list,
         help_text="List of restock suggestion items",
     )
+
+    history = HistoricalRecords()
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
