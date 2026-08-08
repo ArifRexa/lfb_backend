@@ -63,6 +63,7 @@ dependencies = [
     "pgvector>=0.3.0",
     "sqlglot>=25.0.0",
     "thefuzz>=0.22.1",
+    "django-simple-history>=3.13.0",
 ]
 
 [tool.pyrefly]
