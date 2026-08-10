@@ -206,6 +206,7 @@ class ClientUserListSerializer(BaseModelSerializer):
             "username",
             "company",
             "company_name",
+            "role",
             "is_shopify_inventory",
             "shopify_store_code",
             "tax_value",
