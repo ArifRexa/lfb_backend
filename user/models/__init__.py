@@ -168,8 +168,8 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         blank=True,
     )
 
-    client_additional_role = models.ForeignKey(
-        "client.clientAdditionalRole",
+    client_shop_role = models.ForeignKey(
+        "client.clientShopRole",
         on_delete=models.SET_NULL,
         null=True,
         blank=True,

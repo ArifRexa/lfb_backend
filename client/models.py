@@ -82,7 +82,7 @@ class ClientProfile(ModelMixin):
     )
 
 
-class clientAdditionalRole(ModelMixin):
+class clientShopRole(ModelMixin):
     """An additional role that can be assigned to client users."""
 
     role = models.CharField(max_length=32, help_text="Additional role name")
