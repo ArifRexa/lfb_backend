@@ -1,20 +1,19 @@
 from django.urls import path
 from rest_framework.routers import DefaultRouter
-from quoting.interview_views import (
+from quoting.views import (
+    PricingRuleViewSet,
     ProposalInterviewDetailView,
+    ProposalInterviewExtractFromFirefliesView,
     ProposalInterviewSchemaView,
     ProposalInterviewSubmitView,
-)
-from quoting.views import (
-    QuoteViewSet,
+    ProposalTemplateViewSet,
+    ProposalViewSet,
+    PublicProposalVerifyPasswordView,
+    PublicProposalViewSet,
     QuoteLineItemViewSet,
     QuoteServiceLineViewSet,
-    PricingRuleViewSet,
+    QuoteViewSet,
     ShippingMarkupRuleViewSet,
-    ProposalViewSet,
-    ProposalTemplateViewSet,
-    PublicProposalViewSet,
-    PublicProposalVerifyPasswordView,
 )
 
 app_name = "quoting"
@@ -38,6 +37,11 @@ urlpatterns = [
         "proposal-interviews/submit/",
         ProposalInterviewSubmitView.as_view(),
         name="proposal-interview-submit",
+    ),
+    path(
+        "proposal-interviews/extract-from-fireflies/",
+        ProposalInterviewExtractFromFirefliesView.as_view(),
+        name="proposal-interview-extract-from-fireflies",
     ),
     path(
         "proposal-interviews/<int:pk>/",

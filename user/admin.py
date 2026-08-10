@@ -29,6 +29,7 @@ class AdminUserChangeForm(UserChangeForm):
             "role",
             "dashboard_role",
             "superior",
+            "company",
             "is_active",
             "groups",
             "user_permissions",
@@ -64,6 +65,7 @@ class UserAdmin(_UserAdmin):
                     "role",
                     "dashboard_role",
                     "superior",
+                    "company",
                     "groups",
                     "user_permissions",
                     "additional_roles",
@@ -74,7 +76,7 @@ class UserAdmin(_UserAdmin):
         (_("Important dates"), {"fields": ("last_login",)}),
     )
     search_fields = ["id", "name", "email", "phone"]
-    autocomplete_fields = ["superior"]
+    autocomplete_fields = ["superior", "company"]
     list_display = ["id", "name", "phone", "email"]
     inlines = [SubordinatesInline]
     add_fieldsets = (
@@ -116,6 +118,7 @@ class ClientUserAdmin(UserAdmin):
                 "fields": (
                     "is_active",
                     "superior",
+                    "company",
                 ),
             },
         ),

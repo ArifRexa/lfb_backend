@@ -23,7 +23,7 @@ from user.serializers import (
 
 
 class UserViewSet(BaseModelViewSet):
-    queryset = User.objects.prefetch_related("client_profile").all()
+    queryset = User.objects.all()
     serializer_class = UserSerializer
     action_serializers = {
         "list": UserBasicInfoSerializer,
@@ -131,7 +131,7 @@ class UserViewSet(BaseModelViewSet):
     )
     def get_clients(self, request, *args, **kwargs):
         qs = self.filter_queryset(
-            User.objects.prefetch_related("client_profile")
+            User.objects.prefetch_related("client_profile__memberships")
             .filter(superior=None, role=UserRoleChoices.CLIENT)
             .order_by(Lower("name"), "id")
             .only(
