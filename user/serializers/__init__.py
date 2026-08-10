@@ -74,10 +74,10 @@ class UserSerializer(ExtendableModelSerializer):
         if getattr(self.context.get("view"), "action", None) != "me":
             return {}
 
-        from client.serializers import ClientAdditionalRoleSerializer
+        from client.serializers import ClientShopRoleSerializer
 
         return {
-            "client_additional_role": ClientAdditionalRoleSerializer,
+            "client_shop_role": ClientShopRoleSerializer,
         }
 
     class Meta:
