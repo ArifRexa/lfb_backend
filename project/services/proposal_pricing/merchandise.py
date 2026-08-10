@@ -44,8 +44,15 @@ def _quantize(value: Decimal) -> Decimal:
     return value.quantize(_THREE_PLACES, rounding=ROUND_HALF_UP)
 
 
-def price_line(line: dict) -> dict:
+def price_line(
+    line: dict,
+    client=None,
+    project=None,
+) -> dict:
     """Price one merchandise line using the PricingRule for its category."""
+    from inventory.models import Product
+    from quoting.services.markup_basis import apply_product_cost_to_components
+
     category = line.get("category")
     if not category:
         raise ValueError("line.category is required for merchandise pricing")
@@ -60,6 +67,23 @@ def price_line(line: dict) -> dict:
     quantity = int(line.get("quantity") or 0)
     components = {k: _as_decimal(v) for k, v in (line.get("components") or {}).items()}
     range_price = line.get("range_price")
+
+    product = line.get("product_obj")
+    product_id = line.get("product_id")
+    if product is None and product_id:
+        product = Product.objects.filter(pk=product_id).first()
+
+    line_client = line.get("client") or client
+    line_project = line.get("project") or project
+    if product is not None:
+        components = apply_product_cost_to_components(
+            components,
+            product,
+            client=line_client,
+            project=line_project,
+            cost_components=rule.cost_components,
+            use_baseline=rule.use_baseline_cost,
+        )
 
     unit_price = rule.calculate_unit_price(
         component_costs=components,
@@ -87,6 +111,8 @@ def price_merchandise(
     one_time_fees: list[dict] | None = None,
     labor_hours: Decimal | float | str | None = None,
     labor_rate: Decimal | float | str | None = None,
+    client=None,
+    project=None,
 ) -> dict:
     """
     Build a complete merchandise pricing payload.
@@ -99,7 +125,9 @@ def price_merchandise(
     Returns a dict shaped for `ProposalVersion.line_items` (the `line_items`
     key) plus totals for display.
     """
-    priced_lines = [price_line(line) for line in lines]
+    priced_lines = [
+        price_line(line, client=client, project=project) for line in lines
+    ]
     subtotal = sum((Decimal(li["line_total"]) for li in priced_lines), Decimal("0"))
 
     # Shipping

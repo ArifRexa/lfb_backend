@@ -168,7 +168,7 @@ class FirefliesService:
         participants = transcript.get("participants", [])
         speakers = transcript.get("speakers", [])
         sentences = transcript.get("sentences", [])
-        summary = transcript.get("summary", {})
+        summary = transcript.get("summary") or {}
 
         participant_list = []
         for p in participants:
