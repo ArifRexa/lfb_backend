@@ -1,10 +1,10 @@
 from app.utils.views import BaseModelViewSet
-from client.models import clientAdditionalRole
-from client.serializers import ClientAdditionalRoleSerializer
+from client.models import clientShopRole
+from client.serializers import ClientShopRoleSerializer
 
 
-class ClientAdditionalRoleViewSet(BaseModelViewSet):
-    queryset = clientAdditionalRole.objects.all()
-    serializer_class = ClientAdditionalRoleSerializer
+class ClientShopRoleViewSet(BaseModelViewSet):
+    queryset = clientShopRole.objects.all()
+    serializer_class = ClientShopRoleSerializer
     ordering = ["-id"]
     search_fields = ["role"]

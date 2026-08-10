@@ -4,7 +4,7 @@ from rest_framework.routers import DefaultRouter
 from client.views import (
     ActionRequiredTaskViewSet,
     BrandKitViewSet,
-    ClientAdditionalRoleViewSet,
+    ClientShopRoleViewSet,
     ClientViewSet,
     CompanyViewSet,
     OrderItemViewSet,
@@ -30,9 +30,9 @@ router.register(r"shipping-reports", ShippingReportViewSet, basename="shipping-r
 router.register(r"shipments", ShipmentViewSet)
 router.register(r"clients", ClientViewSet, basename="clients")
 router.register(
-    r"client-additional-roles",
-    ClientAdditionalRoleViewSet,
-    basename="client-additional-role",
+    r"client-shop-roles",
+    ClientShopRoleViewSet,
+    basename="client-shop-role",
 )
 router.register(r"companies", CompanyViewSet)
 router.register(
