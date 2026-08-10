@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import os
 from collections import defaultdict
 from datetime import timedelta
@@ -34,6 +35,8 @@ from user.lookups import get_katie_user
 
 env = Env()
 env.read_env()
+
+logger = logging.getLogger(__name__)
 
 # Keep the original salt so approval links from already-sent emails remain valid.
 RESTOCK_ACTION_SALT = "client.restock-suggestion.approval"
@@ -164,22 +167,53 @@ def release_restock_item_reservations(items) -> list[dict]:
     return normalized
 
 
+# Statuses auto-rejected on the Thursday deadline. Intentionally narrower than
+# ACTIVE_RESTOCK_STATUSES (which includes client_approved for reservation sync).
+AUTO_REJECT_RESTOCK_STATUSES = {
+    RestockSuggestionStatusChoices.PENDING,
+    RestockSuggestionStatusChoices.EMAIL_SENT,
+    RestockSuggestionStatusChoices.REVIEW,
+}
+
+
 def auto_reject_unapproved_restock_suggestions() -> dict:
     """Reject open restock suggestions that were not approved by the Thursday deadline.
 
-    Targets suggestions still in an active status (pending / email_sent / review).
+    Targets suggestions still in pending / email_sent / review.
     Leaves approved, client_approved, and already-rejected suggestions unchanged.
-    Uses per-row save() so rejected_at and reject notifications are applied.
+    Releases Product.reserved_quantity for each suggestion's items, then uses
+    per-row save() so rejected_at and reject notifications are applied.
+    Sends a missed-restock email for email_sent / review rejections (not pending);
+    email failures are logged and do not roll back the rejection.
     """
+    from client.services.sales_report_email import (
+        send_auto_reject_missed_restock_email,
+    )
+
     rejected_ids: list[int] = []
     queryset = RestockSuggestion.objects.filter(
-        status__in=ACTIVE_RESTOCK_STATUSES
+        status__in=AUTO_REJECT_RESTOCK_STATUSES
     ).order_by("id")
 
     for suggestion in queryset.iterator():
+        prior_status = suggestion.status
+        suggestion.items = release_restock_item_reservations(suggestion.items)
         suggestion.status = RestockSuggestionStatusChoices.REJECTED
-        suggestion.save(update_fields=["status"])
+        suggestion.save(update_fields=["status", "items"])
         rejected_ids.append(suggestion.pk)
+
+        if prior_status == RestockSuggestionStatusChoices.PENDING:
+            continue
+
+        try:
+            send_auto_reject_missed_restock_email(suggestion)
+        except Exception:
+            logger.exception(
+                "Failed to send auto-reject missed-restock email for "
+                "suggestion_id=%s client_id=%s",
+                suggestion.pk,
+                suggestion.client_id,
+            )
 
     return {
         "rejected_count": len(rejected_ids),

@@ -52,6 +52,13 @@ class ClientProfile(ModelMixin):
     address = models.TextField(blank=True, default="")
     website = models.URLField(blank=True, null=True)
     email = models.EmailField(unique=True, blank=True, null=True)
+    company = models.ForeignKey(
+        Company,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="client_profiles",
+    )
 
     # WF16: one-off clients (single-project, no retainer) get a shorter
     # checklist — skip portal activation and brand-kit steps.
@@ -74,6 +81,13 @@ class ClientProfile(ModelMixin):
     )
 
 
+class clientAdditionalRole(ModelMixin):
+    """An additional role that can be assigned to client users."""
+
+    role = models.CharField(max_length=32, help_text="Additional role name")
+    permission = models.JSONField(default=dict, blank=True)
+
+
 class AdditionalStoreInfo(ModelMixin):
     # DEPRECATED
     store_name = models.CharField(max_length=255)
@@ -84,6 +98,8 @@ class AdditionalStoreInfo(ModelMixin):
         related_name="additional_store_info",
     )
     last_week_sells_info = models.JSONField(default=dict, blank=True)
+
+
 
     class Meta:
         ordering = ["store_name"]

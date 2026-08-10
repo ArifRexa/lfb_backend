@@ -9,11 +9,13 @@ from client.views.main import (
     ShippingReportViewSet,
     ShipStationTrackingWebhookView,
 )
+from client.views.others import ClientAdditionalRoleViewSet
 
 __all__ = [
     "ActionRequiredTaskViewSet",
     "BrandKitViewSet",
     "ClientViewSet",
+    "ClientAdditionalRoleViewSet",
     "CompanyViewSet",
     "OrderItemViewSet",
     "OrderViewSet",

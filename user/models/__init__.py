@@ -168,6 +168,15 @@ class User(ModelMixin, AbstractBaseUser, PermissionsMixin):
         blank=True,
     )
 
+    client_additional_role = models.ForeignKey(
+        "client.clientAdditionalRole",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="users",
+        help_text="Additional role assigned to this client user",
+    )
+
     additional_info = models.JSONField(
         default=dict,
         help_text="Additional user information, including Toast store identifier",

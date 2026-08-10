@@ -83,9 +83,8 @@ def get_products_in_inventory(mapped_products: dict) -> dict:
         If multiple products share the same toast identifier, the last row wins.
     """
     products_in_inventory = (
-        FinishedProduct.objects.filter(
-            Q(company_id=company_id) | Q(client__company_id=company_id)
-        )
+        FinishedProduct.objects.filter(is_active=True)
+        .filter(Q(company_id=company_id) | Q(client__company_id=company_id))
         .filter(
             additional_info__toast_product_identifier__in=mapped_products.keys(),
         )

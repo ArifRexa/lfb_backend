@@ -104,7 +104,7 @@ class FinishedProductFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = FinishedProduct
-        fields = ["parent", "client"]
+        fields = ["parent", "client", "is_active"]
 
 
 class InventoryLocationFilterSet(BaseModelFilterSet):

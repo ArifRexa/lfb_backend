@@ -11,6 +11,7 @@ from app.utils.serializers import (
     BaseModelSerializer,
     ExtendableModelSerializer,
 )
+from client.models import ClientMembership, ClientProfile
 from user.constants import UserRoleChoices
 from user.models import AccessHaltReasonChoices, Address, User
 
@@ -40,13 +41,44 @@ class MiniUserSerializer(BaseModelSerializer):
         ignore_always_exclude_fields = ["is_active"]
 
 
+class ClientMembershipSerializer(BaseModelSerializer):
+    class Meta:
+        model = ClientMembership
+        fields = "__all__"
+
+
+class ClientProfileSerializer(BaseModelSerializer):
+    client_members = ClientMembershipSerializer(
+        source="memberships",
+        many=True,
+        read_only=True,
+    )
+
+    class Meta:
+        model = ClientProfile
+        fields = "__all__"
+
+
 class UserSerializer(ExtendableModelSerializer):
+    client_profile = serializers.SerializerMethodField()
+
     extend_field_serializers = {
         "permissions": UserPermissionSerializer(
             many=True,
             source="user_permissions",
         ),
     }
+
+    @property
+    def representor_serializers(self):
+        if getattr(self.context.get("view"), "action", None) != "me":
+            return {}
+
+        from client.serializers import ClientAdditionalRoleSerializer
+
+        return {
+            "client_additional_role": ClientAdditionalRoleSerializer,
+        }
 
     class Meta:
         model = User
@@ -57,6 +89,24 @@ class UserSerializer(ExtendableModelSerializer):
         extra_kwargs = {"password": {"write_only": True}}
         read_only_fields = ["revenue_type"]
         ignore_always_exclude_fields = ["is_active"]
+
+    def get_client_profile(self, obj):
+        if obj.role != UserRoleChoices.CLIENT:
+            return None
+
+        profile = (
+            ClientProfile.objects.filter(
+                Q(user=obj) | Q(memberships__user=obj, memberships__is_active=True)
+            )
+            .prefetch_related("memberships")
+            .distinct()
+            .first()
+        )
+        return (
+            ClientProfileSerializer(profile, context=self.context).data
+            if profile
+            else None
+        )
 
     def validate(self, attrs):
         valid_data = super().validate(attrs)
@@ -136,6 +186,7 @@ class UserBasicInfoSerializer(BaseModelSerializer):
 
 class ClientUserListSerializer(BaseModelSerializer):
     company_name = serializers.CharField(read_only=True, source="company.name")
+    client_profile = ClientProfileSerializer(read_only=True)
 
     @property
     def representor_serializers(self):
@@ -162,6 +213,7 @@ class ClientUserListSerializer(BaseModelSerializer):
             "service_markup_value",
             "service_markup_type",
             "revenue_type",
+            "client_profile",
         ]
 
 

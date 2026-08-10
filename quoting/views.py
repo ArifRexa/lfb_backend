@@ -40,6 +40,7 @@ from quoting.serializers import (
     PricingRuleSerializer,
     ProposalListSerializer,
     ProposalPasswordVerifySerializer,
+    ProposalPartialApprovalSerializer,
     ProposalRevisionSerializer,
     ProposalSerializer,
     ProposalTemplateListSerializer,
@@ -724,6 +725,21 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
         try:
             with transaction.atomic():
                 if action == "approve":
+                    approve_payload = ProposalPartialApprovalSerializer(
+                        data=request.data or {}
+                    )
+                    approve_payload.is_valid(raise_exception=True)
+
+                    if proposal.quote_id is not None:
+                        selected_line_ids, selected_service_ids = (
+                            self._resolve_partial_approval_selection(
+                                proposal,
+                                approve_payload.validated_data,
+                            )
+                        )
+                        proposal.approved_line_item_ids = selected_line_ids
+                        proposal.approved_service_line_ids = selected_service_ids
+
                     proposal.mark_approved()
                     proposal.save()
                     if proposal.quote_id is not None:
@@ -768,6 +784,8 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                     proposal.save()
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except serializers.ValidationError as exc:
+            return Response(exc.detail, status=status.HTTP_400_BAD_REQUEST)
 
         data = self.get_serializer(proposal).data
         from quoting.models import ConversionInterview
@@ -787,6 +805,61 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                 "conversion_qa": get_conversion_questions(proposal),
             }
         return Response(data)
+
+    def _resolve_partial_approval_selection(self, proposal, payload: dict):
+        quote = proposal.quote
+        all_line_ids = list(quote.line_items.values_list("id", flat=True))
+        all_service_ids = list(quote.service_lines.values_list("id", flat=True))
+
+        provided_line_ids = payload.get("approved_line_item_ids")
+        provided_service_ids = payload.get("approved_service_line_ids")
+
+        if provided_line_ids is None and provided_service_ids is None:
+            # Full approval (default): keep null selections.
+            return None, None
+
+        selected_line_ids = (
+            sorted(set(int(i) for i in provided_line_ids))
+            if provided_line_ids is not None
+            else all_line_ids
+        )
+        selected_service_ids = (
+            sorted(set(int(i) for i in provided_service_ids))
+            if provided_service_ids is not None
+            else all_service_ids
+        )
+
+        invalid_line_ids = sorted(set(selected_line_ids) - set(all_line_ids))
+        if invalid_line_ids:
+            raise serializers.ValidationError(
+                {
+                    "approved_line_item_ids": (
+                        "Some selected line items do not belong to this quote: "
+                        f"{invalid_line_ids}"
+                    )
+                }
+            )
+        invalid_service_ids = sorted(set(selected_service_ids) - set(all_service_ids))
+        if invalid_service_ids:
+            raise serializers.ValidationError(
+                {
+                    "approved_service_line_ids": (
+                        "Some selected service lines do not belong to this quote: "
+                        f"{invalid_service_ids}"
+                    )
+                }
+            )
+
+        if (
+            (all_line_ids or all_service_ids)
+            and not selected_line_ids
+            and not selected_service_ids
+        ):
+            raise serializers.ValidationError(
+                "At least one line item or service line must be approved."
+            )
+
+        return selected_line_ids, selected_service_ids
 
 
 @extend_schema(

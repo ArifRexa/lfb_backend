@@ -119,6 +119,13 @@ class QuoteLineItemSerializer(serializers.ModelSerializer):
     rule_name = serializers.CharField(
         source="pricing_rule.name", read_only=True, default=""
     )
+    color = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        max_length=128,
+    )
 
     class Meta:
         model = QuoteLineItem
@@ -169,6 +176,9 @@ class QuoteLineItemSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+    def validate_color(self, value):
+        return value or ""
 
     def get_margin_amount(self, obj):
         revenue = obj.client_unit_price * obj.quantity
@@ -649,6 +659,8 @@ class ProposalSerializer(serializers.ModelSerializer):
             "expired_at",
             "converted_at",
             "send_error",
+            "approved_line_item_ids",
+            "approved_service_line_ids",
             "expiry_date",
             "is_password_protected",
             "password",
@@ -668,6 +680,8 @@ class ProposalSerializer(serializers.ModelSerializer):
             "expired_at",
             "converted_at",
             "send_error",
+            "approved_line_item_ids",
+            "approved_service_line_ids",
             "created_at",
             "updated_at",
         ]
@@ -813,6 +827,19 @@ class ProposalRevisionSerializer(serializers.Serializer):
     comment = serializers.CharField(allow_blank=False, trim_whitespace=True)
 
 
+class ProposalPartialApprovalSerializer(serializers.Serializer):
+    approved_line_item_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+    )
+    approved_service_line_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Proposal Interview
 # ---------------------------------------------------------------------------
@@ -895,5 +922,35 @@ class ProposalInterviewSubmitSerializer(serializers.Serializer):
         if not quote_id and not client_id and not client_email:
             raise serializers.ValidationError(
                 "Provide quote_id, client_id, or client_email."
+            )
+        return attrs
+
+
+class ProposalInterviewExtractFromFirefliesSerializer(serializers.Serializer):
+    """
+    Extract partial proposal-interview answers from Fireflies meeting transcript(s).
+    Read-only — does not create an interview or proposal.
+    """
+
+    meeting_db_ids = serializers.ListField(
+        child=serializers.IntegerField(min_value=1),
+        required=False,
+        allow_empty=True,
+        default=list,
+    )
+    fireflies_ids = serializers.ListField(
+        child=serializers.CharField(max_length=100),
+        required=False,
+        allow_empty=True,
+        default=list,
+    )
+
+    def validate(self, attrs):
+        meeting_db_ids = attrs.get("meeting_db_ids") or []
+        fireflies_ids = [fid.strip() for fid in (attrs.get("fireflies_ids") or []) if fid and str(fid).strip()]
+        attrs["fireflies_ids"] = fireflies_ids
+        if not meeting_db_ids and not fireflies_ids:
+            raise serializers.ValidationError(
+                "Provide meeting_db_ids and/or fireflies_ids."
             )
         return attrs
