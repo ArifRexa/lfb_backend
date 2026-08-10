@@ -1647,11 +1647,17 @@ def process_fireflies_webhook_task(
         else:
             meeting.status = "intake_pending"
             meeting.save(update_fields=["status"])
-            _create_intake_badges_for_meeting(meeting, recorded_by)
-            logger.info(
-                f"Meeting {meeting_id} set to intake_pending, "
-                f"intake badges created for {recorded_by.id if recorded_by else 'organizer'}"
-            )
+            badge = _create_intake_badges_for_meeting(meeting, recorded_by)
+            if badge:
+                logger.info(
+                    f"Meeting {meeting_id} set to intake_pending, "
+                    f"intake badge created for user {recorded_by.id}"
+                )
+            else:
+                logger.warning(
+                    f"Meeting {meeting_id} set to intake_pending but no intake badge "
+                    f"(no matching Scout user for organizer_email={meeting.organizer_email})"
+                )
 
         return {
             "status": "success",
@@ -1673,9 +1679,16 @@ def _create_intake_badges_for_meeting(meeting, recorded_by):
 
     from ai_agents.models import ActionItemBadge
 
-    ct = ContentType.objects.get_for_model(meeting)
-    owner = recorded_by
+    if not recorded_by:
+        logger.warning(
+            "No recorded_by user for meeting %s (organizer_email=%s); "
+            "skipping intake badge creation",
+            meeting.id,
+            meeting.organizer_email,
+        )
+        return None
 
+    ct = ContentType.objects.get_for_model(meeting)
     title = meeting.title or "Untitled Meeting"
     badge = ActionItemBadge.objects.create(
         badge_type="warning",
@@ -1683,7 +1696,7 @@ def _create_intake_badges_for_meeting(meeting, recorded_by):
         rule_key="fireflies_intake",
         content_type=ct,
         object_id=meeting.pk,
-        owner=owner,
+        owner=recorded_by,
         source="fireflies",
         source_meeting=meeting,
         title=f"Intake: {title}",
@@ -1693,7 +1706,7 @@ def _create_intake_badges_for_meeting(meeting, recorded_by):
     )
     logger.info(
         "Created intake badge %s for user %s, meeting %s",
-        badge.id, owner.id if owner else "unknown", meeting.id,
+        badge.id, recorded_by.id, meeting.id,
     )
     return badge
 

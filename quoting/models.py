@@ -500,7 +500,50 @@ class QuoteLineItem(ModelMixin):
                 costs[field] = val
         return costs
 
+    def _hydrate_product_markup_base(self):
+        """
+        When a catalog product is linked and blank/item cost is unset, fill from
+        Product.unit_price (standard) or Product.unit_cost (pro bono / barter).
+        """
+        if not self.product_id:
+            return
+
+        from quoting.services.markup_basis import (
+            product_cost_component_field,
+            resolve_product_markup_base,
+        )
+
+        if not self.pricing_rule:
+            rule = PricingRule.objects.filter(
+                category=self.category, is_active=True
+            ).first()
+            if rule:
+                self.pricing_rule = rule
+
+        quote = getattr(self, "quote", None)
+        client = getattr(quote, "client", None) if quote is not None else None
+        project = getattr(quote, "project", None) if quote is not None else None
+        use_baseline = (
+            self.pricing_rule.use_baseline_cost if self.pricing_rule else True
+        )
+
+        base = resolve_product_markup_base(
+            self.product,
+            client=client,
+            project=project,
+            use_baseline=use_baseline,
+        )
+        if base is None:
+            return
+
+        field = product_cost_component_field(
+            self.pricing_rule.cost_components if self.pricing_rule else None
+        )
+        if getattr(self, field) is None:
+            setattr(self, field, base)
+
     def calculate_price(self):
+        self._hydrate_product_markup_base()
         components = self.get_component_costs()
 
         # Ensure pricing rule is set
