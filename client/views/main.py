@@ -47,6 +47,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
+from billing.constants import BillStatusChoices
 from billing.models import Bill
 from client.constants import OrderStatusChoices, ShipmentStatusChoices
 from client.filters import (
@@ -183,13 +184,21 @@ class OrderViewSet(BaseModelViewSet):
             .annotate(total_amount=Sum("total_amount"))
             .order_by("month")
         )
-
+        outstanding_invoice_sum = (
+            Bill.objects.filter(
+                client_filter,
+                due_date__lte=timezone.localdate(),
+            )
+            .exclude(status__in=[BillStatusChoices.PAID, BillStatusChoices.CANCELLED])
+            .aggregate(total=Sum("total_amount"))
+        )
         return Response(
             {
                 "in_production": order_counts["in_production"] or 0,
                 "arriving_this_week": order_counts["arriving_this_week"] or 0,
                 "needs_your_approval": task_counts["needs_your_approval"] or 0,
                 "monthly_invoice_totals": monthly_invoice_totals,
+                "outstanding_invoice_sum": outstanding_invoice_sum["total"] or Decimal("0"),
             }
         )
 
