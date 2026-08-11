@@ -144,8 +144,8 @@ class OrderViewSet(BaseModelViewSet):
             return serializer.save(client=self.request.user)
         return super().perform_create(serializer)
 
-    @decorators.action(detail=False, methods=["get"], url_path="order-summary-counts")
-    def order_summary_counts(self, request):
+    @decorators.action(detail=False, methods=["get"], url_path="summary")
+    def summary_counts(self, request):
         user = request.user
         role = getattr(user, "role", None)
 
