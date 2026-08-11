@@ -166,7 +166,7 @@ class OrderViewSet(BaseModelViewSet):
         # All metrics stay scoped to the current client or company clients.
         orders = Order.objects.filter(client_id__in=client_ids)
         tasks = Task.objects.filter(project__client_id__in=client_ids)
-        counts = orders.aggregate(
+        order_counts = orders.aggregate(
             in_production=Count(
                 "id",
                 filter=Q(
@@ -197,8 +197,8 @@ class OrderViewSet(BaseModelViewSet):
 
         return Response(
             {
-                "in_production": counts["in_production"] or 0,
-                "arriving_this_week": counts["arriving_this_week"] or 0,
+                "in_production": order_counts["in_production"] or 0,
+                "arriving_this_week": order_counts["arriving_this_week"] or 0,
                 "needs_your_approval": task_counts["needs_your_approval"] or 0,
             }
         )
