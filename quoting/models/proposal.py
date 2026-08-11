@@ -317,6 +317,7 @@ class Proposal(ModelMixin):
             return
         self.status = ProposalStatusChoices.FAILED
         self.send_error = (error_message or "Unknown error")[:4000]
+        self.failed_at = timezone.now()
 
     def mark_approved(self):
         if not self.can_approve():
