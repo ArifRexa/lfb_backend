@@ -4,7 +4,9 @@ from django.db import models
 class QuoteStatusChoices(models.TextChoices):
     DRAFT = "draft", "Draft"
     PENDING_REVIEW = "pending_review", "Pending Review"
+    SENDING = "sending", "Sending"
     SENT = "sent", "Sent to Client"
+    FAILED = "failed", "Send Failed"
     REVISION_REQUESTED = "revision_requested", "Revision Requested"
     APPROVED = "approved", "Approved"
     REJECTED = "rejected", "Rejected"

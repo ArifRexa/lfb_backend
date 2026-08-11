@@ -151,6 +151,7 @@ class QuoteViewSet(viewsets.ModelViewSet):
         if quote.status not in [
             QuoteStatusChoices.DRAFT,
             QuoteStatusChoices.PENDING_REVIEW,
+            QuoteStatusChoices.FAILED,
         ]:
             return Response(
                 {"error": f"Cannot send quote in '{quote.status}' status"},

@@ -12,7 +12,7 @@ from quoting.services.email_service import send_proposal_email
 logger = logging.getLogger(__name__)
 
 PROPOSAL_EMAIL_MAX_RETRIES = 3
-PROPOSAL_EMAIL_RETRY_DELAY_SECONDS = 30
+PROPOSAL_EMAIL_RETRY_DELAY_SECONDS = 15
 
 
 @shared_task(name="quoting.tasks.expire_old_quotes")
@@ -130,7 +130,7 @@ def send_proposal_email_task(self, proposal_id: int):
         )
         if self.request.retries >= self.max_retries:
             proposal.mark_failed(str(exc))
-            proposal.save(update_fields=["status", "send_error", "updated_at"])
+            proposal.save(update_fields=["status", "send_error", "failed_at", "updated_at"])
             logger.error(
                 "Proposal %s marked failed after %s email attempts: %s",
                 proposal_id,

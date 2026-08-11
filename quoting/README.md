@@ -35,9 +35,10 @@ This module owns quote pricing and quote lifecycle management. It stores pricing
   - `tax_amount = subtotal * tax_rate`.
   - `total = subtotal + shipping_estimate + tax_amount`.
 - Status workflow:
-  - Common path: `draft/pending_review -> sent -> approved -> converted`.
-  - Other statuses: `revision_requested`, `rejected`, `expired`.
-  - Timestamp fields (`sent_at`, `approved_at`, etc.) are set when status changes.
+  - Common path: `draft/pending_review -> sending -> sent -> approved -> converted`.
+  - Other statuses: `failed` (proposal send failed), `revision_requested`, `rejected`, `expired`.
+  - Proposal send mirrors quote status: `sending`, `sent`, and `failed`.
+  - Timestamp fields (`sent_at`, `failed_at`, `approved_at`, etc.) are set when status changes.
 
 ## API endpoints and what each endpoint does
 Base router registrations (module-local):  
@@ -52,7 +53,7 @@ Quote endpoints (`QuoteViewSet`):
 - `PATCH/PUT /quotes/{id}/`: update quote fields and optionally upsert nested line/service rows.
 - `DELETE /quotes/{id}/`: delete quote.
 - `POST /quotes/{id}/send_to_client/`:
-  - Allowed only from `draft` or `pending_review`; sets status `sent`.
+  - Allowed only from `draft`, `pending_review`, or `failed`; sets status `sent`.
 - `POST /quotes/{id}/approve/`:
   - Allowed only from `sent`; sets status `approved`.
 - `POST /quotes/{id}/reject/`: sets status `rejected`.

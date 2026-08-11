@@ -864,8 +864,12 @@ class SendQuoteToClientTool(BaseTool):
         except Quote.DoesNotExist:
             return {"error": "Quote not found", "quote_id": quote_id}
 
-        if quote.status not in [QuoteStatusChoices.DRAFT, QuoteStatusChoices.PENDING_REVIEW]:
-            return {"error": f"Cannot send quote in '{quote.status}' status. Only DRAFT or PENDING_REVIEW quotes can be sent."}
+        if quote.status not in [
+            QuoteStatusChoices.DRAFT,
+            QuoteStatusChoices.PENDING_REVIEW,
+            QuoteStatusChoices.FAILED,
+        ]:
+            return {"error": f"Cannot send quote in '{quote.status}' status. Only DRAFT, PENDING_REVIEW, or FAILED quotes can be sent."}
 
         quote.status = QuoteStatusChoices.SENT
         quote.save()
