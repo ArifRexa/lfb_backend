@@ -13,7 +13,8 @@ RULE TYPES:
   price_range    — Jana picks from min/max (hats: $11–$14)
 
 QUOTE LIFECYCLE:
-  draft → pending_review → sent → approved → converted (→ Order + PO)
+  draft → pending_review → sending → sent → approved → converted (→ Order + PO)
+                                → failed (proposal email send failed; retryable)
                                 → revision_requested → new draft revision
                                 → rejected
                                 → expired (auto via celery)
@@ -246,6 +247,7 @@ class Quote(ModelMixin):
     quote_date = models.DateField(default=timezone.now)
     expiry_date = models.DateField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
     converted_at = models.DateTimeField(null=True, blank=True)
@@ -300,6 +302,11 @@ class Quote(ModelMixin):
             ts = f"{self.status}_at"
             if hasattr(self, ts) and not getattr(self, ts):
                 setattr(self, ts, timezone.now())
+                update_fields = kwargs.get("update_fields")
+                if update_fields is not None:
+                    kwargs["update_fields"] = list(
+                        dict.fromkeys([*update_fields, ts])
+                    )
         super().save(*args, **kwargs)
         if self.pk:
             self._old_status = self.status

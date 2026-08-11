@@ -1,3 +1,5 @@
+import logging
+
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -49,6 +51,8 @@ from quoting.services.proposal_interview import (
     to_sections_array,
 )
 from quoting.tasks import send_proposal_email_task
+
+logger = logging.getLogger(__name__)
 
 
 class ProposalTemplateViewSet(viewsets.ModelViewSet):
@@ -167,16 +171,13 @@ class ProposalViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def send(self, request, pk=None):
-        import logging
-        _logger = logging.getLogger(__name__)
-
         proposal = self.get_object()
         if not proposal.can_send():
             return Response(
                 {"error": f"Cannot send proposal in '{proposal.status}' status."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if not proposal.html_design.strip():
+        if not (proposal.html_design or "").strip():
             return Response(
                 {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -184,15 +185,16 @@ class ProposalViewSet(viewsets.ModelViewSet):
 
         html = proposal.html_design or ""
         has_quote_block = (
-            "data-proposal-quote-section" in html or "class=\"line-items\"" in html
+            "data-proposal-quote-section" in html or 'class="line-items"' in html
         )
         quote_has_items = False
-        if hasattr(proposal, "quote") and proposal.quote:
+        if proposal.quote_id:
             quote_has_items = (
-                proposal.quote.line_items.exists() or proposal.quote.service_lines.exists()
+                proposal.quote.line_items.exists()
+                or proposal.quote.service_lines.exists()
             )
         if not has_quote_block and quote_has_items:
-            _logger.warning(
+            logger.warning(
                 "Proposal %s (quote %s) sent without a pricing/quote block in html_design. "
                 "The frontend Quotation block may not have been injected.",
                 proposal.pk,
@@ -208,8 +210,18 @@ class ProposalViewSet(viewsets.ModelViewSet):
         proposal_id = proposal.pk
         try:
             with transaction.atomic():
-                proposal.mark_sending()
-                proposal.save(
+                locked = Proposal.objects.select_for_update().get(pk=proposal_id)
+                if not locked.can_send():
+                    return Response(
+                        {
+                            "error": (
+                                f"Cannot send proposal in '{locked.status}' status."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                locked.mark_sending()
+                locked.save(
                     update_fields=[
                         "status",
                         "send_error",
@@ -217,11 +229,25 @@ class ProposalViewSet(viewsets.ModelViewSet):
                         "updated_at",
                     ]
                 )
-                transaction.on_commit(
-                    lambda: send_proposal_email_task.delay(proposal_id)
-                )
+                proposal = locked
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            send_proposal_email_task.delay(proposal_id)
+        except Exception as exc:
+            logger.exception(
+                "Failed to queue proposal email task (proposal_id=%s)", proposal_id
+            )
+            proposal.mark_failed(f"Failed to queue email task: {exc}")
+            proposal.save(
+                update_fields=["status", "send_error", "failed_at", "updated_at"]
+            )
+            return Response(
+                {"error": "Could not queue proposal email. Please retry."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         return Response(
             ProposalSerializer(proposal).data,
             status=status.HTTP_202_ACCEPTED,
