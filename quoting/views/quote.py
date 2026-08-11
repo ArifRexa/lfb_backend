@@ -17,18 +17,14 @@ from app.utils.ordering import CustomOrderingFilter
 from quoting.models import (
     PricingRule,
     Quote,
-    QuoteLineItem,
-    QuoteServiceLine,
     QuoteStatusChoices,
     ShippingMarkupRule,
 )
 from quoting.serializers import (
     PriceCalcRequestSerializer,
     PricingRuleSerializer,
-    QuoteLineItemSerializer,
     QuoteListSerializer,
     QuoteSerializer,
-    QuoteServiceLineSerializer,
     ShippingCalcRequestSerializer,
     ShippingMarkupRuleSerializer,
 )
@@ -105,8 +101,21 @@ from quoting.services.pricing_engine import QuoteConverter
 )
 class QuoteViewSet(viewsets.ModelViewSet):
     queryset = Quote.objects.select_related(
-        "client", "prepared_by", "project", "proposal"
-    ).prefetch_related("line_items", "line_items__pricing_rule", "service_lines")
+        "client",
+        "prepared_by",
+        "project",
+        "proposal",
+        "ship_to_address",
+        "parent_quote",
+    ).prefetch_related(
+        "line_items__product",
+        "line_items__product__parent",
+        "line_items__product__inventory_locations",
+        "line_items__product__inventory_locations__location",
+        "line_items__vendor",
+        "line_items__pricing_rule",
+        "service_lines__vendor_service",
+    )
     serializer_class = QuoteSerializer
     filter_backends = [
         DjangoFilterBackend,
@@ -149,7 +158,7 @@ class QuoteViewSet(viewsets.ModelViewSet):
             )
         quote.status = QuoteStatusChoices.SENT
         quote.save()
-        return Response(QuoteSerializer(quote).data)
+        return Response(self.get_serializer(quote).data)
 
     @action(detail=True, methods=["post"])
     def approve(self, request, pk=None):
@@ -161,21 +170,21 @@ class QuoteViewSet(viewsets.ModelViewSet):
             )
         quote.status = QuoteStatusChoices.APPROVED
         quote.save()
-        return Response(QuoteSerializer(quote).data)
+        return Response(self.get_serializer(quote).data)
 
     @action(detail=True, methods=["post"])
     def reject(self, request, pk=None):
         quote = self.get_object()
         quote.status = QuoteStatusChoices.REJECTED
         quote.save()
-        return Response(QuoteSerializer(quote).data)
+        return Response(self.get_serializer(quote).data)
 
     @action(detail=True, methods=["post"])
     def request_revision(self, request, pk=None):
         quote = self.get_object()
         quote.status = QuoteStatusChoices.REVISION_REQUESTED
         quote.save()
-        return Response(QuoteSerializer(quote).data)
+        return Response(self.get_serializer(quote).data)
 
     @action(detail=True, methods=["post"])
     def convert_to_order(self, request, pk=None):
@@ -223,7 +232,9 @@ class QuoteViewSet(viewsets.ModelViewSet):
             sl.quote = new_quote
             sl.save()
         new_quote.recalculate_totals()
-        return Response(QuoteSerializer(new_quote).data, status=status.HTTP_201_CREATED)
+        return Response(
+            self.get_serializer(new_quote).data, status=status.HTTP_201_CREATED
+        )
 
     @action(detail=True, methods=["get"], url_path="suggested-template")
     def suggested_template(self, request, pk=None):
@@ -377,50 +388,6 @@ class QuoteViewSet(viewsets.ModelViewSet):
                 "markup_amount": str(client_cost - actual),
             }
         )
-
-
-class QuoteLineItemViewSet(viewsets.ModelViewSet):
-    serializer_class = QuoteLineItemSerializer
-    filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["quote"]
-
-    def get_queryset(self):
-        return QuoteLineItem.objects.select_related("product", "vendor", "pricing_rule")
-
-    def perform_create(self, serializer):
-        instance = serializer.save()
-        instance.quote.recalculate_totals()
-
-    def perform_update(self, serializer):
-        instance = serializer.save()
-        instance.quote.recalculate_totals()
-
-    def perform_destroy(self, instance):
-        quote = instance.quote
-        instance.delete()
-        quote.recalculate_totals()
-
-
-class QuoteServiceLineViewSet(viewsets.ModelViewSet):
-    serializer_class = QuoteServiceLineSerializer
-    filter_backends = [DjangoFilterBackend]
-    filterset_fields = ["quote"]
-
-    def get_queryset(self):
-        return QuoteServiceLine.objects.select_related("vendor_service")
-
-    def perform_create(self, serializer):
-        instance = serializer.save()
-        instance.quote.recalculate_totals()
-
-    def perform_update(self, serializer):
-        instance = serializer.save()
-        instance.quote.recalculate_totals()
-
-    def perform_destroy(self, instance):
-        quote = instance.quote
-        instance.delete()
-        quote.recalculate_totals()
 
 
 class PricingRuleViewSet(viewsets.ModelViewSet):
