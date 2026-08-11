@@ -750,13 +750,18 @@ def check_badge_escalations(self):
     """
     from ai_agents.models import Badge
 
-    badges_to_check = Badge.objects.filter(
-        badge_type="blocking",
-        resolved_at__isnull=True,
-        escalated=False,
-    ).select_related("owner", "owner__superior")
+    badges_to_check = (
+        Badge.objects.filter(
+            badge_type="blocking",
+            resolved_at__isnull=True,
+            escalated=False,
+        )
+        .select_related("owner", "owner__superior")
+        .iterator(chunk_size=200)
+    )
 
     escalated_count = 0
+    skipped_no_superior = 0
     for badge in badges_to_check:
         if not badge.needs_escalation:
             continue
@@ -765,21 +770,14 @@ def check_badge_escalations(self):
         if manager and manager.is_active:
             badge.escalate(manager)
             escalated_count += 1
-            logger.info(
-                "Badge %s escalated from %s to %s",
-                badge.pk,
-                badge.owner,
-                manager,
-            )
         else:
-            logger.warning(
-                "Badge %s needs escalation but owner %s has no active superior",
-                badge.pk,
-                badge.owner,
-            )
+            skipped_no_superior += 1
 
-    if escalated_count > 0:
-        logger.info("Escalated %d blocking badges", escalated_count)
+    logger.info(
+        "Badge escalations complete: escalated=%d skipped_no_superior=%d",
+        escalated_count,
+        skipped_no_superior,
+    )
     return {"escalated": escalated_count}
 
 
@@ -1436,7 +1434,9 @@ def auto_resolve_friday_time_review_badges_task(self):
 )
 def run_time_email_mismatch_scan_task(self):
     """Badge-1: Friday 3 PM CT scan for time logged without client communications."""
-    from ai_agents.services.time_email_mismatch import run_weekly_time_email_mismatch_scan
+    from ai_agents.services.time_email_mismatch import (
+        run_weekly_time_email_mismatch_scan,
+    )
 
     result = run_weekly_time_email_mismatch_scan()
     logger.info(

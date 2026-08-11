@@ -2,7 +2,7 @@
 Shared proposal section generation for QuoteAgent tools and ProposalInterview.
 
 Canonical path:
-  compose_rules_prompt ? get_opus_llm ? compact JSON prompt ? json.loads
+  compose_rules_prompt → get_llm(fast=True) → compact JSON prompt → json.loads
 
 Callers:
   - GenerateProposalSectionsTool (quote-backed, caches for HITL create)
@@ -338,7 +338,7 @@ def generate_proposal_sections(
         "error": str | None,
       }
     """
-    from ai_agents.agents.base import get_opus_llm
+    from ai_agents.agents.base import get_llm
     from ai_agents.services.proposal_skills import compose_rules_prompt
 
     resolved_project_type = project_type or "other"
@@ -412,7 +412,7 @@ def generate_proposal_sections(
     sections: dict[str, dict[str, Any]] = {}
 
     try:
-        llm = get_opus_llm(temperature=0.4, max_tokens=6000)
+        llm = get_llm(fast=True, temperature=0.4, max_tokens=6000)
         response = llm.invoke(
             [SystemMessage(content=system), HumanMessage(content=human)]
         )

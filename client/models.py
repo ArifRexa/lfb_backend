@@ -11,6 +11,7 @@ from django.db.models import F
 from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from simple_history.models import HistoricalRecords
 
 from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelMixin
@@ -81,7 +82,7 @@ class ClientProfile(ModelMixin):
     )
 
 
-class clientAdditionalRole(ModelMixin):
+class clientShopRole(ModelMixin):
     """An additional role that can be assigned to client users."""
 
     role = models.CharField(max_length=32, help_text="Additional role name")
@@ -98,8 +99,6 @@ class AdditionalStoreInfo(ModelMixin):
         related_name="additional_store_info",
     )
     last_week_sells_info = models.JSONField(default=dict, blank=True)
-
-
 
     class Meta:
         ordering = ["store_name"]
@@ -1105,6 +1104,8 @@ class RestockSuggestion(ModelMixin):
         default=list,
         help_text="List of restock suggestion items",
     )
+
+    history = HistoricalRecords()
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
