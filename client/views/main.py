@@ -47,7 +47,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
-from client.constants import ShipmentStatusChoices
+from client.constants import OrderStatusChoices, ShipmentStatusChoices
 from client.filters import (
     BrandKitFilterSet,
     ClientProjectTimeTrackingReportFilterSet,
@@ -143,6 +143,65 @@ class OrderViewSet(BaseModelViewSet):
         ]:
             return serializer.save(client=self.request.user)
         return super().perform_create(serializer)
+
+    @decorators.action(detail=False, methods=["get"], url_path="order-summary-counts")
+    def order_summary_counts(self, request):
+        user = request.user
+        role = getattr(user, "role", None)
+
+        if (
+            role
+            in (
+                UserRoleChoices.COMPANY_ADMIN,
+                UserRoleChoices.COMPANY_MANAGER,
+            )
+            and getattr(user, "company_id", None)
+        ):
+            client_ids = User.objects.filter(
+                company_id=user.company_id,
+            ).values_list("id", flat=True)
+        else:
+            client_ids = [user.id]
+
+        # All metrics stay scoped to the current client or company clients.
+        orders = Order.objects.filter(client_id__in=client_ids)
+        tasks = Task.objects.filter(project__client_id__in=client_ids)
+        counts = orders.aggregate(
+            in_production=Count(
+                "id",
+                filter=Q(
+                    status__in=[
+                        OrderStatusChoices.PENDING,
+                        OrderStatusChoices.CONFIRMED,
+                        OrderStatusChoices.IN_PROGRESS,
+                        OrderStatusChoices.PO_RECEIVED,
+                    ]
+                ),
+            ),
+            arriving_this_week=Count(
+                "id",
+                filter=Q(status=OrderStatusChoices.CONFIRMED),
+            ),
+        )
+        task_counts = tasks.aggregate(
+            needs_your_approval=Count(
+                "id",
+                filter=Q(
+                    status__in=[
+                        TaskStatusChoices.AWAITING_APPROVAL,
+                        TaskStatusChoices.REVIEW,
+                    ]
+                ),
+            ),
+        )
+
+        return Response(
+            {
+                "in_production": counts["in_production"] or 0,
+                "arriving_this_week": counts["arriving_this_week"] or 0,
+                "needs_your_approval": task_counts["needs_your_approval"] or 0,
+            }
+        )
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
