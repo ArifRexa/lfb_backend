@@ -36,7 +36,8 @@ class RestockSuggestionViewSet(BaseModelViewSet):
             UserRoleChoices.COMPANY_ADMIN,
             UserRoleChoices.COMPANY_MANAGER,
         ]:
-            qs = qs.filter(
+            # clients see the suggestions that have been sent to them
+            qs = qs.filter(email_sent_at__isnull=False).filter(
                 status__in=[
                     RestockSuggestionStatusChoices.EMAIL_SENT,
                     RestockSuggestionStatusChoices.REVIEW,
