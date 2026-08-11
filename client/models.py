@@ -1,4 +1,3 @@
-from simple_history.models import HistoricalRecords
 import logging
 import uuid
 from datetime import timedelta
@@ -12,6 +11,7 @@ from django.db.models import F
 from django.db.models.functions import Cast, Concat
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
+from simple_history.models import HistoricalRecords
 
 from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelMixin
@@ -99,8 +99,6 @@ class AdditionalStoreInfo(ModelMixin):
         related_name="additional_store_info",
     )
     last_week_sells_info = models.JSONField(default=dict, blank=True)
-
-
 
     class Meta:
         ordering = ["store_name"]

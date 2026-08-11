@@ -434,7 +434,7 @@ def generate_standalone_proposal_content(workflow_state: dict) -> dict:
 
     from langchain_core.messages import HumanMessage, SystemMessage
 
-    from ai_agents.agents.base import get_opus_llm
+    from ai_agents.agents.base import get_llm
     from ai_agents.services.proposal_skills import compose_rules_prompt
     from ai_agents.utils.llm_content import coerce_to_text
 
@@ -508,7 +508,7 @@ def generate_standalone_proposal_content(workflow_state: dict) -> dict:
     prompt = "\n".join(prompt_parts)
 
     try:
-        llm = get_opus_llm(temperature=0.4, max_tokens=6000)
+        llm = get_llm(fast=True, temperature=0.4, max_tokens=6000)
         response = llm.invoke([SystemMessage(content=system), HumanMessage(content=prompt)])
         raw = coerce_to_text(response.content).strip()
         if raw.startswith("```"):

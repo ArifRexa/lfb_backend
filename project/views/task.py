@@ -1254,19 +1254,18 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
     @extend_schema(tags=["Task Timer"])
     @decorators.action(methods=["post"], detail=True, url_path="start-timer")
     def start_time_tracker(self, request, pk, *args, **kwargs):
-        task: Task = Task.objects.get(id=pk)
-        task.start_tracker()
-
-        today = timezone.now().date()
-
+        today = timezone.localdate()
         tracker, _ = TimeTracker.objects.get_or_create(
             date=today,
             user=request.user,
-            task=task,
+            task_id=pk,
+            defaults={
+                "started_at": timezone.now(),
+            },
         )
         tracker.start()
         # Publish real time event to Channels
-        RealtimeService.publish("task_timer_started", {"task_id": task.id})
+        RealtimeService.publish("task_timer_started", {"task_id": pk})
 
         return response.Response(
             {
@@ -1278,21 +1277,22 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
     @extend_schema(tags=["Task Timer"])
     @decorators.action(methods=["post"], detail=True, url_path="stop-timer")
     def stop_time_tracker(self, request, pk, *args, **kwargs):
-        task: Task = Task.objects.get(id=pk)
-        task.stop_tracker()
-
-        today = timezone.now().date()
-
-        tracker = TimeTracker.objects.filter(
-            date=today,
-            user=request.user,
-            task=task,
-        ).first()
+        today = timezone.localdate()
+        tracker = (
+            TimeTracker.objects.filter(
+                # date=today,
+                user=request.user,
+                task_id=pk,
+                is_active=True,
+            )
+            .order_by("-date", "-id")
+            .first()
+        )
 
         if tracker:
             tracker.stop()
             # Publish real time event to Channels
-            RealtimeService.publish("task_timer_stopped", {"task_id": task.id})
+            RealtimeService.publish("task_timer_stopped", {"task_id": pk})
 
         return response.Response(
             {
