@@ -26,7 +26,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Extract, Round
+from django.db.models.functions import Coalesce, Extract, Round, TruncMonth, TruncWeek
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -47,6 +47,7 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
+from billing.models import Bill
 from client.constants import OrderStatusChoices, ShipmentStatusChoices
 from client.filters import (
     BrandKitFilterSet,
@@ -147,25 +148,16 @@ class OrderViewSet(BaseModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="summary")
     def summary_counts(self, request):
         user = request.user
-        role = getattr(user, "role", None)
-
-        if (
-            role
-            in (
-                UserRoleChoices.COMPANY_ADMIN,
-                UserRoleChoices.COMPANY_MANAGER,
-            )
-            and getattr(user, "company_id", None)
-        ):
-            client_ids = User.objects.filter(
-                company_id=user.company_id,
-            ).values_list("id", flat=True)
+        if not user.company_id:
+            client_filter = Q(client_id=user.id)
+            task_filter = Q(project__client_id=user.id)
         else:
-            client_ids = [user.id]
+            client_filter = Q(client__company_id=user.company_id)
+            task_filter = Q(project__client__company_id=user.company_id)
 
         # All metrics stay scoped to the current client or company clients.
-        orders = Order.objects.filter(client_id__in=client_ids)
-        tasks = Task.objects.filter(project__client_id__in=client_ids)
+        orders = Order.objects.filter(client_filter)
+        tasks = Task.objects.filter(task_filter)
         order_counts = orders.aggregate(
             in_production=Count(
                 "id",
@@ -180,19 +172,16 @@ class OrderViewSet(BaseModelViewSet):
             ),
             arriving_this_week=Count(
                 "id",
-                filter=Q(status=OrderStatusChoices.CONFIRMED),
+                filter=Q(confirmed_at__isnull=False),
             ),
         )
-        task_counts = tasks.aggregate(
-            needs_your_approval=Count(
-                "id",
-                filter=Q(
-                    status__in=[
-                        TaskStatusChoices.AWAITING_APPROVAL,
-                        TaskStatusChoices.REVIEW,
-                    ]
-                ),
-            ),
+        task_counts = tasks.aggregate(needs_your_approval=Count(Q(status=TaskStatusChoices.REVIEW)))
+        monthly_invoice_totals = (
+            Bill.objects.filter(client_filter)
+            .annotate(month=TruncMonth("bill_date"))
+            .values("month")
+            .annotate(total_amount=Sum("total_amount"))
+            .order_by("month")
         )
 
         return Response(
@@ -200,6 +189,94 @@ class OrderViewSet(BaseModelViewSet):
                 "in_production": order_counts["in_production"] or 0,
                 "arriving_this_week": order_counts["arriving_this_week"] or 0,
                 "needs_your_approval": task_counts["needs_your_approval"] or 0,
+                "monthly_invoice_totals": monthly_invoice_totals,
+            }
+        )
+
+    @decorators.action(detail=False, methods=["get"], url_path="sales-by-location")
+    def sales_by_location(self, request):
+        """What each store sold (via Bill totals), week by week for the last 8 weeks."""
+        user = request.user
+        if not user.company_id:
+            client_filter = Q(client_id=user.id)
+            locations_qs = User.objects.filter(id=user.id)
+        else:
+            client_filter = Q(client__company_id=user.company_id)
+            locations_qs = User.objects.filter(
+                company_id=user.company_id,
+                role=UserRoleChoices.CLIENT,
+            )
+
+        today = timezone.localdate()
+        this_week_start = today - timedelta(days=today.weekday())
+        window_start = this_week_start - timedelta(weeks=7)
+        week_ending = this_week_start + timedelta(days=6)
+        week_starts = [window_start + timedelta(weeks=i) for i in range(8)]
+
+        weekly_rows = (
+            Bill.objects.filter(client_filter, bill_date__gte=window_start)
+            .annotate(week=TruncWeek("bill_date"))
+            .values("client_id", "week")
+            .annotate(total_amount=Sum("total_amount"))
+            .order_by("client_id", "week")
+        )
+
+        totals_by_client_week: dict[int, dict[date, Decimal]] = {}
+        for row in weekly_rows:
+            week_value = row["week"]
+            if hasattr(week_value, "date"):
+                week_value = week_value.date()
+            amount = row["total_amount"] or Decimal("0")
+            if not isinstance(amount, Decimal):
+                amount = Decimal(str(getattr(amount, "amount", amount)))
+            client_id = row["client_id"]
+            totals_by_client_week.setdefault(client_id, {})[week_value] = amount
+
+        def _money(amount: Decimal) -> str:
+            return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+        def _change_pct(this_week: Decimal, last_week: Decimal) -> float | None:
+            if last_week == 0:
+                return None
+            pct = (this_week - last_week) / last_week * Decimal("100")
+            return float(pct.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+        locations = []
+        company_this_week = Decimal("0")
+        company_last_week = Decimal("0")
+
+        for client in locations_qs.only("id", "name", "additional_info"):
+            week_map = totals_by_client_week.get(client.id, {})
+            last_8_weeks = [week_map.get(week_start, Decimal("0")) for week_start in week_starts]
+            this_week = last_8_weeks[-1]
+            last_week = last_8_weeks[-2]
+            company_this_week += this_week
+            company_last_week += last_week
+
+            additional_info = client.additional_info or {}
+            location_name = additional_info.get("toast_store_identifier") or client.name
+
+            locations.append(
+                {
+                    "client_id": client.id,
+                    "location": location_name,
+                    "last_8_weeks": [_money(amount) for amount in last_8_weeks],
+                    "this_week": _money(this_week),
+                    "last_week": _money(last_week),
+                    "change_pct": _change_pct(this_week, last_week),
+                }
+            )
+
+        locations.sort(key=lambda row: Decimal(row["this_week"]), reverse=True)
+
+        return Response(
+            {
+                "week_ending": week_ending.isoformat(),
+                "this_week_total": _money(company_this_week),
+                "last_week_total": _money(company_last_week),
+                "change_pct": _change_pct(company_this_week, company_last_week),
+                "location_count": len(locations),
+                "locations": locations,
             }
         )
 
