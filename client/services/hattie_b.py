@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from collections import defaultdict
+from typing import Iterable
 
 import pandas as pd
 from django.core.files.storage import default_storage
@@ -11,9 +12,10 @@ from django.db.models import F, Q, Sum
 from django.utils import timezone
 from pydantic import BaseModel
 
+from client.constants import RestockSuggestionStatusChoices
 from client.lookups import get_hattie_b_company_id
 from client.models import RestockSuggestion
-from client.schemas import RestockSuggestionItem
+from client.schemas import RestockSuggestionItem, RestockSuggestionItemList
 from inventory.models import FinishedProduct
 from inventory.services.shopify_pull_inventory import pull_shopify_inventory_quantities
 from user.models import ClientUser
@@ -62,7 +64,7 @@ def get_clients_mapped_by_toast_store_identifier():
     return clients_mapped_by_toast_store_identifier
 
 
-def get_products_in_inventory(mapped_products: dict) -> dict:
+def get_products_in_inventory(toast_product_identifiers: Iterable[str]) -> dict:
     """Look up Hattie B finished products by Toast product identifier.
 
     Filters company-scoped ``FinishedProduct`` rows whose
@@ -86,7 +88,7 @@ def get_products_in_inventory(mapped_products: dict) -> dict:
         FinishedProduct.objects.filter(is_active=True)
         .filter(Q(company_id=company_id) | Q(client__company_id=company_id))
         .filter(
-            additional_info__toast_product_identifier__in=mapped_products.keys(),
+            additional_info__toast_product_identifier__in=toast_product_identifiers,
         )
         .values(
             "id",
@@ -217,7 +219,9 @@ def _build_suggestion_quantity(
     return quantity_suggested, quantity_suggested
 
 
-def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
+def build_restock_suggestions_for_current_data(
+    df: pd.DataFrame, skipped_toast_product_identifiers: list[str] = []
+):
     """
     Returns a dictionary of client user ids mapped to a dictionary of product information.
     i.e. {
@@ -231,10 +235,8 @@ def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
         }
     }
     """
-    mapped_products = get_mapped_pmix_data(df, skip_items)
-    mapped_products_by_toast_product_identifier = get_products_in_inventory(
-        mapped_products
-    )
+    mapped_products = get_mapped_pmix_data(df, skipped_toast_product_identifiers)
+
     clients_mapped_by_toast_store_identifier = (
         get_clients_mapped_by_toast_store_identifier()
     )
@@ -251,34 +253,110 @@ def map_products_to_stores(df: pd.DataFrame, skip_items: list[str] = []):
             if pd.isna(qty) or qty <= 0:
                 continue
 
-            inventory_product = mapped_products_by_toast_product_identifier.get(
-                item_name, {}
-            )  # if product found in inventory
-
-            quantity_suggested, quantity_reserved = _build_suggestion_quantity(
-                inventory_product, int(qty)
-            )
-            if quantity_suggested is None:
-                continue
+            qty = int(qty)
 
             suggestion_data = RestockSuggestionItem(
                 toast_product_identifier=item_name,
-                product_id=inventory_product.get("id"),
-                product_name=inventory_product.get("display_name")
-                or inventory_product.get("name")
-                or item_name,
-                quantity_sold=int(qty),
-                quantity_suggested=quantity_suggested,
-                quantity_accepted=quantity_suggested,
-                image=inventory_product.get("image"),
-                minimum_order_quantity=inventory_product.get("minimum_order_quantity"),
-                quantity_reserved=quantity_reserved,
+                quantity_sold=qty,
+                quantity_suggested=qty,
+                quantity_accepted=qty,
             )
             by_store.setdefault(
                 (clients_mapped_by_toast_store_identifier.get(store_name)), []
             ).append(suggestion_data)
 
     return by_store
+
+
+def build_restock_suggestions_for_old_data():
+    qs = RestockSuggestion.objects.filter(
+        status=RestockSuggestionStatusChoices.REJECTED,
+    )
+
+    return {
+        client_id: [RestockSuggestionItem(**item) for item in items]
+        for client_id, items in qs.values_list("client_id", "items").iterator()
+    }
+
+
+def merge_restock_suggestions_for_current_and_old_data(
+    new_restock_suggestions: dict[int, list[RestockSuggestionItem]],
+    old_restock_suggestions: dict[int, list[RestockSuggestionItem]],
+):
+
+    merged_by_client = {}
+
+    client_ids = set(new_restock_suggestions) | set(old_restock_suggestions)
+
+    for client_id in client_ids:
+        combined = (
+            new_restock_suggestions.get(client_id, [])
+            or [] + old_restock_suggestions.get(client_id, [])
+            or []
+        )
+
+        grouped = {}
+        for item in combined:
+            key = item.product_id or item.toast_product_identifier
+            if key not in grouped:
+                grouped[key] = item.model_copy(deep=True)
+            else:
+                grouped[key].quantity_sold += item.quantity_sold or 0
+                grouped[key].quantity_suggested += item.quantity_suggested or 0
+        merged_by_client[client_id] = RestockSuggestionItemList(list(grouped.values()))
+    return merged_by_client
+
+
+def load_compound_restock_suggestions_with_product_information(
+    compound_restock_suggestions: dict[int, RestockSuggestionItemList],
+):
+    toast_product_identifiers = set(
+        item.toast_product_identifier.strip()
+        for items in compound_restock_suggestions.values()
+        for item in items.root
+    )
+    mapped_products_by_toast_product_identifier = get_products_in_inventory(
+        toast_product_identifiers
+    )
+
+    result: dict[int, RestockSuggestionItemList] = {}
+    for client_id, items in compound_restock_suggestions.items():
+        enriched = []
+        for item in items.root:
+            toast_product_identifier = item.toast_product_identifier.strip()
+            if (
+                toast_product_identifier
+                not in mapped_products_by_toast_product_identifier
+            ):
+                enriched.append(item.model_copy(deep=True))
+                continue
+
+            matched_product = mapped_products_by_toast_product_identifier[
+                toast_product_identifier
+            ]
+            quantity_suggested, quantity_reserved = _build_suggestion_quantity(
+                matched_product,
+                item.quantity_suggested,
+            )
+            if quantity_suggested is None:
+                continue
+
+            copy = item.model_copy(deep=True)
+            copy.product_id = matched_product.get("id")
+            copy.product_name = matched_product.get(
+                "display_name"
+            ) or matched_product.get("name")
+            copy.image = matched_product.get("image")
+            copy.minimum_order_quantity = matched_product.get("minimum_order_quantity")
+            copy.quantity_suggested = quantity_suggested
+            copy.quantity_reserved = quantity_reserved
+            copy.quantity_accepted = quantity_suggested
+            enriched.append(copy)
+
+        if enriched:
+            result[client_id] = RestockSuggestionItemList(enriched)
+
+    return result
 
 
 def create_restock_suggestions_from_pmix_data(
@@ -288,15 +366,27 @@ def create_restock_suggestions_from_pmix_data(
     reservation_deltas: dict[int, int] = defaultdict(int)
     restock_suggestions = []
 
-    # pull Shopify inventory quantities to get the most up to date inventory
+    # try:
+    #     # pull Shopify inventory quantities to get the most up to date shopify inventory
+    #     pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
+    # except Exception as e:
+    #     logger.error(f"Error pulling shopify inventory: {e}")
 
-    try:
-        pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
-    except Exception as e:
-        logger.error(f"Error pulling shopify inventory: {e}")
+    new_restock_suggestions = build_restock_suggestions_for_current_data(
+        df, skip_items
+    )  # restock suggestions built for current data
+    old_restock_suggestions = build_restock_suggestions_for_old_data()
 
-    by_store = map_products_to_stores(df, skip_items)
-    for client_id, items in by_store.items():
+    compound_restock_suggestions = merge_restock_suggestions_for_current_and_old_data(
+        new_restock_suggestions, old_restock_suggestions
+    )
+    loaded_compound_restock_suggestions = (
+        load_compound_restock_suggestions_with_product_information(
+            compound_restock_suggestions
+        )
+    )
+
+    for client_id, items in loaded_compound_restock_suggestions.items():
         serialized_items = []
         for item in items:
             data = item.model_dump()
