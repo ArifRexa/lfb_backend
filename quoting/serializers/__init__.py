@@ -18,6 +18,8 @@ from .quote import (
 )
 from .proposal import (
     MerchItemMiniSerializer,
+    ProposalFromFirefliesSerializer,
+    ProposalFromMarkdownSerializer,
     ProposalInterviewDetailSerializer,
     ProposalInterviewExtractFromFirefliesSerializer,
     ProposalInterviewSubmitSerializer,
@@ -48,6 +50,8 @@ __all__ = [
     "VendorMiniSerializer",
     "VendorServiceMiniSerializer",
     "MerchItemMiniSerializer",
+    "ProposalFromFirefliesSerializer",
+    "ProposalFromMarkdownSerializer",
     "ProposalInterviewDetailSerializer",
     "ProposalInterviewExtractFromFirefliesSerializer",
     "ProposalInterviewSubmitSerializer",

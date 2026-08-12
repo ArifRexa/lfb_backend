@@ -2,6 +2,8 @@ from django.urls import path
 from rest_framework.routers import DefaultRouter
 from quoting.views import (
     PricingRuleViewSet,
+    ProposalFromFirefliesView,
+    ProposalFromMarkdownView,
     ProposalInterviewDetailView,
     ProposalInterviewExtractFromFirefliesView,
     ProposalInterviewSchemaView,
@@ -47,6 +49,16 @@ urlpatterns = [
         "proposal-interviews/<int:pk>/",
         ProposalInterviewDetailView.as_view(),
         name="proposal-interview-detail",
+    ),
+    path(
+        "proposals/from-fireflies/",
+        ProposalFromFirefliesView.as_view(),
+        name="proposal-from-fireflies",
+    ),
+    path(
+        "proposals/from-markdown/",
+        ProposalFromMarkdownView.as_view(),
+        name="proposal-from-markdown",
     ),
     *router.urls,
     path(
