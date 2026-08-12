@@ -273,10 +273,10 @@ def build_restock_suggestions_for_old_data():
         status=RestockSuggestionStatusChoices.REJECTED,
     )
 
-    return {
-        client_id: [RestockSuggestionItem(**item) for item in items]
-        for client_id, items in qs.values_list("client_id", "items").iterator()
-    }
+    old_by_client = defaultdict(list)
+    for client_id, items in qs.values_list("client_id", "items").iterator():
+        old_by_client[client_id].extend(RestockSuggestionItem(**item) for item in items)
+    return old_by_client
 
 
 def merge_restock_suggestions_for_current_and_old_data(
@@ -289,20 +289,19 @@ def merge_restock_suggestions_for_current_and_old_data(
     client_ids = set(new_restock_suggestions) | set(old_restock_suggestions)
 
     for client_id in client_ids:
-        combined = (
-            new_restock_suggestions.get(client_id, [])
-            or [] + old_restock_suggestions.get(client_id, [])
-            or []
+        combined = list(new_restock_suggestions.get(client_id) or []) + list(
+            old_restock_suggestions.get(client_id) or []
         )
 
         grouped = {}
         for item in combined:
-            key = item.product_id or item.toast_product_identifier
+            key = item.toast_product_identifier.strip()
             if key not in grouped:
                 grouped[key] = item.model_copy(deep=True)
             else:
-                grouped[key].quantity_sold += item.quantity_sold or 0
-                grouped[key].quantity_suggested += item.quantity_suggested or 0
+                entry = grouped[key]
+                entry.quantity_suggested += item.quantity_suggested
+
         merged_by_client[client_id] = RestockSuggestionItemList(list(grouped.values()))
     return merged_by_client
 
