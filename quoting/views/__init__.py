@@ -4,6 +4,8 @@ from .quote import (
     ShippingMarkupRuleViewSet,
 )
 from .proposal import (
+    ProposalFromFirefliesView,
+    ProposalFromMarkdownView,
     ProposalInterviewDetailView,
     ProposalInterviewExtractFromFirefliesView,
     ProposalInterviewSchemaView,
@@ -18,6 +20,8 @@ __all__ = [
     "PricingRuleViewSet",
     "QuoteViewSet",
     "ShippingMarkupRuleViewSet",
+    "ProposalFromFirefliesView",
+    "ProposalFromMarkdownView",
     "ProposalInterviewDetailView",
     "ProposalInterviewExtractFromFirefliesView",
     "ProposalInterviewSchemaView",
