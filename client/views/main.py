@@ -148,7 +148,7 @@ class OrderViewSet(BaseModelViewSet):
         return super().perform_create(serializer)
 
     @decorators.action(detail=False, methods=["get"], url_path="summary")
-    def summary_counts(self, request):
+    def summary(self, request):
         user = request.user
         if not user.company_id:
             client_filter = Q(client_id=user.id)
@@ -193,6 +193,8 @@ class OrderViewSet(BaseModelViewSet):
             .exclude(status__in=[BillStatusChoices.PAID, BillStatusChoices.CANCELLED])
             .aggregate(total=Sum("total_amount"))
         )
+        all_locations =  User.objects.filter(company_id=request.user.company_id, role=UserRoleChoices.CLIENT).count()
+
         return Response(
             {
                 "in_production": order_counts["in_production"] or 0,
@@ -200,6 +202,7 @@ class OrderViewSet(BaseModelViewSet):
                 "needs_your_approval": task_counts["needs_your_approval"] or 0,
                 "monthly_invoice_totals": monthly_invoice_totals,
                 "outstanding_invoice_sum": outstanding_invoice_sum["total"] or Decimal("0"),
+                "all_locations": all_locations,
             }
         )
 
