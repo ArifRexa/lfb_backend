@@ -12,15 +12,17 @@ This module owns quote pricing and quote lifecycle management. It stores pricing
   - `QuoteLineItem` product lines with component costs and calculated client pricing.
   - `QuoteServiceLine` service lines with markup from vendor rate to client rate.
 - API surface:
-  - `QuoteViewSet`, `QuoteLineItemViewSet`, `QuoteServiceLineViewSet`, `PricingRuleViewSet`, `ShippingMarkupRuleViewSet`.
+  - `QuoteViewSet`, `PricingRuleViewSet`, `ShippingMarkupRuleViewSet`.
 - Async housekeeping:
   - Celery task `quoting.tasks.expire_old_quotes`.
 - Admin configuration for quote editing and rule management.
 
 ## Main data flow
-- Create/update quote via `QuoteSerializer`:
-  - Accepts nested `line_items_data` and `service_lines_data`.
-  - Replaces all existing nested rows on update when those arrays are provided.
+- Create/update quote via `QuoteSerializer` (same nested write pattern as `client/orders`):
+  - Accepts nested `line_items` and `service_lines` on the same field used for reads.
+  - Write FKs as IDs (`client`, `product`, `vendor`, `pricing_rule`); reads return nested objects.
+  - Line-item `product` uses inventory `MiniProductSerializer` (same shape as order items).
+  - Upserts nested rows by `id` when provided; omits recreate rows that are no longer sent.
   - Recalculates quote totals after nested writes.
 - Line-level pricing:
   - `QuoteLineItem.save()` calls `calculate_price()`.
@@ -33,26 +35,25 @@ This module owns quote pricing and quote lifecycle management. It stores pricing
   - `tax_amount = subtotal * tax_rate`.
   - `total = subtotal + shipping_estimate + tax_amount`.
 - Status workflow:
-  - Common path: `draft/pending_review -> sent -> approved -> converted`.
-  - Other statuses: `revision_requested`, `rejected`, `expired`.
-  - Timestamp fields (`sent_at`, `approved_at`, etc.) are set when status changes.
+  - Common path: `draft/pending_review -> sending -> sent -> approved -> converted`.
+  - Other statuses: `failed` (proposal send failed), `revision_requested`, `rejected`, `expired`.
+  - Proposal send mirrors quote status: `sending`, `sent`, and `failed`.
+  - Timestamp fields (`sent_at`, `failed_at`, `approved_at`, etc.) are set when status changes.
 
 ## API endpoints and what each endpoint does
 Base router registrations (module-local):  
 - `/quotes/`
-- `/quote-line-items/`
-- `/quote-service-lines/`
 - `/pricing-rules/`
 - `/shipping-markup-rules/`
 
 Quote endpoints (`QuoteViewSet`):
 - `GET /quotes/`: list quotes with nested line/service data (`QuoteListSerializer`).
-- `POST /quotes/`: create quote (supports nested line/service create arrays).
+- `POST /quotes/`: create quote with nested `line_items` / `service_lines` (FKs as IDs, same pattern as `POST /orders/`).
 - `GET /quotes/{id}/`: quote detail (`QuoteSerializer`).
-- `PATCH/PUT /quotes/{id}/`: update quote fields and optionally replace nested line/service rows.
+- `PATCH/PUT /quotes/{id}/`: update quote fields and optionally upsert nested line/service rows.
 - `DELETE /quotes/{id}/`: delete quote.
 - `POST /quotes/{id}/send_to_client/`:
-  - Allowed only from `draft` or `pending_review`; sets status `sent`.
+  - Allowed only from `draft`, `pending_review`, or `failed`; sets status `sent`.
 - `POST /quotes/{id}/approve/`:
   - Allowed only from `sent`; sets status `approved`.
 - `POST /quotes/{id}/reject/`: sets status `rejected`.
@@ -69,16 +70,6 @@ Quote endpoints (`QuoteViewSet`):
   - Uses first active `PricingRule` for category.
 - `POST /quotes/calculate_shipping/`:
   - Shipping markup preview only; no persistence.
-
-Quote line item endpoints (`QuoteLineItemViewSet`):
-- Full CRUD at `/quote-line-items/`.
-- Filter by `quote`.
-- On create/update/delete, parent quote totals are recalculated.
-
-Quote service line endpoints (`QuoteServiceLineViewSet`):
-- Full CRUD at `/quote-service-lines/`.
-- Filter by `quote`.
-- On create/update/delete, parent quote totals are recalculated.
 
 Pricing/shipping rule endpoints:
 - `/pricing-rules/`: CRUD over active pricing rules only (`queryset = is_active=True`).
@@ -142,7 +133,7 @@ Pricing/shipping rule endpoints:
 - Quote code generation risk:
   - `Quote.generate_code()` uses `max(id) + 1`; concurrent creates can race before DB uniqueness resolves.
 - Nested update behavior:
-  - Updating quote with `line_items_data` or `service_lines_data` deletes all existing rows and recreates them (IDs/history not preserved).
+  - Updating quote with `line_items` or `service_lines` upserts by `id` and deletes rows that were not sent.
 - Pricing preview mismatch:
   - `/quotes/calculate_price/` computes displayed `assembled_cost` as sum of all non-zero provided components, while persisted line item calculation can restrict to rule `cost_components`.
 - Conversion grouping behavior:

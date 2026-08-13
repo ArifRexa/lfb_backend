@@ -1,3 +1,5 @@
+import logging
+
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -28,6 +30,8 @@ from quoting.models import (
     ProposalTemplate,
 )
 from quoting.serializers import (
+    ProposalFromFirefliesSerializer,
+    ProposalFromMarkdownSerializer,
     ProposalInterviewDetailSerializer,
     ProposalInterviewExtractFromFirefliesSerializer,
     ProposalInterviewSubmitSerializer,
@@ -49,6 +53,8 @@ from quoting.services.proposal_interview import (
     to_sections_array,
 )
 from quoting.tasks import send_proposal_email_task
+
+logger = logging.getLogger(__name__)
 
 
 class ProposalTemplateViewSet(viewsets.ModelViewSet):
@@ -116,9 +122,10 @@ class ProposalViewSet(viewsets.ModelViewSet):
         AudienceFilter,
     ]
     filterset_fields = ["quote", "status", "client"]
-    search_fields = ["client_email", "title", "id", "status"]
+    search_fields = ["code", "client_email", "title", "id", "status"]
     ordering_fields = [
         "id",
+        "code",
         "client_email",
         "status",
         "expiry_date",
@@ -167,16 +174,13 @@ class ProposalViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def send(self, request, pk=None):
-        import logging
-        _logger = logging.getLogger(__name__)
-
         proposal = self.get_object()
         if not proposal.can_send():
             return Response(
                 {"error": f"Cannot send proposal in '{proposal.status}' status."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if not proposal.html_design.strip():
+        if not (proposal.html_design or "").strip():
             return Response(
                 {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -184,15 +188,16 @@ class ProposalViewSet(viewsets.ModelViewSet):
 
         html = proposal.html_design or ""
         has_quote_block = (
-            "data-proposal-quote-section" in html or "class=\"line-items\"" in html
+            "data-proposal-quote-section" in html or 'class="line-items"' in html
         )
         quote_has_items = False
-        if hasattr(proposal, "quote") and proposal.quote:
+        if proposal.quote_id:
             quote_has_items = (
-                proposal.quote.line_items.exists() or proposal.quote.service_lines.exists()
+                proposal.quote.line_items.exists()
+                or proposal.quote.service_lines.exists()
             )
         if not has_quote_block and quote_has_items:
-            _logger.warning(
+            logger.warning(
                 "Proposal %s (quote %s) sent without a pricing/quote block in html_design. "
                 "The frontend Quotation block may not have been injected.",
                 proposal.pk,
@@ -208,8 +213,18 @@ class ProposalViewSet(viewsets.ModelViewSet):
         proposal_id = proposal.pk
         try:
             with transaction.atomic():
-                proposal.mark_sending()
-                proposal.save(
+                locked = Proposal.objects.select_for_update().get(pk=proposal_id)
+                if not locked.can_send():
+                    return Response(
+                        {
+                            "error": (
+                                f"Cannot send proposal in '{locked.status}' status."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                locked.mark_sending()
+                locked.save(
                     update_fields=[
                         "status",
                         "send_error",
@@ -217,11 +232,25 @@ class ProposalViewSet(viewsets.ModelViewSet):
                         "updated_at",
                     ]
                 )
-                transaction.on_commit(
-                    lambda: send_proposal_email_task.delay(proposal_id)
-                )
+                proposal = locked
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            send_proposal_email_task.delay(proposal_id)
+        except Exception as exc:
+            logger.exception(
+                "Failed to queue proposal email task (proposal_id=%s)", proposal_id
+            )
+            proposal.mark_failed(f"Failed to queue email task: {exc}")
+            proposal.save(
+                update_fields=["status", "send_error", "failed_at", "updated_at"]
+            )
+            return Response(
+                {"error": "Could not queue proposal email. Please retry."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         return Response(
             ProposalSerializer(proposal).data,
             status=status.HTTP_202_ACCEPTED,
@@ -623,3 +652,210 @@ class ProposalInterviewSubmitView(APIView):
             payload,
             status=status.HTTP_201_CREATED if not result.get("already_exists") else status.HTTP_200_OK,
         )
+
+
+def _meeting_context_text(meeting) -> str:
+    body = (meeting.transcript_text or "").strip()
+    if body:
+        return body
+    summary = (meeting.summary or "").strip()
+    if summary:
+        return f"[SUMMARY ONLY — no full transcript]\n{summary}"
+    return ""
+
+
+def _load_fireflies_meeting(*, meeting_db_id=None, fireflies_id: str = ""):
+    from integration.models.fireflies import FirefliesMeeting
+
+    if meeting_db_id:
+        meeting = FirefliesMeeting.objects.filter(pk=meeting_db_id).first()
+        if meeting is None:
+            return None, f"meeting_db_id not found: {meeting_db_id}"
+        return meeting, None
+    meeting = FirefliesMeeting.objects.filter(fireflies_id=fireflies_id).first()
+    if meeting is None:
+        return None, f"fireflies_id not found: {fireflies_id}"
+    return meeting, None
+
+
+def _resolve_client_and_quote_for_transcript(
+    *,
+    quote_id=None,
+    client_id=None,
+    client_email: str = "",
+):
+    """Resolve quote/client without touching ProposalInterview."""
+    from quoting.models import Quote
+    from user.constants import UserRoleChoices
+    from user.models import User
+
+    quote = None
+    client = None
+    email = (client_email or "").strip()
+
+    if quote_id:
+        quote = (
+            Quote.objects.select_related("client", "prepared_by")
+            .prefetch_related("line_items", "service_lines")
+            .filter(id=quote_id)
+            .first()
+        )
+        if quote is None:
+            raise ValueError(f"Quote {quote_id} not found")
+        client = quote.client
+        if not email and client is not None:
+            email = client.email or ""
+        if not email:
+            raise ValueError("Quote has no client email — provide client_email.")
+        return client, quote, email
+
+    if client_id:
+        client = User.objects.filter(id=client_id, role=UserRoleChoices.CLIENT).first()
+        if client is None:
+            client = User.objects.filter(id=client_id).first()
+        if client is None:
+            raise ValueError(f"Client {client_id} not found")
+        email = email or (client.email or "")
+        if not email:
+            raise ValueError("client_email is required when the client has no email.")
+        return client, None, email
+
+    if not email:
+        raise ValueError("Provide quote_id, client_id, or client_email.")
+    client = User.objects.filter(role=UserRoleChoices.CLIENT, email__iexact=email).first()
+    return client, None, email
+
+
+class ProposalFromFirefliesView(APIView):
+    """POST /api/v1/quoting/proposals/from-fireflies/ — generate sections only (no Proposal)."""
+
+    @extend_schema(
+        summary="Generate proposal sections from a Fireflies meeting transcript",
+        description=(
+            "Loads stored FirefliesMeeting transcript_text (or summary fallback), generates "
+            "proposal sections via generate_proposal_sections (same path as proposal-interviews/"
+            "submit). Returns generated_sections and sections for frontend review. Does NOT "
+            "create quoting.Proposal or ProposalInterview."
+        ),
+        request=ProposalFromFirefliesSerializer,
+        responses={201: dict, 400: dict},
+    )
+    def post(self, request):
+        from quoting.services.proposal_from_transcript import (
+            generate_proposal_sections_from_transcript,
+        )
+
+        serializer = ProposalFromFirefliesSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        meeting, err = _load_fireflies_meeting(
+            meeting_db_id=data.get("meeting_db_id"),
+            fireflies_id=data.get("fireflies_id") or "",
+        )
+        if err:
+            return Response({"success": False, "error": err}, status=status.HTTP_400_BAD_REQUEST)
+
+        context = _meeting_context_text(meeting)
+        if not context:
+            return Response(
+                {
+                    "success": False,
+                    "error": "Selected meeting has no transcript or summary yet",
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            client, quote, email = _resolve_client_and_quote_for_transcript(
+                quote_id=data.get("quote_id"),
+                client_id=data.get("client_id"),
+                client_email=data.get("client_email") or "",
+            )
+        except ValueError as exc:
+            return Response({"success": False, "error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        title = (data.get("title") or "").strip() or (meeting.title or "").strip()
+        result = generate_proposal_sections_from_transcript(
+            transcript_text=context,
+            client=client,
+            client_email=email,
+            title=title,
+            project_type=data.get("project_type") or "other",
+            quote=quote,
+        )
+        if result.get("error") or result.get("success") is False:
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+
+        result["meeting_db_id"] = meeting.pk
+        result["fireflies_id"] = meeting.fireflies_id
+        return Response(result, status=status.HTTP_201_CREATED)
+
+
+class ProposalFromMarkdownView(APIView):
+    """POST /api/v1/quoting/proposals/from-markdown/ — generate sections only (no Proposal)."""
+
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        summary="Generate proposal sections from an uploaded Markdown transcript",
+        description=(
+            "Accepts multipart/form-data with a .md file. File contents are passed directly "
+            "to generate_proposal_sections. Returns generated_sections and sections for frontend "
+            "review. Does NOT create quoting.Proposal or ProposalInterview."
+        ),
+        request=ProposalFromMarkdownSerializer,
+        responses={201: dict, 400: dict},
+    )
+    def post(self, request):
+        from pathlib import Path
+
+        from quoting.services.proposal_from_transcript import (
+            generate_proposal_sections_from_transcript,
+        )
+
+        serializer = ProposalFromMarkdownSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        uploaded = data["file"]
+
+        try:
+            raw = uploaded.read()
+            text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+        except UnicodeDecodeError:
+            return Response(
+                {"success": False, "error": "File must be valid UTF-8 text"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        text = (text or "").strip()
+        if not text:
+            return Response(
+                {"success": False, "error": "Transcript file is empty"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            client, quote, email = _resolve_client_and_quote_for_transcript(
+                quote_id=data.get("quote_id"),
+                client_id=data.get("client_id"),
+                client_email=data.get("client_email") or "",
+            )
+        except ValueError as exc:
+            return Response({"success": False, "error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        title = (data.get("title") or "").strip()
+        if not title:
+            title = Path(getattr(uploaded, "name", "") or "").stem.strip()
+
+        result = generate_proposal_sections_from_transcript(
+            transcript_text=text,
+            client=client,
+            client_email=email,
+            title=title,
+            project_type=data.get("project_type") or "other",
+            quote=quote,
+        )
+        if result.get("error") or result.get("success") is False:
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_201_CREATED)

@@ -25,6 +25,7 @@ extra_task_modules = [
     "ai_agents.vault.tasks",
     "project.tasks",
     "purchase_order.tasks",
+    "quoting.tasks",
 ]
 
 for module in extra_task_modules:

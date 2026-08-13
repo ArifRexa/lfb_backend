@@ -3,7 +3,6 @@ from .quote import (
     PriceCalcRequestSerializer,
     PricingRuleMiniSerializer,
     PricingRuleSerializer,
-    ProductMiniSerializer,
     ProjectMiniSerializer,
     QuoteLineItemSerializer,
     QuoteListSerializer,
@@ -18,6 +17,8 @@ from .quote import (
 )
 from .proposal import (
     MerchItemMiniSerializer,
+    ProposalFromFirefliesSerializer,
+    ProposalFromMarkdownSerializer,
     ProposalInterviewDetailSerializer,
     ProposalInterviewExtractFromFirefliesSerializer,
     ProposalInterviewSubmitSerializer,
@@ -35,7 +36,6 @@ __all__ = [
     "PriceCalcRequestSerializer",
     "PricingRuleMiniSerializer",
     "PricingRuleSerializer",
-    "ProductMiniSerializer",
     "ProjectMiniSerializer",
     "QuoteLineItemSerializer",
     "QuoteListSerializer",
@@ -48,6 +48,8 @@ __all__ = [
     "VendorMiniSerializer",
     "VendorServiceMiniSerializer",
     "MerchItemMiniSerializer",
+    "ProposalFromFirefliesSerializer",
+    "ProposalFromMarkdownSerializer",
     "ProposalInterviewDetailSerializer",
     "ProposalInterviewExtractFromFirefliesSerializer",
     "ProposalInterviewSubmitSerializer",

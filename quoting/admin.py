@@ -32,7 +32,17 @@ class QuoteAdmin(admin.ModelAdmin):
     list_filter = ["status", "quote_date"]
     search_fields = ["code", "title", "client__name"]
     inlines = [QuoteLineItemInline, QuoteServiceLineInline]
-    readonly_fields = ["code", "subtotal", "tax_amount", "total"]
+    readonly_fields = [
+        "code",
+        "subtotal",
+        "tax_amount",
+        "total",
+        "sent_at",
+        "failed_at",
+        "approved_at",
+        "rejected_at",
+        "converted_at",
+    ]
     raw_id_fields = ["client", "project", "prepared_by", "converted_order", "parent_quote", "ship_to_address"]
     list_select_related = ["client", "project", "prepared_by"]
 
@@ -90,7 +100,7 @@ class ConversionInterviewAdmin(admin.ModelAdmin):
 @admin.register(Proposal)
 class ProposalAdmin(admin.ModelAdmin):
     list_display = [
-        "id",
+        "code",
         "title",
         "quote",
         "client",
@@ -102,8 +112,9 @@ class ProposalAdmin(admin.ModelAdmin):
         "created_at",
     ]
     list_filter = ["status"]
-    search_fields = ["title", "client_email", "quote__code", "public_token"]
+    search_fields = ["code", "title", "client_email", "quote__code", "public_token"]
     readonly_fields = [
+        "code",
         "public_token",
         "password_encrypted",
         "html_design",
