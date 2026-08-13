@@ -12,6 +12,7 @@ from django.db import transaction
 from django.db.models import (
     Case,
     Count,
+    DecimalField,
     DurationField,
     ExpressionWrapper,
     F,
@@ -202,92 +203,60 @@ class OrderViewSet(BaseModelViewSet):
             }
         )
 
-    @decorators.action(detail=False, methods=["get"], url_path="sales-by-location")
+    @decorators.action(
+        detail=False,
+        methods=["get"],
+        url_path="sales-by-location",
+    )
     def sales_by_location(self, request):
-        """What each store sold (via Bill totals), week by week for the last 8 weeks."""
-        user = request.user
-        if not user.company_id:
-            client_filter = Q(client_id=user.id)
-            locations_qs = User.objects.filter(id=user.id)
-        else:
-            client_filter = Q(client__company_id=user.company_id)
-            locations_qs = User.objects.filter(
-                company_id=user.company_id,
-                role=UserRoleChoices.CLIENT,
-            )
-
         today = timezone.localdate()
-        this_week_start = today - timedelta(days=today.weekday())
-        window_start = this_week_start - timedelta(weeks=7)
-        week_ending = this_week_start + timedelta(days=6)
-        week_starts = [window_start + timedelta(weeks=i) for i in range(8)]
+        current_week_start = today - timedelta(days=today.weekday())
 
-        weekly_rows = (
-            Bill.objects.filter(client_filter, bill_date__gte=window_start)
-            .annotate(week=TruncWeek("bill_date"))
-            .values("client_id", "week")
-            .annotate(total_amount=Sum("total_amount"))
-            .order_by("client_id", "week")
-        )
+        money_field = DecimalField(max_digits=18, decimal_places=3)
+        week_annotations = {}
 
-        totals_by_client_week: dict[int, dict[date, Decimal]] = {}
-        for row in weekly_rows:
-            week_value = row["week"]
-            if hasattr(week_value, "date"):
-                week_value = week_value.date()
-            amount = row["total_amount"] or Decimal("0")
-            if not isinstance(amount, Decimal):
-                amount = Decimal(str(getattr(amount, "amount", amount)))
-            client_id = row["client_id"]
-            totals_by_client_week.setdefault(client_id, {})[week_value] = amount
+        for week_no in range(1, 9):
+            week_start = current_week_start - timedelta(weeks=week_no)
+            week_end = week_start + timedelta(weeks=1)
 
-        def _money(amount: Decimal) -> str:
-            return str(amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-
-        def _change_pct(this_week: Decimal, last_week: Decimal) -> float | None:
-            if last_week == 0:
-                return None
-            pct = (this_week - last_week) / last_week * Decimal("100")
-            return float(pct.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
-
-        locations = []
-        company_this_week = Decimal("0")
-        company_last_week = Decimal("0")
-
-        for client in locations_qs.only("id", "name", "additional_info"):
-            week_map = totals_by_client_week.get(client.id, {})
-            last_8_weeks = [week_map.get(week_start, Decimal("0")) for week_start in week_starts]
-            this_week = last_8_weeks[-1]
-            last_week = last_8_weeks[-2]
-            company_this_week += this_week
-            company_last_week += last_week
-
-            additional_info = client.additional_info or {}
-            location_name = additional_info.get("toast_store_identifier") or client.name
-
-            locations.append(
-                {
-                    "client_id": client.id,
-                    "location": location_name,
-                    "last_8_weeks": [_money(amount) for amount in last_8_weeks],
-                    "this_week": _money(this_week),
-                    "last_week": _money(last_week),
-                    "change_pct": _change_pct(this_week, last_week),
-                }
+            week_annotations[f"week_{week_no}_sum"] = Coalesce(
+                Sum(
+                    "bills__total_amount",
+                    filter=Q(
+                        bills__bill_date__gte=week_start,
+                        bills__bill_date__lt=week_end,
+                    ),
+                ),
+                Value(Decimal("0.000")),
+                output_field=money_field,
             )
 
-        locations.sort(key=lambda row: Decimal(row["this_week"]), reverse=True)
-
-        return Response(
-            {
-                "week_ending": week_ending.isoformat(),
-                "this_week_total": _money(company_this_week),
-                "last_week_total": _money(company_last_week),
-                "change_pct": _change_pct(company_this_week, company_last_week),
-                "location_count": len(locations),
-                "locations": locations,
-            }
+        clients = (
+            User.objects.filter(company_id=request.user.company_id, role=UserRoleChoices.CLIENT)
+            .values("id", "name")
+            .annotate(**week_annotations)
+            .annotate(
+                change_percentage=Case(
+                    When(week_2_sum=0, then=Value(None)),
+                    default=ExpressionWrapper(
+                        (F("week_1_sum") - F("week_2_sum"))
+                        / F("week_2_sum")
+                        * Value(Decimal("100")),
+                        output_field=DecimalField(
+                            max_digits=18,
+                            decimal_places=3,
+                        ),
+                    ),
+                    output_field=DecimalField(
+                        max_digits=18,
+                        decimal_places=3,
+                    ),
+                )
+            )
+            .order_by("id")
         )
+
+        return Response(clients)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
