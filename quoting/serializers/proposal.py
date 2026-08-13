@@ -124,6 +124,7 @@ class ProposalSerializer(serializers.ModelSerializer):
         model = Proposal
         fields = [
             "id",
+            "code",
             "public_token",
             "quote",
             "quote_code",
@@ -153,6 +154,7 @@ class ProposalSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "code",
             "public_token",
             "status",
             "revision_comment",
@@ -282,6 +284,7 @@ class ProposalListSerializer(serializers.ModelSerializer):
         model = Proposal
         fields = [
             "id",
+            "code",
             "quote",
             "quote_code",
             "client",

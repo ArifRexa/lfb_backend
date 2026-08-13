@@ -223,6 +223,7 @@ class QuoteNestedProposalSerializer(serializers.ModelSerializer):
         model = Proposal
         fields = [
             "id",
+            "code",
             "public_token",
             "client_email",
             "status",
@@ -236,6 +237,7 @@ class QuoteNestedProposalSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "code",
             "public_token",
             "client_email",
             "status",

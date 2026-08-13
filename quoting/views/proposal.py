@@ -120,9 +120,10 @@ class ProposalViewSet(viewsets.ModelViewSet):
         AudienceFilter,
     ]
     filterset_fields = ["quote", "status", "client"]
-    search_fields = ["client_email", "title", "id", "status"]
+    search_fields = ["code", "client_email", "title", "id", "status"]
     ordering_fields = [
         "id",
+        "code",
         "client_email",
         "status",
         "expiry_date",

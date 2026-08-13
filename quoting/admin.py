@@ -100,7 +100,7 @@ class ConversionInterviewAdmin(admin.ModelAdmin):
 @admin.register(Proposal)
 class ProposalAdmin(admin.ModelAdmin):
     list_display = [
-        "id",
+        "code",
         "title",
         "quote",
         "client",
@@ -112,8 +112,9 @@ class ProposalAdmin(admin.ModelAdmin):
         "created_at",
     ]
     list_filter = ["status"]
-    search_fields = ["title", "client_email", "quote__code", "public_token"]
+    search_fields = ["code", "title", "client_email", "quote__code", "public_token"]
     readonly_fields = [
+        "code",
         "public_token",
         "password_encrypted",
         "html_design",
