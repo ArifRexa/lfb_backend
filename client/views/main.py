@@ -191,7 +191,7 @@ class OrderViewSet(BaseModelViewSet):
                 due_date__lte=timezone.localdate(),
             )
             .exclude(status__in=[BillStatusChoices.PAID, BillStatusChoices.CANCELLED])
-            .aggregate(total=Sum("total_amount"))
+            .aggregate(total=Sum("total_amount"), count=Count("id"),)
         )
         all_locations =  User.objects.filter(company_id=request.user.company_id, role=UserRoleChoices.CLIENT).count()
 
@@ -202,6 +202,7 @@ class OrderViewSet(BaseModelViewSet):
                 "needs_your_approval": task_counts["needs_your_approval"] or 0,
                 "monthly_invoice_totals": monthly_invoice_totals,
                 "outstanding_invoice_sum": outstanding_invoice_sum["total"] or Decimal("0"),
+                "outstanding_invoice_count": outstanding_invoice_sum["count"] or 0,
                 "all_locations": all_locations,
             }
         )
