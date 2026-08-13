@@ -259,8 +259,25 @@ class OrderViewSet(BaseModelViewSet):
             )
             .order_by("id")
         )
+        total_sum_and_percentage_diff = clients.aggregate(
+            total_week_1_sum=Coalesce(Sum("week_1_sum"), Value(Decimal("0.000"))),
+            total_week_2_sum=Coalesce(Sum("week_2_sum"), Value(Decimal("0.000"))),
+            total_diff = F("total_week_1_sum") - F("total_week_2_sum"),
+            total_percentage_diff = Case(
+                When(total_week_2_sum=0, then=Value(None)),
+                default=ExpressionWrapper(
+                    (F("total_week_1_sum") - F("total_week_2_sum"))
+                    / F("total_week_2_sum")
+                    * Value(Decimal("100")),
+                    output_field=DecimalField(
+                        max_digits=18,
+                        decimal_places=3,
+                    ),
+                ),
+            )
+        )
 
-        return Response(clients)
+        return Response({"location": clients, "total_diff": total_sum_and_percentage_diff["total_diff"], "total_percentage_diff": total_sum_and_percentage_diff["total_percentage_diff"]})
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
