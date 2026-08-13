@@ -150,7 +150,7 @@ class OrderViewSet(BaseModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="summary")
     def summary(self, request):
         user = request.user
-        if not user.role==UserRoleChoices.CLIENT:
+        if user.role==UserRoleChoices.CLIENT:
             client_filter = Q(client_id=user.id)
             task_filter = Q(project__client_id=user.id)
         else:
