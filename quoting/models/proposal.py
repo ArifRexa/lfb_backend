@@ -87,7 +87,7 @@ class Proposal(ModelMixin):
         limit_choices_to={"role": "client"},
         related_name="quoting_proposals",
     )
-    code = models.CharField(max_length=32, unique=True, blank=True)
+    code = models.CharField(max_length=32, unique=True, blank=True, null=True)
     title = models.CharField(max_length=500, blank=True, default="")
     client_email = models.EmailField()
     html_design = models.TextField(blank=True, default="")
@@ -162,20 +162,14 @@ class Proposal(ModelMixin):
     def __str__(self):
         return f"{self.code or f'Proposal {self.pk}'} ({self.status}) — {self.client_email}"
 
-    @classmethod
-    def generate_code(cls):
-        latest = cls.objects.aggregate(max_id=models.Max("id")).get("max_id") or 0
-        return f"PROP-{latest + 1:05d}"
+    def generate_code(self):
+        return f"PROP-{self.pk:05d}"
 
     def save(self, *args, **kwargs):
-        if not self.code:
-            self.code = self.generate_code()
-            update_fields = kwargs.get("update_fields")
-            if update_fields is not None:
-                kwargs["update_fields"] = list(
-                    dict.fromkeys([*update_fields, "code"])
-                )
         super().save(*args, **kwargs)
+        if self.pk and not self.code:
+            self.code = self.generate_code()
+            super().save(update_fields=["code"])
 
     @property
     def display_title(self) -> str:
