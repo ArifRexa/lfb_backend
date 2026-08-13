@@ -17,18 +17,14 @@ from client.serializers.order import (
     OrderMiniSerializer,
     OrderSerializer,
 )
+from client.serializers.restock_suggestion import (
+    RestockSuggestionSerializer,
+    SalesReportUploadSerializer,
+)
 from client.serializers.shipment import (
     ShipmentItemSerializer,
     ShipmentMiniSerializer,
     ShipmentSerializer,
-)
-from client.services.hattie_b import (
-    create_restock_suggestions_from_pmix_csv as hattie_b_create_restock_suggestions_from_pmix_csv,
-)
-from client.services.restock_suggestion import (
-    ACTIVE_RESTOCK_STATUSES,
-    release_restock_item_reservations,
-    sync_restock_item_reservations,
 )
 from project.constants import TaskStatusChoices
 from project.models import Project, Task
@@ -54,6 +50,7 @@ __all__ = [
     "ShipmentSerializer",
     "ShipmentMiniSerializer",
     "RestockSuggestionSerializer",
+    "SalesReportUploadSerializer",
 ]
 
 User = get_user_model()
@@ -75,25 +72,6 @@ class AdditionalStoreInfoSerializer(serializers.ModelSerializer):
             "last_week_sells_info",
             "updated_at",
         ]
-
-
-class SalesReportUploadSerializer(serializers.Serializer):
-    file = serializers.FileField(
-        required=True,
-        help_text="Hattie B's sales report in .xlsx or .csv format.",
-    )
-
-    def validate_file(self, value):
-        if not value.name.lower().endswith((".csv")):
-            raise serializers.ValidationError("File must have .csv extension.")
-        if value.size > 10 * 1024 * 1024:
-            raise serializers.ValidationError("File size must not exceed 10 MB.")
-        return value
-
-    def create(self, validated_data):
-        uploaded_file = validated_data["file"]
-        created_data = hattie_b_create_restock_suggestions_from_pmix_csv(uploaded_file)
-        return RestockSuggestionSerializer(created_data, many=True).data
 
 
 class BrandKitSerializer(BaseModelSerializer):
@@ -324,64 +302,3 @@ class ClientProjectTaskTimerElapsedSerializer(serializers.Serializer):
     id = serializers.IntegerField(read_only=True)
     name = serializers.CharField(read_only=True)
     timer_elapsed = serializers.DurationField(read_only=True)
-
-
-class RestockSuggestionSerializer(BaseModelSerializer):
-    client_name = serializers.CharField(source="client.name", read_only=True)
-    client_email = serializers.EmailField(source="client.email", read_only=True)
-    items = serializers.ListField(child=serializers.DictField())
-
-    representor_serializers = {"customer_order": OrderMiniSerializer}
-
-    class Meta:
-        model = RestockSuggestion
-        fields = "__all__"
-        read_only_fields = [
-            "customer_order",
-            "pending_at",
-            "review_at",
-            "approved_at",
-            "rejected_at",
-            "email_sent_at",
-        ]
-
-    def validate_status(self, value):
-        request = self.context.get("request")
-        # if the user is a client, company admin, or company manager, the approval status becomes client approved
-        if (
-            request
-            and request.user
-            and request.user.role
-            in [
-                UserRoleChoices.CLIENT,
-                UserRoleChoices.COMPANY_ADMIN,
-                UserRoleChoices.COMPANY_MANAGER,
-            ]
-        ):
-            if value == RestockSuggestionStatusChoices.APPROVED:
-                return RestockSuggestionStatusChoices.CLIENT_APPROVED
-        return value
-
-    @transaction.atomic
-    def update(self, instance, validated_data):
-        items = validated_data.get("items")
-        new_status = validated_data.get("status", instance.status)
-
-        if items is not None and instance.status in ACTIVE_RESTOCK_STATUSES:
-            items = sync_restock_item_reservations(instance.items, items)
-            validated_data["items"] = items
-
-        if new_status in {
-            RestockSuggestionStatusChoices.APPROVED,
-            RestockSuggestionStatusChoices.REJECTED,
-        }:
-            items_to_release = (
-                validated_data["items"]
-                if "items" in validated_data
-                else instance.items
-            )
-            validated_data["items"] = release_restock_item_reservations(
-                items_to_release
-            )
-
-        return super().update(instance, validated_data)

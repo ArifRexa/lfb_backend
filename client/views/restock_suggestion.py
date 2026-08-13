@@ -13,6 +13,7 @@ from client.constants import RestockSuggestionStatusChoices
 from client.filters import RestockSuggestionFilterSet
 from client.models import RestockSuggestion
 from client.serializers import RestockSuggestionSerializer
+from client.serializers.restock_suggestion import RestockSuggestionListSerializer
 from client.services.sales_report_email import (
     send_low_quantity_rejection_email,
     send_restock_suggestion_email,
@@ -27,6 +28,10 @@ class RestockSuggestionViewSet(BaseModelViewSet):
     search_fields = ["client__name", "client__email"]
     ordering = ["-id"]
     audience_lookups = client_company_audience_lookups("client")
+
+    action_serializers = {
+        "list": RestockSuggestionListSerializer,
+    }
 
     def get_queryset(self):
         qs = super().get_queryset()
