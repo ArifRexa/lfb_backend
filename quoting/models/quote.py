@@ -205,7 +205,7 @@ class Quote(ModelMixin):
         related_name="prepared_quotes",
     )
 
-    code = models.CharField(max_length=32, unique=True, blank=True)
+    code = models.CharField(max_length=32, unique=True, blank=True, null=True)
     title = models.CharField(max_length=512, default="", blank=True)
     notes = models.TextField(default="", blank=True, help_text="Internal notes")
     client_message = models.TextField(
@@ -286,14 +286,10 @@ class Quote(ModelMixin):
     def __str__(self):
         return f"{self.code} - {self.client.name} - ${self.total}"
 
-    @classmethod
-    def generate_code(cls):
-        latest = cls.objects.aggregate(max_id=models.Max("id")).get("max_id") or 0
-        return f"QT-{latest + 1:05d}"
+    def generate_code(self):
+        return f"QT-{self.pk:05d}"
 
     def save(self, *args, **kwargs):
-        if not self.code:
-            self.code = self.generate_code()
         if not self.expiry_date:
             self.expiry_date = (
                 self.quote_date or timezone.now().date()
@@ -308,6 +304,9 @@ class Quote(ModelMixin):
                         dict.fromkeys([*update_fields, ts])
                     )
         super().save(*args, **kwargs)
+        if self.pk and not self.code:
+            self.code = self.generate_code()
+            super().save(update_fields=["code"])
         if self.pk:
             self._old_status = self.status
 
