@@ -416,6 +416,18 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                                 )
                             else:
                                 proposal.refresh_from_db()
+                    else:
+                        from quoting.services.fanout import ProposalApprovalFanOut
+
+                        fan_result = ProposalApprovalFanOut.execute(proposal)
+                        if not fan_result.get("success"):
+                            logger.warning(
+                                "Standalone proposal %s approved but project fan-out failed: %s",
+                                proposal.pk,
+                                fan_result.get("error"),
+                            )
+                        else:
+                            proposal.refresh_from_db()
                 elif action == "reject":
                     proposal.mark_rejected()
                     proposal.save()

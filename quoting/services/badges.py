@@ -5,11 +5,12 @@ from rest_framework.exceptions import ValidationError
 
 from ai_agents.models import Badge, BadgeType
 from user.constants import UserRoleChoices
-from user.lookups import get_jana_user
+from user.lookups import get_caroline_user, get_jana_user, get_michael_user
 from user.models import User
 
 RULE_KEY_PROPOSAL_APPROVED_READY = "proposal_approved_ready"
 RULE_KEY_CONVERSION_QA_PENDING = "conversion_qa_pending"
+RULE_KEY_STANDALONE_PROPOSAL_APPROVED = "standalone_proposal_approved"
 
 
 def _resolve_jana():
@@ -124,6 +125,70 @@ def create_proposal_approved_badge(proposal, quote, client_order, purchase_order
             },
         )
         badge.routed_to.set([jana])
+        return badge
+    except Exception:
+        return None
+
+
+def _resolve_michael():
+    try:
+        return get_michael_user()
+    except ValidationError:
+        return None
+
+
+def _resolve_caroline():
+    try:
+        return get_caroline_user()
+    except ValidationError:
+        return None
+
+
+def create_standalone_proposal_approved_badge(proposal, project):
+    """INFO badge for Michael and Caroline after a no-quote proposal is approved."""
+    try:
+        if not project:
+            return None
+
+        michael = _resolve_michael()
+        caroline = _resolve_caroline()
+        recipients = [user for user in (michael, caroline) if user]
+        if not recipients:
+            return None
+
+        owner = recipients[0]
+        ct = ContentType.objects.get_for_model(project)
+        if Badge.objects.filter(
+            content_type=ct,
+            object_id=project.pk,
+            rule_key=RULE_KEY_STANDALONE_PROPOSAL_APPROVED,
+            resolved_at__isnull=True,
+        ).exists():
+            return None
+
+        client = proposal.client
+        client_name = (
+            getattr(client, "name", None)
+            or (proposal.client_email or "").strip()
+            or "client"
+        )
+
+        badge = Badge.objects.create(
+            badge_type=BadgeType.INFO,
+            content_type=ct,
+            object_id=project.pk,
+            description=(
+                f"Proposal approved (no quote): {proposal.display_title} for {client_name}. "
+                f"Project created — review and plan next steps."
+            ),
+            rule_key=RULE_KEY_STANDALONE_PROPOSAL_APPROVED,
+            owner=owner,
+            resolution_data={
+                "proposal_id": proposal.pk,
+                "project_id": project.pk,
+            },
+        )
+        badge.routed_to.set(recipients)
         return badge
     except Exception:
         return None
