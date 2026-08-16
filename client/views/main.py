@@ -160,7 +160,7 @@ class OrderViewSet(BaseModelViewSet):
         elif user.role == UserRoleChoices.CLIENT:
             client_filter = Q(client_id=user.id)
             task_filter = Q(project__client_id=user.id)
-            
+
         else:
             client_filter = Q(client__company_id=user.company_id)
             task_filter = Q(project__client__company_id=user.company_id)
@@ -182,7 +182,7 @@ class OrderViewSet(BaseModelViewSet):
             ),
             arriving_this_week=Count(
                 "id",
-                filter=Q(confirmed_at__isnull=False),
+                filter=Q(delivered_at__isnull=False),
             ),
         )
         task_counts = tasks.aggregate(
