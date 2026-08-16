@@ -3,7 +3,7 @@ from pydantic import BaseModel, RootModel
 
 class CustomItemSchema(BaseModel):
     name: str
-    size: str = ""
+    size: str | None = ""
     color: str = ""
     quantity: int = 1
     sku: str = ""
@@ -34,3 +34,17 @@ class RestockSuggestionItemList(RootModel):
 
     def __iter__(self):
         return iter(self.root)
+
+
+class EndCustomerAddressSchema(BaseModel):
+    name: str = ""
+    phone: str = ""
+    email: str = ""
+    address_line1: str = ""
+    address_line2: str = ""
+    city: str = ""
+    state: str = ""
+    postal_code: str = ""
+    country: str = ""
+    latitude: float = 0.0
+    longitude: float = 0.0

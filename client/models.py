@@ -21,7 +21,11 @@ from client.constants import (
     RestockSuggestionStatusChoices,
     ShipmentStatusChoices,
 )
-from client.schemas import CustomItemListSchema, RestockSuggestionItemList
+from client.schemas import (
+    CustomItemListSchema,
+    EndCustomerAddressSchema,
+    RestockSuggestionItemList,
+)
 from inventory.models import Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
@@ -651,6 +655,16 @@ class Order(ModelMixin):
         related_name="+",
     )
     order_date = models.DateField(null=True, blank=True, default=timezone.localdate)
+    end_customer_address = SchemaField(
+        schema=EndCustomerAddressSchema,
+        blank=True,
+        null=True,
+        help_text=(
+            "Destination of the client's end customer (e.g. Shopify buyer). "
+            "Stored as JSON so we do not create an Address record. "
+            "Use ship_to_address for the client's own saved addresses."
+        ),
+    )
 
     shopify_order_id = models.CharField(max_length=255, blank=True, default="")
     custom_items = SchemaField(

@@ -152,7 +152,7 @@ class OrderViewSet(BaseModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="summary")
     def summary(self, request):
         user = request.user
-        if user.role==UserRoleChoices.CLIENT:
+        if user.role == UserRoleChoices.CLIENT:
             client_filter = Q(client_id=user.id)
             task_filter = Q(project__client_id=user.id)
         else:
@@ -210,7 +210,8 @@ class OrderViewSet(BaseModelViewSet):
                 "arriving_this_week": order_counts["arriving_this_week"] or 0,
                 "needs_your_approval": task_counts["needs_your_approval"] or 0,
                 "monthly_invoice_totals": monthly_invoice_totals,
-                "outstanding_invoice_sum": outstanding_invoice_sum["total"] or Decimal("0"),
+                "outstanding_invoice_sum": outstanding_invoice_sum["total"]
+                or Decimal("0"),
                 "outstanding_invoice_count": outstanding_invoice_sum["count"] or 0,
                 "total_location": len(all_locations),
                 "all_locations": all_locations,
@@ -246,7 +247,9 @@ class OrderViewSet(BaseModelViewSet):
             )
 
         clients = (
-            User.objects.filter(company_id=request.user.company_id, role=UserRoleChoices.CLIENT)
+            User.objects.filter(
+                company_id=request.user.company_id, role=UserRoleChoices.CLIENT
+            )
             .values("id", "name")
             .annotate(**week_annotations)
             .annotate(
@@ -272,8 +275,8 @@ class OrderViewSet(BaseModelViewSet):
         total_sum_and_percentage_diff = clients.aggregate(
             total_week_1_sum=Coalesce(Sum("week_1_sum"), Value(Decimal("0.000"))),
             total_week_2_sum=Coalesce(Sum("week_2_sum"), Value(Decimal("0.000"))),
-            total_diff = F("total_week_1_sum") - F("total_week_2_sum"),
-            total_percentage_diff = Case(
+            total_diff=F("total_week_1_sum") - F("total_week_2_sum"),
+            total_percentage_diff=Case(
                 When(total_week_2_sum=0, then=Value(None)),
                 default=ExpressionWrapper(
                     (F("total_week_1_sum") - F("total_week_2_sum"))
@@ -284,10 +287,18 @@ class OrderViewSet(BaseModelViewSet):
                         decimal_places=3,
                     ),
                 ),
-            )
+            ),
         )
 
-        return Response({"location": clients, "total_diff": total_sum_and_percentage_diff["total_diff"], "total_percentage_diff": total_sum_and_percentage_diff["total_percentage_diff"]})
+        return Response(
+            {
+                "location": clients,
+                "total_diff": total_sum_and_percentage_diff["total_diff"],
+                "total_percentage_diff": total_sum_and_percentage_diff[
+                    "total_percentage_diff"
+                ],
+            }
+        )
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -469,7 +480,12 @@ class OrderViewSet(BaseModelViewSet):
     def listen_shopify_callback(self, request):
         headers = request.headers
         shopify_store_code = headers.get("x-shopify-shop-domain")
+        if shopify_store_code.endswith(".myshopify.com"):
+            shopify_store_code = shopify_store_code.split(".")[0]
         data = request.data
+        with open(".temp/shopify_callback.json", "w") as f:
+            json.dump(data, f)
+            f.write("\n")
 
         topic_type = headers.get("x-shopify-topic")
         if topic_type == "orders/create":
