@@ -1319,7 +1319,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
         user = request.user
         if user.role not in [
             UserRoleChoices.COMPANY_ADMIN,
-            UserRoleChoices.SUPER_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
         ]:
             raise PermissionDenied("Only company admins can access this endpoint")
 
