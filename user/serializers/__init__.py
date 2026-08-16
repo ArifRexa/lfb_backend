@@ -169,12 +169,12 @@ class PartialUserCreationSerializer(BaseModelSerializer):
             )
             .values_list("email", flat=True)
         )
-        send_mail(
-            subject="New User Registration",
-            message=f"A new user by the username {user.username} has been registered on the platform. Please review and activate their account.",
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=list(admin_emails),
-        )
+        # send_mail(
+        #     subject="New User Registration",
+        #     message=f"A new user by the username {user.username} has been registered on the platform. Please review and activate their account.",
+        #     from_email=settings.DEFAULT_FROM_EMAIL,
+        #     recipient_list=list(admin_emails),
+        # )
         return user
 
 
