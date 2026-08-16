@@ -179,7 +179,11 @@ class OrderViewSet(BaseModelViewSet):
                 filter=Q(confirmed_at__isnull=False),
             ),
         )
-        task_counts = tasks.aggregate(needs_your_approval=Count(Q(status=TaskStatusChoices.REVIEW)))
+        task_counts = tasks.aggregate(
+            needs_your_approval=Count(
+                "id", filter=Q(status=TaskStatusChoices.REVIEW)
+            )
+        )
         monthly_invoice_totals = (
             Bill.objects.filter(client_filter)
             .annotate(month=TruncMonth("bill_date"))
