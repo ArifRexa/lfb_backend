@@ -40,7 +40,7 @@ class OrderFilterSet(BaseModelFilterSet):
 
     class Meta:
         model = Order
-        fields = ["client", "is_confirmed", "project"]
+        fields = ["client", "is_confirmed", "project", "status"]
 
 
 class OrderItemFilterSet(BaseModelFilterSet):
