@@ -2,6 +2,8 @@
 Proposal Approval Fan-Out
 
 When a client approves a Proposal via the public token endpoint, this service:
+
+Quoted proposals:
 1. Ensures the linked Quote is in APPROVED status
 2. Calls QuoteConverter.convert_to_order() atomically (CO + POs per vendor).
    The converter auto-creates a Project when the quote has none.
@@ -9,6 +11,10 @@ When a client approves a Proposal via the public token endpoint, this service:
 4. Auto-applies task template (PROD-8) when quote type is inferable
 5. Creates an INFO badge for Jana: project ready for production planning
 6. Emails the client a thank-you / "order in production" confirmation
+
+No-quote proposals:
+1. Auto-creates a Project
+2. Creates an INFO badge routed to Michael and Caroline
 
 Called from PublicProposalViewSet after Proposal.mark_approved().
 """
@@ -38,12 +44,7 @@ class ProposalApprovalFanOut:
         from quoting.services.pricing_engine import QuoteConverter
 
         if proposal.quote_id is None:
-            return {
-                "success": True,
-                "skipped": True,
-                "proposal_id": proposal.pk,
-                "reason": "no_linked_quote",
-            }
+            return ProposalApprovalFanOut._execute_standalone(proposal)
 
         quote = proposal.quote
 
@@ -129,6 +130,76 @@ class ProposalApprovalFanOut:
             "order_id": client_order.pk,
             "purchase_order_count": len(purchase_orders),
         }
+
+    @staticmethod
+    def _execute_standalone(proposal) -> dict:
+        """Create a project + Michael/Caroline badges for a no-quote approval.
+
+        Does not create CO/POs, conversion Q&A, task templates, or client
+        confirmation email — those require a linked quote.
+        """
+        from quoting.services.badges import create_standalone_proposal_approved_badge
+
+        try:
+            project = ProposalApprovalFanOut._create_project_for_standalone_proposal(
+                proposal
+            )
+        except Exception as exc:
+            logger.error(
+                "Standalone proposal fan-out failed for proposal %s: %s",
+                proposal.pk,
+                exc,
+            )
+            return {"success": False, "error": str(exc)}
+
+        proposal_id = proposal.pk
+        project_id = project.pk
+
+        def _notify():
+            from project.models.project import Project
+            from quoting.models import Proposal
+
+            p = Proposal.objects.select_related("client").get(pk=proposal_id)
+            created_project = Project.objects.get(pk=project_id)
+            create_standalone_proposal_approved_badge(p, created_project)
+
+        transaction.on_commit(_notify)
+
+        logger.info(
+            "Standalone proposal fan-out complete: proposal=%s project=%s",
+            proposal.pk,
+            project.pk,
+        )
+        return {
+            "success": True,
+            "standalone": True,
+            "proposal_id": proposal.pk,
+            "project_id": project.pk,
+        }
+
+    @staticmethod
+    def _create_project_for_standalone_proposal(proposal):
+        """Create a Project after a no-quote proposal is approved."""
+        from project.constants import ProjectStatusChoices
+        from project.models.project import Project
+
+        title = proposal.display_title
+        code = proposal.code or f"#{proposal.pk}"
+        project = Project.objects.create(
+            name=title[:255],
+            client=proposal.client,
+            status=ProjectStatusChoices.APPROVED_BY_OWNER,
+            description=(
+                f"Auto-created from proposal {code} approval (no linked quote)."
+            ),
+        )
+        logger.info(
+            "Auto-created project '%s' (id=%s) for standalone proposal %s",
+            project.name,
+            project.pk,
+            code,
+        )
+        return project
 
     @staticmethod
     def ensure_project_for_quote(quote):

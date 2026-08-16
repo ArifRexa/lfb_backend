@@ -96,6 +96,8 @@ from purchase_order.models import OrderVendorService as POService
 from user.constants import UserRoleChoices
 from user.models import Address, User
 from user.serializers import UserBasicInfoSerializer
+from client.models import RestockSuggestion
+from client.models import Product
 
 User = get_user_model()
 
@@ -178,7 +180,9 @@ class OrderViewSet(BaseModelViewSet):
             ),
         )
         task_counts = tasks.aggregate(
-            needs_your_approval=Count(Q(status=TaskStatusChoices.REVIEW))
+            needs_your_approval=Count(
+                "id", filter=Q(status=TaskStatusChoices.REVIEW)
+            )
         )
         monthly_invoice_totals = (
             Bill.objects.filter(client_filter)
@@ -870,6 +874,61 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
         if page is not None:
             return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
+
+    @decorators.action(
+        detail=True,
+        methods=["get"],
+        url_path="client_dashboard_summary",
+    )
+    def client_dashboard_summary(self, request, pk=None):
+        client = self.get_object()
+        one_week_ago = timezone.now() - timedelta(days=7)
+        order_counts = Order.objects.filter(
+            client=client,
+            is_active=True,
+        ).aggregate(
+            packing_now=Count(
+                "id",
+                filter=Q(status=OrderStatusChoices.IN_DELIVERY),
+            ),
+            arriving_this_week=Count(
+                "id",
+                filter=Q(status=OrderStatusChoices.CONFIRMED),
+            ),
+        )
+        needs_your_attention = Task.objects.filter(
+            project__client=client,
+            status=TaskStatusChoices.REVIEW,
+            is_active=True,
+        ).count()
+
+        sold_last_week = RestockSuggestion.objects.filter(
+            client=client,
+        ).last()
+
+        sum = 0
+
+        if sold_last_week:
+            all_products = sold_last_week.items
+            for product in all_products:
+                if not product.get("product_id"):
+                    continue
+                
+                lfb_product = Product.objects.get(id=product.get("product_id"))
+                if lfb_product:
+                    sum += (lfb_product.unit_cost * product.get("quantity_sold", 0))
+                    continue
+            
+
+        return Response(
+            {
+                "packing_now": order_counts["packing_now"],
+                "arriving_this_week": order_counts["arriving_this_week"],
+                "needs_your_attention": needs_your_attention,
+                "last_week_sold": sum,
+                
+            }
+        )
 
 
 class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
