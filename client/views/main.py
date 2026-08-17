@@ -152,9 +152,15 @@ class OrderViewSet(BaseModelViewSet):
     @decorators.action(detail=False, methods=["get"], url_path="summary")
     def summary(self, request):
         user = request.user
-        if user.role == UserRoleChoices.CLIENT:
+        selected_clients = request.query_params.get("client")
+        if selected_clients:
+            client_filter = Q(client_id=selected_clients)
+            task_filter = Q(project__client_id=selected_clients)
+
+        elif user.role == UserRoleChoices.CLIENT:
             client_filter = Q(client_id=user.id)
             task_filter = Q(project__client_id=user.id)
+
         else:
             client_filter = Q(client__company_id=user.company_id)
             task_filter = Q(project__client__company_id=user.company_id)
@@ -176,7 +182,7 @@ class OrderViewSet(BaseModelViewSet):
             ),
             arriving_this_week=Count(
                 "id",
-                filter=Q(confirmed_at__isnull=False),
+                filter=Q(delivered_at__isnull=False),
             ),
         )
         task_counts = tasks.aggregate(
@@ -197,14 +203,12 @@ class OrderViewSet(BaseModelViewSet):
                 due_date__lte=timezone.localdate(),
             )
             .exclude(status__in=[BillStatusChoices.PAID, BillStatusChoices.CANCELLED])
-            .aggregate(
-                total=Sum("total_amount"),
-                count=Count("id"),
-            )
+            .aggregate(total=Sum("total_amount"), count=Count("id"),)
         )
-        all_locations = User.objects.filter(
-            company_id=request.user.company_id, role=UserRoleChoices.CLIENT
-        ).count()
+        all_locations =  User.objects.filter(
+                            company_id=request.user.company_id,
+                            role=UserRoleChoices.CLIENT).values("id", "name")
+                            
 
         return Response(
             {
@@ -215,6 +219,7 @@ class OrderViewSet(BaseModelViewSet):
                 "outstanding_invoice_sum": outstanding_invoice_sum["total"]
                 or Decimal("0"),
                 "outstanding_invoice_count": outstanding_invoice_sum["count"] or 0,
+                "total_location": len(all_locations),
                 "all_locations": all_locations,
             }
         )

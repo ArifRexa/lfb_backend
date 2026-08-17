@@ -445,7 +445,7 @@ class ProposalInterviewExtractFromFirefliesSerializer(serializers.Serializer):
 
 class ProposalFromFirefliesSerializer(serializers.Serializer):
     """
-    Generate proposal sections from a FirefliesMeeting transcript/summary.
+    Extract proposal interview answers from a FirefliesMeeting transcript/summary.
     Does not create quoting.Proposal or ProposalInterview.
     """
 
@@ -480,7 +480,7 @@ class ProposalFromFirefliesSerializer(serializers.Serializer):
 
 class ProposalFromMarkdownSerializer(serializers.Serializer):
     """
-    Generate proposal sections from an uploaded .md transcript.
+    Extract proposal interview answers from an uploaded .md transcript.
     Does not create quoting.Proposal or ProposalInterview.
     """
 
