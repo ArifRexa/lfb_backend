@@ -138,6 +138,7 @@ class TaskFilterSet(BaseModelFilterSet):
     )
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
     client = filters.NumberFilter(field_name="project__client")
+    company = filters.NumberFilter(field_name="project__client__company")
     due_at = filters.DateFilter(field_name="due_at", lookup_expr="date")
     due_at_after = filters.DateFilter(field_name="due_at", lookup_expr="date__gte")
     due_at_before = filters.DateFilter(field_name="due_at", lookup_expr="date__lte")
