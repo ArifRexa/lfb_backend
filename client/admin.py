@@ -48,7 +48,7 @@ class ClientMembershipAdmin(admin.ModelAdmin):
 class OrderAdmin(admin.ModelAdmin):
     list_display = ("id", "client", "status", "created_at")
     search_fields = ("id", "client__name", "client__email")
-    list_filter = ("status", "created_at")
+    list_filter = ("status", "created_at", "client", "client__company")
     autocomplete_fields = ["client", "task"]
     list_select_related = ["client"]
     inlines = [OrderItemInline]
