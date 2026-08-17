@@ -6,6 +6,7 @@ import django_filters
 from django.contrib.postgres.aggregates import ArrayAgg
 from django.db import models
 from django.db.models import Case, Exists, F, OuterRef, Q, Sum, When
+from django.utils import timezone
 from django_filters import rest_framework as filters
 
 from app.utils.filters import BaseModelFilterSet
@@ -13,12 +14,33 @@ from billing.constants import BillStatusChoices
 from billing.models import Bill, InvoiceAsset, PayableBill
 from project.constants import ProjectStatusChoices
 from project.models import Project, Task
+from user.constants import UserRoleChoices
+from user.models import User
 
 
 class InvoiceFilterSet(BaseModelFilterSet):
     """FilterSet for Bill model with query parameters."""
 
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
+    client = filters.NumberFilter(method="filter_client")
+    overdues_invoice = filters.BooleanFilter(method="filter_overdues_invoice")
+
+    def filter_client(self, queryset, name, value):
+        try:
+            client = User.objects.only("id", "role", "company_id").get(pk=value)
+        except User.DoesNotExist:
+            return queryset.none()
+
+        if client.role != UserRoleChoices.CLIENT and client.company_id:
+            return queryset.filter(client__company_id=client.company_id)
+        return queryset.filter(client_id=client.id)
+
+    def filter_overdues_invoice(self, queryset, name, value):
+        if value is not True:
+            return queryset
+        return queryset.filter(due_date__lte=timezone.localdate()).exclude(
+            status__in=[BillStatusChoices.PAID, BillStatusChoices.CANCELLED]
+        )
 
     class Meta:
         model = Bill
@@ -31,6 +53,7 @@ class InvoiceFilterSet(BaseModelFilterSet):
             "bill_date",
             "due_date",
             "created_at",
+            "overdues_invoice",
         ]
         filter_overrides = {
             models.DateField: {
