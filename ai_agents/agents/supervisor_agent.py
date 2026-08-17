@@ -349,7 +349,8 @@ Route to the correct specialist by responding with ONLY the route marker:
     "what kind of work does LFB do", "show me project types"
   
 - [ROUTE:task_management] -- task search, analytics, creation, updates, status changes, AND team-member @-mentions
-  Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee"
+  Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee",
+  "what is Ella working on?", "what all is admin_other working on right now?"
   @-MENTION RULE: Any message that starts with or contains "@<name>" (e.g. "@Mariel — what's the plan?", "@John handle this") routes HERE. The task agent knows how to look up the mentioned person in the knowledge vault and create/assign a subtask with the current context.
 
 - [ROUTE:client_management] -- client lookup, updates, order history

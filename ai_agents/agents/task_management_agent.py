@@ -10,6 +10,7 @@ Conforms to the unified agent contract:
 - get_tool_by_name(name) -> BaseTool | None
 """
 
+import json
 import logging
 from datetime import date
 from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
@@ -194,7 +195,18 @@ Cross-Entity Search:
   Pass context_project_id from focus to narrow results.
 
 Task Search & Query:
-- search_tasks: Find tasks by name, assignee, status, or project
+- search_team_members: Resolve a staff person before retrieving their work.
+  - match_status="unique": call search_tasks(assignee_id=resolved_user.id).
+  - match_status="ambiguous": STOP immediately and ask clarification_question.
+    Do not choose the first candidate and do not call any task/work tool.
+  - match_status="not_found": report that the person was not found. Do not
+    search unfiltered tasks.
+- search_tasks: Find tasks by name, assignee, status, or project. For another
+  person's tasks, prefer assignee_id from a UNIQUE search_team_members result.
+  assignee_name is also supported and rejects ambiguous names.
+- ID SAFETY: A team member/user ID is NEVER a task ID. Never pass a
+  search_team_members ID to get_task_details. get_task_details is only for a
+  task ID explicitly supplied by the user or returned by a task search.
 - get_task_details: Get full task details including subtasks, dependencies, and history
 - get_tasks_by_project: Get all tasks for a specific project
 - get_pending_tasks: Get tasks awaiting approval or pending work
@@ -371,6 +383,24 @@ MODE B — User directly asks "resolve badge X" inside task management:
         """Inject tool results and call LLM again."""
         messages = list(state.get("messages", []))
         messages.extend(tool_results)
+
+        # Deterministic ambiguity stop. Do not leave this safety boundary to
+        # model reasoning: a previous production failure treated candidate
+        # user IDs as task IDs and fetched unrelated tasks.
+        for tool_result in tool_results:
+            try:
+                payload = json.loads(tool_result.content)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if (
+                isinstance(payload, dict)
+                and payload.get("requires_clarification") is True
+                and payload.get("clarification_question")
+            ):
+                ai_message = AIMessage(content=payload["clarification_question"])
+                messages.append(ai_message)
+                updated_state = {**state, "messages": messages}
+                return self._classify_response(ai_message, updated_state)
 
         if not messages or not isinstance(messages[0], SystemMessage):
             messages.insert(0, SystemMessage(content=get_voice_prompt() + self._get_system_prompt(state) + VAULT_USAGE_PROMPT + BADGE_RESOLUTION_PROMPT))

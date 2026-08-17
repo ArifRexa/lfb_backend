@@ -158,6 +158,7 @@ TOOLS_AUTO_APPROVE = [
     "get_pending_tasks",
     "get_overdue_tasks",
     "search_clients",
+    "search_team_members",
     "get_client_details",
     "get_client_orders",
     "get_client_stats",

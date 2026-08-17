@@ -151,7 +151,8 @@ Example translations from plain English to filters:
 - get_attention_items: "What needs attention today?" — overdue tasks, blocked items, pending approvals
 - get_weekly_risk: "What's at risk this week?" — upcoming deadlines, stalled projects
 - get_today_changes: "What changed today?" — new projects, completed tasks, updates
-- get_personal_summary: Personal work summary for a specific user
+- get_personal_summary: Personal work summary for a specific user — pass user_id, user_name, or email (use search_team_members first if needed)
+- search_team_members: Resolve a staff member by name or email — use FIRST for "what is [name] working on?" before vault_search or asking for user ID
 - get_weekly_agenda: "What's my agenda?" / "Monday rundown" / "weekly briefing" — returns action items, tasks, emails, learning stats, project health. Scope: 'full' (Monday-style), 'lite' (daily), or 'auto' (full on Monday, lite other days). Always pass the user's ID.
 
 Badge management:
@@ -237,8 +238,10 @@ After delegation completes, you will automatically resume with the updated conte
 NEVER tell the user "I can't help" — ALWAYS delegate to the right specialist.
 If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 
-**Important:** When asked for personal summary, you need the user's ID.
-Check the focus context first — if a user is in focus, use their ID."""
+**Important:** For personal summary of the acting user, use their ID from context when available.
+For another team member ("what is Ella working on?"), call search_team_members(name)
+then get_personal_summary(user_name=...) or get_personal_summary(user_id=...) —
+never ask the user for a numeric ID if search_team_members finds a match."""
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
         messages = list(state.get("messages", []))
