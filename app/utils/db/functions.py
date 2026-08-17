@@ -1,4 +1,13 @@
-from django.db.models import CharField, F, Func, IntegerField, Sum, Value
+from django.db.models import (
+    CharField,
+    DecimalField,
+    F,
+    FloatField,
+    Func,
+    IntegerField,
+    Sum,
+    Value,
+)
 
 
 class FormatDurationHMSFromEpoch(Func):
@@ -20,17 +29,29 @@ class FormatDurationHMSFromEpoch(Func):
     )
 
 
-class JSONArrayKeySum(Func, output_field=IntegerField()):
+class JSONArrayKeySum(Func):
     """Per-row sum of `key` across a JSONB array of objects."""
 
-    def __init__(self, json_field, key: str, **extra):
+    output_field_mapping = {
+        IntegerField: "int",
+        FloatField: "float",
+        DecimalField: "decimal",
+    }
+    output_field_type = None
+
+    def __init__(self, json_field, key: str, output_field=IntegerField(), **extra):
+        self.output_field_type = self.output_field_mapping.get(output_field.__class__)
         super().__init__(json_field, Value(key), **extra)
 
     def as_postgresql(self, compiler, connection, **extra_context):
         json_sql, json_params = compiler.compile(self.source_expressions[0])
         key_sql, key_params = compiler.compile(self.source_expressions[1])
         sql = (
-            "(SELECT COALESCE(SUM((elem->>" + key_sql + ")::int), 0) "
+            "(SELECT COALESCE(SUM((elem->>"
+            + key_sql
+            + ")::"
+            + self.output_field_type
+            + "), 0) "
             "FROM jsonb_array_elements(COALESCE("
             + json_sql
             + ", '[]'::jsonb)) AS elem)"

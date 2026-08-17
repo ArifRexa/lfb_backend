@@ -258,6 +258,7 @@ def build_restock_suggestions_for_current_data(
                 quantity_sold=qty,
                 quantity_suggested=qty,
                 quantity_accepted=qty,
+                gross_amount=stats.get("gross"),
             )
             by_store.setdefault(
                 (clients_mapped_by_toast_store_identifier.get(store_name)), []
@@ -299,7 +300,9 @@ def merge_restock_suggestions_for_current_and_old_data(
                 grouped[key] = item.model_copy(deep=True)
             else:
                 entry = grouped[key]
-                entry.quantity_suggested += item.quantity_suggested
+                qty_suggested = item.quantity_suggested
+                entry.quantity_suggested += qty_suggested
+                entry.quantity_accepted += qty_suggested
 
         merged_by_client[client_id] = RestockSuggestionItemList(list(grouped.values()))
     return merged_by_client
@@ -349,6 +352,7 @@ def load_compound_restock_suggestions_with_product_information(
             copy.quantity_suggested = quantity_suggested
             copy.quantity_reserved = quantity_reserved
             copy.quantity_accepted = quantity_suggested
+            copy.gross_amount = item.gross_amount
             enriched.append(copy)
 
         if enriched:
@@ -366,7 +370,8 @@ def create_restock_suggestions_from_pmix_data(
 
     try:
         # pull Shopify inventory quantities to get the most up to date shopify inventory
-        pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
+        # pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
+        pass
     except Exception as e:
         logger.error(f"Error pulling shopify inventory: {e}")
 
