@@ -57,7 +57,7 @@ from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.table import Table, TableStyleInfo
 from quickbooks.exceptions import QuickbooksException
-from rest_framework import decorators, generics, parsers, response, status, viewsets
+from rest_framework import decorators, generics, parsers, request, response, status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
@@ -1317,21 +1317,30 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     @decorators.action(methods=["get"], detail=False, url_path="client-invoice-analytics")
     def client_invoice_analytics(self, request, *args, **kwargs):
         user = request.user
+
         if user.role not in [
             UserRoleChoices.COMPANY_ADMIN,
             UserRoleChoices.COMPANY_MANAGER,
         ]:
             raise PermissionDenied("Only company admins can access this endpoint")
 
-
         period = request.query_params.get("period", "year")
-        if period=="year":
-            today = timezone.localdate()
+        client_id = request.query_params.get("client")
 
-            # August 1, 2025 when today is in August 2026
+        invoice_filters = {
+            "client__company_id": user.company_id,
+            "status": BillStatusChoices.PAID,
+        }
+
+        # Optional client filter
+        if client_id:
+            invoice_filters["client_id"] = client_id
+
+        today = timezone.localdate()
+
+        if period == "year":
             date_from = date(today.year - 1, today.month, 1)
-          
-            # First day of the following month
+
             date_to = date(
                 today.year + (today.month == 12),
                 (today.month % 12) + 1,
@@ -1339,9 +1348,9 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
             )
 
             invoice_data = (
-                Invoice.objects.filter(
-                    client__company_id=user.company_id,
-                    status=BillStatusChoices.PAID,
+                Invoice.objects
+                .filter(
+                    **invoice_filters,
                     bill_date__gte=date_from,
                     bill_date__lt=date_to,
                 )
@@ -1350,29 +1359,20 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 .annotate(total_amount=Sum("total_amount"))
                 .order_by("month")
             )
-            total_invoice_time_period = (
-                Invoice.objects.filter(
-                    client__company_id=user.company_id,
-                    status=BillStatusChoices.PAID,
-                    bill_date__gte=date_from,
-                    bill_date__lt=date_to,
-                )
-                .aggregate(total=Sum("total_amount"))["total"] or 0
-            )
-            return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
 
-        elif period=="month":
-            today = timezone.localdate()
+        elif period == "month":
             date_from = date(today.year, today.month, 1)
+
             date_to = date(
                 today.year + (today.month == 12),
                 (today.month % 12) + 1,
                 1,
             )
+
             invoice_data = (
-                Invoice.objects.filter(
-                    client__company_id=user.company_id,
-                    status=BillStatusChoices.PAID,
+                Invoice.objects
+                .filter(
+                    **invoice_filters,
                     bill_date__gte=date_from,
                     bill_date__lt=date_to,
                 )
@@ -1381,24 +1381,15 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 .annotate(total_amount=Sum("total_amount"))
                 .order_by("day")
             )
-            total_invoice_time_period = (
-                Invoice.objects.filter(
-                    client__company_id=user.company_id,
-                    status=BillStatusChoices.PAID,
-                    bill_date__gte=date_from,
-                    bill_date__lt=date_to,
-                )
-                .aggregate(total=Sum("total_amount"))["total"] or 0
-            )
-            return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
-        elif period=="last_30_days":
-            today = timezone.localdate()
+
+        elif period == "last_30_days":
             date_from = today - timedelta(days=30)
-            date_to = today + timedelta(days=1)  # include today
+            date_to = today + timedelta(days=1)
+
             invoice_data = (
-                Invoice.objects.filter(
-                    client__company_id=user.company_id,
-                    status=BillStatusChoices.PAID,
+                Invoice.objects
+                .filter(
+                    **invoice_filters,
                     bill_date__gte=date_from,
                     bill_date__lt=date_to,
                 )
@@ -1407,28 +1398,30 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 .annotate(total_amount=Sum("total_amount"))
                 .order_by("day")
             )
-            total_invoice_time_period = (
-                Invoice.objects.filter(
-                    client__company_id=user.company_id,
-                    status=BillStatusChoices.PAID,
-                    bill_date__gte=date_from,
-                    bill_date__lt=date_to,
-                )
-                .aggregate(total=Sum("total_amount"))["total"] or 0
-            )
-            return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
-        elif period=="quarter":
-            today = timezone.localdate()
-            date_from = date(today.year, today.month, 1)
-            date_to = date(
-                today.year + (today.month == 12),
-                (today.month % 12) + 1,
+
+        elif period == "quarter":
+            # Current quarter
+            quarter_start_month = ((today.month - 1) // 3) * 3 + 1
+
+            date_from = date(
+                today.year,
+                quarter_start_month,
                 1,
             )
+
+            if quarter_start_month == 10:
+                date_to = date(today.year + 1, 1, 1)
+            else:
+                date_to = date(
+                    today.year,
+                    quarter_start_month + 3,
+                    1,
+                )
+
             invoice_data = (
-                Invoice.objects.filter(
-                    client__company_id=user.company_id,
-                    status=BillStatusChoices.PAID,
+                Invoice.objects
+                .filter(
+                    **invoice_filters,
                     bill_date__gte=date_from,
                     bill_date__lt=date_to,
                 )
@@ -1437,18 +1430,33 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 .annotate(total_amount=Sum("total_amount"))
                 .order_by("quarter")
             )
-            total_invoice_time_period = (
-                Invoice.objects.filter(
-                    client__company_id=user.company_id,
-                    status=BillStatusChoices.PAID,
-                    bill_date__gte=date_from,
-                    bill_date__lt=date_to,
-                )
-                .aggregate(total=Sum("total_amount"))["total"] or 0
-            )
-            return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
 
-        return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
+        else:
+            return response.Response(
+                {"detail": "Invalid period."},
+                status=400,
+            )
+
+        # Calculate total using the SAME filters
+        total_invoice_time_period = (
+            Invoice.objects
+            .filter(
+                **invoice_filters,
+                bill_date__gte=date_from,
+                bill_date__lt=date_to,
+            )
+            .aggregate(total=Sum("total_amount"))["total"]
+            or 0
+        )
+
+        return response.Response(
+            {
+                "period": period,
+                "client": client_id,
+                "data": invoice_data,
+                "total": total_invoice_time_period,
+            }
+    )
 
 
 class InvoiceAssetViewSet(BaseModelViewSet):
