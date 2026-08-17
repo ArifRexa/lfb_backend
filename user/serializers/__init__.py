@@ -87,7 +87,10 @@ class UserSerializer(ExtendableModelSerializer):
             "user_permissions",
             "groups",
         ]
-        extra_kwargs = {"password": {"write_only": True}}
+        extra_kwargs = {
+            "password": {"write_only": True},
+            "is_active": {"default": True},
+        }
         read_only_fields = ["revenue_type"]
         ignore_always_exclude_fields = ["is_active"]
 
