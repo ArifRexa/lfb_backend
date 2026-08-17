@@ -154,8 +154,8 @@ class OrderViewSet(BaseModelViewSet):
         user = request.user
         selected_clients = request.query_params.get("client")
         if selected_clients:
-            client_filter = Q(client_id__in=selected_clients)
-            task_filter = Q(project__client_id__in=selected_clients)
+            client_filter = Q(client_id=selected_clients)
+            task_filter = Q(project__client_id=selected_clients)
 
         elif user.role == UserRoleChoices.CLIENT:
             client_filter = Q(client_id=user.id)
