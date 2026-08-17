@@ -18,9 +18,10 @@ class DevAuthTokenViewSet(GenericViewSet):
 
     ALLOWED_ORIGINS = {
         "lfb-staging-api.new901.io",
-        "lfb.new901.io:5173",
-        "localhost:8000",
-        "localhost:5173",
+        "lfb.new901.io",
+        "localhost",
+        "127.0.0.1",
+        "jtunnel.new901.io",
     }
     permission_classes = []
     authentication_classes = []
@@ -31,9 +32,9 @@ class DevAuthTokenViewSet(GenericViewSet):
         if not origin:
             return None
         parsed = urlparse(origin)
-        if not parsed.netloc:
+        if not parsed.hostname:
             return None
-        return parsed.netloc.lower()
+        return parsed.hostname.lower()
 
     def _ensure_allowed_origin(self, request):
         host = self._get_request_origin_host(request)
