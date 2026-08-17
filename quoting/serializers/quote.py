@@ -103,6 +103,7 @@ class QuoteLineItemSerializer(BaseModelSerializer):
             "vendor",
             "pricing_rule",
             "description",
+            "custom_design",
             "category",
             "quantity",
             "blank_cost",
