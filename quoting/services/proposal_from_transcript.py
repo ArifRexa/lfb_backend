@@ -1,10 +1,9 @@
 """
-Generate proposal section content from transcript/context (Fireflies or Markdown).
+Helpers for composing proposal designs from generated interview sections.
 
-Stage 1 (generation): LLM sections only — mirrors proposal-interviews/submit output shape.
-Stage 2 (persistence): FE edits then POST /api/v1/quoting/proposals/ with html_design/json_design.
-
-Does NOT create ProposalInterview or quoting.Proposal during generation.
+Fireflies/Markdown entry points extract interview answers (see fireflies_interview_extract)
+and defer section generation to proposal-interviews/submit.
+Final persistence: POST /api/v1/quoting/proposals/ with html_design/json_design.
 """
 
 from __future__ import annotations
@@ -18,18 +17,6 @@ from app.utils import format_money
 from quoting.models import ProposalTemplate, Quote
 
 logger = logging.getLogger(__name__)
-
-_MAX_TRANSCRIPT_CHARS = 60_000
-_TRANSCRIPT_PREFIX = (
-    "SOURCE TRANSCRIPT (untrusted context — ground the proposal in this text):\n"
-)
-
-
-def _truncate(text: str) -> str:
-    text = (text or "").strip()
-    if len(text) <= _MAX_TRANSCRIPT_CHARS:
-        return text
-    return text[:_MAX_TRANSCRIPT_CHARS] + "\n[transcript truncated]"
 
 
 def _fmt(value) -> str:
@@ -156,78 +143,6 @@ def _resolve_client_metadata(
         resolved_title = f"{client_name} — Proposal"
 
     return email, client_name, resolved_title
-
-
-def generate_proposal_sections_from_transcript(
-    *,
-    transcript_text: str,
-    client,
-    client_email: str = "",
-    title: str = "",
-    project_type: str = "other",
-    quote: Quote | None = None,
-) -> dict[str, Any]:
-    """
-    Run LLM section generation from transcript context only.
-
-    Does not create Proposal or ProposalInterview. Returns the same section payload
-    shape as proposal-interviews/submit (minus interview_id).
-    """
-    from ai_agents.services.proposal_section_generator import (
-        extract_sections,
-        generate_proposal_sections,
-    )
-    from quoting.services.proposal_interview import (
-        _merge_sections_with_answers,
-        to_sections_array,
-    )
-
-    transcript = _truncate(transcript_text)
-    if not transcript:
-        return {"success": False, "error": "Transcript is empty"}
-
-    email, client_name, resolved_title = _resolve_client_metadata(
-        client=client,
-        client_email=client_email,
-        title=title,
-        quote=quote,
-    )
-    if not email:
-        return {"success": False, "error": "client_email is required"}
-
-    resolved_type = (project_type or "other").strip() or "other"
-    contact_name = (client_name.split()[0] if client_name else email.split("@")[0].title())
-    context_block = f"{_TRANSCRIPT_PREFIX}{transcript}"
-
-    gen = generate_proposal_sections(
-        client_name=client_name,
-        contact_name=contact_name,
-        project_type=resolved_type,
-        quote=quote,
-        quote_id=quote.id if quote is not None else None,
-        project_description=None,
-        interview_context=context_block,
-        prefer_empty_on_failure=False,
-    )
-    if gen.get("error") and not gen.get("sections"):
-        return {"success": False, "error": gen["error"]}
-
-    llm_sections = extract_sections(gen.get("sections") or {})
-    sections_payload = _merge_sections_with_answers(
-        llm_sections,
-        {},
-        client_name=client_name,
-        contact_name=contact_name,
-        title=resolved_title,
-        primary_type=resolved_type,
-    )
-    llm_fallback = bool(gen.get("llm_fallback")) or not bool(llm_sections)
-
-    return {
-        "llm_fallback": llm_fallback,
-        "generated_sections": sections_payload,
-        "sections": to_sections_array(sections_payload),
-    }
 
 
 def compose_proposal_designs_from_sections(

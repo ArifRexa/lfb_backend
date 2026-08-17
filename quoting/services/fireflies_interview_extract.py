@@ -295,8 +295,35 @@ def extract_interview_answers_from_meetings(
         }
 
     transcript_block = _build_transcript_block(ordered)
+    extract_result = _extract_answers_from_transcript_block(transcript_block)
+    if not extract_result.get("success"):
+        return {
+            "success": False,
+            "error": extract_result.get("error"),
+            "answers": {},
+            "meetings": meeting_meta,
+        }
+
+    answers = extract_result.get("answers") or {}
+    return {
+        "success": True,
+        "answers": answers,
+        "meetings": meeting_meta,
+        "error": None,
+    }
+
+
+def _truncate_transcript(text: str) -> str:
+    text = (text or "").strip()
+    if len(text) <= _MAX_TRANSCRIPT_CHARS:
+        return text
+    return text[:_MAX_TRANSCRIPT_CHARS] + "\n[transcript truncated]"
+
+
+def _extract_answers_from_transcript_block(transcript_block: str) -> dict[str, Any]:
+    """Run LLM interview-field extraction on a transcript text block."""
     human = (
-        "Extract proposal interview fields from these meeting transcript(s).\n\n"
+        "Extract proposal interview fields from this transcript.\n\n"
         f"{transcript_block}"
     )
 
@@ -309,22 +336,36 @@ def extract_interview_answers_from_meetings(
         )
         parsed = _parse_llm_json_object(response.content)
     except Exception as exc:
-        logger.warning("Fireflies interview extraction failed: %s", exc)
+        logger.warning("Interview transcript extraction failed: %s", exc)
         return {
             "success": False,
             "error": f"Extraction failed: {exc}",
             "answers": {},
-            "meetings": meeting_meta,
         }
 
     answers = _normalize_answers(parsed.get("answers") or parsed)
-    # Default catalyst when we clearly have discovery content from a recorded call
     if answers and "catalyst" not in answers:
         answers["catalyst"] = "follow_up"
 
     return {
         "success": True,
         "answers": answers,
-        "meetings": meeting_meta,
         "error": None,
     }
+
+
+def extract_interview_answers_from_transcript_text(transcript_text: str) -> dict[str, Any]:
+    """
+    LLM-extract partial ProposalInterview answers from raw transcript/markdown text.
+
+    Does not create ProposalInterview or Proposal.
+    """
+    transcript = _truncate_transcript(transcript_text)
+    if not transcript:
+        return {
+            "success": False,
+            "error": "Transcript is empty",
+            "answers": {},
+        }
+
+    return _extract_answers_from_transcript_block(transcript)
