@@ -3,7 +3,7 @@ import json
 import logging
 import os
 import re
-from calendar import month_abbr, month_name
+from calendar import month_abbr, month_name, monthrange
 from collections import defaultdict
 from datetime import timedelta
 from decimal import Decimal
@@ -11,6 +11,11 @@ from urllib.parse import urljoin
 
 from django.contrib.postgres.aggregates import ArrayAgg, JSONBAgg
 from django.core.cache import cache
+from django.core.exceptions import PermissionDenied
+from django.db.models.functions import TruncMonth, TruncDay, TruncQuarter
+from datetime import date
+
+
 from django.db import transaction
 from django.db.models import (
     Case,
@@ -1308,6 +1313,142 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 "due": total_amount - paid,
             }
         )
+
+    @decorators.action(methods=["get"], detail=False, url_path="client-invoice-analytics")
+    def client_invoice_analytics(self, request, *args, **kwargs):
+        user = request.user
+        if user.role not in [
+            UserRoleChoices.COMPANY_ADMIN,
+            UserRoleChoices.COMPANY_MANAGER,
+        ]:
+            raise PermissionDenied("Only company admins can access this endpoint")
+
+
+        period = request.query_params.get("period", "year")
+        if period=="year":
+            today = timezone.localdate()
+
+            # August 1, 2025 when today is in August 2026
+            date_from = date(today.year - 1, today.month, 1)
+          
+            # First day of the following month
+            date_to = date(
+                today.year + (today.month == 12),
+                (today.month % 12) + 1,
+                1,
+            )
+
+            invoice_data = (
+                Invoice.objects.filter(
+                    client__company_id=user.company_id,
+                    status=BillStatusChoices.PAID,
+                    bill_date__gte=date_from,
+                    bill_date__lt=date_to,
+                )
+                .annotate(month=TruncMonth("bill_date"))
+                .values("month")
+                .annotate(total_amount=Sum("total_amount"))
+                .order_by("month")
+            )
+            total_invoice_time_period = (
+                Invoice.objects.filter(
+                    client__company_id=user.company_id,
+                    status=BillStatusChoices.PAID,
+                    bill_date__gte=date_from,
+                    bill_date__lt=date_to,
+                )
+                .aggregate(total=Sum("total_amount"))["total"] or 0
+            )
+            return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
+
+        elif period=="month":
+            today = timezone.localdate()
+            date_from = date(today.year, today.month, 1)
+            date_to = date(
+                today.year + (today.month == 12),
+                (today.month % 12) + 1,
+                1,
+            )
+            invoice_data = (
+                Invoice.objects.filter(
+                    client__company_id=user.company_id,
+                    status=BillStatusChoices.PAID,
+                    bill_date__gte=date_from,
+                    bill_date__lt=date_to,
+                )
+                .annotate(day=TruncDay("bill_date"))
+                .values("day")
+                .annotate(total_amount=Sum("total_amount"))
+                .order_by("day")
+            )
+            total_invoice_time_period = (
+                Invoice.objects.filter(
+                    client__company_id=user.company_id,
+                    status=BillStatusChoices.PAID,
+                    bill_date__gte=date_from,
+                    bill_date__lt=date_to,
+                )
+                .aggregate(total=Sum("total_amount"))["total"] or 0
+            )
+            return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
+        elif period=="last_30_days":
+            today = timezone.localdate()
+            date_from = today - timedelta(days=30)
+            date_to = today + timedelta(days=1)  # include today
+            invoice_data = (
+                Invoice.objects.filter(
+                    client__company_id=user.company_id,
+                    status=BillStatusChoices.PAID,
+                    bill_date__gte=date_from,
+                    bill_date__lt=date_to,
+                )
+                .annotate(day=TruncDay("bill_date"))
+                .values("day")
+                .annotate(total_amount=Sum("total_amount"))
+                .order_by("day")
+            )
+            total_invoice_time_period = (
+                Invoice.objects.filter(
+                    client__company_id=user.company_id,
+                    status=BillStatusChoices.PAID,
+                    bill_date__gte=date_from,
+                    bill_date__lt=date_to,
+                )
+                .aggregate(total=Sum("total_amount"))["total"] or 0
+            )
+            return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
+        elif period=="quarter":
+            today = timezone.localdate()
+            date_from = date(today.year, today.month, 1)
+            date_to = date(
+                today.year + (today.month == 12),
+                (today.month % 12) + 1,
+                1,
+            )
+            invoice_data = (
+                Invoice.objects.filter(
+                    client__company_id=user.company_id,
+                    status=BillStatusChoices.PAID,
+                    bill_date__gte=date_from,
+                    bill_date__lt=date_to,
+                )
+                .annotate(quarter=TruncQuarter("bill_date"))
+                .values("quarter")
+                .annotate(total_amount=Sum("total_amount"))
+                .order_by("quarter")
+            )
+            total_invoice_time_period = (
+                Invoice.objects.filter(
+                    client__company_id=user.company_id,
+                    status=BillStatusChoices.PAID,
+                    bill_date__gte=date_from,
+                    bill_date__lt=date_to,
+                )
+                .aggregate(total=Sum("total_amount"))["total"] or 0
+            )
+            return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
+
+        return response.Response({"period": period, "data": invoice_data, "total": total_invoice_time_period})
 
 
 class InvoiceAssetViewSet(BaseModelViewSet):

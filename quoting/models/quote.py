@@ -13,7 +13,8 @@ RULE TYPES:
   price_range    — Jana picks from min/max (hats: $11–$14)
 
 QUOTE LIFECYCLE:
-  draft → pending_review → sent → approved → converted (→ Order + PO)
+  draft → pending_review → sending → sent → approved → converted (→ Order + PO)
+                                → failed (proposal email send failed; retryable)
                                 → revision_requested → new draft revision
                                 → rejected
                                 → expired (auto via celery)
@@ -204,7 +205,7 @@ class Quote(ModelMixin):
         related_name="prepared_quotes",
     )
 
-    code = models.CharField(max_length=32, unique=True, blank=True)
+    code = models.CharField(max_length=32, unique=True, blank=True, null=True)
     title = models.CharField(max_length=512, default="", blank=True)
     notes = models.TextField(default="", blank=True, help_text="Internal notes")
     client_message = models.TextField(
@@ -246,6 +247,7 @@ class Quote(ModelMixin):
     quote_date = models.DateField(default=timezone.now)
     expiry_date = models.DateField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    failed_at = models.DateTimeField(null=True, blank=True)
     approved_at = models.DateTimeField(null=True, blank=True)
     rejected_at = models.DateTimeField(null=True, blank=True)
     converted_at = models.DateTimeField(null=True, blank=True)
@@ -284,14 +286,10 @@ class Quote(ModelMixin):
     def __str__(self):
         return f"{self.code} - {self.client.name} - ${self.total}"
 
-    @classmethod
-    def generate_code(cls):
-        latest = cls.objects.aggregate(max_id=models.Max("id")).get("max_id") or 0
-        return f"QT-{latest + 1:05d}"
+    def generate_code(self):
+        return f"QT-{self.pk:05d}"
 
     def save(self, *args, **kwargs):
-        if not self.code:
-            self.code = self.generate_code()
         if not self.expiry_date:
             self.expiry_date = (
                 self.quote_date or timezone.now().date()
@@ -300,7 +298,15 @@ class Quote(ModelMixin):
             ts = f"{self.status}_at"
             if hasattr(self, ts) and not getattr(self, ts):
                 setattr(self, ts, timezone.now())
+                update_fields = kwargs.get("update_fields")
+                if update_fields is not None:
+                    kwargs["update_fields"] = list(
+                        dict.fromkeys([*update_fields, ts])
+                    )
         super().save(*args, **kwargs)
+        if self.pk and not self.code:
+            self.code = self.generate_code()
+            super().save(update_fields=["code"])
         if self.pk:
             self._old_status = self.status
 

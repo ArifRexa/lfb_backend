@@ -62,7 +62,9 @@ class Proposal(ModelMixin):
 
     PROPOSAL_TO_QUOTE_STATUS = {
         ProposalStatusChoices.DRAFT: QuoteStatusChoices.DRAFT,
+        ProposalStatusChoices.SENDING: QuoteStatusChoices.SENDING,
         ProposalStatusChoices.SENT: QuoteStatusChoices.SENT,
+        ProposalStatusChoices.FAILED: QuoteStatusChoices.FAILED,
         ProposalStatusChoices.APPROVED: QuoteStatusChoices.APPROVED,
         ProposalStatusChoices.REJECTED: QuoteStatusChoices.REJECTED,
         ProposalStatusChoices.REVISION: QuoteStatusChoices.REVISION_REQUESTED,
@@ -85,6 +87,7 @@ class Proposal(ModelMixin):
         limit_choices_to={"role": "client"},
         related_name="quoting_proposals",
     )
+    code = models.CharField(max_length=32, unique=True, blank=True, null=True)
     title = models.CharField(max_length=500, blank=True, default="")
     client_email = models.EmailField()
     html_design = models.TextField(blank=True, default="")
@@ -157,7 +160,16 @@ class Proposal(ModelMixin):
     #     return result
 
     def __str__(self):
-        return f"Proposal {self.pk} ({self.status}) — {self.client_email}"
+        return f"{self.code or f'Proposal {self.pk}'} ({self.status}) — {self.client_email}"
+
+    def generate_code(self):
+        return f"PROP-{self.pk:05d}"
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        if self.pk and not self.code:
+            self.code = self.generate_code()
+            super().save(update_fields=["code"])
 
     @property
     def display_title(self) -> str:
@@ -165,7 +177,7 @@ class Proposal(ModelMixin):
             return self.title
         if self.quote_id and self.quote.title:
             return self.quote.title
-        return f"Proposal {self.pk}"
+        return self.code or f"Proposal {self.pk}"
 
     @staticmethod
     def generate_password() -> str:
@@ -300,6 +312,7 @@ class Proposal(ModelMixin):
         self.status = ProposalStatusChoices.SENDING
         self.send_error = ""
         self._ensure_expiry_date()
+        self.sync_quote_status()
 
     def mark_sent(self):
         if self.status != ProposalStatusChoices.SENDING:
@@ -317,6 +330,8 @@ class Proposal(ModelMixin):
             return
         self.status = ProposalStatusChoices.FAILED
         self.send_error = (error_message or "Unknown error")[:4000]
+        self.failed_at = timezone.now()
+        self.sync_quote_status()
 
     def mark_approved(self):
         if not self.can_approve():

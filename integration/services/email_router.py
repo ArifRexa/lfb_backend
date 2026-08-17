@@ -17,11 +17,11 @@ from django.utils import timezone
 
 from integration.models.gmail import (
     GmailEmail,
+    MappingConfidence,
     RoutingStatus,
     RoutingStrategy,
     SenderClientMapping,
     SenderProjectMapping,
-    MappingConfidence,
 )
 from project.constants import ProjectStatusChoices
 
@@ -85,7 +85,9 @@ class EmailRoutingService:
             result.skip_reason = "auto-reply or newsletter"
             email.routing_status = RoutingStatus.SKIPPED
             email.routing_strategy = RoutingStrategy.NONE
-            email.save(update_fields=["routing_status", "routing_strategy", "is_outbound"])
+            email.save(
+                update_fields=["routing_status", "routing_strategy", "is_outbound"]
+            )
             return result
 
         sender_email = cls._get_effective_sender(email)
@@ -133,9 +135,13 @@ class EmailRoutingService:
     def _strategy_sender_client_project(
         cls, email: GmailEmail, sender_email: str, result: RoutingResult
     ):
-        from integration.services.gmail_message_fetcher import GmailMessageFetcherService
+        from integration.services.gmail_message_fetcher import (
+            GmailMessageFetcherService,
+        )
 
-        client = email.client or GmailMessageFetcherService.auto_link_client(sender_email)
+        client = email.client or GmailMessageFetcherService.auto_link_client(
+            sender_email
+        )
         if not client:
             return
 
@@ -145,7 +151,8 @@ class EmailRoutingService:
 
         active_projects = list(
             Project.objects.filter(
-                client=client, status__in=ACTIVE_PROJECT_STATUSES,
+                client=client,
+                status__in=ACTIVE_PROJECT_STATUSES,
             ).only("id", "name", "code")
         )
 
@@ -188,7 +195,11 @@ class EmailRoutingService:
     @classmethod
     def _strategy_thread(cls, email: GmailEmail, result: RoutingResult):
         # Check if email_thread has a project
-        if email.email_thread_id and email.email_thread and email.email_thread.project_id:
+        if (
+            email.email_thread_id
+            and email.email_thread
+            and email.email_thread.project_id
+        ):
             result.project = email.email_thread.project
             result.client = result.client or email.email_thread.client
             result.strategy = RoutingStrategy.THREAD_MATCH
@@ -241,10 +252,10 @@ class EmailRoutingService:
     @staticmethod
     def _find_project_by_codes(text: str):
         """Scan text for known code patterns and look up associated projects."""
-        from project.models import Project
-        from quoting.models import Quote
-        from purchase_order.models import Order as PurchaseOrder
         from billing.models import Bill
+        from project.models import Project
+        from purchase_order.models import Order as PurchaseOrder
+        from quoting.models import Quote
 
         # Quote codes: QT-XXXXX
         qt_matches = re.findall(r"\bQT-\d{3,6}\b", text, re.IGNORECASE)
@@ -262,7 +273,7 @@ class EmailRoutingService:
         for code_num in po_matches:
             po = (
                 PurchaseOrder.objects.filter(code=int(code_num))
-                .select_related("project")
+                .select_related("task__project")
                 .first()
             )
             if po and po.project_id:
@@ -293,7 +304,9 @@ class EmailRoutingService:
     # ------------------------------------------------------------------ #
 
     @classmethod
-    def _strategy_domain(cls, email: GmailEmail, sender_email: str, result: RoutingResult):
+    def _strategy_domain(
+        cls, email: GmailEmail, sender_email: str, result: RoutingResult
+    ):
         domain = cls._extract_domain(sender_email)
         if not domain or domain in LFB_DOMAINS:
             return
@@ -337,7 +350,9 @@ class EmailRoutingService:
 
         headers = email.raw_headers or {}
         if isinstance(headers, list):
-            header_dict = {h.get("name", "").lower(): h.get("value", "") for h in headers}
+            header_dict = {
+                h.get("name", "").lower(): h.get("value", "") for h in headers
+            }
         else:
             header_dict = {k.lower(): v for k, v in headers.items()}
 
@@ -345,7 +360,10 @@ class EmailRoutingService:
             return True
         if header_dict.get("list-unsubscribe"):
             sender = email.sender_email or ""
-            from integration.services.gmail_message_fetcher import GmailMessageFetcherService
+            from integration.services.gmail_message_fetcher import (
+                GmailMessageFetcherService,
+            )
+
             if not GmailMessageFetcherService.auto_link_client(sender):
                 return True
 
@@ -395,7 +413,10 @@ class EmailRoutingService:
     def _finalize(cls, email: GmailEmail, result: RoutingResult):
         """Persist routing result to email."""
         update_fields = [
-            "routing_status", "routing_strategy", "is_outbound", "possible_projects",
+            "routing_status",
+            "routing_strategy",
+            "is_outbound",
+            "possible_projects",
         ]
 
         email.routing_strategy = result.strategy

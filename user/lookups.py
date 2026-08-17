@@ -58,3 +58,11 @@ def get_jana_user() -> User | None:
 
 def get_katie_user() -> User | None:
     return get_specific_user("katie@wearelfb.com")
+
+
+def get_michael_user() -> User | None:
+    return get_specific_user("michael@wearelfb.com")
+
+
+def get_caroline_user() -> User | None:
+    return get_specific_user("caroline@wearelfb.com")

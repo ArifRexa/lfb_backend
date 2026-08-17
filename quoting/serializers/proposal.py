@@ -124,6 +124,7 @@ class ProposalSerializer(serializers.ModelSerializer):
         model = Proposal
         fields = [
             "id",
+            "code",
             "public_token",
             "quote",
             "quote_code",
@@ -153,6 +154,7 @@ class ProposalSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "code",
             "public_token",
             "status",
             "revision_comment",
@@ -282,6 +284,7 @@ class ProposalListSerializer(serializers.ModelSerializer):
         model = Proposal
         fields = [
             "id",
+            "code",
             "quote",
             "quote_code",
             "client",
@@ -436,5 +439,79 @@ class ProposalInterviewExtractFromFirefliesSerializer(serializers.Serializer):
         if not meeting_db_ids and not fireflies_ids:
             raise serializers.ValidationError(
                 "Provide meeting_db_ids and/or fireflies_ids."
+            )
+        return attrs
+
+
+class ProposalFromFirefliesSerializer(serializers.Serializer):
+    """
+    Extract proposal interview answers from a FirefliesMeeting transcript/summary.
+    Does not create quoting.Proposal or ProposalInterview.
+    """
+
+    meeting_db_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    fireflies_id = serializers.CharField(
+        required=False, allow_blank=True, max_length=100, default=""
+    )
+    quote_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    client_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    client_email = serializers.EmailField(required=False, allow_blank=True)
+    title = serializers.CharField(required=False, allow_blank=True, max_length=500, default="")
+    project_type = serializers.CharField(required=False, allow_blank=True, max_length=32, default="other")
+    template_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+
+    def validate(self, attrs):
+        fireflies_id = (attrs.get("fireflies_id") or "").strip()
+        attrs["fireflies_id"] = fireflies_id
+        if not attrs.get("meeting_db_id") and not fireflies_id:
+            raise serializers.ValidationError(
+                "Provide meeting_db_id and/or fireflies_id."
+            )
+        quote_id = attrs.get("quote_id")
+        client_id = attrs.get("client_id")
+        client_email = (attrs.get("client_email") or "").strip()
+        attrs["client_email"] = client_email
+        if not quote_id and not client_id and not client_email:
+            raise serializers.ValidationError(
+                "Provide quote_id, client_id, or client_email."
+            )
+        return attrs
+
+
+class ProposalFromMarkdownSerializer(serializers.Serializer):
+    """
+    Extract proposal interview answers from an uploaded .md transcript.
+    Does not create quoting.Proposal or ProposalInterview.
+    """
+
+    file = serializers.FileField(required=True, help_text="Markdown transcript file (.md)")
+    quote_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    client_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+    client_email = serializers.EmailField(required=False, allow_blank=True)
+    title = serializers.CharField(required=False, allow_blank=True, max_length=500, default="")
+    project_type = serializers.CharField(required=False, allow_blank=True, max_length=32, default="other")
+    template_id = serializers.IntegerField(required=False, allow_null=True, min_value=1)
+
+    def validate_file(self, value):
+        name = (getattr(value, "name", "") or "").lower()
+        if not name.endswith(".md"):
+            raise serializers.ValidationError(
+                "File must be a Markdown file with .md extension"
+            )
+        max_size = 10 * 1024 * 1024  # 10MB — match Excel/CSV upload serializers
+        if value.size > max_size:
+            raise serializers.ValidationError(
+                f"File size must not exceed {max_size / (1024 * 1024):.0f}MB"
+            )
+        return value
+
+    def validate(self, attrs):
+        quote_id = attrs.get("quote_id")
+        client_id = attrs.get("client_id")
+        client_email = (attrs.get("client_email") or "").strip()
+        attrs["client_email"] = client_email
+        if not quote_id and not client_id and not client_email:
+            raise serializers.ValidationError(
+                "Provide quote_id, client_id, or client_email."
             )
         return attrs

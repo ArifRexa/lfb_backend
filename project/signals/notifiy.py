@@ -72,68 +72,6 @@ def notify_on_project_status_change(instance):
                 notification.recipients.set(users)
 
 
-@receiver(pre_save, sender=Project)
-def add_project_status_timing(sender, instance, *args, **kwargs):
-    # populate the status at fields (<status>_at) before saving.
-    if instance.status != instance._old_status:
-        setattr(instance, f"{instance.status}_at", timezone.now())
-
-
-@receiver(signal=post_save, sender=Project)
-def add_project_status_tracking(sender, instance: Project, created, *args, **kwargs):
-    # Only create tracking record if project is newly created or status has changed
-    if created or instance._old_status != instance.status:
-        ProjectStatusTracking.objects.create(
-            project=instance,
-            old_status=instance._old_status or "",
-            new_status=instance.status,
-        )
-
-
-@receiver(signal=post_save, sender=Project)
-def trigger_product_order_on_approval(
-    sender, instance: Project, created, *args, **kwargs
-):
-
-    if created:
-        return
-    # Check if status changed from PENDING to APPROVED_BY_OWNER
-    if (
-        instance._old_status == ProjectStatusChoices.PENDING
-        and instance.status == ProjectStatusChoices.APPROVED_BY_OWNER
-    ):
-        try:
-            from ai_agents.tasks import generate_product_order_from_project_task
-
-            # Trigger async Celery task (non-blocking)
-            generate_product_order_from_project_task.delay(instance.id)
-
-        except Exception as e:
-            print(
-                f"⚠️ Failed to queue product order generation for {instance.code}: {e}"
-            )
-
-
-@receiver(signal=post_save, sender=Task)
-def add_task_status_tracking(sender, instance: Task, created, *args, **kwargs):
-    if (
-        created
-        or instance._old_status != instance.status
-        or instance._old_assignee != instance.assignee
-        or instance._old_due_at != instance.due_at
-    ):
-        task_tracking = TaskStatusTracking(
-            task=instance,
-            old_status=instance._old_status or "",
-            new_status=instance.status,
-            old_assignee=instance._old_assignee,
-            new_assignee=instance.assignee,
-            old_due_at=instance._old_due_at,
-            new_due_at=instance.due_at,
-        )
-        task_tracking.save()
-
-
 @receiver(post_save, sender=Project)
 def notify_on_project_update(sender, instance: Project, created, **kwargs):
     if created:

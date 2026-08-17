@@ -1,3 +1,5 @@
+import logging
+
 from django.db import transaction
 from django.http import Http404
 from django.shortcuts import get_object_or_404
@@ -28,6 +30,8 @@ from quoting.models import (
     ProposalTemplate,
 )
 from quoting.serializers import (
+    ProposalFromFirefliesSerializer,
+    ProposalFromMarkdownSerializer,
     ProposalInterviewDetailSerializer,
     ProposalInterviewExtractFromFirefliesSerializer,
     ProposalInterviewSubmitSerializer,
@@ -49,6 +53,8 @@ from quoting.services.proposal_interview import (
     to_sections_array,
 )
 from quoting.tasks import send_proposal_email_task
+
+logger = logging.getLogger(__name__)
 
 
 class ProposalTemplateViewSet(viewsets.ModelViewSet):
@@ -116,9 +122,10 @@ class ProposalViewSet(viewsets.ModelViewSet):
         AudienceFilter,
     ]
     filterset_fields = ["quote", "status", "client"]
-    search_fields = ["client_email", "title", "id", "status"]
+    search_fields = ["code", "client_email", "title", "id", "status"]
     ordering_fields = [
         "id",
+        "code",
         "client_email",
         "status",
         "expiry_date",
@@ -167,16 +174,13 @@ class ProposalViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=["post"])
     def send(self, request, pk=None):
-        import logging
-        _logger = logging.getLogger(__name__)
-
         proposal = self.get_object()
         if not proposal.can_send():
             return Response(
                 {"error": f"Cannot send proposal in '{proposal.status}' status."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        if not proposal.html_design.strip():
+        if not (proposal.html_design or "").strip():
             return Response(
                 {"error": "Proposal has no HTML design to send."},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -184,15 +188,16 @@ class ProposalViewSet(viewsets.ModelViewSet):
 
         html = proposal.html_design or ""
         has_quote_block = (
-            "data-proposal-quote-section" in html or "class=\"line-items\"" in html
+            "data-proposal-quote-section" in html or 'class="line-items"' in html
         )
         quote_has_items = False
-        if hasattr(proposal, "quote") and proposal.quote:
+        if proposal.quote_id:
             quote_has_items = (
-                proposal.quote.line_items.exists() or proposal.quote.service_lines.exists()
+                proposal.quote.line_items.exists()
+                or proposal.quote.service_lines.exists()
             )
         if not has_quote_block and quote_has_items:
-            _logger.warning(
+            logger.warning(
                 "Proposal %s (quote %s) sent without a pricing/quote block in html_design. "
                 "The frontend Quotation block may not have been injected.",
                 proposal.pk,
@@ -208,8 +213,18 @@ class ProposalViewSet(viewsets.ModelViewSet):
         proposal_id = proposal.pk
         try:
             with transaction.atomic():
-                proposal.mark_sending()
-                proposal.save(
+                locked = Proposal.objects.select_for_update().get(pk=proposal_id)
+                if not locked.can_send():
+                    return Response(
+                        {
+                            "error": (
+                                f"Cannot send proposal in '{locked.status}' status."
+                            )
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                locked.mark_sending()
+                locked.save(
                     update_fields=[
                         "status",
                         "send_error",
@@ -217,11 +232,25 @@ class ProposalViewSet(viewsets.ModelViewSet):
                         "updated_at",
                     ]
                 )
-                transaction.on_commit(
-                    lambda: send_proposal_email_task.delay(proposal_id)
-                )
+                proposal = locked
         except ValueError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            send_proposal_email_task.delay(proposal_id)
+        except Exception as exc:
+            logger.exception(
+                "Failed to queue proposal email task (proposal_id=%s)", proposal_id
+            )
+            proposal.mark_failed(f"Failed to queue email task: {exc}")
+            proposal.save(
+                update_fields=["status", "send_error", "failed_at", "updated_at"]
+            )
+            return Response(
+                {"error": "Could not queue proposal email. Please retry."},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         return Response(
             ProposalSerializer(proposal).data,
             status=status.HTTP_202_ACCEPTED,
@@ -389,6 +418,18 @@ class PublicProposalViewSet(viewsets.ModelViewSet):
                                 )
                             else:
                                 proposal.refresh_from_db()
+                    else:
+                        from quoting.services.fanout import ProposalApprovalFanOut
+
+                        fan_result = ProposalApprovalFanOut.execute(proposal)
+                        if not fan_result.get("success"):
+                            logger.warning(
+                                "Standalone proposal %s approved but project fan-out failed: %s",
+                                proposal.pk,
+                                fan_result.get("error"),
+                            )
+                        else:
+                            proposal.refresh_from_db()
                 elif action == "reject":
                     proposal.mark_rejected()
                     proposal.save()
@@ -623,3 +664,87 @@ class ProposalInterviewSubmitView(APIView):
             payload,
             status=status.HTTP_201_CREATED if not result.get("already_exists") else status.HTTP_200_OK,
         )
+
+
+class ProposalFromFirefliesView(APIView):
+    """POST /api/v1/quoting/proposals/from-fireflies/ — extract interview answers (no Proposal)."""
+
+    @extend_schema(
+        summary="Extract proposal interview answers from a Fireflies meeting",
+        description=(
+            "Loads stored FirefliesMeeting transcript_text (or summary fallback) and returns "
+            "partial ProposalInterview answers for the frontend interview form. Same extraction "
+            "path as proposal-interviews/extract-from-fireflies/. User completes remaining "
+            "fields and submits via proposal-interviews/submit/. Does NOT create "
+            "quoting.Proposal or ProposalInterview."
+        ),
+        request=ProposalFromFirefliesSerializer,
+        responses={200: dict, 400: dict},
+    )
+    def post(self, request):
+        serializer = ProposalFromFirefliesSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        meeting_db_ids = []
+        if data.get("meeting_db_id"):
+            meeting_db_ids = [data["meeting_db_id"]]
+        fireflies_ids = []
+        if (data.get("fireflies_id") or "").strip():
+            fireflies_ids = [data["fireflies_id"]]
+
+        result = extract_interview_answers_from_meetings(
+            meeting_db_ids=meeting_db_ids,
+            fireflies_ids=fireflies_ids,
+        )
+        if not result.get("success"):
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class ProposalFromMarkdownView(APIView):
+    """POST /api/v1/quoting/proposals/from-markdown/ — extract interview answers (no Proposal)."""
+
+    parser_classes = [MultiPartParser, FormParser]
+
+    @extend_schema(
+        summary="Extract proposal interview answers from an uploaded Markdown transcript",
+        description=(
+            "Accepts multipart/form-data with a .md file. File contents are used to extract "
+            "partial ProposalInterview answers for the frontend interview form. User completes "
+            "remaining fields and submits via proposal-interviews/submit/. Does NOT create "
+            "quoting.Proposal or ProposalInterview."
+        ),
+        request=ProposalFromMarkdownSerializer,
+        responses={200: dict, 400: dict},
+    )
+    def post(self, request):
+        from quoting.services.fireflies_interview_extract import (
+            extract_interview_answers_from_transcript_text,
+        )
+
+        serializer = ProposalFromMarkdownSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        uploaded = data["file"]
+
+        try:
+            raw = uploaded.read()
+            text = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+        except UnicodeDecodeError:
+            return Response(
+                {"success": False, "error": "File must be valid UTF-8 text"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        text = (text or "").strip()
+        if not text:
+            return Response(
+                {"success": False, "error": "Transcript file is empty"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        result = extract_interview_answers_from_transcript_text(text)
+        if not result.get("success"):
+            return Response(result, status=status.HTTP_400_BAD_REQUEST)
+        return Response(result, status=status.HTTP_200_OK)

@@ -12,6 +12,7 @@ from django.db import transaction
 from django.db.models import (
     Case,
     Count,
+    DecimalField,
     DurationField,
     ExpressionWrapper,
     F,
@@ -26,7 +27,7 @@ from django.db.models import (
     Value,
     When,
 )
-from django.db.models.functions import Coalesce, Extract, Round
+from django.db.models.functions import Coalesce, Extract, Round, TruncMonth, TruncWeek
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -47,7 +48,9 @@ from rest_framework_simplejwt.authentication import JWTAuthentication
 from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
-from client.constants import ShipmentStatusChoices
+from billing.constants import BillStatusChoices
+from billing.models import Bill
+from client.constants import OrderStatusChoices, ShipmentStatusChoices
 from client.filters import (
     BrandKitFilterSet,
     ClientProjectTimeTrackingReportFilterSet,
@@ -93,6 +96,8 @@ from purchase_order.models import OrderVendorService as POService
 from user.constants import UserRoleChoices
 from user.models import Address, User
 from user.serializers import UserBasicInfoSerializer
+from client.models import RestockSuggestion
+from client.models import Product
 
 User = get_user_model()
 
@@ -143,6 +148,163 @@ class OrderViewSet(BaseModelViewSet):
         ]:
             return serializer.save(client=self.request.user)
         return super().perform_create(serializer)
+
+    @decorators.action(detail=False, methods=["get"], url_path="summary")
+    def summary(self, request):
+        user = request.user
+        selected_clients = request.query_params.get("client")
+        if selected_clients:
+            client_filter = Q(client_id=selected_clients)
+            task_filter = Q(project__client_id=selected_clients)
+
+        elif user.role == UserRoleChoices.CLIENT:
+            client_filter = Q(client_id=user.id)
+            task_filter = Q(project__client_id=user.id)
+
+        else:
+            client_filter = Q(client__company_id=user.company_id)
+            task_filter = Q(project__client__company_id=user.company_id)
+
+        # All metrics stay scoped to the current client or company clients.
+        orders = Order.objects.filter(client_filter)
+        tasks = Task.objects.filter(task_filter)
+        order_counts = orders.aggregate(
+            in_production=Count(
+                "id",
+                filter=Q(
+                    status__in=[
+                        OrderStatusChoices.PENDING,
+                        OrderStatusChoices.CONFIRMED,
+                        OrderStatusChoices.IN_PROGRESS,
+                        OrderStatusChoices.PO_RECEIVED,
+                    ]
+                ),
+            ),
+            arriving_this_week=Count(
+                "id",
+                filter=Q(delivered_at__isnull=False),
+            ),
+        )
+        task_counts = tasks.aggregate(
+            needs_your_approval=Count(
+                "id", filter=Q(status=TaskStatusChoices.REVIEW)
+            )
+        )
+        monthly_invoice_totals = (
+            Bill.objects.filter(client_filter)
+            .annotate(month=TruncMonth("bill_date"))
+            .values("month")
+            .annotate(total_amount=Sum("total_amount"))
+            .order_by("month")
+        )
+        outstanding_invoice_sum = (
+            Bill.objects.filter(
+                client_filter,
+                due_date__lte=timezone.localdate(),
+            )
+            .exclude(status__in=[BillStatusChoices.PAID, BillStatusChoices.CANCELLED])
+            .aggregate(total=Sum("total_amount"), count=Count("id"),)
+        )
+        all_locations =  User.objects.filter(
+                            company_id=request.user.company_id,
+                            role=UserRoleChoices.CLIENT).values("id", "name")
+                            
+
+        return Response(
+            {
+                "in_production": order_counts["in_production"] or 0,
+                "arriving_this_week": order_counts["arriving_this_week"] or 0,
+                "needs_your_approval": task_counts["needs_your_approval"] or 0,
+                "monthly_invoice_totals": monthly_invoice_totals,
+                "outstanding_invoice_sum": outstanding_invoice_sum["total"]
+                or Decimal("0"),
+                "outstanding_invoice_count": outstanding_invoice_sum["count"] or 0,
+                "total_location": len(all_locations),
+                "all_locations": all_locations,
+            }
+        )
+
+    @decorators.action(
+        detail=False,
+        methods=["get"],
+        url_path="sales-by-location",
+    )
+    def sales_by_location(self, request):
+        today = timezone.localdate()
+        current_week_start = today - timedelta(days=today.weekday())
+
+        money_field = DecimalField(max_digits=18, decimal_places=3)
+        week_annotations = {}
+
+        for week_no in range(1, 9):
+            week_start = current_week_start - timedelta(weeks=week_no)
+            week_end = week_start + timedelta(weeks=1)
+
+            week_annotations[f"week_{week_no}_sum"] = Coalesce(
+                Sum(
+                    "bills__total_amount",
+                    filter=Q(
+                        bills__bill_date__gte=week_start,
+                        bills__bill_date__lt=week_end,
+                    ),
+                ),
+                Value(Decimal("0.000")),
+                output_field=money_field,
+            )
+
+        clients = (
+            User.objects.filter(
+                company_id=request.user.company_id, role=UserRoleChoices.CLIENT
+            )
+            .values("id", "name")
+            .annotate(**week_annotations)
+            .annotate(
+                change_percentage=Case(
+                    When(week_2_sum=0, then=Value(None)),
+                    default=ExpressionWrapper(
+                        (F("week_1_sum") - F("week_2_sum"))
+                        / F("week_2_sum")
+                        * Value(Decimal("100")),
+                        output_field=DecimalField(
+                            max_digits=18,
+                            decimal_places=3,
+                        ),
+                    ),
+                    output_field=DecimalField(
+                        max_digits=18,
+                        decimal_places=3,
+                    ),
+                )
+            )
+            .order_by("id")
+        )
+        total_sum_and_percentage_diff = clients.aggregate(
+            total_week_1_sum=Coalesce(Sum("week_1_sum"), Value(Decimal("0.000"))),
+            total_week_2_sum=Coalesce(Sum("week_2_sum"), Value(Decimal("0.000"))),
+            total_diff=F("total_week_1_sum") - F("total_week_2_sum"),
+            total_percentage_diff=Case(
+                When(total_week_2_sum=0, then=Value(None)),
+                default=ExpressionWrapper(
+                    (F("total_week_1_sum") - F("total_week_2_sum"))
+                    / F("total_week_2_sum")
+                    * Value(Decimal("100")),
+                    output_field=DecimalField(
+                        max_digits=18,
+                        decimal_places=3,
+                    ),
+                ),
+            ),
+        )
+
+        return Response(
+            {
+                "location": clients,
+                "total_diff": total_sum_and_percentage_diff["total_diff"],
+                "total_percentage_diff": total_sum_and_percentage_diff[
+                    "total_percentage_diff"
+                ],
+            }
+        )
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):
@@ -324,7 +486,12 @@ class OrderViewSet(BaseModelViewSet):
     def listen_shopify_callback(self, request):
         headers = request.headers
         shopify_store_code = headers.get("x-shopify-shop-domain")
+        if shopify_store_code.endswith(".myshopify.com"):
+            shopify_store_code = shopify_store_code.split(".")[0]
         data = request.data
+        with open(".temp/shopify_callback.json", "w") as f:
+            json.dump(data, f)
+            f.write("\n")
 
         topic_type = headers.get("x-shopify-topic")
         if topic_type == "orders/create":
@@ -712,6 +879,61 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
         if page is not None:
             return self.get_paginated_response(serializer.data)
         return Response(serializer.data)
+
+    @decorators.action(
+        detail=True,
+        methods=["get"],
+        url_path="client_dashboard_summary",
+    )
+    def client_dashboard_summary(self, request, pk=None):
+        client = self.get_object()
+        one_week_ago = timezone.now() - timedelta(days=7)
+        order_counts = Order.objects.filter(
+            client=client,
+            is_active=True,
+        ).aggregate(
+            packing_now=Count(
+                "id",
+                filter=Q(status=OrderStatusChoices.IN_DELIVERY),
+            ),
+            arriving_this_week=Count(
+                "id",
+                filter=Q(status=OrderStatusChoices.CONFIRMED),
+            ),
+        )
+        needs_your_attention = Task.objects.filter(
+            project__client=client,
+            status=TaskStatusChoices.REVIEW,
+            is_active=True,
+        ).count()
+
+        sold_last_week = RestockSuggestion.objects.filter(
+            client=client,
+        ).last()
+
+        sum = 0
+
+        if sold_last_week:
+            all_products = sold_last_week.items
+            for product in all_products:
+                if not product.get("product_id"):
+                    continue
+                
+                lfb_product = Product.objects.get(id=product.get("product_id"))
+                if lfb_product:
+                    sum += (lfb_product.unit_cost * product.get("quantity_sold", 0))
+                    continue
+            
+
+        return Response(
+            {
+                "packing_now": order_counts["packing_now"],
+                "arriving_this_week": order_counts["arriving_this_week"],
+                "needs_your_attention": needs_your_attention,
+                "last_week_sold": sum,
+                
+            }
+        )
 
 
 class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
