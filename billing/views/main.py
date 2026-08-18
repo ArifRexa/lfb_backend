@@ -1329,7 +1329,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
 
         invoice_filters = {
             "client__company_id": user.company_id,
-            "status": BillStatusChoices.PAID,
+            # "status": BillStatusChoices.PAID,
         }
 
         # Optional client filter
