@@ -14,7 +14,7 @@ from django.db.models import Q
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field
 
-from ai_agents.tools._scope import client_must, get_acting_user
+from ai_agents.tools._scope import client_must, get_acting_user, is_client
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -200,5 +200,191 @@ class SearchTeamMembersTool(BaseTool):
                 "For tasks, call search_tasks(assignee_id=resolved_user.id). "
                 "The resolved user ID is not a task ID; never pass it to "
                 "get_task_details."
+            ),
+        }
+
+
+# ---------------------------------------------------------------------------
+# Flag for LFB account team (staff write — HITL-gated)
+# ---------------------------------------------------------------------------
+
+
+_ACCOUNT_TEAM_FALLBACK_PRIORITY = {
+    UserRoleChoices.OWNER: 0,
+    UserRoleChoices.ADMIN: 1,
+    UserRoleChoices.SUPER_ADMIN: 2,
+    UserRoleChoices.PROJECT_MANAGER: 3,
+}
+
+
+def resolve_account_team_recipient(
+    asker,
+    *,
+    project_id: Optional[int] = None,
+) -> tuple[Optional[User], Optional[str], Optional[str]]:
+    """
+    Resolve an internal LFB staff recipient for an account-team flag.
+
+    There is no account-manager FK on clients today. Order:
+      1. asker's `superior` (direct manager)
+      2. project assignees when project_id is set (PMs first)
+      3. an active owner / admin / super_admin / PM, excluding the asker
+
+    Returns (user, resolution_reason, error).
+    """
+    if asker is None:
+        return None, None, "No acting user in context."
+
+    asker_id = getattr(asker, "id", None)
+    superior_id = getattr(asker, "superior_id", None)
+    if superior_id:
+        superior = (
+            staff_user_queryset()
+            .filter(id=superior_id)
+            .exclude(id=asker_id)
+            .first()
+        )
+        if superior:
+            return superior, "direct_manager", None
+
+    if project_id:
+        from project.models import Project
+
+        project = Project.objects.filter(pk=project_id).first()
+        if project is not None:
+            assignee_ids = list(project.assignees.values_list("id", flat=True))
+            assignees = list(
+                staff_user_queryset()
+                .filter(id__in=assignee_ids)
+                .exclude(id=asker_id)
+            )
+            pms = [
+                user
+                for user in assignees
+                if user.role == UserRoleChoices.PROJECT_MANAGER
+            ]
+            if pms:
+                return pms[0], "project_assignee", None
+            if assignees:
+                return assignees[0], "project_assignee", None
+
+    candidates = list(
+        staff_user_queryset()
+        .filter(role__in=_ACCOUNT_TEAM_FALLBACK_PRIORITY.keys())
+        .exclude(id=asker_id)
+    )
+    candidates.sort(
+        key=lambda user: (
+            _ACCOUNT_TEAM_FALLBACK_PRIORITY.get(user.role, 99),
+            user.id,
+        )
+    )
+    if candidates:
+        return candidates[0], "account_team_fallback", None
+
+    return (
+        None,
+        None,
+        (
+            "Couldn't find an LFB account-team recipient. No manager, "
+            "project assignee, or owner/admin is available. Nothing was flagged."
+        ),
+    )
+
+
+class FlagForAccountTeamInput(BaseModel):
+    reason: str = Field(
+        description=(
+            "What to flag and why. Include the user's request and any "
+            "hours/task/project context from this conversation."
+        )
+    )
+    project_id: Optional[int] = Field(
+        default=None,
+        description="Optional project id used to pick a project assignee.",
+    )
+
+
+class FlagForAccountTeamTool(BaseTool):
+    """Notify an internal LFB staff recipient via in-app Notification."""
+
+    name: str = "flag_for_account_team"
+    description: str = (
+        "Flag a follow-up for the LFB account team (internal staff). "
+        "Creates an in-app Notification for a resolved recipient: the "
+        "asker's manager, else a project assignee, else an owner/admin. "
+        "Do NOT use flag_for_teammate — that tool is for CLIENT portal "
+        "teammates only. NEVER tell the user you flagged something unless "
+        "this tool returns success. Quote recipient name, channel, and "
+        "flag_id from the result. If it returns an error, say so honestly."
+    )
+    args_schema: Type[BaseModel] = FlagForAccountTeamInput
+
+    def _run(
+        self, reason: str, project_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        return self._flag_sync(reason, project_id)
+
+    async def _arun(
+        self, reason: str, project_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._flag_sync)(reason, project_id)
+
+    def _flag_sync(
+        self, reason: str, project_id: Optional[int] = None
+    ) -> Dict[str, Any]:
+        if is_client():
+            return {
+                "success": False,
+                "error": (
+                    "This tool is for LFB staff. Client users should use "
+                    "flag_for_teammate to reach a teammate on their account."
+                ),
+            }
+
+        asker = get_acting_user()
+        if asker is None:
+            return {"success": False, "error": "No acting user in context."}
+
+        if not (reason or "").strip():
+            return {"success": False, "error": "Flag reason can't be empty."}
+
+        recipient, resolution, error = resolve_account_team_recipient(
+            asker, project_id=project_id
+        )
+        if error or recipient is None:
+            return {
+                "success": False,
+                "error": error
+                or (
+                    "Couldn't find an LFB account-team recipient. "
+                    "Nothing was flagged."
+                ),
+            }
+
+        from notification.utils import send_notification
+
+        asker_name = asker.name or asker.email
+        recipient_name = recipient.name or recipient.email
+        message = (
+            f"{asker_name} ({asker.email}) flagged this for the LFB "
+            f"account team via Bravo.\n\n{reason.strip()}"
+        )
+        notification = send_notification(
+            title=f"Bravo flag from {asker_name}",
+            message=message,
+            content_object=asker,
+            users=[recipient],
+        )
+
+        return {
+            "success": True,
+            "flag_id": notification.id,
+            "channel": "in-app notification",
+            "recipient": _user_to_dict(recipient),
+            "resolution": resolution,
+            "message": (
+                f"Flagged for {recipient_name} via in-app notification "
+                f"(id={notification.id})."
             ),
         }
