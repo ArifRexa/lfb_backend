@@ -233,12 +233,10 @@ class Badge2ThursdayTimeReviewTests(TestCase):
 
     def test_celery_schedule_entries_exist(self):
         schedule = settings.CELERY_BEAT_SCHEDULE
-        self.assertIn("create-thursday-time-review-badges", schedule)
+        # Thursday create is temporarily commented out in CELERY_BEAT_SCHEDULE.
+        self.assertNotIn("create-thursday-time-review-badges", schedule)
         self.assertIn("auto-resolve-friday-time-review-badges", schedule)
-        thursday = schedule["create-thursday-time-review-badges"]["schedule"]
         friday = schedule["auto-resolve-friday-time-review-badges"]["schedule"]
-        self.assertEqual(thursday.hour, {15})
-        self.assertEqual(thursday.day_of_week, {4})
         self.assertEqual(friday.hour, {17})
         self.assertEqual(friday.day_of_week, {5})
 
