@@ -41,6 +41,10 @@ logger = logging.getLogger(__name__)
 def create_shipment_for_customer_order_on_po_received(
     sender, instance: Order, created: bool, **kwargs
 ):
+    has_all_po_received = instance.purchase_orders.filter(
+        po_received_at__isnull=False
+    ).exists()
+
     if not created:
         return
     if (
@@ -49,7 +53,9 @@ def create_shipment_for_customer_order_on_po_received(
         or not instance.project_id
     ):
         return
-
+    if not instance.is_restock_order and not has_all_po_received:
+        # if the order is not a restock order, all POs must be received before creating a shipment
+        return
     shipment = create_pending_shipment_for_customer_order(instance)
     shipstation_shipment = create_or_update_shipstation_order_for_shipment(shipment)
 
