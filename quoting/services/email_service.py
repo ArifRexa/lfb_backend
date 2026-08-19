@@ -6,6 +6,10 @@ from django.core.mail import EmailMultiAlternatives
 
 from app.tasks import send_gmail_emails
 from app.utils.crypto import decrypt_text
+from quoting.constants import (
+    PROPOSAL_WITH_QUOTE_CC_EMAILS,
+    PROPOSAL_WITHOUT_QUOTE_CC_EMAILS,
+)
 from quoting.models import Proposal
 
 logger = logging.getLogger(__name__)
@@ -22,6 +26,12 @@ def _proposal_password_notice_html(plain_password: str) -> str:
         f"<strong>{escaped}</strong></p>"
         "</div>"
     )
+
+
+def _proposal_cc_emails(proposal: Proposal) -> list[str]:
+    if proposal.quote_id is not None:
+        return list(PROPOSAL_WITH_QUOTE_CC_EMAILS)
+    return list(PROPOSAL_WITHOUT_QUOTE_CC_EMAILS)
 
 
 def send_proposal_email(proposal: Proposal) -> None:
@@ -56,9 +66,10 @@ def send_proposal_email(proposal: Proposal) -> None:
         body=plain_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=[proposal.client_email],
+        cc=_proposal_cc_emails(proposal),
     )
     email.attach_alternative(html_body, "text/html")
-    # Bypass GmailBackend.send_messages() async queue. send in-process so the 
+    # Bypass GmailBackend.send_messages() async queue. send in-process so the
     # proposal task only complete after the Gmail API run and we can log any exceptions.
     send_gmail_emails([email])
 

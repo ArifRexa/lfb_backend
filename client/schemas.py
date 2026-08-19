@@ -28,11 +28,9 @@ class RestockSuggestionItem(BaseModel):
     minimum_order_quantity: int | None = 0
     quantity_reserved: int | None = 0
 
-    # gross_amount: float | None = None
-    # cumulative_quantity_suggested: int | None = Field(
-    #     description="The cumulative rejected quantity suggested for the product",
-    #     default=0,
-    # )
+    gross_amount: float = Field(
+        default=0.0, description="The gross amount of the product sales"
+    )
 
 
 class RestockSuggestionItemList(RootModel):

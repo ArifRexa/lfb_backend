@@ -34,7 +34,11 @@ class JSONArrayKeySum(Func):
         json_sql, json_params = compiler.compile(self.source_expressions[0])
         key_sql, key_params = compiler.compile(self.source_expressions[1])
         sql = (
-            "(SELECT COALESCE(SUM((elem->>" + key_sql + ")::int), 0) "
+            "(SELECT COALESCE(SUM((elem->>"
+            + key_sql
+            + ")::"
+            + self.output_field_type
+            + "), 0) "
             "FROM jsonb_array_elements(COALESCE("
             + json_sql
             + ", '[]'::jsonb)) AS elem)"

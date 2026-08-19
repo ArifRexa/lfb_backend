@@ -1,4 +1,5 @@
 from rest_framework import serializers
+
 from app.utils.serializers import BaseModelSerializer
 from user.models import Address
 from user.serializers import UserBasicInfoSerializer

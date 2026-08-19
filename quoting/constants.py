@@ -50,3 +50,17 @@ class ProposalTemplateType(models.TextChoices):
 class ConversionInterviewStatusChoices(models.TextChoices):
     PENDING = "pending", "Pending"
     COMPLETED = "completed", "Completed"
+
+
+# These are the emails that will be cc'd on the proposal when it is sent with a quote.
+PROPOSAL_WITH_QUOTE_CC_EMAILS = (
+    "jana@wearelfb.com",
+    "andy@wearelfb.com",
+    "jacqueline@wearelfb.com",
+)
+# These are the emails that will be cc'd on the proposal when it is sent without a quote.
+PROPOSAL_WITHOUT_QUOTE_CC_EMAILS = (
+    "michael@wearelfb.com",
+    "andy@wearelfb.com",
+    "jacqueline@wearelfb.com",
+)
