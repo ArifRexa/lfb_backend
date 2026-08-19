@@ -1,6 +1,7 @@
 from rest_framework.routers import DefaultRouter
 
 from report.views import (
+    MerchSalesRestockReportViewSet,
     PipelineMetricsReportViewSet,
     VerticalProfitabilityReportViewSet,
     WeeklyStatusReportViewSet,
@@ -24,6 +25,11 @@ router.register(
     r"pipeline-metrics",
     PipelineMetricsReportViewSet,
     basename="pipeline-metrics",
+)
+router.register(
+    r"merch-sales-restock",
+    MerchSalesRestockReportViewSet,
+    basename="merch-sales-restock",
 )
 # router.register(
 #     r"team-utilization",
