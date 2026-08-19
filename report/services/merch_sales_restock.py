@@ -8,13 +8,19 @@ from decimal import Decimal
 from itertools import groupby
 from typing import Any
 
-from django.db.models import F, Sum
+from django.db.models import Count, F, Sum
 from django.utils import timezone
 
+from client.constants import RestockSuggestionStatusChoices
 from client.models import RestockSuggestion
+from client.services.restock_suggestion import format_restock_week_label
 from user.constants import UserRoleChoices
 
 ZERO = Decimal("0.000")
+APPROVED_STATUSES = (
+    RestockSuggestionStatusChoices.CLIENT_APPROVED,
+    RestockSuggestionStatusChoices.APPROVED,
+)
 
 
 def _shift_month(year: int, month: int, delta: int) -> tuple[int, int]:
@@ -161,6 +167,44 @@ def resolve_merch_period(
     raise MerchPeriodError("period must be monthly or quarterly.")
 
 
+def week_of_month(value: date) -> int:
+    return ((value.day - 1) // 7) + 1
+
+
+def period_week_spine(date_from: date, date_to: date) -> list[dict[str, Any]]:
+    """W1–W4 week-start slots overlapping [date_from, date_to]."""
+    slots: list[dict[str, Any]] = []
+    year, month = date_from.year, date_from.month
+    while True:
+        last_day = monthrange(year, month)[1]
+        for week in range(1, 5):
+            start_day = 1 + (week - 1) * 7
+            if start_day > last_day:
+                break
+            start = date(year, month, start_day)
+            end = date(year, month, min(week * 7, last_day))
+            if end < date_from or start > date_to:
+                continue
+            slots.append(
+                {
+                    "week": week,
+                    "date": start,
+                    "label": format_restock_week_label(start),
+                }
+            )
+        if (year, month) == (date_to.year, date_to.month):
+            break
+        if month == 12:
+            year, month = year + 1, 1
+        else:
+            month += 1
+    return slots
+
+
+def _qty(value) -> Decimal:
+    return value if value is not None else ZERO
+
+
 def build_merch_sales_restock_report(
     *,
     company: int,
@@ -180,12 +224,22 @@ def build_merch_sales_restock_report(
     if store_ids:
         qs = qs.filter(client_id__in=store_ids)
 
-    qs = qs.explode_items().filter(item_product_id__isnull=False)
+    approved_by_client = {
+        row["client_id"]: row["weeks_approved"]
+        for row in (
+            qs.filter(status__in=APPROVED_STATUSES)
+            .order_by()
+            .values("client_id")
+            .annotate(weeks_approved=Count("id"))
+        )
+    }
+
+    exploded = qs.explode_items().filter(item_product_id__isnull=False)
     if product_ids:
-        qs = qs.filter(item_product_id__in=product_ids)
+        exploded = exploded.filter(item_product_id__in=product_ids)
 
     product_totals = (
-        qs.order_by()
+        exploded.order_by()
         .values(
             "client_id",
             store_name=F("client__name"),
@@ -201,40 +255,67 @@ def build_merch_sales_restock_report(
         .order_by("client_id", "product_id")
     )
 
+    sold_by_week: dict[int, dict[tuple[int, int, int], Decimal]] = {}
+    for row in (
+        exploded.order_by()
+        .values("client_id", "date")
+        .annotate(quantity_sold=Sum("item_quantity_sold"))
+    ):
+        restock_date = row["date"]
+        if restock_date is None:
+            continue
+        key = (restock_date.year, restock_date.month, week_of_month(restock_date))
+        client_map = sold_by_week.setdefault(row["client_id"], {})
+        client_map[key] = client_map.get(key, ZERO) + _qty(row["quantity_sold"])
+
+    week_spine = period_week_spine(date_from, date_to)
+
     results = []
     for client_id, group in groupby(product_totals, key=lambda row: row["client_id"]):
         rows = list(group)
         first = rows[0]
+        products = [
+            {
+                "product_id": row["product_id"],
+                "product_name": row["product_name"] or "",
+                "total_quantity_sold": _qty(row["total_quantity_sold"]),
+                "total_quantity_suggested": _qty(row["total_quantity_suggested"]),
+            }
+            for row in rows
+        ]
+        units_sold = sum((p["total_quantity_sold"] for p in products), ZERO)
+        units_suggested = sum(
+            (p["total_quantity_suggested"] for p in products), ZERO
+        )
+        client_weeks = sold_by_week.get(client_id, {})
+        weekly_sold = []
+        for slot in week_spine:
+            slot_date: date = slot["date"]
+            key = (slot_date.year, slot_date.month, slot["week"])
+            weekly_sold.append(
+                {
+                    "week": slot["week"],
+                    "label": slot["label"],
+                    "date": slot_date,
+                    "quantity_sold": client_weeks.get(key, ZERO),
+                }
+            )
         results.append(
             {
                 "client_id": first["client_id"],
                 "store_name": first["store_name"],
                 "store_email": first["store_email"],
                 "company_id": first["company_id"],
-                "products": [
-                    {
-                        "product_id": row["product_id"],
-                        "product_name": row["product_name"] or "",
-                        "total_quantity_sold": row["total_quantity_sold"] or ZERO,
-                        "total_quantity_suggested": row["total_quantity_suggested"]
-                        or ZERO,
-                    }
-                    for row in rows
-                ],
+                "weekly_sold": weekly_sold,
+                "units_sold": units_sold,
+                "sales_value": None,
+                "units_suggested": units_suggested,
+                "units_sent": units_suggested,
+                "weeks_approved": approved_by_client.get(client_id, 0),
+                "products": products,
             }
         )
 
-    resolved = period or {
-        "selection": "monthly",
-        "label": date_from.strftime("%B %Y"),
-        "year": date_from.year,
-        "month": date_from.month,
-        "quarter": None,
-        "date_from": date_from,
-        "date_to": date_to,
-    }
     return {
-        "period": resolved,
-        "available_periods": available_merch_periods(today),
         "results": results,
     }
