@@ -2,7 +2,7 @@ import json
 import logging
 import os
 from datetime import date, datetime
-from typing import Any
+from typing import Any, TypedDict
 
 import httpx
 import requests
@@ -10,6 +10,7 @@ from environs import Env
 
 from client.constants import ShipmentStatusChoices
 from client.models import Shipment
+from client.schemas import EndCustomerAddressSchema
 from user.models import Address
 
 env = Env()
@@ -48,6 +49,19 @@ _SHIPMENT_STATUS_MAP = {
     "on_hold": "pending",
     "ready_to_ship": "processing",
 }
+
+
+class TShipstationAddress(TypedDict):
+    name: str
+    phone: str
+    email: str
+    address_line1: str
+    address_line2: str
+    city_locality: str
+    state_province: str
+    postal_code: str
+    country_code: str
+    address_residential_indicator: str
 
 
 def _headers() -> dict[str, str]:
@@ -174,19 +188,19 @@ def validate_shipstation_addresses(
 
 def _address_from_model(
     address, *, default_name: str, default_email: str = ""
-) -> dict[str, Any]:
-    return {
-        "name": address.name or default_name,
-        "phone": address.phone or "000-000-0000",
-        "email": address.email or default_email,
-        "address_line1": address.address_line1 or "Unknown Address",
-        "address_line2": address.address_line2 or "",
-        "city_locality": address.city or "",
-        "state_province": address.state or _DEFAULT_US_STATE,
-        "postal_code": address.postal_code or "",
-        "country_code": "US",
-        "address_residential_indicator": "yes" if address.is_residential else "no",
-    }
+) -> TShipstationAddress:
+    return TShipstationAddress(
+        name=address.name or default_name,
+        phone=address.phone or "000-000-0000",
+        email=address.email or default_email,
+        address_line1=address.address_line1 or "Unknown Address",
+        address_line2=address.address_line2 or "",
+        city_locality=address.city or "",
+        state_province=address.state or _DEFAULT_US_STATE,
+        postal_code=address.postal_code or "",
+        country_code="US",
+        address_residential_indicator="yes" if address.is_residential else "no",
+    )
 
 
 def _address_summary(address: dict[str, Any]) -> str:
@@ -319,32 +333,54 @@ def _number_or_zero(value: Any) -> int | float:
     return int(amount) if amount.is_integer() else amount
 
 
+def _get_ship_to_address(shipment: Shipment) -> TShipstationAddress:
+
+    if shipment.end_customer_address:
+        end_customer_address = EndCustomerAddressSchema.model_validate(
+            shipment.end_customer_address
+        )
+        return TShipstationAddress(
+            name=end_customer_address.name,
+            phone=end_customer_address.phone,
+            email=end_customer_address.email,
+            address_line1=end_customer_address.address_line1,
+            address_line2=end_customer_address.address_line2,
+            city_locality=end_customer_address.city,
+            state_province=end_customer_address.state,
+            postal_code=end_customer_address.postal_code,
+            country_code="US",
+            address_residential_indicator="yes"
+            if end_customer_address.is_residential
+            else "no",
+        )
+    elif not shipment.ship_to_address and shipment.order and shipment.order.client:
+        return _address_from_model(
+            shipment.ship_to_address,
+            default_name="Unknown Customer",
+            default_email="unknown@example.com",
+        )
+    else:
+        return TShipstationAddress(
+            name=shipment.client.name or "Unknown Customer",
+            phone=shipment.client.phone or "000-000-0000",
+            email=shipment.client.email or "unknown@example.com",
+            address_line1="Unknown Address",
+            address_line2="",
+            city_locality="",
+            state_province=_DEFAULT_US_STATE,
+            postal_code="",
+            country_code="US",
+            address_residential_indicator="unknown",
+        )
+
+
 def format_shipment_update_for_shipstation(shipment: Shipment) -> dict[str, Any]:
     data: dict[str, Any] = {
         "external_shipment_id": str(shipment.id),
         "items": [],
     }
 
-    order = shipment.order
-
-    if shipment.ship_to_address:
-        data["ship_to"] = _address_from_model(
-            shipment.ship_to_address,
-            default_name="Unknown Customer",
-            default_email="unknown@example.com",
-        )
-    elif order and order.client:
-        data["ship_to"] = {
-            "name": order.client.name,
-            "phone": order.client.phone or "000-000-0000",
-            "company_name": order.client.name,
-            "address_line1": "ADDRESS UNKNOWN",
-            "city_locality": "ADDRESS UNKNOWN",
-            "state_province": _DEFAULT_US_STATE,
-            "postal_code": "00000",
-            "country_code": "US",
-            "address_residential_indicator": "unknown",
-        }
+    data["ship_to"] = _get_ship_to_address(shipment)
 
     if shipment.ship_from_address:
         data["ship_from"] = _address_from_model(
@@ -419,7 +455,7 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
     if deliver_by_date:
         data["deliver_by_date"] = deliver_by_date
 
-    order = shipment.order
+    # order = shipment.order
     # if order:
     #     bills = getattr(order, "bills", None)
     #     if bills and bills.exists():
@@ -432,24 +468,7 @@ def format_shipment_for_shipstation(shipment: Shipment) -> dict[str, Any]:
     #         if bill.tax_amount:
     #             data["tax_paid"] = {"currency": "USD", "amount": float(bill.tax_amount)}
 
-    if shipment.ship_to_address:
-        data["ship_to"] = _address_from_model(
-            shipment.ship_to_address,
-            default_name="Unknown Customer",
-            default_email="unknown@example.com",
-        )
-    elif order and order.client:
-        data["ship_to"] = {
-            "name": order.client.name,
-            "phone": order.client.phone or "000-000-0000",
-            "company_name": order.client.name,
-            "address_line1": "ADDRESS UNKNOWN",
-            "city_locality": "ADDRESS UNKNOWN",
-            "state_province": _DEFAULT_US_STATE,
-            "postal_code": "00000",
-            "country_code": "US",
-            "address_residential_indicator": "unknown",
-        }
+    data["ship_to"] = _get_ship_to_address(shipment)
 
     if shipment.ship_from_address:
         data["ship_from"] = _address_from_model(

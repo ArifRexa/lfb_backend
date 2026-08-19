@@ -1017,6 +1017,14 @@ class Shipment(ModelMixin):
         null=True, blank=True, help_text="Total weight of the shipment in ounces"
     )
 
+    end_customer_address = SchemaField(
+        schema=EndCustomerAddressSchema,
+        default=dict,
+        blank=True,
+        null=True,
+        help_text="End customer address for the shipment. Precedence over ship_to_address.",
+    )
+
     def clean_client(self, value):
         if self.order:
             return self.order.client
