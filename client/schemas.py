@@ -1,4 +1,4 @@
-from pydantic import BaseModel, RootModel
+from pydantic import BaseModel, Field, RootModel
 
 
 class CustomItemSchema(BaseModel):
@@ -28,6 +28,10 @@ class RestockSuggestionItem(BaseModel):
     minimum_order_quantity: int | None = 0
     quantity_reserved: int | None = 0
 
+    gross_amount: float = Field(
+        default=0.0, description="The gross amount of the product sales"
+    )
+
 
 class RestockSuggestionItemList(RootModel):
     root: list[RestockSuggestionItem]
@@ -48,3 +52,6 @@ class EndCustomerAddressSchema(BaseModel):
     country: str = ""
     latitude: float = 0.0
     longitude: float = 0.0
+    is_residential: bool = True
+    province_code: str = ""
+    country_code: str = "US"

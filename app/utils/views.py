@@ -1,25 +1,24 @@
-from datetime import date, datetime, timedelta
 import io
 import json
-from typing import Literal
+from datetime import date, datetime, timedelta
+from typing import Any, Literal, Protocol
+
+import polars as pl
 from django.db.models import Q, QuerySet
+from django.http import HttpResponse
 from django.template.loader import render_to_string
+from django.utils import timezone
 from drf_spectacular.types import OpenApiTypes
-from rest_framework import response, viewsets, generics, decorators
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema
+from rest_framework import decorators, generics, response, viewsets
+from styleframe import StyleFrame
+
 from app.utils import get_last_date_of_week
 from app.utils.filters import BaseModelFilterSet
 from app.utils.pagination import DummyPagination, StandardPagination
-from drf_spectacular.utils import OpenApiParameter
-
 from app.utils.validators import AnalyticsData
-from typing import Protocol, Any
-from user.models import User
 from user.constants import UserRoleChoices
-import polars as pl
-from django.http import HttpResponse
-from django.utils import timezone
-from styleframe import StyleFrame
+from user.models import User
 
 
 class AudienceFilterFn(Protocol):
@@ -56,9 +55,7 @@ class BaseListView(generics.ListAPIView):
             "no",
         ):
             self._paginator = DummyPagination()
-            return self._paginator.paginate_queryset(
-                queryset, self.request, view=self
-            )
+            return self._paginator.paginate_queryset(queryset, self.request, view=self)
         return super().paginate_queryset(queryset)
 
 
@@ -270,10 +267,7 @@ class ExportMixin:
         rows = []
         for row in data:
             rows.append(
-                [
-                    ExportMixin._serialize_export_value(row.get(col))
-                    for col in col_order
-                ]
+                [ExportMixin._serialize_export_value(row.get(col)) for col in col_order]
             )
         return headers, rows
 

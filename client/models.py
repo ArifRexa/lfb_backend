@@ -14,7 +14,7 @@ from rest_framework.exceptions import ValidationError
 from simple_history.models import HistoricalRecords
 
 from app.utils.fields import SchemaField
-from app.utils.mixins.models import ModelMixin
+from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from client.constants import (
     RESTOCK_LINK_MAX_AGE_SECONDS,
     OrderStatusChoices,
@@ -811,7 +811,6 @@ class OrderItem(ModelMixin):
     billed_at = models.DateTimeField(null=True, blank=True, editable=False)
     paid_at = models.DateTimeField(null=True, blank=True, editable=False)
     cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
-    returned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     # class Meta:
     #     constraints = [
@@ -1017,6 +1016,14 @@ class Shipment(ModelMixin):
         null=True, blank=True, help_text="Total weight of the shipment in ounces"
     )
 
+    end_customer_address = SchemaField(
+        schema=EndCustomerAddressSchema,
+        default=dict,
+        blank=True,
+        null=True,
+        help_text="End customer address for the shipment. Precedence over ship_to_address.",
+    )
+
     def clean_client(self, value):
         if self.order:
             return self.order.client
@@ -1068,8 +1075,20 @@ class ShipmentItem(ModelMixin):
     )
 
 
+class RestockSuggestionQuerySet(ModelQuerySet):
+    def explode_items(self):
+        from app.utils.db.functions import explode_jsonb_array
+
+        return explode_jsonb_array(self, field_name="items", alias="item")
+
+
+class RestockSuggestionManager(ModelManager):
+    queryset_class = RestockSuggestionQuerySet
+
+
 class RestockSuggestion(ModelMixin):
     _old_status = ""
+    objects = RestockSuggestionManager()
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)

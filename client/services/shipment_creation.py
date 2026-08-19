@@ -69,11 +69,12 @@ def create_pending_shipment_for_customer_order(order: Order) -> Shipment:
             return_to_address=ship_from_address,
             due_date=order.desired_delivery_date
             if order.desired_delivery_date
-            and order.desired_delivery_date > timezone.now().date()
+            and order.desired_delivery_date > timezone.localdate()
             else None,
             status=ShipmentStatusChoices.PENDING,  # set due date to the desired delivery date if it is in the future
             packages=[pkg for packages in received_packages for pkg in packages],
             total_weight=total_weight,
+            end_customer_address=order.end_customer_address,
         )
         for item in shipment_items:
             item.shipment = shipment
