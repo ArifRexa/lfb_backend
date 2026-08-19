@@ -100,48 +100,28 @@ class MerchSalesRestockProductSerializer(serializers.Serializer):
     )
 
 
+class MerchWeeklySoldSerializer(serializers.Serializer):
+    week = serializers.IntegerField()
+    label = serializers.CharField()
+    date = serializers.DateField()
+    quantity_sold = serializers.DecimalField(max_digits=16, decimal_places=3)
+
+
 class MerchSalesRestockStoreSerializer(serializers.Serializer):
     client_id = serializers.IntegerField()
     store_name = serializers.CharField()
     store_email = serializers.CharField()
     company_id = serializers.IntegerField()
+    weekly_sold = MerchWeeklySoldSerializer(many=True)
+    units_sold = serializers.DecimalField(max_digits=16, decimal_places=3)
+    sales_value = serializers.DecimalField(
+        max_digits=16, decimal_places=3, allow_null=True
+    )
+    units_suggested = serializers.DecimalField(max_digits=16, decimal_places=3)
+    units_sent = serializers.DecimalField(max_digits=16, decimal_places=3)
+    weeks_approved = serializers.IntegerField()
     products = MerchSalesRestockProductSerializer(many=True)
 
 
-class MerchPeriodSerializer(serializers.Serializer):
-    selection = serializers.ChoiceField(choices=("monthly", "quarterly"))
-    label = serializers.CharField()
-    year = serializers.IntegerField()
-    month = serializers.IntegerField(allow_null=True)
-    quarter = serializers.IntegerField(allow_null=True)
-    date_from = serializers.DateField()
-    date_to = serializers.DateField()
-
-
-class AvailableMonthSerializer(serializers.Serializer):
-    period = serializers.CharField()
-    year = serializers.IntegerField()
-    month = serializers.IntegerField()
-    label = serializers.CharField()
-    date_from = serializers.DateField()
-    date_to = serializers.DateField()
-
-
-class AvailableQuarterSerializer(serializers.Serializer):
-    period = serializers.CharField()
-    year = serializers.IntegerField()
-    quarter = serializers.IntegerField()
-    label = serializers.CharField()
-    date_from = serializers.DateField()
-    date_to = serializers.DateField()
-
-
-class AvailablePeriodsSerializer(serializers.Serializer):
-    months = AvailableMonthSerializer(many=True)
-    quarters = AvailableQuarterSerializer(many=True)
-
-
 class MerchSalesRestockResponseSerializer(serializers.Serializer):
-    period = MerchPeriodSerializer()
-    available_periods = AvailablePeriodsSerializer()
     results = MerchSalesRestockStoreSerializer(many=True)
