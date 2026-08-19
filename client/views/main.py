@@ -1311,7 +1311,7 @@ class ShipmentViewSet(BaseModelViewSet):
             update_fields = ["shipstation_data", "updated_at"]
             shipment.shipstation_data = {
                 **(shipment.shipstation_data or {}),
-                "last_update_request": shipment_data,
+                "last_update_request": shipment_data.dump(),
                 "last_update_response": response,
             }
 
