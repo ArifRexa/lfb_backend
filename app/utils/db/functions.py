@@ -1,4 +1,13 @@
-from django.db.models import CharField, DecimalField, Func, IntegerField, Value
+from django.db.models import (
+    CharField,
+    DecimalField,
+    F,
+    FloatField,
+    Func,
+    IntegerField,
+    Sum,
+    Value,
+)
 from django.db.models.expressions import Expression
 from django.db.models.sql.datastructures import BaseTable
 
@@ -25,10 +34,16 @@ class FormatDurationHMSFromEpoch(Func):
 class JSONArrayKeySum(Func):
     """Per-row sum of `key` across a JSONB array of objects."""
 
-    output_field = IntegerField()
+    output_field_mapping = {
+        IntegerField: "int",
+        FloatField: "float",
+        DecimalField: "decimal",
+    }
+    output_field_type = None
 
-    def __init__(self, json_field, key: str, **extra):
-        super().__init__(json_field, Value(key), **extra)
+    def __init__(self, json_field, key: str, output_field=IntegerField(), **extra):
+        self.output_field_type = self.output_field_mapping.get(output_field.__class__)
+        super().__init__(json_field, Value(key), output_field=output_field, **extra)
 
     def as_postgresql(self, compiler, connection, **extra_context):
         json_sql, json_params = compiler.compile(self.source_expressions[0])
@@ -146,14 +161,14 @@ def explode_jsonb_array(queryset, field_name="items", alias="item"):
             actual_alias,
             "quantity_sold",
             qty,
-            cast="numeric",
+            cast="decimal",
             coalesce=0,
         ),
         item_quantity_suggested=LateralJsonbKey(
             actual_alias,
             "quantity_suggested",
             qty,
-            cast="numeric",
+            cast="decimal",
             coalesce=0,
         ),
     )
