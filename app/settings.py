@@ -309,11 +309,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "ai_agents.cleanup_abandoned_workflow_drafts",
         "schedule": crontab(hour=3, minute=0),  # Daily at 3:00 AM
     },
-    # Bravo: Daily badge digest at 8 AM
-    "daily-badge-digest": {
-        "task": "ai_agents.generate_daily_badge_digests",
-        "schedule": crontab(hour=8, minute=0),  # Daily at 8:00 AM
-    },
+    # Bravo: Daily badge digest at 8 AM (temporarily disabled)
+    # "daily-badge-digest": {
+    #     "task": "ai_agents.generate_daily_badge_digests",
+    #     "schedule": crontab(hour=8, minute=0),  # Daily at 8:00 AM
+    # },
     # Bravo: Check for badge escalations every hour
     "check-badge-escalations": {
         "task": "ai_agents.check_badge_escalations",
@@ -403,11 +403,11 @@ CELERY_BEAT_SCHEDULE = {
         "task": "client.auto_reject_unapproved_restock_suggestions",
         "schedule": crontab(hour=9, minute=0, day_of_week=4),
     },
-    # Badge-2: Thursday time review badges at 3 PM Central
-    "create-thursday-time-review-badges": {
-        "task": "ai_agents.create_thursday_time_review_badges",
-        "schedule": crontab(hour=15, minute=0, day_of_week=4),
-    },
+    # Badge-2: Thursday time review badges at 3 PM Central (temporarily disabled)
+    # "create-thursday-time-review-badges": {
+    #     "task": "ai_agents.create_thursday_time_review_badges",
+    #     "schedule": crontab(hour=15, minute=0, day_of_week=4),
+    # },
     # Badge-2: Friday 5 PM auto-resolve for weekly time review badges
     "auto-resolve-friday-time-review-badges": {
         "task": "ai_agents.auto_resolve_friday_time_review_badges",
