@@ -673,6 +673,9 @@ class Order(ModelMixin):
         blank=True,
         help_text="Custom items added to the order (i.e. items not in the product catalog)",
     )
+    is_restock_order = models.BooleanField(
+        default=False, help_text="Whether this order is a restock suggestion order"
+    )
 
     # def generate_code(self) -> int:
     #     latest_code = (
