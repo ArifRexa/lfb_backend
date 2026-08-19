@@ -861,7 +861,7 @@ def _periodic_querysets():
             status__in=["delivered", "returned", "cancelled"],
         ),
         "order_co": ClientOrder.objects.exclude(
-            status__in=["delivered", "paid", "cancelled", "returned"],
+            status__in=["delivered", "paid", "cancelled"],
         ),
         "bill": Bill.objects.exclude(
             status__in=["paid", "cancelled", "deposited"],

@@ -12,7 +12,6 @@ class OrderStatusChoices(models.TextChoices):
     BILLED = "billed", "Billed"
     PAID = "paid", "Paid"
     CANCELLED = "cancelled", "Cancelled"
-    RETURNED = "returned", "Returned"
 
 
 class ShipmentStatusChoices(models.TextChoices):

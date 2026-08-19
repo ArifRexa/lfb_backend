@@ -811,7 +811,6 @@ class OrderItem(ModelMixin):
     billed_at = models.DateTimeField(null=True, blank=True, editable=False)
     paid_at = models.DateTimeField(null=True, blank=True, editable=False)
     cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
-    returned_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     # class Meta:
     #     constraints = [

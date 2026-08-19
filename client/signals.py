@@ -223,3 +223,44 @@ def send_restock_suggestion_notification(sender, instance: RestockSuggestion, **
                 content_object=instance,
                 recipients=[owner],
             )
+
+
+@receiver(post_save, sender=Shipment)
+def update_order_status_on_shipment_update(sender, instance: Shipment, **kwargs):
+    """
+    update the CO status on shipment status update
+    """
+
+    def _check_existing_shipments_statuses(order: Order) -> bool:
+        return not order.shipments.exclude(
+            status=ShipmentStatusChoices.DELIVERED
+        ).exists()
+
+    if not instance.order_id or instance.status == instance._old_status:
+        return
+
+    order = instance.order
+    in_progress = {
+        ShipmentStatusChoices.PENDING,
+        ShipmentStatusChoices.PLACED,
+        ShipmentStatusChoices.ACCEPTED,
+        ShipmentStatusChoices.IN_TRANSIT,
+        ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    }
+
+    if instance.status in in_progress:
+        new_status = OrderStatusChoices.IN_DELIVERY
+    elif instance.status == ShipmentStatusChoices.DELIVERED:
+        new_status = (
+            OrderStatusChoices.DELIVERED
+            if _check_existing_shipments_statuses(order)
+            else OrderStatusChoices.IN_DELIVERY
+        )
+    else:
+        return
+
+    if order.status == new_status:
+        return
+
+    order.status = new_status
+    order.save(update_fields=["status", f"{new_status}_at"])
