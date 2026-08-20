@@ -15,6 +15,7 @@ Quoted proposals:
 No-quote proposals:
 1. Auto-creates a Project
 2. Creates an INFO badge routed to Michael and Caroline
+3. Emails the client a thank-you confirmation
 
 Called from PublicProposalViewSet after Proposal.mark_approved().
 """
@@ -135,10 +136,11 @@ class ProposalApprovalFanOut:
     def _execute_standalone(proposal) -> dict:
         """Create a project + Michael/Caroline badges for a no-quote approval.
 
-        Does not create CO/POs, conversion Q&A, task templates, or client
-        confirmation email — those require a linked quote.
+        Does not create CO/POs, conversion Q&A, or task templates — those
+        require a linked quote. Does send the client confirmation email.
         """
         from quoting.services.badges import create_standalone_proposal_approved_badge
+        from quoting.services.email_service import send_proposal_approval_confirmation_email
 
         try:
             project = ProposalApprovalFanOut._create_project_for_standalone_proposal(
@@ -162,6 +164,7 @@ class ProposalApprovalFanOut:
             p = Proposal.objects.select_related("client").get(pk=proposal_id)
             created_project = Project.objects.get(pk=project_id)
             create_standalone_proposal_approved_badge(p, created_project)
+            send_proposal_approval_confirmation_email(p)
 
         transaction.on_commit(_notify)
 
