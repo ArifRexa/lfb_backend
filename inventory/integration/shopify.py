@@ -1,7 +1,7 @@
 import logging
 import os
 from decimal import Decimal
-from operator import inv
+from enum import Enum
 from typing import TYPE_CHECKING, Dict, Iterable, List, Literal, Optional, Tuple
 
 import httpx
@@ -10,20 +10,28 @@ from pydantic import BaseModel, Field, field_validator
 
 APP_SECRET_KEY = os.getenv("SHOPIFY_APP_SECRET_KEY")
 APP_CLIENT_ID = os.getenv("SHOPIFY_APP_CLIENT_ID")
-WEBHOOK_CALLBACK_URL = (
-    os.getenv(
-        "SHOPIFY_APP_INVENTORY_CALLBACK_BASEURL", "https://lfb-api.new901.io"
-    )  # TODO: UPDATE THE DEFAULT
-    + "/api/v1/inventory/webhooks/shopify/inventory/"
+SHOPIFY_WEBHOOK_BASEURL = os.getenv(
+    "SHOPIFY_WEBHOOK_BASEURL", "https://lfb-api.new901.io"
 )
 
-WEBHOOK_TOPIC_INVENTORY_UPDATE = "inventory_levels/update"
-WEBHOOK_TOPIC_ORDERS_CREATE = "orders/create"
+SHOPIFY_ORDER_WEBHOOK_URL = (
+    SHOPIFY_WEBHOOK_BASEURL + "/api/v1/client/orders/callback/shopify/"
+)
+SHOPIFY_INVENTORY_WEBHOOK_URL = (
+    SHOPIFY_WEBHOOK_BASEURL + "/api/v1/inventory/products/callback/shopify/"
+)
+
 GRAPHQL_API_VERSION = "2025-10"
 SHOPIFY_DEFAULT_QUANTITY_STATE = "available"
 SHOPIFY_INVENTORY_LEVELS_PAGE_SIZE = 50
 SHOPIFY_INVENTORY_ITEM_CHUNK_SIZE = 20
 SHOPIFY_API_TIMEOUT = 15.0  # seconds
+
+
+class ShopifyWebhookTopics(Enum):
+    INVENTORY_UPDATE = "inventory_levels/update"
+    ORDERS_CREATE = "orders/create"
+
 
 if TYPE_CHECKING:
     from user.models import ClientUser
@@ -176,25 +184,7 @@ def get_access_token(
     redirect_uri: Optional[str] = None,
     timeout: float = SHOPIFY_API_TIMEOUT,
 ) -> str:
-    """
-    Exchange a Shopify OAuth code for an access token.
-
-    Args:
-        store_code: Shopify store subdomain (e.g., "mystore").
-        code: Authorization code returned from Shopify OAuth.
-        client_id: Override app client id; defaults to env `SHOPIFY_APP_CLIENT_ID`.
-        client_secret: Override app client secret; defaults to env `SHOPIFY_APP_SECRET_KEY`.
-        redirect_uri: Optional redirect URI used during OAuth (if required by setup).
-        timeout: Request timeout and cache TTL in seconds.
-
-    Returns:
-        Access token string.
-
-    Raises:
-        httpx.HTTPStatusError: If Shopify responds with a non-2xx status.
-        KeyError: If token is missing in response.
-        ValueError: If required credentials are missing.
-    """
+    """Exchange a Shopify OAuth code for an access token."""
     cache_key = f"shopify_access_token:{store_code}"
     cached_token = cache.get(cache_key)
     if cached_token:
@@ -229,111 +219,78 @@ def get_access_token(
 
 
 def get_admin_graphql_url(store_code, api_version=GRAPHQL_API_VERSION):
-    """
-    Build the admin GraphQL endpoint URL for a given Shopify store.
-
-    Args:
-        store_code: Shopify store subdomain (e.g., "mystore").
-        api_version: Shopify Admin API version to target.
-
-    Returns:
-        Fully qualified HTTPS URL for the store's admin GraphQL endpoint.
-    """
+    """Build the admin GraphQL endpoint URL for a Shopify store."""
     return f"https://{store_code}.myshopify.com/admin/api/{api_version}/graphql.json"
 
 
-def ensure_webhook(
+def _user_errors(payload: dict, operation: str | None = None) -> list[dict]:
+    """Return Shopify userErrors, or raise if `operation` is given and errors exist."""
+    errors = payload.get("userErrors") or []
+    if errors and operation:
+        messages = "; ".join(
+            ": ".join([",".join(err.get("field") or []), err.get("message", "")]).strip(
+                ": "
+            )
+            for err in errors
+        )
+        raise ValueError(f"Shopify {operation} returned errors: {messages}")
+    return errors
+
+
+def ensure_webhooks(
     store_code: str,
     access_token: str,
-    topic: str,
+    topics: Iterable[ShopifyWebhookTopics],
     callback_url: str,
     *,
     api_version: str = GRAPHQL_API_VERSION,
     timeout: float = SHOPIFY_API_TIMEOUT,
-) -> tuple[dict, bool]:
-    """
-    Ensure a webhook with the given topic and address exists for the store.
-
-    Returns a tuple of (webhook data, created_flag).
-    """
+) -> list[tuple[dict, bool]]:
+    """Ensure a webhook exists for each topic at callback_url. Returns (webhook, created) per topic."""
     endpoint = (
         f"https://{store_code}.myshopify.com/admin/api/{api_version}/webhooks.json"
     )
     headers = {"X-Shopify-Access-Token": access_token}
+    topic_list = list(
+        dict.fromkeys(
+            topic.value if isinstance(topic, ShopifyWebhookTopics) else topic
+            for topic in topics
+        )
+    )
+    results: list[tuple[dict, bool]] = []
 
     with httpx.Client(timeout=timeout) as client:
-        response = client.get(
-            endpoint,
-            headers=headers,
-            params={"topic": topic},
-        )
+        response = client.get(endpoint, headers=headers, params={"limit": 250})
         response.raise_for_status()
-        existing = response.json().get("webhooks", [])
+        existing_by_key = {
+            (webhook.get("topic"), webhook.get("address")): webhook
+            for webhook in response.json().get("webhooks", [])
+        }
 
-        for webhook in existing:
-            if webhook.get("topic") == topic and webhook.get("address") == callback_url:
-                return webhook, False
+        for topic in topic_list:
+            found = existing_by_key.get((topic, callback_url))
+            if found:
+                results.append((found, False))
+                continue
 
-        create_response = client.post(
-            endpoint,
-            headers=headers,
-            json={
-                "webhook": {
-                    "topic": topic,
-                    "address": callback_url,
-                    "format": "json",
-                }
-            },
-        )
-        create_response.raise_for_status()
-        payload = create_response.json()
-        return payload.get("webhook", payload), True
+            create_response = client.post(
+                endpoint,
+                headers=headers,
+                json={
+                    "webhook": {
+                        "topic": topic,
+                        "address": callback_url,
+                        "format": "json",
+                    }
+                },
+            )
+            create_response.raise_for_status()
+            payload = create_response.json()
+            webhook = payload.get("webhook", payload)
+            existing_by_key[(topic, callback_url)] = webhook
+            results.append((webhook, True))
 
-
-def ensure_inventory_webhook(
-    store_code: str,
-    access_token: str,
-    callback_url: str = WEBHOOK_CALLBACK_URL,
-    *,
-    api_version: str = GRAPHQL_API_VERSION,
-    timeout: float = SHOPIFY_API_TIMEOUT,
-) -> tuple[dict, bool]:
-    """
-    Ensure an inventory update webhook exists for the store.
-
-    Returns a tuple of (webhook data, created_flag).
-    """
-    return ensure_webhook(
-        store_code,
-        access_token,
-        WEBHOOK_TOPIC_INVENTORY_UPDATE,
-        callback_url,
-        api_version=api_version,
-        timeout=timeout,
-    )
-
-
-def ensure_order_create_webhook(
-    store_code: str,
-    access_token: str,
-    callback_url: str,
-    *,
-    api_version: str = GRAPHQL_API_VERSION,
-    timeout: float = SHOPIFY_API_TIMEOUT,
-) -> tuple[dict, bool]:
-    """
-    Ensure an orders/create webhook exists for the store.
-
-    Returns a tuple of (webhook data, created_flag).
-    """
-    return ensure_webhook(
-        store_code,
-        access_token,
-        WEBHOOK_TOPIC_ORDERS_CREATE,
-        callback_url,
-        api_version=api_version,
-        timeout=timeout,
-    )
+    return results
 
 
 def _parse_inventory_locations(inventory_item_node: dict | None) -> list[dict]:
@@ -454,44 +411,11 @@ def list_shopify_locations(
     api_version: str = GRAPHQL_API_VERSION,
     timeout: float = SHOPIFY_API_TIMEOUT,
 ) -> list[ShopifyInventoryLocation]:
-    """
-    Fetch all Shopify locations (id + name) for a store.
-
-    Args:
-        store_code: Shopify store subdomain (e.g., "mystore").
-        access_token: Admin API access token.
-        limit: Page size for GraphQL pagination (Shopify max 250).
-        api_version: Shopify Admin API version.
-        timeout: HTTP client timeout in seconds.
-
-    Returns:
-        List of ShopifyInventoryLocation objects (quantity defaults to 0).
-    """
+    """Fetch all Shopify locations (id + name) for a store."""
     locations: list[ShopifyInventoryLocation] = []
     cursor: str | None = None
     page_size = max(1, min(limit, 50))
 
-    GET_LOCATIONS_QUERY = """
-    query GetLocations($first: Int = 20, $after: String) {
-    locations(first: $first, after: $after, includeInactive: true) {
-        edges {
-        node {
-            id
-            name
-            isActive
-            address {
-            formatted
-            }
-        }
-        cursor
-        }
-        pageInfo {
-        hasNextPage
-        endCursor
-        }
-    }
-    }
-    """
     GET_ALL_LOCATIONS_QUERY = """
     query GetAllLocations(
     $first: Int = 50
@@ -529,6 +453,7 @@ def list_shopify_locations(
             data = _execute_graphql(
                 client=client,
                 store_code=store_code,
+                access_token=access_token,
                 query=GET_ALL_LOCATIONS_QUERY,
                 variables={"first": page_size, "after": cursor},
                 api_version=api_version,
@@ -873,15 +798,7 @@ def create_shopify_product(
         )
 
         payload = data.get("productCreate") or {}
-        user_errors = payload.get("userErrors") or []
-        if user_errors:
-            messages = "; ".join(
-                ": ".join(
-                    [",".join(err.get("field") or []), err.get("message", "")]
-                ).strip(": ")
-                for err in user_errors
-            )
-            raise ValueError(f"Shopify productCreate returned errors: {messages}")
+        _user_errors(payload, "productCreate")
 
         product_node = payload.get("product") or {}
         product_id = product_node.get("id")
@@ -908,17 +825,7 @@ def create_shopify_product(
                     api_version=api_version,
                 )
                 delete_payload = delete_data.get("productVariantDelete") or {}
-                delete_errors = delete_payload.get("userErrors") or []
-                if delete_errors:
-                    messages = "; ".join(
-                        ": ".join(
-                            [",".join(err.get("field") or []), err.get("message", "")]
-                        ).strip(": ")
-                        for err in delete_errors
-                    )
-                    raise ValueError(
-                        f"Shopify productVariantDelete returned errors: {messages}"
-                    )
+                _user_errors(delete_payload, "productVariantDelete")
 
             bulk_create_mutation = """
             mutation CreateVariants($productId: ID!, $variants: [ProductVariantsBulkInput!]!) {
@@ -938,17 +845,7 @@ def create_shopify_product(
                 api_version=api_version,
             )
             create_payload = create_data.get("productVariantsBulkCreate") or {}
-            create_errors = create_payload.get("userErrors") or []
-            if create_errors:
-                messages = "; ".join(
-                    ": ".join(
-                        [",".join(err.get("field") or []), err.get("message", "")]
-                    ).strip(": ")
-                    for err in create_errors
-                )
-                raise ValueError(
-                    f"Shopify productVariantsBulkCreate returned errors: {messages}"
-                )
+            _user_errors(create_payload, "productVariantsBulkCreate")
             for variant_node in create_payload.get("productVariants") or []:
                 normalized_variants.append(_normalize_variant(variant_node))
         else:
@@ -992,6 +889,21 @@ def create_shopify_product(
     return {"product_id": product_id, "variants": normalized_variants}
 
 
+def _find_by_shopify_id(client: "ClientUser", shopify_id: str, store_code: str):
+    from inventory.models import Product
+
+    product = Product.objects.filter(
+        client=client,
+        shopify_integration__contains={"id": shopify_id},
+    ).first()
+    if product:
+        return product
+    return Product.objects.filter(
+        client=client,
+        shopify_integration__contains={store_code: {"id": shopify_id}},
+    ).first()
+
+
 def sync_product_to_inventory(
     shopify_product: ShopifyProduct,
     store_code: str,
@@ -1009,17 +921,7 @@ def sync_product_to_inventory(
         "last_sync_at": now_iso,
     }
 
-    product = Product.objects.filter(
-        client=client,
-        shopify_integration__contains={"id": shopify_product.shopify_object_id},
-    ).first()
-    if not product:
-        product = Product.objects.filter(
-            client=client,
-            shopify_integration__contains={
-                store_code: {"id": shopify_product.shopify_object_id}
-            },
-        ).first()
+    product = _find_by_shopify_id(client, shopify_product.shopify_object_id, store_code)
 
     if product:
         product.name = shopify_product.name
@@ -1069,17 +971,7 @@ def sync_product_with_variants(
             "last_sync_at": now_iso,
         }
 
-        variant_obj = Product.objects.filter(
-            client=client,
-            shopify_integration__contains={"id": variant.shopify_object_id},
-        ).first()
-        if not variant_obj:
-            variant_obj = Product.objects.filter(
-                client=client,
-                shopify_integration__contains={
-                    store_code: {"id": variant.shopify_object_id}
-                },
-            ).first()
+        variant_obj = _find_by_shopify_id(client, variant.shopify_object_id, store_code)
 
         if not variant_obj and variant.sku:
             variant_obj = Product.objects.filter(
@@ -1240,16 +1132,7 @@ def adjust_inventory_level(
     api_version: str = GRAPHQL_API_VERSION,
     timeout: float = SHOPIFY_API_TIMEOUT,
 ):
-    """
-    Adjust the inventory level for a specific inventory item at a given location.
-    params:
-        store_code: Shopify store subdomain (e.g., "mystore").
-        access_token: Shopify API access token.
-        inventory_item_id: The ID of the inventory item to adjust i.e. `gid://shopify/InventoryItem/53704734212418`
-        location_id: The ID of the location to adjust i.e. `gid://shopify/Location/111206629698`
-        delta: The amount to adjust the inventory by (positive or negative).
-        reason: Reason for the adjustment (default: "manual_adjustment").
-    """
+    """Adjust available inventory for an item at a location by `delta`."""
     mutation = """
     mutation inventoryAdjustQuantities($input: InventoryAdjustQuantitiesInput!) {
     inventoryAdjustQuantities(input: $input) {
@@ -1333,15 +1216,7 @@ def _activate_inventory_item_at_location(
     )
 
     payload = data.get("inventoryActivate") or {}
-    user_errors = payload.get("userErrors") or []
-    if user_errors:
-        messages = "; ".join(
-            ": ".join([",".join(err.get("field") or []), err.get("message", "")]).strip(
-                ": "
-            )
-            for err in user_errors
-        )
-        raise ValueError(f"Shopify inventoryActivate returned errors: {messages}")
+    _user_errors(payload, "inventoryActivate")
     return payload.get("inventoryLevel")
 
 
@@ -1422,7 +1297,7 @@ def set_inventory_quantities(
             api_version=api_version,
         )
     result = data.get("inventorySetQuantities") or {}
-    user_errors = result.get("userErrors") or []
+    user_errors = _user_errors(result)
     if user_errors:
         missing_pairs = []
         if activate_missing_locations:

@@ -42,7 +42,8 @@ def create_shipment_for_customer_order_on_po_received(
     sender, instance: Order, created: bool, **kwargs
 ):
     has_all_po_received = instance.purchase_orders.filter(
-        po_received_at__isnull=False
+        # processed_at__isnull=False
+        delivered_at__isnull=False  # TODO: for now using delivered_at, ideally should use processed_at but LFB refuses to use PO delivery processing workflow
     ).exists()
 
     if not created:

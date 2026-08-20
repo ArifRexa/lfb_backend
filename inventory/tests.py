@@ -4,6 +4,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 
 from inventory.integration.shopify import (
+    WEBHOOK_TOPIC_INVENTORY_UPDATE,
     ShopifyInventoryLocation,
     ShopifyProduct,
     ShopifyVariant,
@@ -174,7 +175,7 @@ class ProductShopifySyncTests(TestCase):
 
     @mock.patch("inventory.models.sync_product_with_variants")
     @mock.patch("inventory.models.iter_products")
-    @mock.patch("inventory.models.ensure_inventory_webhook")
+    @mock.patch("inventory.models.ensure_webhooks")
     def test_sync_shopify_inventory_for_client(self, mock_ensure, mock_iter, mock_sync):
         mock_iter.return_value = [object(), object()]
         mock_sync.side_effect = [
@@ -190,7 +191,10 @@ class ProductShopifySyncTests(TestCase):
         )
 
         mock_ensure.assert_called_once_with(
-            "sync-store", "token", callback_url="https://example.com/webhook"
+            "sync-store",
+            "token",
+            topics=[WEBHOOK_TOPIC_INVENTORY_UPDATE],
+            callback_url="https://example.com/webhook",
         )
         self.assertEqual(mock_sync.call_count, 2)
         for call in mock_sync.call_args_list:

@@ -1,14 +1,14 @@
 import os
+
 from django.core.management.base import BaseCommand, CommandError
 
 from inventory.integration.shopify import (
-    WEBHOOK_TOPIC_INVENTORY_UPDATE,
-    ensure_inventory_webhook,
+    SHOPIFY_ORDER_WEBHOOK_URL,
+    ShopifyWebhookTopics,
+    ensure_webhooks,
     get_access_token,
-    stores as configured_stores,
 )
-
-DEFAULT_CALLBACK_URL = os.getenv("SHOPIFY_APP_INVENTORY_CALLBACK_URL")
+from user.models import ClientUser
 
 
 class Command(BaseCommand):
@@ -24,10 +24,10 @@ class Command(BaseCommand):
         parser.add_argument(
             "--callback-url",
             dest="callback_url",
-            default=None,
+            default=SHOPIFY_ORDER_WEBHOOK_URL,
             help=(
                 "Webhook callback URL. Defaults to env SHOPIFY_INVENTORY_WEBHOOK_URL "
-                f"or {DEFAULT_CALLBACK_URL}."
+                f"or {SHOPIFY_ORDER_WEBHOOK_URL}."
             ),
         )
         parser.add_argument(
@@ -38,40 +38,26 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
-        store_code = options["store_code"]
-        callback_url = (
-            options.get("callback_url")
-            or os.getenv("SHOPIFY_INVENTORY_WEBHOOK_URL")
-            or DEFAULT_CALLBACK_URL
-        )
-
-        if not callback_url:
-            raise CommandError(
-                "Callback URL is required. Pass --callback-url or set SHOPIFY_INVENTORY_WEBHOOK_URL."
-            )
-
-        store_list = [store_code] if store_code else configured_stores
-        if not store_list:
-            raise CommandError(
-                "No stores configured. Provide a store_code or populate inventory.integration.shopify.stores."
-            )
-
-        for store in store_list:
-            access_token = self._resolve_access_token(
-                store, options.get("access_token")
-            )
-            self.stdout.write(
-                f"Ensuring webhook '{WEBHOOK_TOPIC_INVENTORY_UPDATE}' for '{store}' points to {callback_url}..."
-            )
-
-            webhook, created = ensure_inventory_webhook(
-                store, access_token, callback_url
-            )
-            status = "created" if created else "already exists"
-            self.stdout.write(
-                self.style.SUCCESS(
-                    f"{status.title()} webhook id={webhook.get('id')} topic={webhook.get('topic')}"
+        store_codes = [options["store_code"]]
+        if not store_codes:
+            store_codes = [
+                store.code
+                for store in ClientUser.objects.filter(is_shopify_inventory=True).only(
+                    "shopify_store_code"
                 )
+            ]
+            self.stdout.write(f"Registering webhooks for {store_codes}...")
+
+        for store_code in store_codes:
+            access_token = self._resolve_access_token(
+                store_code, options.get("access_token")
+            )
+            self.stdout.write(f"Ensuring webhooks for {store_code}...")
+            ensure_webhooks(
+                store_code,
+                access_token,
+                topics=[ShopifyWebhookTopics.ORDERS_CREATE],
+                callback_url=SHOPIFY_ORDER_WEBHOOK_URL,
             )
 
     @staticmethod

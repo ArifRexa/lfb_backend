@@ -486,7 +486,7 @@ class OrderViewSet(BaseModelViewSet):
     @decorators.action(
         detail=False,
         methods=["post"],
-        url_path="shopify-callback",
+        url_path="callback/shopify",
         permission_classes=[],
         authentication_classes=[],
     )
