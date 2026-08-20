@@ -120,9 +120,8 @@ def send_proposal_approval_confirmation_email(proposal: Proposal) -> None:
     title = proposal.display_title
     subject = f"Thank you — {title} is in production"
     plain_body = (
-        f"Thank you for approving the proposal \"{title}\". "
-        f"Your order is now in production. "
-        f"Your project manager is {pm_name} — she'll be in touch with next steps."
+        f'Thanks for approving "{title}". We\'re excited to get started. '
+        f"{pm_name} is your project manager and will be in touch shortly with next steps."
     )
 
     email = EmailMultiAlternatives(
