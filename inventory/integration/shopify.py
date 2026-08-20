@@ -293,6 +293,47 @@ def ensure_webhooks(
     return results
 
 
+def delete_webhooks(
+    store_code: str,
+    access_token: str,
+    topics: Iterable[ShopifyWebhookTopics],
+    callback_url: str | None = None,
+    *,
+    api_version: str = GRAPHQL_API_VERSION,
+    timeout: float = SHOPIFY_API_TIMEOUT,
+) -> list[dict]:
+    """Delete webhooks matching topics (and callback_url if given). Returns deleted webhook payloads."""
+    list_endpoint = (
+        f"https://{store_code}.myshopify.com/admin/api/{api_version}/webhooks.json"
+    )
+    headers = {"X-Shopify-Access-Token": access_token}
+    topic_set = {
+        topic.value if isinstance(topic, ShopifyWebhookTopics) else topic
+        for topic in topics
+    }
+    deleted: list[dict] = []
+
+    with httpx.Client(timeout=timeout) as client:
+        response = client.get(list_endpoint, headers=headers, params={"limit": 250})
+        response.raise_for_status()
+        for webhook in response.json().get("webhooks", []):
+            if webhook.get("topic") not in topic_set:
+                continue
+            if callback_url and webhook.get("address") != callback_url:
+                continue
+            webhook_id = webhook.get("id")
+            if not webhook_id:
+                continue
+            delete_response = client.delete(
+                f"https://{store_code}.myshopify.com/admin/api/{api_version}/webhooks/{webhook_id}.json",
+                headers=headers,
+            )
+            delete_response.raise_for_status()
+            deleted.append(webhook)
+
+    return deleted
+
+
 def _parse_inventory_locations(inventory_item_node: dict | None) -> list[dict]:
     """
     Shopify nests inventory levels under inventoryItem.inventoryLevels.edges.
