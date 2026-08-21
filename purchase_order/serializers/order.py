@@ -26,6 +26,34 @@ from user.serializers.address import AddressSerializer
 LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR = "_prefetched_line_vendor_services"
 
 
+class ListOrderSerializer(BaseModelSerializer):
+    project = ProjectMiniSerializer(read_only=True, source="task.project")
+
+    @property
+    def representor_serializers(self):
+        from project.serializers import TaskMiniSerializer
+
+        return {
+            "task": TaskMiniSerializer,
+            "vendor": VendorMiniSerializer,
+        }
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "code",
+            "status",
+            "order_date",
+            "due_date",
+            "created_at",
+            "updated_at",
+            "task",
+            "vendor",
+            "project",
+        ]
+
+
 class OrderVendorServiceSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
 
