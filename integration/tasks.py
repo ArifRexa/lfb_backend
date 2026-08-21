@@ -1026,16 +1026,13 @@ def process_new_email_pipeline_task(email_id: int):
                     "client_id": email.client_id,
                     "project_id": email.project_id,
                 }
-                loop = asyncio.new_event_loop()
-                asyncio.set_event_loop(loop)
-                saved_attachments = loop.run_until_complete(
+                saved_attachments = asyncio.run(
                     GmailAttachmentService.download_and_save_all_attachments(
                         email.gmail_account,
                         email.message_id,
                         email_context=email_context,
                     )
                 )
-                loop.close()
 
                 email.attachments_metadata = saved_attachments
                 email.save(update_fields=["attachments_metadata"])
@@ -1277,30 +1274,16 @@ def retry_failed_attachments_task(email_id: int):
             "project_id": email.project_id,
         }
 
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-
+        download_kwargs = {"email_context": email_context}
         if needs_retry:
-            # Only re-download the ones that failed
-            saved = loop.run_until_complete(
-                GmailAttachmentService.download_and_save_all_attachments(
-                    email.gmail_account,
-                    email.message_id,
-                    attachments=needs_retry,
-                    email_context=email_context,
-                )
+            download_kwargs["attachments"] = needs_retry
+        saved = asyncio.run(
+            GmailAttachmentService.download_and_save_all_attachments(
+                email.gmail_account,
+                email.message_id,
+                **download_kwargs,
             )
-        else:
-            # No metadata at all — re-fetch everything
-            saved = loop.run_until_complete(
-                GmailAttachmentService.download_and_save_all_attachments(
-                    email.gmail_account,
-                    email.message_id,
-                    email_context=email_context,
-                )
-            )
-
-        loop.close()
+        )
 
         # Merge: keep already-saved entries, replace failed ones with new results
         already_saved_entries = [a for a in existing_meta if a.get("asset_id")]

@@ -203,7 +203,9 @@ async def get_access_token_for_auth_mode_async(gmail_account=None) -> str:
     if auth_mode == "service_account":
         # Service account token refresh is synchronous, wrap it
         from asgiref.sync import sync_to_async
-        return await sync_to_async(GmailServiceAccountService.get_access_token)()
+        return await sync_to_async(
+            GmailServiceAccountService.get_access_token, thread_sensitive=False
+        )()
     else:
         if gmail_account is None:
             raise ValueError("gmail_account is required for OAuth auth mode")
