@@ -81,6 +81,7 @@ from client.serializers import (
     OrderSerializer,
     ShipmentSerializer,
 )
+from client.serializers.order import ListOrderSerializer
 from client.services.shopify_order_processing import create_co_from_shopify_order
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -140,12 +141,36 @@ class BrandKitViewSet(BaseModelViewSet):
 class OrderViewSet(BaseModelViewSet):
     serializer_class = OrderSerializer
     queryset = (
-        Order.objects.select_related("client")
+        Order.objects.select_related("client", "task", "task__project")
         .prefetch_related("staffs", "items", "items__product")
         .all()
     )
+    action_querysets = {
+        "list": Order.objects.select_related("client", "task", "task__project").all()
+    }
+    action_serializers = {
+        "list": ListOrderSerializer,
+    }
+
     filterset_class = OrderFilterSet
     audience_lookups = client_company_audience_lookups("client")
+    ordering_fields = [
+        "code",
+        "order_date",
+        "created_at",
+        "updated_at",
+        "status",
+        "task",
+        "client",
+        "project",
+        "task",
+    ]
+    ordering_field_map = {
+        "client": "client__name",
+        "project": "task__project__name",
+        "task": "task__name",
+    }
+    ordering = ["-id"]
 
     def perform_create(self, serializer):
         if self.request.user and getattr(self.request.user, "role", None) in [
