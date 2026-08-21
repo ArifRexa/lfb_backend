@@ -334,6 +334,36 @@ def delete_webhooks(
     return deleted
 
 
+def normalize_store_code(store_code: str) -> str:
+    store = (store_code or "").strip().lower()
+    suffix = ".myshopify.com"
+    if store.endswith(suffix):
+        store = store[: -len(suffix)]
+    return store
+
+
+SHOPIFY_WEBHOOK_SUBSCRIPTIONS = (
+    # (ShopifyWebhookTopics.INVENTORY_UPDATE, SHOPIFY_INVENTORY_WEBHOOK_URL),
+    (ShopifyWebhookTopics.ORDERS_CREATE, SHOPIFY_ORDER_WEBHOOK_URL),
+)
+
+
+def sync_store_webhooks(
+    store_code: str,
+    *,
+    enabled: bool,
+    access_token: str | None = None,
+) -> None:
+    """Register or remove inventory and order webhooks for a store."""
+    store = normalize_store_code(store_code)
+    if not store:
+        return
+    token = access_token or get_access_token(store)
+    action = ensure_webhooks if enabled else delete_webhooks
+    for topic, callback_url in SHOPIFY_WEBHOOK_SUBSCRIPTIONS:
+        action(store, token, topics=[topic], callback_url=callback_url)
+
+
 def _parse_inventory_locations(inventory_item_node: dict | None) -> list[dict]:
     """
     Shopify nests inventory levels under inventoryItem.inventoryLevels.edges.

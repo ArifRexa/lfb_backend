@@ -438,3 +438,41 @@ class PutawaySuggestionTests(TestCase):
         suggested_ids = [s["location_id"] for s in result["suggestions"]]
         self.assertNotIn(light_duty.id, suggested_ids)
         self.assertIn(heavy_duty.id, suggested_ids)
+
+
+class ClientShopifyWebhookSyncTests(TestCase):
+    def _create_client(self, **kwargs):
+        defaults = {
+            "username": "hook-client@example.com",
+            "email": "hook-client@example.com",
+            "name": "Hook Client",
+            "role": UserRoleChoices.CLIENT,
+            "password": "test-pass",
+        }
+        defaults.update(kwargs)
+        return ClientUser.objects.create(**defaults)
+
+    @mock.patch("inventory.signals.sync_store_webhooks")
+    def test_create_enabled_registers_webhooks(self, mock_sync):
+        with self.captureOnCommitCallbacks(execute=True):
+            self._create_client(
+                is_shopify_inventory=True,
+                shopify_store_code="lfb-store-2",
+            )
+
+        mock_sync.assert_called_once_with("lfb-store-2", enabled=True)
+
+    @mock.patch("inventory.signals.sync_store_webhooks")
+    def test_disable_unregisters_webhooks(self, mock_sync):
+        with self.captureOnCommitCallbacks(execute=True):
+            client = self._create_client(
+                is_shopify_inventory=True,
+                shopify_store_code="lfb-store-2",
+            )
+        mock_sync.reset_mock()
+
+        client.is_shopify_inventory = False
+        with self.captureOnCommitCallbacks(execute=True):
+            client.save()
+
+        mock_sync.assert_called_once_with("lfb-store-2", enabled=False)
