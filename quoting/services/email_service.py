@@ -109,6 +109,8 @@ def send_proposal_approval_confirmation_email(proposal: Proposal) -> None:
     to_email = (proposal.client_email or "").strip()
     if not to_email and proposal.quote_id and proposal.quote.client_id:
         to_email = (proposal.quote.client.email or "").strip()
+    if not to_email and proposal.client_id:
+        to_email = (proposal.client.email or "").strip()
     if not to_email:
         logger.warning(
             "No client email for approval confirmation (proposal_id=%s)",
@@ -118,11 +120,10 @@ def send_proposal_approval_confirmation_email(proposal: Proposal) -> None:
 
     pm_name = _resolve_pm_display_name(proposal)
     title = proposal.display_title
-    subject = f"Thank you — {title} is in production"
+    subject = f'Thanks for approving "{title}"'
     plain_body = (
-        f"Thank you for approving the proposal \"{title}\". "
-        f"Your order is now in production. "
-        f"Your project manager is {pm_name} — she'll be in touch with next steps."
+        f'Thanks for approving "{title}". We\'re excited to get started. '
+        f"{pm_name} is your project manager and will be in touch shortly with next steps."
     )
 
     email = EmailMultiAlternatives(
