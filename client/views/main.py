@@ -82,6 +82,7 @@ from client.serializers import (
     ShipmentSerializer,
 )
 from client.serializers.order import ListOrderSerializer
+from client.serializers.shipment import ListShipmentSerializer
 from client.services.shopify_order_processing import create_co_from_shopify_order
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -1150,13 +1151,39 @@ class ShipmentViewSet(BaseModelViewSet):
         .prefetch_related()
         .all()
     )
+    action_serializers = {
+        "list": ListShipmentSerializer,
+    }
     search_fields = [
         "id",
         "tracking_number",
         "order",
     ]
+    action_querysets = {
+        "list": Shipment.objects.select_related(
+            "client", "order", "task", "task__project"
+        ).all(),
+    }
     filterset_class = ShipmentFilterSet
     audience_lookups = client_company_audience_lookups("client")
+    ordering_fields = [
+        "id",
+        "tracking_number",
+        "status",
+        "ship_via",
+        "order",
+        "client",
+        "order_date",
+        "created_at",
+        "updated_at",
+        "task",
+        "project",
+    ]
+    ordering_field_map = {
+        "client": "client__name",
+        "project": "task__project__name",
+        "task": "task__name",
+    }
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(
