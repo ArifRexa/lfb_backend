@@ -1230,6 +1230,21 @@ class SearchTasksInput(BaseModel):
         default=False,
         description="If True, only return tasks assigned to the acting user.",
     )
+    assignee_name: Optional[str] = Field(
+        default=None,
+        description=(
+            "Filter by assignee name (partial match). Use for "
+            "'what tasks is Ella working on?' after resolving the person."
+        ),
+    )
+    assignee_id: Optional[int] = Field(
+        default=None,
+        description=(
+            "Filter by the resolved team member's user ID. This is a USER ID, "
+            "not a task ID. Prefer this after search_team_members returns a "
+            "unique resolved_user."
+        ),
+    )
     due_this_week: bool = Field(
         default=False,
         description="If True, only return tasks due in the current calendar week (Mon–Sun).",
@@ -1251,6 +1266,9 @@ class SearchTasksTool(BaseTool):
     Returns a limited list of matching tasks (max 10-20).
     For "show me my tasks": pass query='' and assigned_to_me=True.
     For "tasks due this week": pass due_this_week=True (calendar Mon–Sun).
+    For another person's tasks: resolve them with search_team_members, then pass
+    assignee_id=resolved_user.id. Never pass a user ID to get_task_details.
+    assignee_name is also supported and rejects ambiguous names.
     Use specific filters to narrow results.
     """
     args_schema: Type[BaseModel] = SearchTasksInput
@@ -1260,11 +1278,19 @@ class SearchTasksTool(BaseTool):
         query: str = "",
         status_filter: Optional[str] = None,
         assigned_to_me: bool = False,
+        assignee_name: Optional[str] = None,
+        assignee_id: Optional[int] = None,
         due_this_week: bool = False,
         limit: int = 10,
     ) -> Dict[str, Any]:
         return self._search_tasks_sync(
-            query, status_filter, assigned_to_me, due_this_week, min(limit, 20)
+            query,
+            status_filter,
+            assigned_to_me,
+            assignee_name,
+            assignee_id,
+            due_this_week,
+            min(limit, 20),
         )
 
     async def _arun(
@@ -1272,11 +1298,19 @@ class SearchTasksTool(BaseTool):
         query: str = "",
         status_filter: Optional[str] = None,
         assigned_to_me: bool = False,
+        assignee_name: Optional[str] = None,
+        assignee_id: Optional[int] = None,
         due_this_week: bool = False,
         limit: int = 10,
     ) -> Dict[str, Any]:
         return await sync_to_async(self._search_tasks_sync)(
-            query, status_filter, assigned_to_me, due_this_week, min(limit, 20)
+            query,
+            status_filter,
+            assigned_to_me,
+            assignee_name,
+            assignee_id,
+            due_this_week,
+            min(limit, 20),
         )
 
     def _search_tasks_sync(
@@ -1284,6 +1318,8 @@ class SearchTasksTool(BaseTool):
         query: str = "",
         status_filter: Optional[str] = None,
         assigned_to_me: bool = False,
+        assignee_name: Optional[str] = None,
+        assignee_id: Optional[int] = None,
         due_this_week: bool = False,
         limit: int = 10,
     ) -> Dict[str, Any]:
@@ -1305,11 +1341,45 @@ class SearchTasksTool(BaseTool):
             )
             queryset = queryset.filter(search_q)
 
+        assignee_filters = sum(
+            bool(value) for value in (assigned_to_me, assignee_name, assignee_id)
+        )
+        if assignee_filters > 1:
+            return {
+                "error": (
+                    "Pass exactly one assignee filter: assigned_to_me, "
+                    "assignee_name, or assignee_id."
+                )
+            }
+
+        resolved_assignee = None
         if assigned_to_me:
             acting = get_acting_user()
             if acting is None:
                 return {"error": "No acting user — cannot filter assigned_to_me."}
             queryset = queryset.filter(assignee_id=acting.id)
+            resolved_assignee = acting
+
+        if assignee_name:
+            from ai_agents.tools.team_tools import resolve_staff_user
+
+            assignee, error, candidates = resolve_staff_user(user_name=assignee_name)
+            if error:
+                result: Dict[str, Any] = {"error": error}
+                if candidates:
+                    result["candidates"] = candidates
+                return result
+            queryset = queryset.filter(assignee_id=assignee.id)
+            resolved_assignee = assignee
+
+        if assignee_id is not None:
+            from ai_agents.tools.team_tools import resolve_staff_user
+
+            assignee, error, _ = resolve_staff_user(user_id=assignee_id)
+            if error:
+                return {"error": error}
+            queryset = queryset.filter(assignee_id=assignee.id)
+            resolved_assignee = assignee
 
         if due_this_week:
             today = timezone.now().date()
@@ -1335,6 +1405,7 @@ class SearchTasksTool(BaseTool):
                     "priority": task.priority,
                     "project_name": task.project.name[:30] if task.project else None,
                     "project_code": task.project.code if task.project else None,
+                    "assignee_id": task.assignee_id,
                     "assignee": task.assignee.name if task.assignee else None,
                     "due_at": str(task.due_at.date()) if task.due_at else None,
                 }
@@ -1346,9 +1417,16 @@ class SearchTasksTool(BaseTool):
                 "tasks due this week" if due_this_week else
                 "tasks"
             )
-            return {"message": f"No tasks found matching '{label}'", "count": 0}
+            result = {"message": f"No tasks found matching '{label}'", "count": 0}
+            if resolved_assignee is not None:
+                result["resolved_assignee"] = {
+                    "id": resolved_assignee.id,
+                    "name": resolved_assignee.name,
+                    "email": resolved_assignee.email,
+                }
+            return result
 
-        return {
+        result = {
             "query": q,
             "assigned_to_me": assigned_to_me,
             "due_this_week": due_this_week,
@@ -1356,6 +1434,13 @@ class SearchTasksTool(BaseTool):
             "showing": len(tasks),
             "tasks": tasks,
         }
+        if resolved_assignee is not None:
+            result["resolved_assignee"] = {
+                "id": resolved_assignee.id,
+                "name": resolved_assignee.name,
+                "email": resolved_assignee.email,
+            }
+        return result
 
 
 class GetTasksByProjectInput(BaseModel):

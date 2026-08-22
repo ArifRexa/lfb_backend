@@ -77,7 +77,8 @@ REPORT TYPES:
 - Accounts receivable: use get_ar_aging
 - Profitability / margins: use get_margin_summary
 - Task completion: use get_task_throughput
-- Hours logged: use get_time_logged
+- Personal / filtered hours (I, a named person, a task/project, last week): use get_logged_hours
+- Team hours totals: use get_time_logged
 - Vendor delivery: use get_vendor_lead_times
 - Procurement spend: use get_vendor_spend
 - Client orders: use get_client_co_history

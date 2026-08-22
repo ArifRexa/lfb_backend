@@ -18,11 +18,16 @@ def parse_period(period: str | None) -> tuple[str, str]:
 
     Supports:
         "this month", "last month", "this quarter", "last quarter",
-        "this year", "last year", "last 7 days", "last 30 days",
-        "last N days", "ytd", "all time", None → current month default
+        "this year", "last year", "this week", "last week",
+        "last 7 days", "last 30 days", "last N days", "ytd", "all time",
+        None → current month default
+
+    Weeks are Monday–Sunday in the application timezone.
     """
     today = _today()
     p = (period or "this month").strip().lower()
+    if p.startswith("in the "):
+        p = p[7:]
 
     if p in ("this month",):
         start = today.replace(day=1)
@@ -73,6 +78,16 @@ def parse_period(period: str | None) -> tuple[str, str]:
 
     if p in ("all time", "all", "ever"):
         return "2000-01-01", str(today)
+
+    weekday = today.weekday()  # Monday = 0
+    this_monday = today - timedelta(days=weekday)
+    this_sunday = this_monday + timedelta(days=6)
+
+    if p in ("this week", "current week"):
+        return str(this_monday), str(this_sunday)
+
+    if p in ("last week", "the last week", "previous week", "past week"):
+        return str(this_monday - timedelta(days=7)), str(this_sunday - timedelta(days=7))
 
     # "last N days"
     m = re.fullmatch(r"last\s+(\d+)\s+days?", p)

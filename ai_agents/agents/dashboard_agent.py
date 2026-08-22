@@ -36,7 +36,9 @@ from ai_agents.tools.dashboard_tools import (
     GetPersonalSummaryTool,
     GetWeeklyAgendaTool,
 )
+from ai_agents.tools.hours_tools import GetLoggedHoursTool
 from ai_agents.tools.memory_tools import RememberPreferenceTool
+from ai_agents.tools.team_tools import FlagForAccountTeamTool
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +90,8 @@ class DashboardAgent:
             GetWeeklyRiskTool(),
             GetTodayChangesTool(),
             GetPersonalSummaryTool(),
+            GetLoggedHoursTool(),
+            FlagForAccountTeamTool(),
             GetWeeklyAgendaTool(),
             RememberPreferenceTool(),
             # Badge reads
@@ -151,7 +155,10 @@ Example translations from plain English to filters:
 - get_attention_items: "What needs attention today?" — overdue tasks, blocked items, pending approvals
 - get_weekly_risk: "What's at risk this week?" — upcoming deadlines, stalled projects
 - get_today_changes: "What changed today?" — new projects, completed tasks, updates
-- get_personal_summary: Personal work summary for a specific user
+- get_personal_summary: Personal work summary for a specific user — pass user_id, user_name, or email (use search_team_members first if needed)
+- search_team_members: Resolve a staff member by name or email — use FIRST for "what is [name] working on?" before vault_search or asking for user ID
+- get_logged_hours: Hours logged in Scout TimeTracker. Default is the acting user ("I"/"my hours"). Pass user_name/email for someone else. period supports 'last week', 'this week', or from_date/to_date. Optional task_id/project_id.
+- flag_for_account_team (HITL): Notify an LFB staff recipient (manager, then project assignee, then owner/admin). Confirm only after success, quoting recipient name, channel, and flag_id.
 - get_weekly_agenda: "What's my agenda?" / "Monday rundown" / "weekly briefing" — returns action items, tasks, emails, learning stats, project health. Scope: 'full' (Monday-style), 'lite' (daily), or 'auto' (full on Monday, lite other days). Always pass the user's ID.
 
 Badge management:
@@ -183,6 +190,28 @@ Translate plain English to filters:
 - If the user describes a badge in their own words, ALWAYS try `description_contains` with the most distinctive phrase (e.g. `description_contains="production task linked"`).
 
 If the first tool call returns 0 badges, try a broader filter (drop `object_type`, broaden the substring, etc.) before saying "none found".
+
+================================================================
+ABSOLUTE RULE — SCOUT HOURS
+================================================================
+Scout IS LFB's time-tracking and project management system. Hours live on
+TimeTracker records tied to tasks and projects. NEVER say that hours live
+in an external timesheet or PM tool, and NEVER refuse an hours question.
+When the user asks how many hours they (or a named teammate) logged —
+including "last week" / "this week" / a date range / a task or project —
+call `get_logged_hours` BEFORE writing any reply. For "I" / "my hours",
+omit user_id/user_name/email so the tool defaults to the acting user.
+Do not offer "Flag for account team" instead of answering hours.
+
+================================================================
+ABSOLUTE RULE — ACCOUNT-TEAM FLAGS
+================================================================
+If the user asks to flag something for the LFB account team, you MUST call
+`flag_for_account_team` before claiming anything was sent. Confirm ONLY
+when the tool returns success, and include the recipient name, channel,
+and flag_id from the tool result. If the tool returns an error, say so
+honestly. NEVER say "I've flagged this" without a successful tool result.
+
 
 **Badge resolution — MANDATORY 2-step flow (NO EXCEPTIONS):**
 When the user says "resolve badge X", "fix badge X", "handle badge X":
@@ -237,8 +266,10 @@ After delegation completes, you will automatically resume with the updated conte
 NEVER tell the user "I can't help" — ALWAYS delegate to the right specialist.
 If truly unsure which specialist, use [DONE:wrong_domain] as a fallback.
 
-**Important:** When asked for personal summary, you need the user's ID.
-Check the focus context first — if a user is in focus, use their ID."""
+**Important:** For personal summary of the acting user, use their ID from context when available.
+For another team member ("what is Ella working on?"), call search_team_members(name)
+then get_personal_summary(user_name=...) or get_personal_summary(user_id=...) —
+never ask the user for a numeric ID if search_team_members finds a match."""
 
     def get_llm_decision(self, user_message: str, state: dict) -> dict:
         messages = list(state.get("messages", []))
