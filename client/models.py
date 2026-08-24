@@ -673,17 +673,9 @@ class Order(ModelMixin):
         blank=True,
         help_text="Custom items added to the order (i.e. items not in the product catalog)",
     )
-
-    # def generate_code(self) -> int:
-    #     latest_code = (
-    #         Order.objects.aggregate(max_code=models.Max("code")).get("max_code") or 0
-    #     )
-    #     return latest_code + 1
-
-    # def clean_code(self, value):
-    #     if not value:
-    #         return self.generate_code()
-    #     return value
+    is_restock_order = models.BooleanField(
+        default=False, help_text="Whether this order is a restock suggestion order"
+    )
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
@@ -696,26 +688,6 @@ class Order(ModelMixin):
             self.project = value.project
             self.client = value.project.client
         return value
-
-        #! keep the below code. we might have to restore that again
-        # def on_set_status_delivered(self):
-        #     # create accounting task to generate invoice once order is completed
-        #     assign_to_user = User.objects.filter(
-        #         role=UserRoleChoices.PROJECT_MANAGER, is_active=True
-        #     ).first()
-        #     task = Task.objects.create(
-        #         project=self.project,
-        #         name="Generate Invoice",
-        #         description=f"Generate invoice for completed Order: {self.pk}.",
-        #         status=TaskStatusChoices.PENDING,
-        #         assignee=assign_to_user,
-        #     )
-        #     TaskTaggedObject.objects.create(
-        #         name=f"Order: {self.code}",
-        #         task=task,
-        #         content_object=self,
-        #     )
-        # raise ValidationError("Client is required.")
 
     @property
     def subtotal(self) -> Decimal:

@@ -44,7 +44,7 @@ class BaseListView(generics.ListAPIView):
     pagination_class = StandardPagination
     filterset_class = BaseModelFilterSet
     audience_lookups: dict[UserRoleChoices, AudienceFilterFn | str] = {}
-    ordering_fields = "__all__"
+    ordering_fields: str | list[str] = "__all__"
     ordering_field_map = {}
     extra_search_fields = []
 

@@ -54,6 +54,13 @@ ALLOWED_ROLES = [
     UserRoleChoices.OWNER,
     UserRoleChoices.PROJECT_MANAGER,
     UserRoleChoices.CLIENT,
+    UserRoleChoices.PRODUCTION_LEAD,
+    UserRoleChoices.DESIGN_LEAD,
+    UserRoleChoices.PHOTOGRAPHER_LEAD,
+    UserRoleChoices.JR_DESIGNER,
+    UserRoleChoices.JR_PHOTOGRAPHER,
+    UserRoleChoices.WAREHOUSE,
+    
 ]
 
 

@@ -214,6 +214,8 @@ from .chat_history_tools import (
     GetUserChatSessionsTool,
     GetChatSessionMessagesTool,
 )
+from .team_tools import FlagForAccountTeamTool, SearchTeamMembersTool
+from .hours_tools import GetLoggedHoursTool
 # Address management tools
 from .address_tools import (
     SearchAddressesTool,
@@ -420,6 +422,9 @@ __all__ = [
     # Chat history (internal staff reading other users' chats)
     "GetUserChatSessionsTool",
     "GetChatSessionMessagesTool",
+    "SearchTeamMembersTool",
+    "FlagForAccountTeamTool",
+    "GetLoggedHoursTool",
     # Address management
     "SearchAddressesTool",
     "GetAddressDetailsTool",

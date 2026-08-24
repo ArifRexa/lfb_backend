@@ -138,9 +138,12 @@ class GmailAttachmentService:
             )
             response.raise_for_status()
             data = response.json()
-
-            # Gmail returns base64url encoded data
-            attachment_data = base64.urlsafe_b64decode(data["data"])
+            encoded = data.get("data")
+            if not encoded:
+                raise ValueError(
+                    f"Gmail attachment {attachment_id} for message {message_id} had no data"
+                )
+            attachment_data = base64.urlsafe_b64decode(encoded)
 
             logger.info(
                 f"Downloaded attachment {attachment_id} "
@@ -258,7 +261,7 @@ class GmailAttachmentService:
                 # Save to Asset library using sync_to_async
                 from asgiref.sync import sync_to_async
 
-                @sync_to_async
+                @sync_to_async(thread_sensitive=False)
                 def save_asset():
                     content_file = ContentFile(data, name=attachment["filename"])
                     asset = Asset.objects.create(
@@ -387,7 +390,7 @@ class GmailAttachmentService:
                 }
                 details_str = json.dumps(details_dict)
 
-                @sync_to_async
+                @sync_to_async(thread_sensitive=False)
                 def save_asset():
                     content_file = ContentFile(data, name=attachment["filename"])
                     asset = Asset.objects.create(

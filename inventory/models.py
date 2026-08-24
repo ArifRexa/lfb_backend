@@ -29,8 +29,9 @@ from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
 from inventory.constants import MovementTypeChoices, SourceChoices, VariantTypeChoices
 from inventory.integration.shopify import (
-    WEBHOOK_CALLBACK_URL,
-    ensure_inventory_webhook,
+    SHOPIFY_INVENTORY_WEBHOOK_URL,
+    ShopifyWebhookTopics,
+    ensure_webhooks,
     get_access_token,
     iter_products,
     set_inventory_quantities,
@@ -240,6 +241,8 @@ class InventoryLocationManager(ModelManager):
         :param shopify_store_code: Shopify Store code to update
         :param update_shopify: Flag to determine if Shopify
         """
+
+        update_shopify = False  # TODO: remove this line to enable Shopify inventory updates, as of 2026-08-20, we are not updating Shopify inventory
 
         shopify_inventory_items = []
         for obj in objs:
@@ -653,10 +656,11 @@ class Product(ModelMixin):
         token = access_token or get_access_token(store_code=store_code)
 
         if register_webhook:
-            ensure_inventory_webhook(
+            ensure_webhooks(
                 store_code,
                 token,
-                callback_url=callback_url or WEBHOOK_CALLBACK_URL,
+                topics=[ShopifyWebhookTopics.INVENTORY_UPDATE],
+                callback_url=SHOPIFY_INVENTORY_WEBHOOK_URL,
             )
 
         products_synced = 0

@@ -16,7 +16,6 @@ class CustomOrderingFilter(OrderingFilter):
             raw_field = term[1:] if is_desc else term
             # Check if it's an alias, otherwise use as-is
             actual_field = alias_map.get(raw_field, raw_field)
-            # Only include if the resolved field is valid
-            if actual_field in valid_fields:
+            if raw_field in valid_fields or actual_field in valid_fields:
                 cleaned_fields.append(f"-{actual_field}" if is_desc else actual_field)
         return cleaned_fields

@@ -128,6 +128,7 @@ TOOLS_REQUIRE_APPROVAL = [
     "request_revision",
     # Write tools whose verb prefix isn't in WRITE_PREFIXES — listed explicitly.
     "flag_for_teammate",        # creates a routed flag/notification
+    "flag_for_account_team",    # staff: in-app Notification to LFB account team
     "invite_teammate",          # creates a CLIENT User + invite
     "refresh_fireflies_meeting", # refetches and UPDATES the local record
     "request_quote_revision",   # mutates a sent quote
@@ -158,6 +159,7 @@ TOOLS_AUTO_APPROVE = [
     "get_pending_tasks",
     "get_overdue_tasks",
     "search_clients",
+    "search_team_members",
     "get_client_details",
     "get_client_orders",
     "get_client_stats",
@@ -230,6 +232,7 @@ TOOLS_AUTO_APPROVE = [
     "get_weekly_risk",
     "get_today_changes",
     "get_personal_summary",
+    "get_logged_hours",
     # Data hygiene read operations
     "detect_duplicates",
     "missing_data_audit",
@@ -1174,7 +1177,21 @@ TOOL_FIELD_SCHEMAS = {
     },
     "request_revision": {
         "editable": {
-            "revision_notes": {"type": "textarea", "required": True, "label": "What changes are needed?"},
+            "revision_notes": {
+                "type": "textarea",
+                "required": True,
+                "label": "What changes are needed?",
+            },
+        },
+        "read_only": ["project_id"],
+    },
+    "flag_for_account_team": {
+        "editable": {
+            "reason": {
+                "type": "textarea",
+                "required": True,
+                "label": "What to flag",
+            },
         },
         "read_only": ["project_id"],
     },

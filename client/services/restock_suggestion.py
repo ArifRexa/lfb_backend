@@ -533,6 +533,7 @@ def create_co_order_from_restock_suggestion(
         order_date=timezone.localdate(),
         task=task,
         custom_items=unmatched_items,
+        is_restock_order=True,
     )
     corder.save()
     Task.objects.filter(pk=task.pk).update(customer_order=corder)

@@ -1,4 +1,6 @@
 from .billing_tools import GetClientBillingTool, GetARAgingTool, GetMarginSummaryTool
+from ai_agents.tools.hours_tools import GetLoggedHoursTool
+
 from .operations_tools import (
     GetTaskThroughputTool,
     GetTimeLoggedTool,
@@ -17,6 +19,7 @@ ORM_REPORTING_TOOLS = [
     GetMarginSummaryTool(),
     GetTaskThroughputTool(),
     GetTimeLoggedTool(),
+    GetLoggedHoursTool(),
     GetVendorLeadTimesTool(),
     GetVendorSpendTool(),
     GetClientCOHistoryTool(),
@@ -34,6 +37,7 @@ __all__ = [
     "GetMarginSummaryTool",
     "GetTaskThroughputTool",
     "GetTimeLoggedTool",
+    "GetLoggedHoursTool",
     "GetVendorLeadTimesTool",
     "GetVendorSpendTool",
     "GetClientCOHistoryTool",

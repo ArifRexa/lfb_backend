@@ -10,6 +10,34 @@ from user.serializers import AddressSerializer, UserBasicInfoSerializer
 from .order import OrderMiniSerializer
 
 
+class ListShipmentSerializer(BaseModelSerializer):
+    @property
+    def representor_serializers(self):
+        from project.serializers import ProjectMiniSerializer, TaskMiniSerializer
+
+        return {
+            "order": OrderMiniSerializer,
+            "client": UserBasicInfoSerializer,
+            "task": TaskMiniSerializer,
+            "project": ProjectMiniSerializer,
+        }
+
+    class Meta:
+        model = Shipment
+        fields = [
+            "id",
+            "tracking_number",
+            "status",
+            "ship_via",
+            "order",
+            "client",
+            "task",
+            "order_date",
+            "created_at",
+            "updated_at",
+        ]
+
+
 class ShipmentMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Shipment
@@ -32,7 +60,9 @@ class ShipmentItemSerializer(BaseModelSerializer):
 
 class ShipmentSerializer(BaseModelSerializer):
     items = ShipmentItemSerializer(many=True, required=False)
-    amount = serializers.DecimalField(max_digits=16, decimal_places=3, read_only=True, normalize_output=True)
+    amount = serializers.DecimalField(
+        max_digits=16, decimal_places=3, read_only=True, normalize_output=True
+    )
     place_in_shipstation = serializers.BooleanField(
         write_only=True,
         required=False,
