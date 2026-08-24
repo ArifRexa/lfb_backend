@@ -171,14 +171,14 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
             .annotate(
                 grand_total=F("items_total") + F("vendor_services_total"),
             )
-            .annotate(
-                name=Concat(
-                    Cast(F("vendor__code"), output_field=CharField()),
-                    Value(".USR-", output_field=CharField()),
-                    Cast(F("sale_order__client__id"), output_field=CharField()),
-                    output_field=CharField(),
-                )
-            )
+            # .annotate(
+            #     name=Concat(
+            #         Cast(F("vendor__code"), output_field=CharField()),
+            #         Value(".USR-", output_field=CharField()),
+            #         Cast(F("sale_order__client__id"), output_field=CharField()),
+            #         output_field=CharField(),
+            #     )
+            # )
         )
 
         return ExportMixin.export_xlsx(
