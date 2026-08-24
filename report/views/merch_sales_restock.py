@@ -1,6 +1,5 @@
 """Merch sales and restock report API."""
 
-from turtle import pd
 
 from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
@@ -21,18 +20,6 @@ from django.db.models import Count, Q
 from django.contrib.postgres.aggregates import ArrayAgg
 
 from report.services.merch_sales_restock import get_week_starts
-class MerchSalesRestockReportViewSet(BaseModelViewSet):
-    """Sold and suggested restock quantities by store, with products nested."""
-    pass
-    # serializer_class = MerchSalesRestockResponseSerializer
-    # http_method_names = ["get", "head", "options"]
-    # pagination_class = None
-    # queryset = RestockSuggestion.objects.none()
-
-    # @extend_schema(
-    #     parameters=[MerchSalesRestockQuerySerializer],
-    #     responses=MerchSalesRestockResponseSerializer,
-    # )
 
 class MerchSalesRestockReportViewSet(BaseModelViewSet):
     """Sold and suggested restock quantities by store."""
