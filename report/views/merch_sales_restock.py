@@ -6,7 +6,8 @@ from rest_framework.response import Response
 
 from app.utils.views import BaseModelViewSet
 from client.models import RestockSuggestion
-
+from rest_framework import decorators
+import pandas as pd
 
 from datetime import timedelta
 
@@ -22,33 +23,41 @@ from django.contrib.postgres.aggregates import ArrayAgg
 from report.services.merch_sales_restock import get_week_starts
 
 class MerchSalesRestockReportViewSet(BaseModelViewSet):
-    """Sold and suggested restock quantities by store."""
+    queryset = RestockSuggestion.objects.all()
+    http_method_names = ["get", "head", "options"]
+
+    def get_queryset(self):
+        company = self.request.query_params.get("company")
+        shop = self.request.query_params.get("client")
+        month = self.request.query_params.get("period")
+        year = int(self.request.query_params.get("year"))
+
+        weeks = get_week_starts(month, year)
+        week_1_start = weeks["week_1_start"]
+        next_month_start = weeks["next_month_start"]
+
+        filters = {
+            "client__company": company,
+            "created_at__gte": week_1_start,
+            "created_at__lte": next_month_start,
+        }
+
+        if shop:
+            filters["client__id"] = shop
+
+        return RestockSuggestion.objects.filter(**filters)
 
     def list(self, request, *args, **kwargs):
-
-        company = request.query_params.get("company")
-        shop = request.query_params.get("client")
-
-        month = request.query_params.get("period")
-        year = request.query_params.get("year")
-
-        # Convert year to integer
-        year = int(year)
-
-        # Get week boundaries
-        weeks = get_week_starts(month, year)
+        weeks = get_week_starts(
+            request.query_params.get("period"),
+            int(request.query_params.get("year")),
+        )
 
         week_1_start = weeks["week_1_start"]
         week_2_start = weeks["week_2_start"]
         week_3_start = weeks["week_3_start"]
         week_4_start = weeks["week_4_start"]
         next_month_start = weeks["next_month_start"]
-
-
-
-        # =========================================================
-        # REUSABLE EXPRESSIONS
-        # =========================================================
 
         gross_expr = Cast(
             JSONArrayKeySum(
@@ -86,53 +95,14 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
             output_field=FloatField(),
         )
 
-        # =========================================================
-        # QUERYSET
-        # =========================================================
-        filters = {
-            "client__company": company,
-            "created_at__gte": week_1_start,
-            "created_at__lte": next_month_start,
-        }
-
-        if shop:
-            filters["client__id"] = shop
         qs = (
-            RestockSuggestion.objects
-            .filter(
-               **filters
-            )
-            .values(
-                "client_id",
-                "client__name",
-            )
+            self.get_queryset()
+            .values("client_id", "client__name")
             .annotate(
-
-                # =================================================
-                # TOTALS
-                # =================================================
-
-                
-
-           
-                total_gross=Sum(
-                    gross_expr,
-                ),
-                total_quantity_sold=Sum(
-                    quantity_sold_expr,
-                ),
-                total_quantity_suggested=Sum(
-                    quantity_suggested_expr,
-                ),
-                total_quantity_accepted=Sum(
-                    quantity_accepted_expr,
-                ),
-                # =================================================
-                # WEEK 1
-                #
-                # June 1 <= created_at < June 8
-                # =================================================
-
+                total_gross=Sum(gross_expr),
+                total_quantity_sold=Sum(quantity_sold_expr),
+                total_quantity_suggested=Sum(quantity_suggested_expr),
+                total_quantity_accepted=Sum(quantity_accepted_expr),
                 week_1_quantity_sold=Sum(
                     Case(
                         When(
@@ -144,13 +114,6 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
                         output_field=FloatField(),
                     )
                 ),
-
-                # =================================================
-                # WEEK 2
-                #
-                # June 8 <= created_at < June 15
-                # =================================================
-
                 week_2_quantity_sold=Sum(
                     Case(
                         When(
@@ -162,13 +125,6 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
                         output_field=FloatField(),
                     )
                 ),
-
-                # =================================================
-                # WEEK 3
-                #
-                # June 15 <= created_at < June 22
-                # =================================================
-
                 week_3_quantity_sold=Sum(
                     Case(
                         When(
@@ -180,13 +136,6 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
                         output_field=FloatField(),
                     )
                 ),
-
-                # =================================================
-                # WEEK 4
-                #
-                # June 22 <= created_at < July 1
-                # =================================================
-
                 week_4_quantity_sold=Sum(
                     Case(
                         When(
@@ -198,11 +147,6 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
                         output_field=FloatField(),
                     )
                 ),
-
-                # =================================================
-                # APPROVED RESTOCK COUNT
-                # =================================================
-
                 approved_restock_count=Count(
                     "id",
                     filter=Q(
@@ -213,13 +157,95 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
                     ),
                 ),
                 restock_suggestion_ids=ArrayAgg(
-                        "id",
-                        distinct=True,
-                        ordering="id",
-                    ),
+                    "id",
+                    distinct=True,
+                    ordering="id",
+                ),
             )
         )
 
+        grand = self.get_queryset().aggregate(
+            grand_total_gross=Sum(gross_expr),
+            grand_total_quantity_sold=Sum(quantity_sold_expr),
+            grand_total_quantity_suggested=Sum(quantity_suggested_expr),
+            grand_total_quantity_accepted=Sum(quantity_accepted_expr),
+        )
+
+        return Response(
+            {
+                "grand_total_gross": grand["grand_total_gross"] or 0,
+                "grand_total_quantity_sold": grand["grand_total_quantity_sold"] or 0,
+                "grand_total_quantity_suggested": grand["grand_total_quantity_suggested"] or 0,
+                "grand_total_quantity_accepted": grand["grand_total_quantity_accepted"] or 0,
+                "results": qs,
+            }
+        )
         return Response(qs)
 
-    
+    @decorators.action(
+        detail=False,
+        methods=["get"],
+        url_path="client-wise-product-list",
+    )
+    def client_wise_product_list(self, request):
+        restock_objects = self.get_queryset().only("id", "items")
+
+        ids_param = request.query_params.get("restock_suggestions_id_list")
+
+        ids = [
+            int(id.strip())
+            for id in ids_param.split(",")
+        ]
+
+        if ids:
+            restock_objects = restock_objects.filter(id__in=ids)
+
+        rows = []
+
+        for restock in restock_objects:
+            for item in restock.items or []:
+                rows.append(
+                    {
+                        "product_id": item.get("product_id"),
+                        "product_name": item.get("product_name"),
+                        "quantity_sold": item.get("quantity_sold") or 0,
+                        "gross_amount": item.get("gross_amount") or 0,
+                        "quantity_suggested": item.get(
+                            "quantity_suggested"
+                        ) or 0,
+                        "quantity_accepted": item.get(
+                            "quantity_accepted"
+                        ) or 0,
+                    }
+                )
+        # print(rows)
+        
+        if not rows:
+            return Response([])
+
+        df = pd.DataFrame(rows)
+
+        grouped = (
+            df.groupby(
+                ["product_id", "product_name"],
+                dropna=True,
+            )
+            .agg(
+                {
+                    "quantity_sold": "sum",
+                    "gross_amount": "sum",
+                    "quantity_suggested": "sum",
+                    "quantity_accepted": "sum",
+                }
+            )
+            .reset_index()
+        )
+       
+       
+        grouped["unit_price"] = (
+            grouped["gross_amount"] / grouped["quantity_sold"].replace(0, pd.NA)
+        ).fillna(0)
+       
+
+        grouped = grouped.sort_values("gross_amount", ascending=False)
+        return Response(grouped.to_dict(orient="records"))
