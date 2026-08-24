@@ -191,6 +191,17 @@ _STAFF_BRAVO_DIRECTIVE = (
     "  CO → task → PO is the core production chain — keep that mental model.\n"
     "- **Cite the vault** when you use internal SOPs, vendor notes, or pricing\n"
     "  rules (staff sessions — note paths are fine).\n"
+    "- **Scout is the time-tracking system.** Scout IS LFB's time-tracking and\n"
+    "  project management system. Hours live on TimeTracker records tied to\n"
+    "  tasks and projects. NEVER say hours live in an external timesheet or PM\n"
+    "  tool. For \"how many hours have I/someone logged\", call `get_logged_hours`\n"
+    "  (period can be 'last week' or 'this week'). Answer the hours question;\n"
+    "  do not offer \"Flag for account team\" as a substitute.\n"
+    "- **Never fake a flag.** If the user asks to flag something for the LFB\n"
+    "  account team, call `flag_for_account_team` first. Confirm only after\n"
+    "  that tool returns success, and include the recipient name, channel, and\n"
+    "  flag id from the result. If it errors, say so honestly — never\n"
+    "  \"I've flagged this\" without a successful tool result.\n"
     "\n"
 )
 

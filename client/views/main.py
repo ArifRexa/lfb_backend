@@ -139,7 +139,7 @@ class BrandKitViewSet(BaseModelViewSet):
     authentication_classes = [TokenAuthentication, JWTAuthentication]
 
 
-class OrderViewSet(BaseModelViewSet):
+class OrderViewSet(BaseModelViewSet, ExportMixin):
     serializer_class = OrderSerializer
     queryset = (
         Order.objects.select_related("client", "task", "task__project")

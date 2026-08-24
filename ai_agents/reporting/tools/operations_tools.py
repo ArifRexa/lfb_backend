@@ -36,7 +36,7 @@ def _get_user_context() -> tuple[int | None, str]:
 class PeriodInput(BaseModel):
     period: str = Field(
         default="this month",
-        description="Time period to report on. Examples: 'this month', 'last quarter', 'this year', 'last 30 days'. Defaults to this month.",
+        description="Time period to report on. Examples: 'this month', 'last week', 'this week', 'last quarter', 'this year', 'last 30 days'. Defaults to this month.",
     )
 
 

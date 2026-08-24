@@ -29,6 +29,7 @@ LOW_QUANTITY_REJECTION_EMAIL_TEMPLATE = "client/email/low_quantity_rejection.htm
 AUTO_REJECT_MISSED_RESTOCK_EMAIL_TEMPLATE = (
     "client/email/auto_reject_missed_restock.html"
 )
+RESTOCK_FOLLOWUP_EMAIL_TEMPLATE = "client/email/restock_followup.html"
 WEEK_KEY_PATTERN = re.compile(
     r"^\s*([A-Za-z]+)\s+(\d{4})\s*W(?:EEK\s*)?(\d+)\s*$",
     re.IGNORECASE,
@@ -321,5 +322,43 @@ def build_auto_reject_missed_restock_email(restock_suggestion: RestockSuggestion
 def send_auto_reject_missed_restock_email(restock_suggestion: RestockSuggestion):
     """Build and send the missed-restock email for one auto-rejected suggestion."""
     email = build_auto_reject_missed_restock_email(restock_suggestion)
+    send_gmail_emails([email])
+    return restock_suggestion
+
+
+def build_restock_followup_email(restock_suggestion: RestockSuggestion):
+    """Build the Wednesday reminder email for one unanswered restock suggestion."""
+    store_name, week_key = _store_name_and_week_key(restock_suggestion)
+    recipients = _restock_email_recipients(restock_suggestion.client)
+    _, report_reference = _format_report_period(week_key)
+    restock_date = getattr(restock_suggestion, "date", None) or timezone.localdate()
+    header_period = f"{restock_date.strftime('%B')} {restock_date.day}"
+
+    context = {
+        "store_name": store_name,
+        "header_period": header_period,
+        "report_reference": report_reference,
+        "approve_url": build_restock_action_url(restock_suggestion, "approve"),
+        "edit_url": build_restock_action_url(restock_suggestion, "edit"),
+        "reject_url": build_restock_action_url(restock_suggestion, "reject"),
+    }
+    html_body = render_to_string(RESTOCK_FOLLOWUP_EMAIL_TEMPLATE, context)
+
+    email = EmailMessage(
+        subject=f"{store_name}: restock reminder — reply by Thursday 9am",
+        body=html_body,
+        from_email=settings.DEFAULT_FROM_EMAIL,
+        to=recipients,
+        cc=["warehouse@wearelfb.com"]
+        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
+        else [],
+    )
+    email.content_subtype = "html"
+    return email
+
+
+def send_restock_followup_email(restock_suggestion: RestockSuggestion):
+    """Build and send the Wednesday reminder for one unanswered restock suggestion."""
+    email = build_restock_followup_email(restock_suggestion)
     send_gmail_emails([email])
     return restock_suggestion
