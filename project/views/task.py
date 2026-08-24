@@ -657,7 +657,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
     @decorators.action(methods=["get"], detail=False, url_path="running-task-list")
     def running_task_list(self, request):
         qs = Task.objects.filter(
-            is_timer_running=True,
+            # is_timer_running=True,
             user_time_trackers__user=request.user,
             user_time_trackers__is_active=True,
         ).distinct()
