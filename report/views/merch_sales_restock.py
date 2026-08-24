@@ -18,6 +18,7 @@ from django.utils import timezone
 from app.utils.db.functions import JSONArrayKeySum
 from client.models import RestockSuggestion
 from django.db.models import Count, Q
+from django.contrib.postgres.aggregates import ArrayAgg
 
 from report.services.merch_sales_restock import get_week_starts
 class MerchSalesRestockReportViewSet(BaseModelViewSet):
@@ -221,7 +222,14 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
                         ]
                     ),
                 ),
+                restock_suggestion_ids=ArrayAgg(
+                        "id",
+                        distinct=True,
+                        ordering="id",
+                    ),
             )
         )
 
-        return Response(qs)     
+        return Response(qs)
+
+    
