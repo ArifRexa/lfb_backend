@@ -815,7 +815,7 @@ class Shipment(ModelMixin):
     task = models.ForeignKey(
         "project.Task",
         on_delete=models.SET_NULL,
-        related_name="+",
+        related_name="shipments",
         null=True,
         blank=True,
         help_text="Task this shipment is associated with. sets the shipment field for task",

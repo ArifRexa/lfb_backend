@@ -105,6 +105,7 @@ from project.serializers import (
 from project.serializers.task import (
     ActiveTaskTimeTrackerSerializer,
     ProductionTimelineSerializer,
+    TaskListSerializer,
     TaskOrderRowSerializer,
     TaskProjectUsersSerializer,
     TaskRecurrenceInstanceSerializer,
@@ -466,6 +467,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         .prefetch_related(
             "revisions",
             "tagged_objects",
+            "shipments",
         )
         .all()
         .alias(
@@ -516,6 +518,12 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
             ),
         )
     )
+
+    action_querysets = {
+        "list": Task.objects.select_related(
+            "parent", "assignee", "assigned_by", "project", "parent__project"
+        )
+    }
     serializer_class = TaskSerializer
     filterset_class = TaskFilterSet
     filter_backends = [
@@ -525,6 +533,7 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
         ProximityOrderingFilter,
     ]
     action_serializers = {
+        "list": TaskListSerializer,
         "assign_user": TaskAssignmentSerializer,
         "update_status": TaskUpdateStatusSerializer,
         "list_or_add_asset": TaskAssetSerializer,
@@ -559,30 +568,33 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
     def get_queryset(self):
         user = self.request.user
-        role = user.role
-        role_based_action_required_annotations = {
-            UserRoleChoices.CLIENT: Count(
-                "id",
-                filter=Q(
-                    parent__isnull=True,
-                    status=TaskStatusChoices.REVIEW,
-                    project__client=user,
+        role = getattr(user, "role", None)
+        qs = super().get_queryset()
+        if role:
+            role_based_action_required_annotations = {
+                UserRoleChoices.CLIENT: Count(
+                    "id",
+                    filter=Q(
+                        parent__isnull=True,
+                        status=TaskStatusChoices.REVIEW,
+                        project__client=user,
+                    ),
                 ),
-            ),
-            UserRoleChoices.DESIGN_LEAD: Count(
-                "subtasks",
-                filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
-            ),
-            UserRoleChoices.PRODUCTION_LEAD: Count(
-                "subtasks",
-                filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
-            ),
-        }
-        qs = self.queryset.annotate(
-            count_action_required=role_based_action_required_annotations.get(
-                role, Value(0)
+                UserRoleChoices.DESIGN_LEAD: Count(
+                    "subtasks",
+                    filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
+                ),
+                UserRoleChoices.PRODUCTION_LEAD: Count(
+                    "subtasks",
+                    filter=Q(assigned_by=user, status=TaskStatusChoices.SUBMITTED),
+                ),
+            }
+            qs = qs.annotate(
+                count_action_required=role_based_action_required_annotations.get(
+                    role, Value(0)
+                )
             )
-        )
+
         return qs
 
     def destroy(self, request, *args, **kwargs):
