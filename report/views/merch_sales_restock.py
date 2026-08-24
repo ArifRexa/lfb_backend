@@ -1,6 +1,5 @@
 """Merch sales and restock report API."""
 
-from turtle import pd
 
 from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
