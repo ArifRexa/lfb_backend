@@ -293,7 +293,18 @@ class GetTodayChangesTool(BaseTool):
 
 
 class GetPersonalSummaryInput(BaseModel):
-    user_id: int = Field(description="User ID to get summary for")
+    user_id: Optional[int] = Field(
+        default=None,
+        description="User ID to get summary for. Pass user_id OR user_name OR email.",
+    )
+    user_name: Optional[str] = Field(
+        default=None,
+        description="Team member name (exact or partial). Pass user_id OR user_name OR email.",
+    )
+    email: Optional[str] = Field(
+        default=None,
+        description="Team member email. Pass user_id OR user_name OR email.",
+    )
 
 
 class GetPersonalSummaryTool(BaseTool):
@@ -303,23 +314,58 @@ class GetPersonalSummaryTool(BaseTool):
     description: str = """
     Get a user's personal work summary: tasks due today, overdue tasks,
     assigned projects, pending approvals, and blocked items.
+    Pass user_id, user_name, or email — use search_team_members first if unsure.
     Read-only.
     """
     args_schema: Type[BaseModel] = GetPersonalSummaryInput
 
-    def _run(self, user_id: int) -> Dict[str, Any]:
-        return self._get_sync(user_id)
+    def _run(
+        self,
+        user_id: Optional[int] = None,
+        user_name: Optional[str] = None,
+        email: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return self._get_sync(user_id=user_id, user_name=user_name, email=email)
 
-    async def _arun(self, user_id: int) -> Dict[str, Any]:
-        return await sync_to_async(self._get_sync)(user_id)
+    async def _arun(
+        self,
+        user_id: Optional[int] = None,
+        user_name: Optional[str] = None,
+        email: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        return await sync_to_async(self._get_sync)(
+            user_id=user_id, user_name=user_name, email=email
+        )
 
-    def _get_sync(self, user_id: int) -> Dict[str, Any]:
+    def _get_sync(
+        self,
+        user_id: Optional[int] = None,
+        user_name: Optional[str] = None,
+        email: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from ai_agents.tools.team_tools import resolve_staff_user
+
+        user, error, candidates = resolve_staff_user(
+            user_id=user_id, user_name=user_name, email=email
+        )
+        if error:
+            result: Dict[str, Any] = {"error": error}
+            if candidates:
+                result["candidates"] = candidates
+            return result
+        user_id = user.id
         from django.utils import timezone
         from project.models import Task, Project
         from project.constants import TaskStatusChoices, ProjectStatusChoices
 
         today = timezone.now().date()
-        result = {}
+        result = {
+            "user": {
+                "id": user.id,
+                "name": user.name,
+                "email": user.email,
+            }
+        }
 
         # Tasks assigned to this user
         my_tasks = Task.objects.filter(assignee_id=user_id).select_related("project")

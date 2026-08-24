@@ -221,6 +221,49 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
     }
 
 
+def send_restock_suggestions_without_action_emails() -> dict:
+    """Send Wednesday reminders for this week's unanswered restock emails.
+
+    Targets suggestions still in email_sent whose Monday email went out this
+    week (Central). Leaves approved, client_approved, rejected, pending, and
+    review suggestions unchanged. Email failures are logged and do not stop
+    the remaining sends.
+    """
+    from client.services.sales_report_email import send_restock_followup_email
+
+    now = timezone.localtime()
+    week_start = (now - timedelta(days=now.weekday())).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+
+    queryset = (
+        RestockSuggestion.objects.filter(
+            status=RestockSuggestionStatusChoices.EMAIL_SENT,
+            email_sent_at__gte=week_start,
+        )
+        .select_related("client")
+        .order_by("id")
+    )
+
+    sent_ids: list[int] = []
+    for suggestion in queryset.iterator():
+        try:
+            send_restock_followup_email(suggestion)
+            sent_ids.append(suggestion.pk)
+        except Exception:
+            logger.exception(
+                "Failed to send restock follow-up email for "
+                "suggestion_id=%s client_id=%s",
+                suggestion.pk,
+                suggestion.client_id,
+            )
+
+    return {
+        "sent_count": len(sent_ids),
+        "sent_ids": sent_ids,
+    }
+
+
 frontend_url = env.str("FRONTEND_URL", "http://localhost:5173")
 
 

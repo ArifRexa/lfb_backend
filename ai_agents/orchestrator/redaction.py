@@ -87,7 +87,7 @@ _TOOL_NAME_RE = re.compile(
     r"search_invoices|get_invoice_details|get_invoice_payments|search_quotes|"
     r"get_quote_details|client_approve_quote|client_approve_proposal|request_revision|"
     r"vault_search|vault_read_note|get_work_types|get_merch_items|"
-    r"get_decoration_methods|flag_for_teammate|invite_teammate|get_my_permissions|"
+    r"get_decoration_methods|flag_for_teammate|flag_for_account_team|invite_teammate|get_my_permissions|"
     r"submit_design_feedback|export_project_summary|smart_search|"
     r"hitl_gate|AgentOrchestrator"
     r")`?(?:\s+tool)?\b",

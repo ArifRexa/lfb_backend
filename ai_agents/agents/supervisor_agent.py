@@ -183,7 +183,7 @@ AGENT_REGISTRY = {
     },
     "dashboard": {
         "class": "ai_agents.agents.dashboard_agent.DashboardAgent",
-        "description": "Daily attention items, weekly risk review, today's changes, personal work summary",
+        "description": "Daily attention items, weekly risk review, today's changes, personal work summary, personal hours logged, flag for LFB account team",
         # Badges/ops surface is internal. A client-scoped dashboard will be
         # served via the chips API; dashboard_agent itself stays internal.
         "allowed_for_clients": False,
@@ -349,7 +349,8 @@ Route to the correct specialist by responding with ONLY the route marker:
     "what kind of work does LFB do", "show me project types"
   
 - [ROUTE:task_management] -- task search, analytics, creation, updates, status changes, AND team-member @-mentions
-  Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee"
+  Examples: "search tasks", "show pending tasks", "task workload", "create a task", "update task status", "find tasks by assignee",
+  "what is Ella working on?", "what all is admin_other working on right now?"
   @-MENTION RULE: Any message that starts with or contains "@<name>" (e.g. "@Mariel — what's the plan?", "@John handle this") routes HERE. The task agent knows how to look up the mentioned person in the knowledge vault and create/assign a subtask with the current context.
 
 - [ROUTE:client_management] -- client lookup, updates, order history
@@ -399,8 +400,8 @@ Route to the correct specialist by responding with ONLY the route marker:
 - [ROUTE:address_management] -- address lookup, creation, and updates for LFB warehouses and client shipping/billing addresses
   Examples: "find our warehouse address", "create a new shipping address", "update address", "what addresses do we have for ship-from?", "add address for client", "LFB address"
 
-- [ROUTE:dashboard] -- daily attention items, risk review, today's changes, personal work summary, badges (open items requiring action)
-  Examples: "what needs attention today?", "what's at risk this week?", "what changed today?", "my work summary", "show my badges", "what badges do I have", "badge count", "unresolved badges", "resolve badge 5", "badges on project C001"
+- [ROUTE:dashboard] -- daily attention items, risk review, today's changes, personal work summary, personal hours logged, badges (open items requiring action), flag for LFB account team
+  Examples: "what needs attention today?", "what's at risk this week?", "what changed today?", "my work summary", "how many hours have I logged", "hours on tasks last week", "flag this for my LFB account team", "show my badges", "what badges do I have", "badge count", "unresolved badges", "resolve badge 5", "badges on project C001"
 
 - [ROUTE:data_hygiene] -- duplicate detection, missing data audit, stale record review
   Examples: "find duplicate clients", "audit missing data", "stale projects", "data quality check"
@@ -433,6 +434,7 @@ Route to the correct specialist by responding with ONLY the route marker:
       "days of stock left for HB black tees", "sales velocity for HB hats", "SKUs sitting longest"
     Tasks/time: "how many tasks did the team complete last month", "time logged per person",
       "staff productivity report", "hours logged by user"
+      (personal "how many hours have I logged" / "my hours last week" → dashboard)
     Quoting: "quote approval rate", "how many quotes did Jana send last month",
       "quotes that became orders this quarter", "average margin on approved quotes"
   DO NOT route here for: "show invoice #123", "find order CO-047", "check stock for product X",
