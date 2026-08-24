@@ -11,7 +11,7 @@ from app.utils.mixins.models import ModelMixin
 from inventory.constants import MovementTypeChoices
 from inventory.models import Product
 from project.models import Project
-from purchase_order.constants import OrderStatusChoices
+from purchase_order.constants import OrderStatusChoices, VendorOverrideReasonChoices
 from purchase_order.models.vendor import Vendor, VendorService
 from user.constants import UserRoleChoices
 
@@ -39,6 +39,18 @@ class Order(ModelMixin):
         "Vendor",
         on_delete=models.CASCADE,
         related_name="purchase_orders",
+    )
+    vendor_override_reason = models.CharField(
+        max_length=32,
+        choices=VendorOverrideReasonChoices.choices,
+        blank=True,
+        default="",
+        help_text="Reason for overriding the vendor",
+    )
+    vendor_override_notes = models.TextField(
+        blank=True,
+        default="",
+        help_text="Notes about the vendor override",
     )
     sale_order = models.ForeignKey(
         "client.order",
