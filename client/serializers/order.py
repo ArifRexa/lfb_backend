@@ -13,6 +13,36 @@ from user.serializers import UserBasicInfoSerializer
 User = get_user_model()
 
 
+class ListOrderSerializer(BaseModelSerializer):
+    from project.serializers import ProjectMiniSerializer
+
+    project_info = ProjectMiniSerializer(read_only=True, source="task.project")
+
+    @property
+    def representor_serializers(self):
+        from project.serializers import TaskMiniSerializer
+
+        return {
+            "client": UserBasicInfoSerializer,
+            "task": TaskMiniSerializer,
+        }
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "code",
+            "client",
+            "project_info",
+            "status",
+            "client",
+            "task",
+            "order_date",
+            "created_at",
+            "updated_at",
+        ]
+
+
 class OrderItemSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
     order_code = serializers.CharField(read_only=True, source="order.code")

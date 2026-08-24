@@ -26,6 +26,34 @@ from user.serializers.address import AddressSerializer
 LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR = "_prefetched_line_vendor_services"
 
 
+class ListOrderSerializer(BaseModelSerializer):
+    project = ProjectMiniSerializer(read_only=True, source="task.project")
+
+    @property
+    def representor_serializers(self):
+        from project.serializers import TaskMiniSerializer
+
+        return {
+            "task": TaskMiniSerializer,
+            "vendor": VendorMiniSerializer,
+        }
+
+    class Meta:
+        model = Order
+        fields = [
+            "id",
+            "code",
+            "status",
+            "order_date",
+            "due_date",
+            "created_at",
+            "updated_at",
+            "task",
+            "vendor",
+            "project",
+        ]
+
+
 class OrderVendorServiceSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
 
@@ -46,7 +74,9 @@ class OrderVendorServiceSerializer(BaseModelSerializer):
 
 class OrderItemSerializer(BaseModelSerializer):
     id = serializers.IntegerField(required=False)
-    amount = serializers.DecimalField(max_digits=10, decimal_places=3, read_only=True, normalize_output=True)
+    amount = serializers.DecimalField(
+        max_digits=10, decimal_places=3, read_only=True, normalize_output=True
+    )
     project = ProjectMiniSerializer(
         source="client_order_item.order.project", read_only=True
     )
@@ -277,3 +307,42 @@ class OrderMiniSerializer(BaseModelSerializer):
     class Meta:
         model = Order
         fields = ["id", "code", "vendor"]
+
+
+class DraftPOItemSerializer(OrderItemSerializer):
+    amount = serializers.SerializerMethodField()
+
+    @property
+    def representor_serializers(self):
+        from inventory.serializers import MiniProductSerializer
+
+        return {
+            "product": MiniProductSerializer,
+            "client_order_item": ClientOrderItemSerializer,
+            "client": MiniUserSerializer,
+        }
+
+    def get_linked_services(self, obj):
+        return []
+
+    def get_amount(self, obj):
+        if obj.unit_cost is None:
+            return None
+        return obj.unit_cost * obj.quantity
+
+
+class DraftPOSerializer(OrderSerializer):
+    items = serializers.SerializerMethodField()
+    vendor_services = serializers.SerializerMethodField()
+
+    representor_serializers = {
+        "vendor": VendorSerializer,
+        "ship_to_address": AddressSerializer,
+        "billing_address": AddressSerializer,
+    }
+
+    def get_items(self, obj):
+        return DraftPOItemSerializer(getattr(obj, "_items", []), many=True).data
+
+    def get_vendor_services(self, obj):
+        return []

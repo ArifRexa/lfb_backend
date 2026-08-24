@@ -3,7 +3,7 @@ import logging
 from django.contrib.postgres.aggregates import JSONBAgg
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import F, IntegerField, Q, Sum, Value
+from django.db.models import Case, F, IntegerField, Q, Sum, Value, When
 from django.db.models.aggregates import Count
 from django.db.models.functions import Coalesce, JSONObject
 from django.utils.decorators import method_decorator
@@ -798,7 +798,13 @@ class ShopifyInventoryWebhookView(APIView):
 
 class FinishedProductViewSet(BaseModelViewSet):
     serializer_class = FinishedProductSerializer
-    queryset = FinishedProduct.objects.prefetch_related("inventory_locations")
+    queryset = FinishedProduct.objects.prefetch_related("inventory_locations").alias(
+        _name=Case(
+            When(display_name=Value(""), then=F("name")),
+            default=F("display_name"),
+        )
+    )
+    ordering = ["_name"]
     filterset_class = FinishedProductFilterSet
     search_fields = [
         "name",
@@ -807,7 +813,6 @@ class FinishedProductViewSet(BaseModelViewSet):
         "display_name",
         "additional_info__toast_product_identifier",
     ]
-    ordering = ["order", "display_name"]
 
     def get_queryset(self):
         qs = super().get_queryset()

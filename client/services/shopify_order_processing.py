@@ -59,6 +59,7 @@ def _end_customer_address_from_shopify(order: dict) -> EndCustomerAddressSchema 
         or "",
         latitude=_coord(shipping_address.get("latitude")),
         longitude=_coord(shipping_address.get("longitude")),
+        province_code=shipping_address.get("province_code") or "",
     )
 
 

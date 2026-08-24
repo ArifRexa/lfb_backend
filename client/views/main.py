@@ -65,7 +65,14 @@ from client.integrations.shipstation import (
     get_shipstation_carriers,
     update_shipstation_shipment,
 )
-from client.models import BrandKit, Order, OrderItem, Shipment
+from client.models import (
+    BrandKit,
+    Order,
+    OrderItem,
+    Product,
+    RestockSuggestion,
+    Shipment,
+)
 from client.models import OrderItem as COItem
 from client.serializers import (
     BrandKitSerializer,
@@ -74,6 +81,8 @@ from client.serializers import (
     OrderSerializer,
     ShipmentSerializer,
 )
+from client.serializers.order import ListOrderSerializer
+from client.serializers.shipment import ListShipmentSerializer
 from client.services.shopify_order_processing import create_co_from_shopify_order
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -93,11 +102,11 @@ from project.pdf_branding import (
 from project.serializers import TaskSerializer
 from purchase_order.models import Order as POrder
 from purchase_order.models import OrderVendorService as POService
+from purchase_order.serializers.order import DraftPOSerializer
+from purchase_order.services.draft_po import build_draft_pos_from_client_order
 from user.constants import UserRoleChoices
 from user.models import Address, User
 from user.serializers import UserBasicInfoSerializer
-from client.models import RestockSuggestion
-from client.models import Product
 
 User = get_user_model()
 
@@ -133,12 +142,36 @@ class BrandKitViewSet(BaseModelViewSet):
 class OrderViewSet(BaseModelViewSet):
     serializer_class = OrderSerializer
     queryset = (
-        Order.objects.select_related("client")
+        Order.objects.select_related("client", "task", "task__project")
         .prefetch_related("staffs", "items", "items__product")
         .all()
     )
+    action_querysets = {
+        "list": Order.objects.select_related("client", "task", "task__project").all()
+    }
+    action_serializers = {
+        "list": ListOrderSerializer,
+    }
+
     filterset_class = OrderFilterSet
     audience_lookups = client_company_audience_lookups("client")
+    ordering_fields = [
+        "code",
+        "order_date",
+        "created_at",
+        "updated_at",
+        "status",
+        "task",
+        "client",
+        "project",
+        "task",
+    ]
+    ordering_field_map = {
+        "client": "client__name",
+        "project": "task__project__name",
+        "task": "task__name",
+    }
+    ordering = ["-id"]
 
     def perform_create(self, serializer):
         if self.request.user and getattr(self.request.user, "role", None) in [
@@ -186,9 +219,7 @@ class OrderViewSet(BaseModelViewSet):
             ),
         )
         task_counts = tasks.aggregate(
-            needs_your_approval=Count(
-                "id", filter=Q(status=TaskStatusChoices.REVIEW)
-            )
+            needs_your_approval=Count("id", filter=Q(status=TaskStatusChoices.REVIEW))
         )
         monthly_invoice_totals = (
             Bill.objects.filter(client_filter)
@@ -203,12 +234,14 @@ class OrderViewSet(BaseModelViewSet):
                 due_date__lte=timezone.localdate(),
             )
             .exclude(status__in=[BillStatusChoices.PAID, BillStatusChoices.CANCELLED])
-            .aggregate(total=Sum("total_amount"), count=Count("id"),)
+            .aggregate(
+                total=Sum("total_amount"),
+                count=Count("id"),
+            )
         )
-        all_locations =  User.objects.filter(
-                            company_id=request.user.company_id,
-                            role=UserRoleChoices.CLIENT).values("id", "name")
-                            
+        all_locations = User.objects.filter(
+            company_id=request.user.company_id, role=UserRoleChoices.CLIENT
+        ).values("id", "name")
 
         return Response(
             {
@@ -479,7 +512,7 @@ class OrderViewSet(BaseModelViewSet):
     @decorators.action(
         detail=False,
         methods=["post"],
-        url_path="shopify-callback",
+        url_path="callback/shopify",
         permission_classes=[],
         authentication_classes=[],
     )
@@ -497,6 +530,12 @@ class OrderViewSet(BaseModelViewSet):
         if topic_type == "orders/create":
             create_co_from_shopify_order(shopify_store_code, data)
         return Response(status=200)
+
+    @decorators.action(detail=True, methods=["post"], url_path="draft-po")
+    def draft_po(self, request, pk=None):
+        order = self.get_object()
+        drafts = build_draft_pos_from_client_order(order)
+        return Response(DraftPOSerializer(drafts, many=True).data)
 
 
 class OrderItemViewSet(BaseModelViewSet):
@@ -918,12 +957,11 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
             for product in all_products:
                 if not product.get("product_id"):
                     continue
-                
+
                 lfb_product = Product.objects.get(id=product.get("product_id"))
                 if lfb_product:
-                    sum += (lfb_product.unit_cost * product.get("quantity_sold", 0))
+                    sum += lfb_product.unit_cost * product.get("quantity_sold", 0)
                     continue
-            
 
         return Response(
             {
@@ -931,7 +969,6 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
                 "arriving_this_week": order_counts["arriving_this_week"],
                 "needs_your_attention": needs_your_attention,
                 "last_week_sold": sum,
-                
             }
         )
 
@@ -1114,13 +1151,39 @@ class ShipmentViewSet(BaseModelViewSet):
         .prefetch_related()
         .all()
     )
+    action_serializers = {
+        "list": ListShipmentSerializer,
+    }
     search_fields = [
         "id",
         "tracking_number",
         "order",
     ]
+    action_querysets = {
+        "list": Shipment.objects.select_related(
+            "client", "order", "task", "task__project"
+        ).all(),
+    }
     filterset_class = ShipmentFilterSet
     audience_lookups = client_company_audience_lookups("client")
+    ordering_fields = [
+        "id",
+        "tracking_number",
+        "status",
+        "ship_via",
+        "order",
+        "client",
+        "order_date",
+        "created_at",
+        "updated_at",
+        "task",
+        "project",
+    ]
+    ordering_field_map = {
+        "client": "client__name",
+        "project": "task__project__name",
+        "task": "task__name",
+    }
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(
@@ -1300,7 +1363,7 @@ class ShipmentViewSet(BaseModelViewSet):
             update_fields = ["shipstation_data", "updated_at"]
             shipment.shipstation_data = {
                 **(shipment.shipstation_data or {}),
-                "last_update_request": shipment_data,
+                "last_update_request": shipment_data.dump(),
                 "last_update_response": response,
             }
 

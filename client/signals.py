@@ -41,6 +41,11 @@ logger = logging.getLogger(__name__)
 def create_shipment_for_customer_order_on_po_received(
     sender, instance: Order, created: bool, **kwargs
 ):
+    has_all_po_received = instance.purchase_orders.filter(
+        # processed_at__isnull=False
+        delivered_at__isnull=False  # TODO: for now using delivered_at, ideally should use processed_at but LFB refuses to use PO delivery processing workflow
+    ).exists()
+
     if not created:
         return
     if (
@@ -49,7 +54,9 @@ def create_shipment_for_customer_order_on_po_received(
         or not instance.project_id
     ):
         return
-
+    if not instance.is_restock_order and not has_all_po_received:
+        # if the order is not a restock order, all POs must be received before creating a shipment
+        return
     shipment = create_pending_shipment_for_customer_order(instance)
     shipstation_shipment = create_or_update_shipstation_order_for_shipment(shipment)
 
@@ -223,3 +230,44 @@ def send_restock_suggestion_notification(sender, instance: RestockSuggestion, **
                 content_object=instance,
                 recipients=[owner],
             )
+
+
+@receiver(post_save, sender=Shipment)
+def update_order_status_on_shipment_update(sender, instance: Shipment, **kwargs):
+    """
+    update the CO status on shipment status update
+    """
+
+    def _check_existing_shipments_statuses(order: Order) -> bool:
+        return not order.shipments.exclude(
+            status=ShipmentStatusChoices.DELIVERED
+        ).exists()
+
+    if not instance.order_id or instance.status == instance._old_status:
+        return
+
+    order = instance.order
+    in_progress = {
+        ShipmentStatusChoices.PENDING,
+        ShipmentStatusChoices.PLACED,
+        ShipmentStatusChoices.ACCEPTED,
+        ShipmentStatusChoices.IN_TRANSIT,
+        ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    }
+
+    if instance.status in in_progress:
+        new_status = OrderStatusChoices.IN_DELIVERY
+    elif instance.status == ShipmentStatusChoices.DELIVERED:
+        new_status = (
+            OrderStatusChoices.DELIVERED
+            if _check_existing_shipments_statuses(order)
+            else OrderStatusChoices.IN_DELIVERY
+        )
+    else:
+        return
+
+    if order.status == new_status:
+        return
+
+    order.status = new_status
+    order.save(update_fields=["status", f"{new_status}_at"])

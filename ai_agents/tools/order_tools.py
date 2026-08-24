@@ -651,9 +651,9 @@ class SearchOrdersInput(BaseModel):
         default=None,
         description=(
             "Filter by status: pending, confirmed, in_progress, in_delivery, "
-            "incomplete, po_received, delivered, billed, paid, cancelled, returned. "
+            "incomplete, po_received, delivered, billed, paid, cancelled. "
             "Alias: 'open' = all non-terminal statuses (not delivered/billed/paid/"
-            "cancelled/returned)."
+            "cancelled)."
         ),
     )
     limit: int = Field(default=10, description="Maximum results (default 10)")
@@ -666,7 +666,6 @@ _ORDER_CLOSED_STATUSES = frozenset(
         "billed",
         "paid",
         "cancelled",
-        "returned",
     }
 )
 _ORDER_OPEN_STATUSES = frozenset(

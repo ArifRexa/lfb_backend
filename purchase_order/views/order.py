@@ -25,6 +25,7 @@ from purchase_order.models import Order, OrderItem, OrderVendorService
 from purchase_order.serializers import OrderSerializer
 from purchase_order.serializers.order import (
     LINE_VENDOR_SERVICES_PREFETCH_TO_ATTR,
+    ListOrderSerializer,
     OrderReceiveShipmentSerializer,
     OrderVendorServiceSerializer,
 )
@@ -77,19 +78,31 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
     )
     serializer_class = OrderSerializer
     filterset_class = OrderFilterSet
-    action_serializers = {"receive_shipment": OrderReceiveShipmentSerializer}
+    action_serializers = {
+        "list": ListOrderSerializer,
+        "receive_shipment": OrderReceiveShipmentSerializer,
+    }
+    action_querysets = {
+        "list": Order.objects.select_related("vendor", "task", "task__project").all()
+    }
     search_fields = ["code", "vendor__name"]
     ordering_fields = [
         "id",
         "code",
-        "vendor__name",
         "status",
-        "total",
+        "task",
+        "vendor",
+        "project",
         "order_date",
         "due_date",
         "created_at",
         "updated_at",
     ]
+    ordering_field_map = {
+        "vendor": "vendor__name",
+        "task": "task__name",
+        "project": "task__project__name",
+    }
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):

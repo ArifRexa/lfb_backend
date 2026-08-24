@@ -623,115 +623,115 @@ def evaluate_badges_for_object(
     }
 
 
-@shared_task(
-    name="ai_agents.generate_daily_badge_digests",
-    bind=True,
-    max_retries=1,
-)
-def generate_daily_badge_digests(self):
-    """
-    Generate and deliver daily badge digests for all users with open badges.
-
-    Runs every morning at 8 AM via Celery Beat.
-    Groups badges into 3 sections:
-      1. "Needs attention today" — Blocking + time-sensitive Warnings
-      2. "Bravo can resolve" — BravoCanHelp badges with suggested action
-      3. "Low priority" — Info badges
-    Delivers via the existing Notification system (real-time WebSocket).
-    """
-    from django.contrib.auth import get_user_model
-    from django.utils import timezone
-
-    from ai_agents.models import Badge
-    from notification.constants import NotificationTypeChoices
-    from notification.models import Notification
-
-    User = get_user_model()
-    now = timezone.now()
-    snooze_filter = Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
-
-    # Gap 4: include users who are only in routed_to (not the badge owner),
-    # so they also receive the morning digest.
-    users_with_badges = User.objects.filter(
-        Q(owned_badges__resolved_at__isnull=True)
-        | Q(routed_badges__resolved_at__isnull=True),
-        is_active=True,
-    ).distinct()
-
-    delivered = 0
-    for user in users_with_badges:
-        # Badges this user owns or is routed to (excluding snoozed)
-        open_badges = list(
-            Badge.objects.filter(
-                Q(owner=user) | Q(routed_to=user),
-                resolved_at__isnull=True,
-            )
-            .filter(snooze_filter)
-            .distinct()
-            .select_related("content_type")
-            .order_by("-badge_type", "-created_at")
-        )
-
-        if not open_badges:
-            continue
-
-        # Also include badges escalated TO this user (snooze filter applies)
-        escalated_to_me = list(
-            Badge.objects.filter(
-                escalated_to=user,
-                resolved_at__isnull=True,
-            )
-            .filter(snooze_filter)
-            .exclude(owner=user)
-            .select_related("content_type")
-        )
-
-        needs_attention = [
-            b for b in open_badges if b.badge_type in ("blocking", "warning")
-        ]
-        needs_attention.extend(escalated_to_me)
-        bravo_can_help = [b for b in open_badges if b.badge_type == "bravo"]
-        low_priority = [b for b in open_badges if b.badge_type == "info"]
-
-        # Build digest message
-        lines = ["Good morning! Here's your badge digest:"]
-        if needs_attention:
-            lines.append(f"\nNeeds Attention ({len(needs_attention)}):")
-            for b in needs_attention[:10]:
-                prefix = "BLOCKING" if b.badge_type == "blocking" else "WARNING"
-                lines.append(f"  [{prefix}] {b.description}")
-            if len(needs_attention) > 10:
-                lines.append(f"  ... and {len(needs_attention) - 10} more")
-
-        if bravo_can_help:
-            lines.append(f"\nBravo Can Help ({len(bravo_can_help)}):")
-            for b in bravo_can_help[:5]:
-                lines.append(f"  {b.description}")
-                if b.suggested_action:
-                    lines.append(f"    Suggestion: {b.suggested_action}")
-
-        if low_priority:
-            lines.append(f"\nLow Priority ({len(low_priority)}):")
-            for b in low_priority[:5]:
-                lines.append(f"  {b.description}")
-
-        total = len(needs_attention) + len(bravo_can_help) + len(low_priority)
-        message = "\n".join(lines)
-
-        # Deliver via Notification system
-        try:
-            notification = Notification.objects.create(
-                title=f"Daily Badge Digest — {total} items need attention",
-                message=message,
-                notification_type=NotificationTypeChoices.BADGE_DIGEST,
-            )
-            notification.recipients.add(user)
-            delivered += 1
-        except Exception:
-            logger.exception("Failed to create badge digest for user %s", user.pk)
-
-    logger.info("Badge digests delivered to %d users", delivered)
-    return {"delivered": delivered}
+# @shared_task(
+#     name="ai_agents.generate_daily_badge_digests",
+#     bind=True,
+#     max_retries=1,
+# )
+# def generate_daily_badge_digests(self):
+#     """
+#     Generate and deliver daily badge digests for all users with open badges.
+#
+#     Runs every morning at 8 AM via Celery Beat.
+#     Groups badges into 3 sections:
+#       1. "Needs attention today" — Blocking + time-sensitive Warnings
+#       2. "Bravo can resolve" — BravoCanHelp badges with suggested action
+#       3. "Low priority" — Info badges
+#     Delivers via the existing Notification system (real-time WebSocket).
+#     """
+#     from django.contrib.auth import get_user_model
+#     from django.utils import timezone
+#
+#     from ai_agents.models import Badge
+#     from notification.constants import NotificationTypeChoices
+#     from notification.models import Notification
+#
+#     User = get_user_model()
+#     now = timezone.now()
+#     snooze_filter = Q(snoozed_until__isnull=True) | Q(snoozed_until__lte=now)
+#
+#     # Gap 4: include users who are only in routed_to (not the badge owner),
+#     # so they also receive the morning digest.
+#     users_with_badges = User.objects.filter(
+#         Q(owned_badges__resolved_at__isnull=True)
+#         | Q(routed_badges__resolved_at__isnull=True),
+#         is_active=True,
+#     ).distinct()
+#
+#     delivered = 0
+#     for user in users_with_badges:
+#         # Badges this user owns or is routed to (excluding snoozed)
+#         open_badges = list(
+#             Badge.objects.filter(
+#                 Q(owner=user) | Q(routed_to=user),
+#                 resolved_at__isnull=True,
+#             )
+#             .filter(snooze_filter)
+#             .distinct()
+#             .select_related("content_type")
+#             .order_by("-badge_type", "-created_at")
+#         )
+#
+#         if not open_badges:
+#             continue
+#
+#         # Also include badges escalated TO this user (snooze filter applies)
+#         escalated_to_me = list(
+#             Badge.objects.filter(
+#                 escalated_to=user,
+#                 resolved_at__isnull=True,
+#             )
+#             .filter(snooze_filter)
+#             .exclude(owner=user)
+#             .select_related("content_type")
+#         )
+#
+#         needs_attention = [
+#             b for b in open_badges if b.badge_type in ("blocking", "warning")
+#         ]
+#         needs_attention.extend(escalated_to_me)
+#         bravo_can_help = [b for b in open_badges if b.badge_type == "bravo"]
+#         low_priority = [b for b in open_badges if b.badge_type == "info"]
+#
+#         # Build digest message
+#         lines = ["Good morning! Here's your badge digest:"]
+#         if needs_attention:
+#             lines.append(f"\nNeeds Attention ({len(needs_attention)}):")
+#             for b in needs_attention[:10]:
+#                 prefix = "BLOCKING" if b.badge_type == "blocking" else "WARNING"
+#                 lines.append(f"  [{prefix}] {b.description}")
+#             if len(needs_attention) > 10:
+#                 lines.append(f"  ... and {len(needs_attention) - 10} more")
+#
+#         if bravo_can_help:
+#             lines.append(f"\nBravo Can Help ({len(bravo_can_help)}):")
+#             for b in bravo_can_help[:5]:
+#                 lines.append(f"  {b.description}")
+#                 if b.suggested_action:
+#                     lines.append(f"    Suggestion: {b.suggested_action}")
+#
+#         if low_priority:
+#             lines.append(f"\nLow Priority ({len(low_priority)}):")
+#             for b in low_priority[:5]:
+#                 lines.append(f"  {b.description}")
+#
+#         total = len(needs_attention) + len(bravo_can_help) + len(low_priority)
+#         message = "\n".join(lines)
+#
+#         # Deliver via Notification system
+#         try:
+#             notification = Notification.objects.create(
+#                 title=f"Daily Badge Digest — {total} items need attention",
+#                 message=message,
+#                 notification_type=NotificationTypeChoices.BADGE_DIGEST,
+#             )
+#             notification.recipients.add(user)
+#             delivered += 1
+#         except Exception:
+#             logger.exception("Failed to create badge digest for user %s", user.pk)
+#
+#     logger.info("Badge digests delivered to %d users", delivered)
+#     return {"delivered": delivered}
 
 
 @shared_task(
@@ -861,7 +861,7 @@ def _periodic_querysets():
             status__in=["delivered", "returned", "cancelled"],
         ),
         "order_co": ClientOrder.objects.exclude(
-            status__in=["delivered", "paid", "cancelled", "returned"],
+            status__in=["delivered", "paid", "cancelled"],
         ),
         "bill": Bill.objects.exclude(
             status__in=["paid", "cancelled", "deposited"],
@@ -1389,23 +1389,23 @@ def detect_audit_patterns_task(self):
     return {"patterns_created": patterns_created}
 
 
-@shared_task(
-    name="ai_agents.create_thursday_time_review_badges",
-    bind=True,
-    max_retries=2,
-    default_retry_delay=300,
-)
-def create_thursday_time_review_badges_task(self):
-    """Badge-2: create weekly time review badges every Thursday at 3 PM CT."""
-    from ai_agents.services.time_review import create_thursday_time_review_badges
-
-    result = create_thursday_time_review_badges()
-    logger.info(
-        "Thursday time review badges — created=%s skipped=%s",
-        result["created"],
-        result["skipped"],
-    )
-    return result
+# @shared_task(
+#     name="ai_agents.create_thursday_time_review_badges",
+#     bind=True,
+#     max_retries=2,
+#     default_retry_delay=300,
+# )
+# def create_thursday_time_review_badges_task(self):
+#     """Badge-2: create weekly time review badges every Thursday at 3 PM CT."""
+#     from ai_agents.services.time_review import create_thursday_time_review_badges
+#
+#     result = create_thursday_time_review_badges()
+#     logger.info(
+#         "Thursday time review badges — created=%s skipped=%s",
+#         result["created"],
+#         result["skipped"],
+#     )
+#     return result
 
 
 @shared_task(

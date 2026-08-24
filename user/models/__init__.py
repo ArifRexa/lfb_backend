@@ -40,7 +40,17 @@ class UserManager(UserManager_):
 
 class ClientManger(UserManager):
     def get_queryset(self) -> models.QuerySet:
-        return super().get_queryset().filter(role=UserRoleChoices.CLIENT)
+        return (
+            super()
+            .get_queryset()
+            .filter(
+                role__in=[
+                    UserRoleChoices.CLIENT,
+                    UserRoleChoices.COMPANY_ADMIN,
+                    UserRoleChoices.COMPANY_MANAGER,
+                ]
+            )
+        )
 
 
 class User(ModelMixin, AbstractBaseUser, PermissionsMixin):

@@ -7,7 +7,8 @@ from typing import Iterable
 
 import pandas as pd
 from django.db import transaction
-from django.db.models import F, Q, Sum
+from django.db.models import F, Q, Sum, Window
+from django.db.models.functions import RowNumber
 from django.utils import timezone
 
 from client.constants import RestockSuggestionStatusChoices
@@ -258,6 +259,7 @@ def build_restock_suggestions_for_current_data(
                 quantity_sold=qty,
                 quantity_suggested=qty,
                 quantity_accepted=qty,
+                gross_amount=stats.get("gross"),
             )
             by_store.setdefault(
                 (clients_mapped_by_toast_store_identifier.get(store_name)), []
@@ -267,9 +269,22 @@ def build_restock_suggestions_for_current_data(
 
 
 def build_restock_suggestions_for_old_data():
-    qs = RestockSuggestion.objects.filter(
-        status=RestockSuggestionStatusChoices.REJECTED,
-        client__company_id=company_id,
+    qs = (
+        RestockSuggestion.objects.filter(
+            status=RestockSuggestionStatusChoices.REJECTED,
+            client__company_id=company_id,
+        )
+        .alias(
+            rn=Window(
+                expression=RowNumber(),
+                partition_by=[F("client_id")],
+                order_by=[
+                    F("rejected_at").desc(nulls_last=True),
+                    F("id").desc(),
+                ],
+            )
+        )
+        .filter(rn=1)
     )
 
     old_by_client = defaultdict(list)
@@ -299,7 +314,9 @@ def merge_restock_suggestions_for_current_and_old_data(
                 grouped[key] = item.model_copy(deep=True)
             else:
                 entry = grouped[key]
-                entry.quantity_suggested += item.quantity_suggested
+                qty_suggested = item.quantity_suggested
+                entry.quantity_suggested += qty_suggested
+                entry.quantity_accepted += qty_suggested
 
         merged_by_client[client_id] = RestockSuggestionItemList(list(grouped.values()))
     return merged_by_client
@@ -349,6 +366,7 @@ def load_compound_restock_suggestions_with_product_information(
             copy.quantity_suggested = quantity_suggested
             copy.quantity_reserved = quantity_reserved
             copy.quantity_accepted = quantity_suggested
+            copy.gross_amount = item.gross_amount
             enriched.append(copy)
 
         if enriched:
@@ -358,15 +376,24 @@ def load_compound_restock_suggestions_with_product_information(
 
 
 def create_restock_suggestions_from_pmix_data(
-    df: pd.DataFrame, skip_items: list[str] = []
+    df: pd.DataFrame, skip_items: list[str] = [], load_shopify_inventory: bool = True
 ):
+    """
+    Create restock suggestions from a Toast PMIX DataFrame.
+
+    Args:
+        `df`: Toast PMIX export as a pandas DataFrame.
+        `skip_items`: Exact ItemName values to exclude. Matching is case-sensitive.
+        `load_shopify_inventory`: if True, pull Shopify inventory quantities to get the most up to date shopify inventory
+    """
 
     reservation_deltas: dict[int, int] = defaultdict(int)
     restock_suggestions = []
 
     try:
         # pull Shopify inventory quantities to get the most up to date shopify inventory
-        pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
+        if load_shopify_inventory:
+            pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
     except Exception as e:
         logger.error(f"Error pulling shopify inventory: {e}")
 

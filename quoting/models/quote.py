@@ -361,6 +361,7 @@ class QuoteLineItem(ModelMixin):
     sku = models.CharField(max_length=128, default="", blank=True)
     color = models.CharField(max_length=128, default="", blank=True)
     size = models.CharField(max_length=128, default="", blank=True)
+    custom_design = models.TextField(default="", blank=True)
     category = models.CharField(max_length=64, default="shirts", db_index=True)
 
     # Quantity
