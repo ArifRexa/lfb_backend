@@ -89,15 +89,18 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
         # =========================================================
         # QUERYSET
         # =========================================================
+        filters = {
+            "client__company": company,
+            "created_at__gte": week_1_start,
+            "created_at__lte": next_month_start,
+        }
 
+        if shop:
+            filters["client__id"] = shop
         qs = (
             RestockSuggestion.objects
             .filter(
-                client__company=company,
-                created_at__gte=week_1_start,
-                created_at__lte=next_month_start,
-                client__id=shop if shop else None,
-
+               **filters
             )
             .values(
                 "client_id",
