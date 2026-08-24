@@ -19,6 +19,12 @@ from ai_agents.views import (
     AuditScanTriggerView,
     TimeReviewView,
 )
+from ai_agents.views_fireflies_context import (
+    FirefliesContextAttachLinkView,
+    FirefliesContextDismissView,
+    FirefliesContextSuggestionsView,
+    FirefliesContextUploadMarkdownView,
+)
 
 
 app_name = "ai_agents"
@@ -61,4 +67,24 @@ urlpatterns = router.urls + [
     path("audit/scans/<str:scan_id>/progress/", AuditScanProgressView.as_view(), name="audit-scan-progress"),
     path("audit/burndown/", AuditBurndownView.as_view(), name="audit-burndown"),
     path("audit/badges/", AuditBadgeListView.as_view(), name="audit-badges"),
+    path(
+        "fireflies-context/suggestions/",
+        FirefliesContextSuggestionsView.as_view(),
+        name="fireflies-context-suggestions",
+    ),
+    path(
+        "fireflies-context/attach-link/",
+        FirefliesContextAttachLinkView.as_view(),
+        name="fireflies-context-attach-link",
+    ),
+    path(
+        "fireflies-context/dismiss/",
+        FirefliesContextDismissView.as_view(),
+        name="fireflies-context-dismiss",
+    ),
+    path(
+        "fireflies-context/upload-markdown/",
+        FirefliesContextUploadMarkdownView.as_view(),
+        name="fireflies-context-upload-markdown",
+    ),
 ]

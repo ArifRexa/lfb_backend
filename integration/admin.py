@@ -9,7 +9,10 @@ from django.utils.safestring import mark_safe
 from integration.models import (
     BillingEmail,
     EmailThread,
+    FirefliesContextInjection,
+    FirefliesContextSuggestionDismissal,
     FirefliesMeeting,
+    FirefliesMeetingParticipantIndex,
     GmailAccount,
     GmailEmail,
     ProcessingStatus,
@@ -1845,6 +1848,7 @@ class FirefliesMeetingAdmin(admin.ModelAdmin):
         "title",
         "meeting_date",
         "organizer_email",
+        "ingestion_source",
         "is_processed",
         "processing_status",
         "created_at",
@@ -1853,6 +1857,7 @@ class FirefliesMeetingAdmin(admin.ModelAdmin):
     list_filter = [
         "is_processed",
         "processing_status",
+        "ingestion_source",
         "event_type",
         "meeting_date",
         "created_at",
@@ -1894,6 +1899,7 @@ class FirefliesMeetingAdmin(admin.ModelAdmin):
                     "fireflies_id",
                     "event_type",
                     "client_reference_id",
+                    "ingestion_source",
                     "title",
                     "meeting_date",
                     "meeting_url",
@@ -1962,3 +1968,57 @@ class FirefliesMeetingAdmin(admin.ModelAdmin):
             },
         ),
     )
+
+
+@admin.register(FirefliesContextInjection)
+class FirefliesContextInjectionAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "meeting",
+        "content_type",
+        "object_id",
+        "status",
+        "initiation_source",
+        "initiated_by",
+        "created_at",
+    ]
+    list_filter = ["status", "initiation_source", "created_at"]
+    search_fields = ["meeting__fireflies_id", "meeting__title"]
+    raw_id_fields = ["meeting", "initiated_by", "confirmed_by"]
+
+
+@admin.register(FirefliesMeetingParticipantIndex)
+class FirefliesMeetingParticipantIndexAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "meeting",
+        "participant_email",
+        "participant_name",
+        "matched_entity_type",
+        "matched_entity_id",
+        "match_method",
+        "confidence",
+        "meeting_date",
+    ]
+    list_filter = ["matched_entity_type", "match_method", "meeting_date"]
+    search_fields = [
+        "participant_email",
+        "participant_name",
+        "meeting__fireflies_id",
+    ]
+    raw_id_fields = ["meeting"]
+
+
+@admin.register(FirefliesContextSuggestionDismissal)
+class FirefliesContextSuggestionDismissalAdmin(admin.ModelAdmin):
+    list_display = [
+        "id",
+        "user",
+        "meeting",
+        "content_type",
+        "object_id",
+        "created_at",
+    ]
+    list_filter = ["created_at"]
+    search_fields = ["meeting__fireflies_id", "user__email"]
+    raw_id_fields = ["user", "meeting"]

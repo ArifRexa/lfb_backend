@@ -1525,6 +1525,32 @@ def process_order_intake_task(fireflies_meeting_id: int):
 # ============================================================================
 
 
+@shared_task(name="integration.index_fireflies_participants")
+def index_fireflies_participants_task(meeting_id: int):
+    """
+    Index meeting participants against Scout entities for proactive suggestions.
+    """
+    from integration.services.fireflies_participant_index import (
+        FirefliesParticipantIndexService,
+    )
+
+    logger.info(
+        "Starting Celery task: index_fireflies_participants for meeting_id=%s",
+        meeting_id,
+    )
+    try:
+        indexed = FirefliesParticipantIndexService.index_meeting(meeting_id)
+        return {"status": "success", "indexed": indexed}
+    except Exception as e:
+        logger.error(
+            "Failed to index Fireflies participants for meeting %s: %s",
+            meeting_id,
+            e,
+            exc_info=True,
+        )
+        return {"status": "error", "error": str(e)}
+
+
 @shared_task(name="integration.process_fireflies_webhook")
 def process_fireflies_webhook_task(
     meeting_id: str, client_reference_id: Optional[str] = None
@@ -1539,7 +1565,6 @@ def process_fireflies_webhook_task(
     """
     from integration.models import FirefliesMeeting, FirefliesUserConfig
     from integration.services import FirefliesService
-    from user.models import User
 
     logger.info(
         f"Starting Celery task: process_fireflies_webhook for meeting_id={meeting_id}"
@@ -1596,30 +1621,15 @@ def process_fireflies_webhook_task(
 
         parsed = FirefliesService.parse_transcript_data(transcript_data)
 
-        meeting.title = parsed.get("title")
-        meeting.meeting_date = parsed.get("meeting_date")
-        meeting.meeting_url = parsed.get("meeting_url")
-        meeting.duration_minutes = parsed.get("duration_minutes")
-        meeting.transcript_text = parsed.get("transcript_text")
-        meeting.transcript_json = parsed.get("transcript_json")
-        meeting.summary = parsed.get("summary")
-        meeting.action_items = parsed.get("action_items")
-        meeting.questions = parsed.get("questions")
-        meeting.topics = parsed.get("topics")
-        meeting.participants = parsed.get("participants")
-        meeting.organizer_email = parsed.get("organizer_email")
-        meeting.recording_url = parsed.get("recording_url")
+        from integration.services.fireflies_meeting_persistence import (
+            save_meeting_from_parsed_data,
+        )
 
-        organizer_email = meeting.organizer_email
-        recorded_by = None
-        if organizer_email:
-            recorded_by = User.objects.filter(
-                email__iexact=organizer_email, is_active=True
-            ).first()
-            if recorded_by:
-                meeting.recorded_by = recorded_by
-
+        save_meeting_from_parsed_data(meeting, parsed)
+        recorded_by = meeting.recorded_by
         meeting.save()
+
+        index_fireflies_participants_task.delay(meeting.id)
 
         logger.info(
             f"Meeting {meeting_id} saved to DB: title={meeting.title}, "
