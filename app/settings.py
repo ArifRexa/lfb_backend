@@ -822,3 +822,8 @@ CACHES = {
         "LOCATION": os.getenv("REDIS_CACHE_URL", "redis://localhost:6379"),
     }
 }
+
+
+AWS_S3_OBJECT_PARAMETERS = {
+    "CacheControl": "public, max-age=2592000",
+}
