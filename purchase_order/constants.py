@@ -22,3 +22,12 @@ class OrderStatusChoices(TextChoices):
     RETURNED = "returned", "Returned"
 
     CANCELED = "canceled", "Canceled"
+
+
+class VendorOverrideReasonChoices(TextChoices):
+    BETTER_QUALITY = "better_quality", "Better Quality"
+    FASTER_LEAD_TIME = "faster_lead_time", "Faster Lead Time"
+    EXISTING_RELATIONSHIP = "existing_relationship", "Existing Relationship"
+    PRICE_BREAK = "price_break", "Price Break"
+    CLIENT_SPECIFIED = "client_specified", "Client Specified"
+    OTHER = "other", "Other"
