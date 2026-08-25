@@ -50,6 +50,8 @@ class ListOrderSerializer(BaseModelSerializer):
             "updated_at",
             "task",
             "vendor",
+            "vendor_override_reason",
+            "vendor_override_notes",
             "project",
         ]
 
