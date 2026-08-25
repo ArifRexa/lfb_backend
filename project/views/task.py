@@ -521,7 +521,14 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
     action_querysets = {
         "list": Task.objects.select_related(
-            "parent", "assignee", "assigned_by", "project", "parent__project"
+            "parent",
+            "assignee",
+            "assigned_by",
+            "project",
+            "parent__project",
+            "customer_order",
+            "purchase_order",
+            "billing",
         )
     }
     serializer_class = TaskSerializer

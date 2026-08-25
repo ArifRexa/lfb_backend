@@ -714,10 +714,22 @@ class TaskListSerializer(BaseModelSerializer):
 
     @property
     def representor_serializers(self):
+        from billing.serializers import (
+            BillMiniSerializer,
+            InvoiceTaskLineMiniSerializer,
+        )
+        from client.serializers import OrderMiniSerializer as COMiniSerializer
+        from purchase_order.serializers.order import (
+            OrderMiniSerializer as POMiniSerializer,
+        )
+
         return {
             "assignee": UserBasicInfoSerializer,
             "assigned_by": UserBasicInfoSerializer,
             "parent": TaskMiniSerializer,
+            "customer_order": COMiniSerializer,
+            "purchase_order": POMiniSerializer,
+            "billing": BillMiniSerializer,
         }
 
     class Meta:
@@ -731,6 +743,9 @@ class TaskListSerializer(BaseModelSerializer):
             "assigned_by",
             "parent",
             "due_at",
+            "customer_order",
+            "purchase_order",
+            "billing",
             "created_at",
             "updated_at",
         ]
