@@ -12,6 +12,9 @@ from pydantic import BaseModel, Field
 from client.constants import ShipmentStatusChoices
 from client.models import Shipment
 from client.schemas import EndCustomerAddressSchema
+from client.utils import get_product_name
+from inventory.constants import VariantTypeChoices
+from inventory.models import Product
 from user.models import Address
 
 env = Env()
@@ -478,10 +481,12 @@ def _apply_item_ids(item_data: TShipstationItem, item, product) -> None:
 
 def _update_items(shipment: Shipment) -> list[TShipstationItem]:
     items: list[TShipstationItem] = []
-    for item in shipment.items.select_related("product"):
+    for item in shipment.items.select_related(
+        "product", "product__parent", "product__parent__parent"
+    ):
         product = item.product
         item_data = TShipstationItem(
-            name=product.name or "Unknown Product",
+            name=get_product_name(product),
             quantity=item.quantity,
             sku=product.sku or "",
             unit_price=_number_or_zero(item.unit_price),
@@ -582,7 +587,11 @@ def format_shipment_for_shipstation(shipment: Shipment) -> TShipstationData:
 def create_shipstation_shipment(
     shipment_data: TShipstationData,
 ) -> dict[str, Any] | None:
-    if not shipment_data.carrier_id:
+    if (
+        getattr(shipment_data.ship_to, "country_code", "") == "US"
+        and not shipment_data.carrier_id
+    ):
+        "if the ship_to address is in the US and the carrier_id is not set, then set the carrier_id to Fedex and the service_code to fedex_ground"
         shipment_data.carrier_id = "se-173244"  # Fedex
         shipment_data.service_code = "fedex_ground"
 
