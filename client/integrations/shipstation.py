@@ -66,7 +66,7 @@ class TShipstationAddress(BaseModel):
     city_locality: str
     state_province: str
     postal_code: str
-    country_code: str = "US"
+    country_code: str = ""
     address_residential_indicator: str = "unknown"
 
 
@@ -197,11 +197,13 @@ def _invoke(
 def _format_address(address: Address | dict) -> dict[str, Any]:
     if isinstance(address, dict):
         data = dict(address)
-        data.setdefault("country_code", "US")
+        # data.setdefault("country_code", "US")
         if "city_locality" not in data and data.get("city"):
             data["city_locality"] = data.pop("city")
         if "state_province" not in data and data.get("state"):
             data["state_province"] = data.pop("state")
+        if "country_code" not in data and data.get("country"):
+            data["country_code"] = data.pop("country")
         return data
 
     data: dict[str, Any] = {
@@ -510,6 +512,20 @@ def _create_items(shipment: Shipment) -> list[TShipstationItem]:
                 value=float(product.weight),
                 unit=getattr(product, "weight_unit", "ounce"),
             )
+        items.append(item_data)
+
+    for custom_item in shipment.custom_items:
+        name = custom_item.get("name")
+        if color := custom_item.get("color"):
+            name += f" {color}"
+        if size := custom_item.get("size"):
+            name += f"-{size}"
+        item_data = TShipstationItem(
+            name=name,
+            quantity=custom_item.get("quantity", 0),
+            sku=custom_item.get("sku", ""),
+            unit_price=custom_item.get("unit_price"),
+        )
         items.append(item_data)
     return items
 

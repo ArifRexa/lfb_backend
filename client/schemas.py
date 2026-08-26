@@ -54,4 +54,4 @@ class EndCustomerAddressSchema(BaseModel):
     longitude: float = 0.0
     is_residential: bool = True
     province_code: str = ""
-    country_code: str = "US"
+    country_code: str = ""

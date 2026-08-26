@@ -995,6 +995,12 @@ class Shipment(ModelMixin):
         null=True,
         help_text="End customer address for the shipment. Precedence over ship_to_address.",
     )
+    custom_items = SchemaField(
+        schema=CustomItemListSchema,
+        default=list,
+        blank=True,
+        help_text="Custom items added to the shipment",
+    )
 
     def clean_client(self, value):
         if self.order:
