@@ -493,7 +493,7 @@ def _update_items(shipment: Shipment) -> list[TShipstationItem]:
         )
         _apply_item_ids(item_data, item, product)
         if item.color:
-            item_data.options = [TShipstationItemOption(name="Color", value=item.color)]
+            item_data.options = [TShipstationItemOption(name="color", value=item.color)]
         items.append(item_data)
     return items
 
@@ -502,9 +502,8 @@ def _create_items(shipment: Shipment) -> list[TShipstationItem]:
     items: list[TShipstationItem] = []
     for item in shipment.items.select_related("product", "product__parent"):
         product = item.product
-        parent = getattr(product, "parent", None)
         item_data = TShipstationItem(
-            name=parent.name if parent else "Unknown Product",
+            name=get_product_name(product),
             quantity=item.quantity,
             sku=product.sku or "no-sku",
         )
@@ -515,11 +514,7 @@ def _create_items(shipment: Shipment) -> list[TShipstationItem]:
 
         options: list[TShipstationItemOption] = []
         if item.color:
-            options.append(TShipstationItemOption(name="Color", value=item.color))
-        if product.name:
-            options.append(TShipstationItemOption(name="variant", value=product.name))
-        if getattr(product, "size", None):
-            options.append(TShipstationItemOption(name="Size", value=product.size))
+            options.append(TShipstationItemOption(name="color", value=item.color))
         if options:
             item_data.options = options
 
@@ -535,16 +530,19 @@ def _create_items(shipment: Shipment) -> list[TShipstationItem]:
 
     for custom_item in shipment.custom_items:
         name = custom_item.get("name")
-        if color := custom_item.get("color"):
-            name += f" {color}"
-        if size := custom_item.get("size"):
-            name += f"-{size}"
         item_data = TShipstationItem(
             name=name,
             quantity=custom_item.get("quantity", 0),
             sku=custom_item.get("sku", ""),
             unit_price=custom_item.get("unit_price"),
         )
+        options: list[TShipstationItemOption] = []
+        if color := custom_item.get("color"):
+            options.append(TShipstationItemOption(name="color", value=color))
+        if size := custom_item.get("size"):
+            options.append(TShipstationItemOption(name="size", value=size))
+        if options:
+            item_data.options = options
         items.append(item_data)
     return items
 
