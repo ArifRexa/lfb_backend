@@ -106,6 +106,15 @@ class RestockSuggestionSerializer(BaseModelSerializer):
             .in_bulk()
         )
 
+    def _get_product_image_url(self, product: Product) -> str | None:
+        if not product.image:
+            return None
+        image_url = product.image.url
+        request = self.context.get("request")
+        if request:
+            return request.build_absolute_uri(image_url)
+        return image_url
+
     def to_representation(self, instance):
         data = super().to_representation(instance)
         items = data.get("items", [])
@@ -119,6 +128,7 @@ class RestockSuggestionSerializer(BaseModelSerializer):
                     "display_name": inv_product.display_name,
                     "minimum_order_quantity": inv_product.minimum_order_quantity,
                     "quantity_available": inv_product.quantity_available or 0,
+                    "image": self._get_product_image_url(inv_product),
                 }
             else:
                 item["product"] = None
