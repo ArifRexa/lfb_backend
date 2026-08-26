@@ -11,6 +11,7 @@ from celery import shared_task
 from django.utils import timezone
 
 from integration.models.fireflies import FirefliesMeeting
+from ai_agents.observability.celery_trace import trace_celery_llm_task
 
 logger = logging.getLogger(__name__)
 
@@ -446,6 +447,7 @@ def fetch_emails_for_sender_task(
 
 
 @shared_task(name="integration.process_email_with_ai")
+@trace_celery_llm_task("celery_process_email_ai", "email_pipeline")
 def process_email_with_ai_task(email_id: int):
     """
     Process a Gmail email with AI:
@@ -964,6 +966,7 @@ def process_pending_billing_emails_task():
 
 
 @shared_task(name="integration.process_po_tracking_from_email")
+@trace_celery_llm_task("celery_po_tracking", "po_tracking")
 def process_po_tracking_from_email_task(email_id: int):
     """
     Check if an incoming email is from a vendor and contains a PO status update.
@@ -1443,6 +1446,7 @@ def renew_gmail_watches_task():
 
 
 @shared_task(name="integration.process_order_intake")
+@trace_celery_llm_task("celery_order_intake", "order_intake")
 def process_order_intake_task(fireflies_meeting_id: int):
     """
     Process Fireflies meeting transcript for order intake.
@@ -1705,6 +1709,7 @@ def _create_intake_badges_for_meeting(meeting, recorded_by):
 
 
 @shared_task(name="integration.extract_meeting_action_items")
+@trace_celery_llm_task("celery_fireflies_extract", "fireflies_extraction")
 def extract_meeting_action_items_task(meeting_id: int):
     """
     Extract action items from a Fireflies meeting transcript using LLM.

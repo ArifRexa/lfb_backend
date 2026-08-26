@@ -8,6 +8,7 @@ from django.apps import apps
 
 from library.ai import analyze_asset_file
 from library.ai.meilisearch import add_or_update_document
+from ai_agents.observability.celery_trace import trace_celery_llm_task
 
 
 @shared_task(
@@ -16,6 +17,7 @@ from library.ai.meilisearch import add_or_update_document
     max_retries=3,
     default_retry_delay=60,
 )
+@trace_celery_llm_task("celery_analyze_asset", "document_analysis")
 def analyze_asset_async(self, asset_id: int):
     """
     Analyze an asset asynchronously and index to Meilisearch.
@@ -135,6 +137,7 @@ def reindex_all_assets(batch_size: int = 10, asset_type: str = None):
 
 
 @shared_task(name='library.analyze_asset_batch')
+@trace_celery_llm_task("celery_analyze_asset_batch", "document_analysis")
 def analyze_asset_batch_task(asset_ids: list[int]):
     """
     Analyze multiple assets in a single task.

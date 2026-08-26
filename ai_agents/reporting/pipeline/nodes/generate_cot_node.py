@@ -19,6 +19,7 @@ import re
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ..state import NLReportingState
 
 logger = logging.getLogger(__name__)
@@ -210,10 +211,17 @@ def generate_cot_node(state: NLReportingState) -> dict:
     try:
         # max_tokens=1_500 is enough for a 4-step plan + any realistic SQL query.
         # The old split approach used 4_000 + 4_000 across two separate calls.
-        response = get_llm(fast=False, max_tokens=1_500).invoke([
-            SystemMessage(content=_GENERATE_COT_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
+        response = invoke_with_trace(
+            get_llm(fast=False, max_tokens=1_500),
+            [
+                SystemMessage(content=_GENERATE_COT_SYSTEM),
+                HumanMessage(content=prompt),
+            ],
+            operation_name="nl_generate_sql_cot",
+            agent_name="nl_reporting",
+            phase="llm",
+            fast=False,
+        )
         sql = _extract_sql(response.content)
 
         logger.info(

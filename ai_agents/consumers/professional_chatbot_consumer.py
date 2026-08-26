@@ -16,6 +16,7 @@ from langchain_core.messages import HumanMessage, AIMessage, SystemMessage, Base
 # from ai_agents.session import ChatbotSessionManager
 # from ai_agents.session.manager import serialize_messages
 from ai_agents.session.database_manager import DatabaseSessionManager
+from ai_agents.observability.metadata import langchain_run_config
 
 
 class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
@@ -358,9 +359,18 @@ class ProfessionalChatbotConsumer(AsyncWebsocketConsumer):
             print(f"   Last message type: {type(last_msg).__name__}")
 
         # Multi-mode streaming
+        stream_config = langchain_run_config(
+            run_name="ppm_graph_astream",
+            operation_name="ppm_graph_astream",
+            agent_name="professional_project_manager",
+            session_id=self.session_id,
+            user_id=getattr(self.user, "id", "system"),
+        )
+        stream_config["recursion_limit"] = 50
+
         async for event in self.agent.graph.astream(
             state,
-            config={"recursion_limit": 50},
+            config=stream_config,
             stream_mode=["messages", "values"],
         ):
             stream_mode, data = event

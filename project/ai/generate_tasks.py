@@ -1,10 +1,10 @@
 import json
 import logging
-from openai import OpenAI
-
 from project.models import Project, Task
 
-client = OpenAI()
+from ai_agents.observability.openai_client import get_openai_client
+
+client = get_openai_client()
 model = "gpt-4o-mini"
 
 

@@ -14,6 +14,7 @@ from typing import Literal
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from langgraph.graph import StateGraph, START, END
 from pydantic import BaseModel
 
@@ -99,11 +100,17 @@ def check_schema_complete_node(state: SchemaAgentState) -> dict:
     try:
         # max_tokens=300: structured output — bool + list + sentence.
         # 300 (not 200) gives headroom for Anthropic's tool-call JSON wrapper (~80 token overhead).
-        judgement: SchemaCompletenessJudgement = (
-            get_llm(fast=True, max_tokens=300).with_structured_output(SchemaCompletenessJudgement).invoke([
+        structured = get_llm(fast=True, max_tokens=300).with_structured_output(SchemaCompletenessJudgement)
+        judgement: SchemaCompletenessJudgement = invoke_with_trace(
+            structured,
+            [
                 SystemMessage(content=_JUDGE_SYSTEM),
                 HumanMessage(content=prompt),
-            ])
+            ],
+            operation_name="nl_schema_completeness",
+            agent_name="nl_reporting",
+            phase="llm",
+            fast=True,
         )
         if judgement.is_complete or not judgement.missing_tables:
             logger.info(

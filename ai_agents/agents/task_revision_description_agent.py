@@ -9,6 +9,7 @@ import logging
 from typing import Any, Dict
 from django.conf import settings
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.prompts import TASK_REVISION_DESCRIPTION_PROMPT
 from ai_agents.utils.llm_content import coerce_to_text
 
@@ -101,7 +102,7 @@ class TaskRevisionDescriptionAgent:
             ]
 
             # Get AI response
-            response = self.llm.invoke(messages)
+            response = invoke_with_trace(self.llm, messages, operation_name="task_revision_description", agent_name="task_revision_description", phase="llm", fast=True)
             description = coerce_to_text(response.content).strip()
 
             return {"success": True, "description": description}

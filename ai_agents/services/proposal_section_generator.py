@@ -339,6 +339,7 @@ def generate_proposal_sections(
       }
     """
     from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
     from ai_agents.services.proposal_skills import compose_rules_prompt
 
     resolved_project_type = project_type or "other"
@@ -413,8 +414,13 @@ def generate_proposal_sections(
 
     try:
         llm = get_llm(fast=True, temperature=0.4, max_tokens=6000)
-        response = llm.invoke(
-            [SystemMessage(content=system), HumanMessage(content=human)]
+        response = invoke_with_trace(
+            llm,
+            [SystemMessage(content=system), HumanMessage(content=human)],
+            operation_name="generate_proposal_sections",
+            agent_name="proposal_generator",
+            phase="llm",
+            fast=True,
         )
         parsed = _parse_llm_json_object(response.content)
         sections = extract_sections(parsed)

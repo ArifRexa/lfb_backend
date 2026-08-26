@@ -6,6 +6,8 @@ import logging
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
+from ai_agents.observability.invoke import invoke_with_trace
 from ..state import NLReportingState
 
 logger = logging.getLogger(__name__)
@@ -116,10 +118,17 @@ def generate_node(state: NLReportingState) -> dict:
         )
 
     try:
-        response = get_llm(fast=False).invoke([
-            SystemMessage(content=_GENERATE_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
+        response = invoke_with_trace(
+            get_llm(fast=False),
+            [
+                SystemMessage(content=_GENERATE_SYSTEM),
+                HumanMessage(content=prompt),
+            ],
+            operation_name="nl_generate_sql",
+            agent_name="nl_reporting",
+            phase="llm",
+            fast=False,
+        )
         sql = response.content.strip()
         if sql.startswith("```"):
             lines = sql.split("\n")

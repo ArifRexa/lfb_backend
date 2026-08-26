@@ -8,6 +8,7 @@ import logging
 from typing import Dict, List
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.schemas.plan import ExecutionPlan, PlanStep
 
 logger = logging.getLogger(__name__)
@@ -60,7 +61,14 @@ class PlannerAgent:
             + (f"Context: {context_hint}\n\n" if context_hint else "")
             + f"User query:\n{query}"
         )
-        plan = self.structured.invoke(prompt)
+        plan = invoke_with_trace(
+                self.structured,
+                prompt,
+                operation_name="bravo_plan",
+                agent_name="planner_agent",
+                phase="llm",
+                fast=False,
+            )
         plan = self._validate(plan, set(agent_registry.keys()))
         # Defensive: force sequential regardless of what the LLM returned.
         for step in plan.steps:

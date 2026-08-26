@@ -52,7 +52,16 @@ def run_schema_agent(state: NLReportingState) -> dict:
         "schema_iterations": 0,
         "extra_tables": [],
     }
-    result = schema_agent.invoke(subgraph_input)
+    from ai_agents.observability.metadata import langchain_run_config
+
+    run_config = langchain_run_config(
+        run_name="nl_schema_agent_invoke",
+        operation_name="nl_schema_agent",
+        agent_name="nl_reporting",
+        session_id="none",
+        user_id="system",
+    )
+    result = schema_agent.invoke(subgraph_input, config=run_config)
     tables = result.get("retrieved_tables", [])
     ctx = result.get("schema_context", "")
     logger.info(

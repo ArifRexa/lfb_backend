@@ -54,6 +54,8 @@ from ai_agents.tools._scope import (
 )
 from ai_agents.tools.agent_handoff import is_handoff_tool
 from ai_agents.utils.llm_content import coerce_to_text
+from ai_agents.observability.context import clear_trace_context, set_trace_context
+from ai_agents.observability.traceable import trace_llm_operation
 from app.utils import format_money
 from user.constants import UserRoleChoices
 
@@ -430,6 +432,7 @@ class AgentOrchestrator:
     # Public API
     # -------------------------------------------------------------------------
 
+    @trace_llm_operation("bravo_process_message", "orchestrator")
     async def process_message(self, user_message: str):
         """
         Process a user message through the tool loop.
@@ -448,6 +451,12 @@ class AgentOrchestrator:
         self._pending_table = None
         self._recent_handoffs = set()
         self._failed_tool_calls = {}
+
+        session = await sync_to_async(lambda: getattr(self.session_manager, "session", None))()
+        set_trace_context(
+            session_id=str(getattr(session, "id", None) or self.session_id or "none"),
+            user_id=getattr(self.user, "id", None) if self.user else "system",
+        )
 
         # Bind persona for the full turn so every agent's system prompt picks
         # up the right tone via `get_voice_prompt()`. Staff sessions get None
@@ -661,6 +670,7 @@ class AgentOrchestrator:
         finally:
             self._processing = False
             reset_acting_persona(persona_token)
+            clear_trace_context()
 
     def _resolve_persona(self) -> str | None:
         """Detect the persona for this turn.
