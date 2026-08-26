@@ -68,6 +68,7 @@ class TShipstationAddress(BaseModel):
     postal_code: str
     country_code: str = ""
     address_residential_indicator: str = "unknown"
+    shipstation_address_id: str = ""
 
 
 class TShipstationWeight(BaseModel):
@@ -127,6 +128,7 @@ class TShipstationData(BaseModel):
     order_date: str | None = None
     deliver_by_date: str | None = None
     service_code: str | None = None
+    warehouse_id: str | None = None
 
     def dump(self) -> dict[str, Any]:
         return self.model_dump(exclude_none=True)
@@ -270,6 +272,7 @@ def _address_from_model(
         postal_code=address.postal_code or "",
         country_code="US",
         address_residential_indicator="yes" if address.is_residential else "no",
+        shipstation_address_id=address.shipstation_address_id or "",
     )
 
 
@@ -446,11 +449,22 @@ def _get_ship_to_address(shipment: Shipment) -> TShipstationAddress:
 
 
 def _fill_route(data: TShipstationData, shipment: Shipment) -> None:
+    """
+    if the ship_to address has a shipstation_address_id, then we use that as the warehouse_id
+    """
     data.ship_to = _get_ship_to_address(shipment)
-    if shipment.ship_from_address:
-        data.ship_from = _address_from_model(shipment.ship_from_address, **_LFB_ADDRESS)
-    if shipment.return_to_address:
-        data.return_to = _address_from_model(shipment.return_to_address, **_LFB_ADDRESS)
+
+    if shipment.ship_from_address.shipstation_address_id:
+        data.warehouse_id = shipment.ship_from_address.shipstation_address_id
+    else:
+        if shipment.ship_from_address:
+            data.ship_from = _address_from_model(
+                shipment.ship_from_address, **_LFB_ADDRESS
+            )
+        if shipment.return_to_address:
+            data.return_to = _address_from_model(
+                shipment.return_to_address, **_LFB_ADDRESS
+            )
     if packages := _packages_payload_for_shipment(shipment):
         data.packages = packages
 
