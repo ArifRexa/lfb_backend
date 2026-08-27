@@ -447,9 +447,6 @@ class Product(ModelMixin):
 
     objects: ProductModelManager = ProductModelManager()
 
-    class Meta:
-        ordering = ["order", "name"]
-
     def clean_client(self, value: ClientUser | None):
         if value and not self.company:
             self.company = value.company

@@ -172,6 +172,12 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         "task": "task__name",
     }
     ordering = ["-id"]
+    search_fields = [
+        "code",
+        "client__name",
+        "task__project__name",
+        "task__name",
+    ]
 
     def perform_create(self, serializer):
         if self.request.user and getattr(self.request.user, "role", None) in [

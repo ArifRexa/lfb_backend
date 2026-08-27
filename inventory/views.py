@@ -3,7 +3,7 @@ import logging
 from django.contrib.postgres.aggregates import JSONBAgg
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Case, F, IntegerField, Q, Sum, Value, When
+from django.db.models import Case, F, IntegerField, Prefetch, Q, Sum, Value, When
 from django.db.models.aggregates import Count
 from django.db.models.functions import Coalesce, JSONObject
 from django.utils.decorators import method_decorator
@@ -25,6 +25,7 @@ from app.utils.pagination import (
     StandardPagination,
 )
 from app.utils.views import BaseModelViewSet
+from inventory.constants import shirt_size_order_case
 from inventory.filters import (
     FinishedProductFilterSet,
     InventoryLocationFilterSet,
@@ -71,7 +72,16 @@ class ProductViewSet(BaseModelViewSet):
         .annotate(count_children=Count("variants", distinct=True))
         .select_related("client")
         .prefetch_related(
-            "variants", "inventory_locations", "variants__inventory_locations"
+            Prefetch(
+                "variants",
+                queryset=(
+                    Product.objects.annotate(size_rank=shirt_size_order_case())
+                    .order_by("size_rank", "name", "id")
+                    .prefetch_related("inventory_locations")
+                ),
+            ),
+            "inventory_locations",
+            "variants__inventory_locations",
         )
     )
     serializer_class = ProductSerializer
@@ -100,7 +110,6 @@ class ProductViewSet(BaseModelViewSet):
         "list_variants": ProductVariantSerializer,
         "upload_image": ProductImageUploadSerializer,
     }
-    ordering = ["name"]
     ordering_fields = [
         "name",
         "brand",
@@ -253,7 +262,8 @@ class ProductViewSet(BaseModelViewSet):
                     .prefetch_related("inventory_locations")
                 )
                 .filter(id__in=variant_ids)
-                .order_by("order", "id")
+                .annotate(size_rank=shirt_size_order_case())
+                .order_by("size_rank", "name", "id")
             )
             out = ProductVariantSerializer(updated, many=True)
             return Response(out.data, status=status.HTTP_200_OK)
@@ -264,12 +274,18 @@ class ProductViewSet(BaseModelViewSet):
                 Product.objects.with_mismatch_annotations()
                 .select_related("client")
                 .prefetch_related("variants", "inventory_locations")
-                .annotate(count_children=Count("variants", distinct=True))
+                .annotate(
+                    count_children=Count("variants", distinct=True),
+                    size_rank=shirt_size_order_case(),
+                )
                 .filter(parent_id=pk)
-                .order_by("order", "id")
+                .order_by("size_rank", "color", "id")
             ),
             request=request,
         ).qs
+        queryset = queryset.annotate(size_rank=shirt_size_order_case()).order_by(
+            "size_rank", "color", "name", "id"
+        )
         pagination_type = request.query_params.get("pagination_type", "").lower()
         paginator = (
             StandardPagination()
@@ -476,7 +492,8 @@ class ProductViewSet(BaseModelViewSet):
                             category=F("category"),
                             brand=F("brand"),
                             minimum_order_quantity=F("minimum_order_quantity"),
-                        )
+                        ),
+                        ordering=(shirt_size_order_case(), "name", "id"),
                     ),
                 )
             )
