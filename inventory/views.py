@@ -459,26 +459,30 @@ class ProductViewSet(BaseModelViewSet):
     def get_product_colors(self, request, pk, *args, **kwargs):
         "grouped by color"
         qs = (
-            Product.objects.filter(parent_id=pk)
-            .values("color")
-            .annotate(
-                count_variants=Count("id"),
-                variants=JSONBAgg(
-                    JSONObject(
-                        id=F("id"),
-                        name=F("name"),
-                        color=F("color"),
-                        image=F("image"),
-                        sku=F("sku"),
-                        unit_price=F("unit_price"),
-                        unit_cost=F("unit_cost"),
-                        category=F("category"),
-                        brand=F("brand"),
-                        minimum_order_quantity=F("minimum_order_quantity"),
-                    )
-                ),
+            (
+                Product.objects.filter(parent_id=pk)
+                .values("color")
+                .annotate(
+                    count_variants=Count("id"),
+                    variants=JSONBAgg(
+                        JSONObject(
+                            id=F("id"),
+                            name=F("name"),
+                            color=F("color"),
+                            image=F("image"),
+                            sku=F("sku"),
+                            unit_price=F("unit_price"),
+                            unit_cost=F("unit_cost"),
+                            category=F("category"),
+                            brand=F("brand"),
+                            minimum_order_quantity=F("minimum_order_quantity"),
+                        )
+                    ),
+                )
             )
-        ).values("color", "count_variants", "variants")
+            .values("color", "count_variants", "variants")
+            .order_by("color")
+        )
         return Response(qs)
 
     @action(detail=True, methods=["get"], url_path="color-list")

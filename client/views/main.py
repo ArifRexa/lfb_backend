@@ -1157,7 +1157,11 @@ class ShipmentViewSet(BaseModelViewSet):
     search_fields = [
         "id",
         "tracking_number",
-        "order",
+        "order__id",
+        "order__code",
+        "client__name",
+        "task__name",
+        "task__project__name",
     ]
     action_querysets = {
         "list": Shipment.objects.select_related(
