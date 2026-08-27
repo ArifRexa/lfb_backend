@@ -87,10 +87,11 @@ class ShipmentFilterSet(BaseModelFilterSet):
 
 class RestockSuggestionFilterSet(BaseModelFilterSet):
     date = filters.DateFromToRangeFilter()
+    company = filters.NumberFilter("client__company_id")
 
     class Meta:
         model = RestockSuggestion
-        fields = ["client", "client_id", "status", "date"]
+        fields = ["client", "client_id", "status", "date", "company"]
 
 
 class ClientProjectTimeTrackingReportFilterSet(BaseModelFilterSet):
