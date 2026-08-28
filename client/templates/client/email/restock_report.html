@@ -25,7 +25,7 @@
     {# Email clients rarely load custom @font-face; name the brand faces first so installed copies render, then fall back to close system fonts. #}
     {% with headline_font="'Futura Now Headline ExtraBold','Futura Now Headline',Futura,'Futura PT','Century Gothic','Trebuchet MS',Helvetica,Arial,sans-serif" label_font="Futura,'Futura PT','Century Gothic','Avenir Next',Avenir,'Trebuchet MS',Helvetica,Arial,sans-serif" body_font="Courier,'Courier New',Consolas,Monaco,monospace" %}
     <div style="display:none;max-height:0;overflow:hidden;opacity:0;">
-      {{ total_units }} units across {{ items_count }} items. {{ to_restock }} lines are worth restocking.
+      {{ total_qty_sold }} units across {{ count_sold_sku }} items. {{ total_qty_suggested }} lines are worth restocking.
     </div>
 
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#070707;">
@@ -63,11 +63,11 @@
             <td bgcolor="#1E1E1C" style="background:#1E1E1C;border-top:1px solid #2E2D2A;border-bottom:1px solid #2E2D2A;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
                 <td width="50%" align="center" valign="top" style="padding:30px 6px;">
-                  <div style="font-family:{{ headline_font }};font-size:36px;font-weight:normal;line-height:1;letter-spacing:-0.5px;color:#EFEDE8;">{{ total_units }}</div>
+                  <div style="font-family:{{ headline_font }};font-size:36px;font-weight:normal;line-height:1;letter-spacing:-0.5px;color:#EFEDE8;">{{ total_qty_sold }}</div>
                   <div style="font-family:{{ label_font }};font-size:9px;letter-spacing:1.8px;color:#6A655C;padding-top:11px;">UNITS SOLD</div>
                 </td>
                 <td width="50%" align="center" valign="top" style="border-left:1px solid #2E2D2A;padding:30px 6px;">
-                  <div style="font-family:{{ headline_font }};font-size:36px;font-weight:normal;line-height:1;letter-spacing:-0.5px;color:#FF3D10;">{{ to_restock }}</div>
+                  <div style="font-family:{{ headline_font }};font-size:36px;font-weight:normal;line-height:1;letter-spacing:-0.5px;color:#FF3D10;">{{ total_qty_suggested }}</div>
                   <div style="font-family:{{ label_font }};font-size:9px;letter-spacing:1.8px;color:#6A655C;padding-top:11px;">TO RESTOCK</div>
                 </td>
               </tr></table>
@@ -78,7 +78,7 @@
             <td class="pad" style="padding:30px 48px 44px;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>
                 <td style="font-family:{{ label_font }};font-size:9px;letter-spacing:2.4px;color:#EFEDE8;">THE WEEK, LINE BY LINE</td>
-                <td align="right" style="font-family:{{ label_font }};font-size:9px;letter-spacing:1.8px;color:#6A655C;">{{ displayed_items_count }} ITEMS</td>
+                <td align="right" style="font-family:{{ label_font }};font-size:9px;letter-spacing:1.8px;color:#6A655C;">{{ count_suggested_items }} ITEMS</td>
               </tr></table>
             </td>
           </tr>

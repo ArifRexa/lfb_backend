@@ -12,6 +12,7 @@ from environs import Env
 from app.tasks import send_gmail_emails
 from client.constants import RestockSuggestionStatusChoices
 from client.models import RestockSuggestion
+from client.schemas import RestockSuggestionItem, RestockSuggestionItemList
 from client.services.restock_suggestion import build_restock_action_url
 
 env = Env()
@@ -74,39 +75,38 @@ def _restock_email_recipients(client) -> list[str]:
 
 def build_restock_email(
     *,
-    client,
-    store_name: str,
     week_key: str,
-    items: dict,
     restock_suggestion,
 ):
     """Build the client restock email from one store's extracted sales data."""
+    client = restock_suggestion.client
+    store_name = client.name
+
     recipients = _restock_email_recipients(client)
-    store_name = str(store_name).strip()
     _, report_reference = _format_report_period(week_key)
     restock_date = getattr(restock_suggestion, "date", None) or timezone.localdate()
     header_period = f"{restock_date.strftime('%B')} {restock_date.day}"
 
-    total_units = sum(
-        quantity for quantity in items.values() if isinstance(quantity, (int, float))
-    )
-    suggestions = _suggestions_by_product(restock_suggestion)
-    to_restock = sum(
-        1
-        for row in suggestions.values()
-        if _positive_quantity(row.get("quantity_suggested"))
+    items = RestockSuggestionItemList.model_validate(restock_suggestion.items)
+
+    active_items = sorted(
+        list[RestockSuggestionItem](filter(lambda x: x.is_active, items)),
+        key=lambda x: x.quantity_suggested,
+        reverse=True,
     )
 
+    total_qty_sold = sum(item.quantity_sold for item in items)
+    total_qty_suggested = sum(item.quantity_suggested for item in active_items)
+
     display_items = []
-    for item_name, quantity in list(items.items())[:DISPLAYED_ITEM_LIMIT]:
-        suggestion = suggestions.get(str(item_name).strip().casefold(), {})
-        suggested_quantity = suggestion.get("quantity_suggested")
-        if suggestion.get("is_active") is False:
-            continue
+    for item in active_items:
+        item_name = item.product_name or item.toast_product_identifier
+        suggested_quantity = item.quantity_suggested
+
         display_items.append(
             {
                 "name": item_name,
-                "quantity": quantity,
+                "quantity": item.quantity_sold,
                 "should_restock": _positive_quantity(suggested_quantity),
                 "restock_value": suggested_quantity,
             }
@@ -116,11 +116,11 @@ def build_restock_email(
         "store_name": store_name,
         "header_period": header_period,
         "report_reference": report_reference,
-        "total_units": total_units,
-        "items_count": len(items),
-        "to_restock": to_restock,
+        "total_qty_sold": total_qty_sold,
+        "count_sold_sku": len(items.root),
+        "total_qty_suggested": total_qty_suggested,
         "display_items": display_items,
-        "displayed_items_count": len(display_items),
+        "count_suggested_items": len(active_items),
         "approve_url": build_restock_action_url(restock_suggestion, "approve"),
         "edit_url": build_restock_action_url(restock_suggestion, "edit"),
         "reject_url": build_restock_action_url(restock_suggestion, "reject"),
@@ -218,15 +218,12 @@ def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
         )
 
     email = build_restock_email(
-        client=restock_suggestion.client,
-        store_name=store_info,
         week_key=week_key,
-        items=items,
         restock_suggestion=restock_suggestion,
     )
     send_gmail_emails([email])
     now = timezone.now()
-    RestockSuggestion.objects.filter(id=restock_suggestion.id).update(
+    RestockSuggestion.objects.filter(id=restock_suggestion.pk).update(
         status=RestockSuggestionStatusChoices.EMAIL_SENT,
         email_sent_at=now,
         updated_at=now,
