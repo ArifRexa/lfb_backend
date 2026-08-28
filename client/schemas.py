@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field, RootModel
+from pydantic import BaseModel, Field, RootModel, model_validator
 
 
 class CustomItemSchema(BaseModel):
@@ -21,9 +21,7 @@ class RestockSuggestionItem(BaseModel):
     product_name: str = ""
     quantity_sold: int = 0
     quantity_suggested: int = 0
-    quantity_accepted: (
-        int  # initially accepted quantity is the same as the quantity suggested
-    )
+    quantity_accepted: int = 0
     image: str | None = None
     minimum_order_quantity: int | None = 0
     quantity_reserved: int | None = 0
@@ -32,6 +30,18 @@ class RestockSuggestionItem(BaseModel):
         default=0.0, description="The gross amount of the product sales"
     )
     is_active: bool = True
+
+    @model_validator(mode="before")
+    @classmethod
+    def fill_missing_item_fields(cls, data):
+        if isinstance(data, dict):
+            if "quantity_accepted" not in data:
+                data["quantity_accepted"] = data.get("quantity_suggested", 0) or 0
+            elif data.get("quantity_accepted") is None:
+                data["quantity_accepted"] = data.get("quantity_suggested", 0) or 0
+            if data.get("is_active") is None:
+                data["is_active"] = True
+        return data
 
 
 class RestockSuggestionItemList(RootModel):

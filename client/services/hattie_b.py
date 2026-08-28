@@ -399,9 +399,10 @@ def load_compound_restock_suggestions_with_product_information(
             ) or matched_product.get("name")
             copy.image = matched_product.get("image")
             copy.minimum_order_quantity = matched_product.get("minimum_order_quantity")
+            accepted = 0 if quantity_suggested is None else quantity_suggested
             copy.quantity_suggested = quantity_suggested
             copy.quantity_reserved = quantity_reserved
-            copy.quantity_accepted = quantity_suggested
+            copy.quantity_accepted = accepted
             copy.gross_amount = item.gross_amount
             enriched.append(copy)
 
@@ -515,12 +516,12 @@ def create_restock_suggestions_from_pmix_data(
     reservation_deltas: dict[int, int] = defaultdict(int)
     restock_suggestions = []
 
-    try:
-        # pull Shopify inventory quantities to get the most up to date shopify inventory
-        if load_shopify_inventory:
-            pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
-    except Exception as e:
-        logger.error(f"Error pulling shopify inventory: {e}")
+    # try:
+    #     # pull Shopify inventory quantities to get the most up to date shopify inventory
+    #     if load_shopify_inventory:
+    #         pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
+    # except Exception as e:
+    #     logger.error(f"Error pulling shopify inventory: {e}")
 
     new_restock_suggestions = build_restock_suggestions_for_current_data(
         df, skip_items
@@ -537,16 +538,13 @@ def create_restock_suggestions_from_pmix_data(
     )
 
     for client_id, items in loaded_compound_restock_suggestions.items():
-        serialized_items = []
         for item in items:
-            data = item.model_dump()
-            serialized_items.append(data)
-            if data.get("product_id") and data.get("quantity_reserved"):
-                reservation_deltas[data["product_id"]] += int(data["quantity_reserved"])
+            if item.product_id and item.quantity_reserved:
+                reservation_deltas[item.product_id] += int(item.quantity_reserved)
         restock_suggestions.append(
             RestockSuggestion(
                 client_id=client_id,
-                items=serialized_items,
+                items=items,
                 date=timezone.localdate(),
             )
         )

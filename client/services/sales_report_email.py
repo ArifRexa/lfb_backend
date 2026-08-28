@@ -101,6 +101,8 @@ def build_restock_email(
     for item_name, quantity in list(items.items())[:DISPLAYED_ITEM_LIMIT]:
         suggestion = suggestions.get(str(item_name).strip().casefold(), {})
         suggested_quantity = suggestion.get("quantity_suggested")
+        if suggestion.get("is_active") is False:
+            continue
         display_items.append(
             {
                 "name": item_name,
@@ -229,9 +231,7 @@ def send_restock_suggestion_email(restock_suggestion: RestockSuggestion):
         email_sent_at=now,
         updated_at=now,
     )
-    restock_suggestion.status = (
-        RestockSuggestionStatusChoices.EMAIL_SENT
-    )
+    restock_suggestion.status = RestockSuggestionStatusChoices.EMAIL_SENT
     restock_suggestion.email_sent_at = now
     restock_suggestion.updated_at = now
     return restock_suggestion
