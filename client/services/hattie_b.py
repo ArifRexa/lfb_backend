@@ -268,69 +268,69 @@ def build_restock_suggestions_for_current_data(
     return by_store
 
 
-def build_restock_suggestions_for_old_data():
-    qs = (
-        RestockSuggestion.objects.filter(
-            status=RestockSuggestionStatusChoices.REJECTED,
-            client__company_id=company_id,
-        )
-        .alias(
-            rn=Window(
-                expression=RowNumber(),
-                partition_by=[F("client_id")],
-                order_by=[
-                    F("rejected_at").desc(nulls_last=True),
-                    F("id").desc(),
-                ],
-            )
-        )
-        .filter(rn=1)
-    )
+# def build_restock_suggestions_for_old_data():
+#     qs = (
+#         RestockSuggestion.objects.filter(
+#             status=RestockSuggestionStatusChoices.REJECTED,
+#             client__company_id=company_id,
+#         )
+#         .alias(
+#             rn=Window(
+#                 expression=RowNumber(),
+#                 partition_by=[F("client_id")],
+#                 order_by=[
+#                     F("rejected_at").desc(nulls_last=True),
+#                     F("id").desc(),
+#                 ],
+#             )
+#         )
+#         .filter(rn=1)
+#     )
 
-    old_by_client = defaultdict(list)
-    for client_id, items in qs.values_list("client_id", "items").iterator():
-        old_by_client[client_id].extend(RestockSuggestionItem(**item) for item in items)
-    return old_by_client
+#     old_by_client = defaultdict(list)
+#     for client_id, items in qs.values_list("client_id", "items").iterator():
+#         old_by_client[client_id].extend(RestockSuggestionItem(**item) for item in items)
+#     return old_by_client
 
 
-def merge_restock_suggestions_for_current_and_old_data(
-    new_restock_suggestions: dict[int, list[RestockSuggestionItem]],
-    old_restock_suggestions: dict[int, list[RestockSuggestionItem]],
-):
+# def merge_restock_suggestions_for_current_and_old_data(
+#     new_restock_suggestions: dict[int, list[RestockSuggestionItem]],
+#     old_restock_suggestions: dict[int, list[RestockSuggestionItem]],
+# ):
 
-    merged_by_client = {}
+#     merged_by_client = {}
 
-    client_ids = set(new_restock_suggestions) | set(old_restock_suggestions)
+#     client_ids = set(new_restock_suggestions) | set(old_restock_suggestions)
 
-    for client_id in client_ids:
-        combined = list(new_restock_suggestions.get(client_id) or []) + list(
-            old_restock_suggestions.get(client_id) or []
-        )
-        deficit_df = get_deficit_quantity_df_for_client(client_id)
+#     for client_id in client_ids:
+#         combined = list(new_restock_suggestions.get(client_id) or []) + list(
+#             old_restock_suggestions.get(client_id) or []
+#         )
+#         deficit_df = get_deficit_quantity_df_for_client(client_id)
 
-        grouped = {}
-        for item in combined:
-            key = item.toast_product_identifier.strip()
-            if key not in grouped:
-                grouped[key] = item.model_copy(deep=True)
-            else:
-                entry = grouped[key]
-                qty_suggested = entry.quantity_suggested
-                quantity_deficit = get_deficit_quantity_for_item(
-                    deficit_df, client_id, entry.toast_product_identifier
-                )
-                if quantity_deficit is not None:
-                    if quantity_deficit < 0:
-                        qty_suggested = 0
-                        entry.is_active = False
-                    else:
-                        qty_suggested = entry.quantity_sold + quantity_deficit
+#         grouped = {}
+#         for item in combined:
+#             key = item.toast_product_identifier.strip()
+#             if key not in grouped:
+#                 grouped[key] = item.model_copy(deep=True)
+#             else:
+#                 entry = grouped[key]
+#                 qty_suggested = entry.quantity_suggested
+#                 quantity_deficit = get_deficit_quantity_for_item(
+#                     deficit_df, client_id, entry.toast_product_identifier
+#                 )
+#                 if quantity_deficit is not None:
+#                     if quantity_deficit < 0:
+#                         qty_suggested = 0
+#                         entry.is_active = False
+#                     else:
+#                         qty_suggested = entry.quantity_sold + quantity_deficit
 
-                entry.quantity_suggested = qty_suggested
-                entry.quantity_accepted = qty_suggested
+#                 entry.quantity_suggested = qty_suggested
+#                 entry.quantity_accepted = qty_suggested
 
-        merged_by_client[client_id] = RestockSuggestionItemList(list(grouped.values()))
-    return merged_by_client
+#         merged_by_client[client_id] = RestockSuggestionItemList(list(grouped.values()))
+#     return merged_by_client
 
 
 def load_compound_restock_suggestions_with_product_information(
@@ -339,7 +339,7 @@ def load_compound_restock_suggestions_with_product_information(
     toast_product_identifiers = set(
         item.toast_product_identifier.strip()
         for items in compound_restock_suggestions.values()
-        for item in items.root
+        for item in items
     )
     mapped_products_by_toast_product_identifier = get_products_in_inventory(
         toast_product_identifiers
@@ -348,7 +348,10 @@ def load_compound_restock_suggestions_with_product_information(
     result: dict[int, RestockSuggestionItemList] = {}
     for client_id, items in compound_restock_suggestions.items():
         enriched = []
-        for item in items.root:
+
+        deficit_df_for_client = get_deficit_quantity_df_for_client(client_id)
+
+        for item in items:
             toast_product_identifier = item.toast_product_identifier.strip()
             if (
                 toast_product_identifier
@@ -360,14 +363,36 @@ def load_compound_restock_suggestions_with_product_information(
             matched_product = mapped_products_by_toast_product_identifier[
                 toast_product_identifier
             ]
-            quantity_suggested, quantity_reserved = _build_suggestion_quantity(
-                matched_product,
-                item.quantity_suggested,
+            # quantity_suggested, quantity_reserved = _build_suggestion_quantity(
+            #     matched_product,
+            #     item.quantity_suggested,
+            # )
+            # if quantity_suggested is None:
+            #     continue
+
+            quantity_deficit_for_old_rs = get_deficit_quantity_for_item(
+                deficit_df_for_client, client_id, toast_product_identifier
             )
-            if quantity_suggested is None:
-                continue
 
             copy = item.model_copy(deep=True)
+            quantity_suggested = copy.quantity_suggested
+
+            if quantity_deficit_for_old_rs is not None:
+                if quantity_deficit_for_old_rs < 0:
+                    copy.is_active = False
+                    quantity_suggested = 0
+                else:
+                    quantity_suggested = (
+                        copy.quantity_suggested + quantity_deficit_for_old_rs
+                    )
+
+            quantity_suggested, quantity_reserved = _build_suggestion_quantity(
+                matched_product,
+                quantity_suggested,
+            )
+            if quantity_suggested is None:
+                copy.is_active = False
+
             copy.product_id = matched_product.get("id")
             copy.product_name = matched_product.get(
                 "display_name"
@@ -500,14 +525,14 @@ def create_restock_suggestions_from_pmix_data(
     new_restock_suggestions = build_restock_suggestions_for_current_data(
         df, skip_items
     )  # restock suggestions built for current data
-    old_restock_suggestions = {}  # build_restock_suggestions_for_old_data(), old data restock suggestions are not used anymore
+    # old_restock_suggestions =  build_restock_suggestions_for_old_data()
 
-    compound_restock_suggestions = merge_restock_suggestions_for_current_and_old_data(
-        new_restock_suggestions, old_restock_suggestions
-    )
+    # compound_restock_suggestions = merge_restock_suggestions_for_current_and_old_data(
+    #     new_restock_suggestions, old_restock_suggestions
+    # )
     loaded_compound_restock_suggestions = (
         load_compound_restock_suggestions_with_product_information(
-            compound_restock_suggestions
+            new_restock_suggestions
         )
     )
 

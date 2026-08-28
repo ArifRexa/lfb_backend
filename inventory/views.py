@@ -106,6 +106,7 @@ class ProductViewSet(BaseModelViewSet):
     ]
     action_serializers = {
         "cr_stock_movements": StockMovementSerializer,
+        "list": ListProductSerializer,
         "list_mini": ListProductSerializer,
         "list_variants": ProductVariantSerializer,
         "upload_image": ProductImageUploadSerializer,
@@ -125,10 +126,15 @@ class ProductViewSet(BaseModelViewSet):
     ]
 
     def get_queryset(self):
-        qs = super().get_queryset()
-
         if self.action == "list":
-            qs = qs.filter(parent__isnull=True)
+            return (
+                Product.objects.filter(parent__isnull=True)
+                .with_parent_list_annotations()
+                .annotate(count_children=F("count_variant"))
+                .select_related("client", "supplier")
+            )
+
+        qs = super().get_queryset()
         return qs
 
     @decorators.action(
