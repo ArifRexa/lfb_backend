@@ -376,6 +376,7 @@ def load_compound_restock_suggestions_with_product_information(
 
             copy = item.model_copy(deep=True)
             quantity_suggested = copy.quantity_suggested
+            quantity_reserved = 0
 
             if quantity_deficit_for_old_rs is not None:
                 if quantity_deficit_for_old_rs < 0:
@@ -386,12 +387,14 @@ def load_compound_restock_suggestions_with_product_information(
                         copy.quantity_suggested + quantity_deficit_for_old_rs
                     )
 
-            quantity_suggested, quantity_reserved = _build_suggestion_quantity(
-                matched_product,
-                quantity_suggested,
-            )
-            if quantity_suggested is None:
-                copy.is_active = False
+            if copy.is_active:
+                quantity_suggested, quantity_reserved = _build_suggestion_quantity(
+                    matched_product,
+                    quantity_suggested,
+                )
+                if quantity_suggested is None:
+                    copy.is_active = False
+                    quantity_reserved = 0
 
             copy.product_id = matched_product.get("id")
             copy.product_name = matched_product.get(
@@ -539,8 +542,10 @@ def create_restock_suggestions_from_pmix_data(
 
     for client_id, items in loaded_compound_restock_suggestions.items():
         for item in items:
-            if item.product_id and item.quantity_reserved:
+            if item.is_active and item.product_id and item.quantity_reserved:
                 reservation_deltas[item.product_id] += int(item.quantity_reserved)
+            else:
+                item.quantity_reserved = 0
         restock_suggestions.append(
             RestockSuggestion(
                 client_id=client_id,

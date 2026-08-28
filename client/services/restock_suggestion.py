@@ -79,6 +79,9 @@ def _item_reserved_quantity(row: dict) -> int:
 
 
 def _desired_reserved_quantity(row: dict) -> int:
+    # Missing is_active matches RestockSuggestionItem default (True).
+    if row.get("is_active") is False:
+        return 0
     if row.get("quantity_accepted") is not None:
         try:
             return max(0, int(row["quantity_accepted"]))
@@ -112,9 +115,10 @@ def _apply_reservation_deltas(deltas: dict[int, int]) -> None:
 def sync_restock_item_reservations(old_items, new_items) -> list[dict]:
     """Sync Product.reserved_quantity to match edited suggestion lines.
 
-    Desired reserve per line is ``quantity_accepted`` when set, else
-    ``quantity_suggested``. Matched by ``product_id``. Returns new items with
-    ``quantity_reserved`` rewritten to the desired amounts.
+    Desired reserve per line is 0 when ``is_active`` is False, else
+    ``quantity_accepted`` when set, else ``quantity_suggested``. Matched by
+    ``product_id``. Returns new items with ``quantity_reserved`` rewritten to
+    the desired amounts.
     """
     old_by_product: dict[int, int] = defaultdict(int)
     for item in old_items or []:
