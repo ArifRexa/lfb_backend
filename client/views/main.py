@@ -1398,6 +1398,30 @@ class ShipmentViewSet(BaseModelViewSet):
                 status=500,
             )
 
+    @decorators.action(
+    detail=False, methods=["post"], url_path="bulk-update-status"
+)
+    def bulk_update_status(self, request, *args, **kwargs):
+        shipment_ids = request.data.get("shipment_ids")
+        status = request.data.get("status")
+
+        if not isinstance(shipment_ids, list) or not shipment_ids:
+            return Response(
+                {"detail": "shipment_ids must be a non-empty list."},
+                status=400,
+            )
+        if status not in ShipmentStatusChoices.values:
+            return Response(
+                {"detail": f"Invalid status: {status}."},
+                status=400,
+            )
+
+        updated = (
+            self.filter_queryset(self.get_queryset())
+            .filter(id__in=shipment_ids)
+            .update(status=status)
+        )
+        return Response({"updated": updated})
 
 # Shipment tracking webhook view
 class ShipStationTrackingWebhookView(View):

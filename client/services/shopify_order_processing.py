@@ -45,7 +45,7 @@ def _end_customer_address_from_shopify(order: dict) -> EndCustomerAddressSchema 
 
     return EndCustomerAddressSchema(
         name=shipping_address.get("name") or "",
-        phone=shipping_address.get("phone") or "",
+        phone=shipping_address.get("phone") or order.get("phone") or "",
         email=order.get("email") or "",
         address_line1=shipping_address.get("address1") or "",
         address_line2=shipping_address.get("address2") or "",
@@ -74,6 +74,7 @@ def create_co_from_shopify_order(
     shopify_store_code: str,
     order: dict,
 ):
+    shopify_order_number = order.get("order_number")
     client = ClientUser.objects.filter(
         is_active=True,
         shopify_store_code=_get_shopify_store_code(shopify_store_code),
@@ -131,9 +132,14 @@ def create_co_from_shopify_order(
     co.save()
     if not co.code:
         co.refresh_from_db(fields=["code"])
+
+    shipping_address = order.get("shipping_address", {})
+    shipping_address_name = f"{shipping_address.get('first_name', '')} {shipping_address.get('last_name', '')}".strip()
+    
     Task.objects.filter(pk=task.pk).update(
         customer_order=co,
-        name=f"Shopify CO Fulfillment: {co.code}",
+        name=f"Shopify: #{shopify_order_number} - {shipping_address_name}- {co.code}",
+        description=f"Shopify Order Number: {shopify_order_number}",
     )
     COItem.objects.bulk_create(co_items)
     return co
