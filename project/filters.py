@@ -42,6 +42,7 @@ class ProjectFilterSet(BaseModelFilterSet):
     status = filters.ChoiceFilter(
         method="filter_by_status", choices=ProjectStatusChoices.choices
     )
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
 
     def filter_proposal_status(self, queryset, name, value):
         return queryset.filter(proposal__status=value)
@@ -137,7 +138,7 @@ class TaskFilterSet(BaseModelFilterSet):
         method="filter_eligible_for_dependency",
     )
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
-    client = filters.NumberFilter(field_name="project__client")
+    client = filters.BaseCSVFilter(field_name="project__client", lookup_expr="in")
     company = filters.NumberFilter(field_name="project__client__company")
     due_at = filters.DateFilter(field_name="due_at", lookup_expr="date")
     due_at_after = filters.DateFilter(field_name="due_at", lookup_expr="date__gte")

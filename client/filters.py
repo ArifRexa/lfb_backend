@@ -33,6 +33,7 @@ class CompanyFilterSet(BaseModelFilterSet):
 class OrderFilterSet(BaseModelFilterSet):
     is_confirmed = filters.BooleanFilter(method="filter_is_confirmed")
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
 
     def filter_is_confirmed(self, queryset, name, value):
         if value:
@@ -79,6 +80,7 @@ class OrderItemFilterSet(BaseModelFilterSet):
 
 class ShipmentFilterSet(BaseModelFilterSet):
     has_task = filters.BooleanFilter(field_name="task", exclude=True)
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
 
     class Meta:
         model = Shipment
@@ -88,6 +90,7 @@ class ShipmentFilterSet(BaseModelFilterSet):
 class RestockSuggestionFilterSet(BaseModelFilterSet):
     date = filters.DateFromToRangeFilter()
     company = filters.NumberFilter("client__company_id")
+    client = filters.BaseCSVFilter(field_name="client", lookup_expr="in")
 
     class Meta:
         model = RestockSuggestion
