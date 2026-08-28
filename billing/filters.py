@@ -22,18 +22,24 @@ class InvoiceFilterSet(BaseModelFilterSet):
     """FilterSet for Bill model with query parameters."""
 
     status = filters.BaseCSVFilter(field_name="status", lookup_expr="in")
-    client = filters.NumberFilter(method="filter_client")
+    client = filters.BaseCSVFilter(method='filter_client')
     overdues_invoice = filters.BooleanFilter(method="filter_overdues_invoice")
 
     def filter_client(self, queryset, name, value):
-        try:
-            client = User.objects.only("id", "role", "company_id").get(pk=value)
-        except User.DoesNotExist:
+        if not value:
+            return queryset
+        if not isinstance(value, (list, tuple)):
+            value = [value]
+        clients = User.objects.only("id", "role", "company_id").filter(pk__in=value)
+        if not clients:
             return queryset.none()
-
-        if client.role != UserRoleChoices.CLIENT and client.company_id:
-            return queryset.filter(client__company_id=client.company_id)
-        return queryset.filter(client_id=client.id)
+        q = Q()
+        for client in clients:
+            if client.role != UserRoleChoices.CLIENT and client.company_id:
+                q |= Q(client__company_id=client.company_id)
+            else:
+                q |= Q(client_id=client.id)
+        return queryset.filter(q)
 
     def filter_overdues_invoice(self, queryset, name, value):
         if value is not True:

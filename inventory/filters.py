@@ -9,7 +9,7 @@ from inventory.models import FinishedProduct, InventoryLocation, Product, StockM
 
 
 class ProductFilterSet(BaseModelFilterSet):
-    client = filters.NumberFilter(method="filter_client")
+    client = filters.BaseCSVFilter(method="filter_client")
     is_low_stock = filters.BooleanFilter(method="filter_is_low_stock")
     is_global = filters.BooleanFilter(method="filter_is_global")
     has_stock = filters.BooleanFilter(method="filter_has_stock")
@@ -22,12 +22,14 @@ class ProductFilterSet(BaseModelFilterSet):
         return queryset.filter(total_quantity__lte=0)
 
     def filter_client(self, queryset, name, value):
-        if value is None:
+        if not value:
             return queryset
+        if not isinstance(value, (list, tuple)):
+            value = [value]
         is_global_param = self.form.cleaned_data.get("is_global")
         if is_global_param:
-            return queryset.filter(Q(client=value) | Q(client__isnull=True))
-        return queryset.filter(client=value)
+            return queryset.filter(Q(client__in=value) | Q(client__isnull=True))
+        return queryset.filter(client__in=value)
 
     def filter_is_global(self, queryset, name, value):
         client_value = self.form.cleaned_data.get("client")
