@@ -215,6 +215,11 @@ class Order(ModelMixin):
     def total(self, value: Decimal) -> None:
         self._annotated_total = value
 
+    def clean_task(self, value):
+        if not value and self.sale_order:
+            return self.sale_order.task
+        return value
+
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
             setattr(self, f"{value}_at", timezone.now())
