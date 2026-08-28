@@ -31,6 +31,7 @@ class RestockSuggestionItem(BaseModel):
     gross_amount: float = Field(
         default=0.0, description="The gross amount of the product sales"
     )
+    is_active: bool = True
 
 
 class RestockSuggestionItemList(RootModel):

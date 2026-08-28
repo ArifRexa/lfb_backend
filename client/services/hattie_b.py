@@ -306,6 +306,7 @@ def merge_restock_suggestions_for_current_and_old_data(
         combined = list(new_restock_suggestions.get(client_id) or []) + list(
             old_restock_suggestions.get(client_id) or []
         )
+        deficit_df = get_deficit_quantity_df_for_client(client_id)
 
         grouped = {}
         for item in combined:
@@ -314,9 +315,19 @@ def merge_restock_suggestions_for_current_and_old_data(
                 grouped[key] = item.model_copy(deep=True)
             else:
                 entry = grouped[key]
-                qty_suggested = item.quantity_suggested
-                entry.quantity_suggested += qty_suggested
-                entry.quantity_accepted += qty_suggested
+                qty_suggested = entry.quantity_suggested
+                quantity_deficit = get_deficit_quantity_for_item(
+                    deficit_df, client_id, entry.toast_product_identifier
+                )
+                if quantity_deficit is not None:
+                    if quantity_deficit < 0:
+                        qty_suggested = 0
+                        entry.is_active = False
+                    else:
+                        qty_suggested = entry.quantity_sold + quantity_deficit
+
+                entry.quantity_suggested = qty_suggested
+                entry.quantity_accepted = qty_suggested
 
         merged_by_client[client_id] = RestockSuggestionItemList(list(grouped.values()))
     return merged_by_client
@@ -375,6 +386,95 @@ def load_compound_restock_suggestions_with_product_information(
     return result
 
 
+def get_deficit_quantity_df_for_client(client_id: int):
+
+    rows = []
+    for rs in RestockSuggestion.objects.filter(client_id=client_id).values(
+        "items", "client_id", "status"
+    ):
+        for item in rs["items"] or []:
+            rows.append(
+                {
+                    "client_id": rs["client_id"],
+                    "status": rs["status"],
+                    "toast_product_identifier": item.get("toast_product_identifier")
+                    or "",
+                    "product_id": item.get("product_id"),
+                    "product_name": item.get("product_name") or "",
+                    "quantity_sold": int(item.get("quantity_sold") or 0),
+                    "quantity_accepted": int(item.get("quantity_accepted") or 0),
+                }
+            )
+
+    df = pd.DataFrame(rows)
+    df["product_id"] = pd.to_numeric(df["product_id"], errors="coerce").astype("Int64")
+
+    sold = df.groupby(["client_id", "toast_product_identifier"], as_index=False).agg(
+        quantity_sold_all=("quantity_sold", "sum"),
+        product_id=("product_id", "first"),
+        product_name=("product_name", "first"),
+    )
+
+    accepted = (
+        df[df["status"] == RestockSuggestionStatusChoices.APPROVED]
+        .groupby(["client_id", "toast_product_identifier"], as_index=False)
+        .agg(quantity_accepted_approved=("quantity_accepted", "sum"))
+    )
+
+    deficit_df = sold.merge(
+        accepted,
+        on=["client_id", "toast_product_identifier"],
+        how="left",
+    )
+    deficit_df["quantity_accepted_approved"] = (
+        deficit_df["quantity_accepted_approved"].fillna(0).astype(int)
+    )
+    deficit_df["deficit"] = (
+        deficit_df["quantity_sold_all"] - deficit_df["quantity_accepted_approved"]
+    )
+    deficit_df = deficit_df.sort_values(
+        ["client_id", "deficit"], ascending=[True, False]
+    )
+    deficit_df
+
+    sold = df.groupby(["client_id", "toast_product_identifier"], as_index=False).agg(
+        quantity_sold_all=("quantity_sold", "sum"),
+        product_id=("product_id", "first"),
+        product_name=("product_name", "first"),
+    )
+
+    accepted = (
+        df[df["status"] == RestockSuggestionStatusChoices.APPROVED]
+        .groupby(["client_id", "toast_product_identifier"], as_index=False)
+        .agg(quantity_accepted_approved=("quantity_accepted", "sum"))
+    )
+
+    deficit_df = sold.merge(
+        accepted,
+        on=["client_id", "toast_product_identifier"],
+        how="left",
+    )
+    deficit_df["quantity_accepted_approved"] = (
+        deficit_df["quantity_accepted_approved"].fillna(0).astype(int)
+    )
+    deficit_df["deficit"] = (
+        deficit_df["quantity_sold_all"] - deficit_df["quantity_accepted_approved"]
+    )
+    deficit_df = deficit_df.sort_values(
+        ["client_id", "deficit"], ascending=[True, False]
+    )
+    return deficit_df
+
+
+def get_deficit_quantity_for_item(deficit_df, client_id, toast_product_identifier):
+    vals = deficit_df.loc[
+        (deficit_df["client_id"] == client_id)
+        & (deficit_df["toast_product_identifier"] == toast_product_identifier),
+        "deficit",
+    ]
+    return vals.iloc[0] if len(vals) else 0
+
+
 def create_restock_suggestions_from_pmix_data(
     df: pd.DataFrame, skip_items: list[str] = [], load_shopify_inventory: bool = True
 ):
@@ -400,7 +500,7 @@ def create_restock_suggestions_from_pmix_data(
     new_restock_suggestions = build_restock_suggestions_for_current_data(
         df, skip_items
     )  # restock suggestions built for current data
-    old_restock_suggestions = build_restock_suggestions_for_old_data()
+    old_restock_suggestions = {}  # build_restock_suggestions_for_old_data(), old data restock suggestions are not used anymore
 
     compound_restock_suggestions = merge_restock_suggestions_for_current_and_old_data(
         new_restock_suggestions, old_restock_suggestions
