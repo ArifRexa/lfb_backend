@@ -22,6 +22,7 @@ from rest_framework.views import APIView
 
 from app.utils.filters import AudienceFilter, client_company_audience_lookups
 from app.utils.ordering import CustomOrderingFilter
+from quoting.filters import ProposalFilterSet
 from quoting.interview_schema import get_schema
 from quoting.models import (
     Proposal,
@@ -121,7 +122,7 @@ class ProposalViewSet(viewsets.ModelViewSet):
         SearchFilter,
         AudienceFilter,
     ]
-    filterset_fields = ["quote", "status", "client"]
+    filterset_class = ProposalFilterSet
     search_fields = ["code", "client_email", "title", "id", "status"]
     ordering_fields = [
         "id",
