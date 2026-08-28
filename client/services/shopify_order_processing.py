@@ -74,6 +74,7 @@ def create_co_from_shopify_order(
     shopify_store_code: str,
     order: dict,
 ):
+    shopify_order_number = order.get("order_number")
     client = ClientUser.objects.filter(
         is_active=True,
         shopify_store_code=_get_shopify_store_code(shopify_store_code),
@@ -133,7 +134,8 @@ def create_co_from_shopify_order(
         co.refresh_from_db(fields=["code"])
     Task.objects.filter(pk=task.pk).update(
         customer_order=co,
-        name=f"Shopify CO Fulfillment: {co.code}",
+        name=f"Shopify: #{shopify_order_number} - {co.code}",
+        description=f"Shopify Order Number: {shopify_order_number}",
     )
     COItem.objects.bulk_create(co_items)
     return co
