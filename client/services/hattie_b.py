@@ -544,7 +544,7 @@ def create_restock_suggestions_from_pmix_data(
         restock_suggestions.append(
             RestockSuggestion(
                 client_id=client_id,
-                items=items,
+                items=items.model_dump(),
                 date=timezone.localdate(),
             )
         )
