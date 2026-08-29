@@ -213,3 +213,7 @@ scripts/bravo_qa_verification.py
 test_po_tracking.py
 wednesday_audit_regression_e2e.py
 docs/
+!docs/SPEC_BRAVO_FIREFLIES_CONTEXT_INJECTION.md
+!docs/scout_bravo_context_prototype.html
+!docs/august/
+!docs/august/**

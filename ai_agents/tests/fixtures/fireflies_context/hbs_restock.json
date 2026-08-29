@@ -1,0 +1,32 @@
+{
+  "name": "hbs_restock",
+  "description": "Story 2 — Nicky restock charcoal removal",
+  "transcript_text": "[14:22 Nicky] Let's pull the charcoal from the lineup, it's not moving in Nashville.\n[18:45 Nicky] Can you find a good dad hat? Something clean.",
+  "extraction_items": [
+    {
+      "statement": "Pull charcoal from the restock lineup",
+      "speaker": "Nicky",
+      "timestamp": "14:22",
+      "timestamp_seconds": 862,
+      "action_type": "scope_change",
+      "reference_text": "charcoal hoodie",
+      "extraction_confidence": 0.88,
+      "client_name_hint": "Hattie B's"
+    },
+    {
+      "statement": "Source a clean dad hat for the line",
+      "speaker": "Nicky",
+      "timestamp": "18:45",
+      "timestamp_seconds": 1125,
+      "action_type": "task_creation",
+      "reference_text": "dad hat",
+      "extraction_confidence": 0.82,
+      "client_name_hint": "Hattie B's"
+    }
+  ],
+  "expected_top_matches": [
+    {"reference_text": "charcoal hoodie", "display_name_contains": "Charcoal Hoodie"},
+    {"reference_text": "dad hat", "match_optional": true}
+  ],
+  "zero_items_expected": false
+}

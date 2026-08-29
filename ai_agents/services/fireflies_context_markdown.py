@@ -41,6 +41,7 @@ class FirefliesContextMarkdownUploadService:
         file_bytes: bytes,
         title: str | None = None,
         meeting_date: datetime | None = None,
+        auto_extract: bool = True,
     ) -> AttachLinkResult:
         resolve_target_object(app_label, content_type, object_id)
         target_ct = resolve_target_content_type(app_label, content_type)
@@ -76,6 +77,11 @@ class FirefliesContextMarkdownUploadService:
         from integration.tasks import index_fireflies_participants_task
 
         index_fireflies_participants_task.delay(meeting.id)
+
+        if auto_extract:
+            from integration.tasks import extract_fireflies_context_injection_task
+
+            extract_fireflies_context_injection_task.delay(injection.id)
 
         return AttachLinkResult(
             meeting_db_id=meeting.id,

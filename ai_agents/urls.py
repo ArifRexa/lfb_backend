@@ -22,6 +22,15 @@ from ai_agents.views import (
 from ai_agents.views_fireflies_context import (
     FirefliesContextAttachLinkView,
     FirefliesContextDismissView,
+    FirefliesContextInjectionApplyView,
+    FirefliesContextInjectionDetailView,
+    FirefliesContextInjectionExtractView,
+    FirefliesContextInjectionListView,
+    FirefliesContextInjectionRematchView,
+    FirefliesContextInjectionRetainView,
+    FirefliesContextInjectionScopeView,
+    FirefliesContextLibraryListView,
+    FirefliesContextLibrarySearchView,
     FirefliesContextSuggestionsView,
     FirefliesContextUploadMarkdownView,
 )
@@ -86,5 +95,50 @@ urlpatterns = router.urls + [
         "fireflies-context/upload-markdown/",
         FirefliesContextUploadMarkdownView.as_view(),
         name="fireflies-context-upload-markdown",
+    ),
+    path(
+        "fireflies-context/injections/",
+        FirefliesContextInjectionListView.as_view(),
+        name="fireflies-context-injections-list",
+    ),
+    path(
+        "fireflies-context/injections/<int:injection_id>/",
+        FirefliesContextInjectionDetailView.as_view(),
+        name="fireflies-context-injection-detail",
+    ),
+    path(
+        "fireflies-context/injections/<int:injection_id>/extract/",
+        FirefliesContextInjectionExtractView.as_view(),
+        name="fireflies-context-injection-extract",
+    ),
+    path(
+        "fireflies-context/injections/<int:injection_id>/scope/",
+        FirefliesContextInjectionScopeView.as_view(),
+        name="fireflies-context-injection-scope",
+    ),
+    path(
+        "fireflies-context/injections/<int:injection_id>/rematch/",
+        FirefliesContextInjectionRematchView.as_view(),
+        name="fireflies-context-injection-rematch",
+    ),
+    path(
+        "fireflies-context/injections/<int:injection_id>/apply/",
+        FirefliesContextInjectionApplyView.as_view(),
+        name="fireflies-context-injection-apply",
+    ),
+    path(
+        "fireflies-context/injections/<int:injection_id>/retain/",
+        FirefliesContextInjectionRetainView.as_view(),
+        name="fireflies-context-injection-retain",
+    ),
+    path(
+        "fireflies-context/library/",
+        FirefliesContextLibraryListView.as_view(),
+        name="fireflies-context-library-list",
+    ),
+    path(
+        "fireflies-context/library/search/",
+        FirefliesContextLibrarySearchView.as_view(),
+        name="fireflies-context-library-search",
     ),
 ]

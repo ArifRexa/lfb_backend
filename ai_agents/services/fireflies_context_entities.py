@@ -103,11 +103,18 @@ def collect_related_entity_refs(obj) -> set[EntityRef]:
     from ai_agents.models import Badge
     from client.models import Order as ClientOrder
     from project.models import Project, Task
-    from purchase_order.models import Order as PurchaseOrder
     from quoting.models import Proposal
 
     if isinstance(obj, Badge):
-        return collect_related_entity_refs(obj.parent_object)
+        refs = collect_related_entity_refs(obj.parent_object)
+        parent = obj.parent_object
+        from purchase_order.models import Order as PurchaseOrder
+
+        if isinstance(parent, PurchaseOrder):
+            refs |= _refs_from_vendor(parent.vendor)
+            if parent.sale_order_id and parent.sale_order.client_id:
+                refs |= _refs_from_user(parent.sale_order.client)
+        return refs
 
     if isinstance(obj, Task):
         refs = set()
@@ -131,14 +138,6 @@ def collect_related_entity_refs(obj) -> set[EntityRef]:
         refs = _refs_from_user(obj.client)
         if obj.client_email:
             refs.add(EntityRef(kind="email", email=obj.client_email.strip().lower()))
-        return refs
-
-    if isinstance(obj, PurchaseOrder):
-        refs = _refs_from_vendor(obj.vendor)
-        if obj.sale_order_id:
-            refs |= collect_related_entity_refs(obj.sale_order)
-        if obj.task_id:
-            refs |= collect_related_entity_refs(obj.task)
         return refs
 
     return set()

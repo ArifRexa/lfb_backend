@@ -72,6 +72,21 @@ Base routes in `ai_agents/urls.py`:
   - `POST /badges/{id}/escalate/`: escalate to another user.
   - `GET /badges/digest/`: grouped digest payload.
   - `GET /badges/for-object/?content_type=&object_id=&app_label=`: object-scoped badges.
+- **Fireflies Context Injection** (staff-only; `views_fireflies_context.py`)
+  - `GET /fireflies-context/suggestions/`: proactive meeting nudge for a Scout object.
+  - `POST /fireflies-context/attach-link/`: attach meeting (`meeting_db_id`, `fireflies_id`, or `meeting_url`; `from_proactive`, `auto_extract`).
+  - `POST /fireflies-context/dismiss/`: dismiss suggestion per user.
+  - `POST /fireflies-context/upload-markdown/`: multipart `.md` upload.
+  - `GET /fireflies-context/injections/`: Context hub list.
+  - `GET /fireflies-context/injections/{id}/`: review detail (grouped items).
+  - `POST /fireflies-context/injections/{id}/extract/`: queue extraction pipeline.
+  - `PATCH /fireflies-context/injections/{id}/scope/`: markdown scope metadata.
+  - `POST /fireflies-context/injections/{id}/rematch/`: re-run matching.
+  - `POST /fireflies-context/injections/{id}/apply/`: confirm + execute.
+  - `PATCH /fireflies-context/injections/{id}/retain/`: set/clear Context Library retention.
+  - `GET /fireflies-context/library/`: list retained context entries.
+  - `GET /fireflies-context/library/search/?q=`: search retained context.
+  - Docs: `docs/august/README-fireflies-context.md`
 
 WebSocket routes in `ai_agents/routing.py`:
 

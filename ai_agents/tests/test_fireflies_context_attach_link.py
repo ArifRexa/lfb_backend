@@ -122,13 +122,20 @@ class FirefliesContextAttachLinkTests(TestCase):
 
     def _attach(self, **extra):
         with patch("integration.tasks.index_fireflies_participants_task.delay") as mock_index:
-            response = self.api.post(ATTACH_URL, {**self.target_payload, **extra}, format="json")
-        return response, mock_index
+            with patch(
+                "integration.tasks.extract_fireflies_context_injection_task.delay",
+            ) as mock_extract:
+                response = self.api.post(
+                    ATTACH_URL,
+                    {**self.target_payload, **extra},
+                    format="json",
+                )
+        return response, mock_index, mock_extract
 
     def test_attach_with_existing_meeting_db_id(self):
         meeting = _make_meeting(fireflies_id="ff-attach-db-001")
 
-        response, mock_index = self._attach(meeting_db_id=meeting.id)
+        response, mock_index, _ = self._attach(meeting_db_id=meeting.id)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["meeting_db_id"], meeting.id)
@@ -142,7 +149,7 @@ class FirefliesContextAttachLinkTests(TestCase):
     def test_attach_with_existing_fireflies_id(self):
         meeting = _make_meeting(fireflies_id="ff-attach-ff-001")
 
-        response, mock_index = self._attach(fireflies_id=meeting.fireflies_id)
+        response, mock_index, _ = self._attach(fireflies_id=meeting.fireflies_id)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["meeting_db_id"], meeting.id)
@@ -171,7 +178,7 @@ class FirefliesContextAttachLinkTests(TestCase):
             },
         }
 
-        response, mock_index = self._attach(fireflies_id="ff-attach-fetch-001")
+        response, mock_index, _ = self._attach(fireflies_id="ff-attach-fetch-001")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         meeting = FirefliesMeeting.objects.get(fireflies_id="ff-attach-fetch-001")
@@ -184,8 +191,8 @@ class FirefliesContextAttachLinkTests(TestCase):
     def test_duplicate_attach_is_idempotent(self):
         meeting = _make_meeting(fireflies_id="ff-attach-dup-001")
 
-        response1, _ = self._attach(meeting_db_id=meeting.id)
-        response2, _ = self._attach(meeting_db_id=meeting.id)
+        response1, _, _ = self._attach(meeting_db_id=meeting.id)
+        response2, _, _ = self._attach(meeting_db_id=meeting.id)
 
         self.assertEqual(response1.status_code, status.HTTP_200_OK)
         self.assertEqual(response2.status_code, status.HTTP_200_OK)
@@ -198,26 +205,67 @@ class FirefliesContextAttachLinkTests(TestCase):
             1,
         )
 
-    def test_meeting_url_only_returns_400(self):
-        response, _ = self._attach(
-            meeting_url="https://app.fireflies.ai/view/some-id",
-        )
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertIn("meeting_url", response.data["detail"])
+    @patch("integration.services.FirefliesService.fetch_transcript")
+    def test_meeting_url_parses_and_attaches(self, mock_fetch):
+        mock_fetch.return_value = {
+            "id": "ff-url-parse-001",
+            "title": "URL Meeting",
+            "date": None,
+            "meeting_link": "https://app.fireflies.ai/view/ff-url-parse-001",
+            "duration": 10,
+            "transcript_url": None,
+            "host_email": None,
+            "organizer_email": self.staff.email,
+            "participants": [],
+            "speakers": [],
+            "sentences": [],
+            "summary": {
+                "action_items": [],
+                "overview": "url",
+                "short_summary": "url",
+                "topics_discussed": [],
+                "keywords": [],
+            },
+        }
 
-    def test_attach_does_not_trigger_intake_or_extraction(self):
+        response, mock_index, mock_extract = self._attach(
+            meeting_url="https://app.fireflies.ai/view/ff-url-parse-001",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_fetch.assert_called_once_with("ff-url-parse-001")
+        mock_index.assert_called_once()
+        mock_extract.assert_called_once()
+
+    def test_from_proactive_sets_initiation_source(self):
+        meeting = _make_meeting(fireflies_id="ff-attach-proactive-001")
+
+        response, mock_index, mock_extract = self._attach(
+            meeting_db_id=meeting.id,
+            from_proactive=True,
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        injection = FirefliesContextInjection.objects.get(pk=response.data["injection_id"])
+        self.assertEqual(
+            injection.initiation_source,
+            FirefliesContextInitiationSource.PROACTIVE,
+        )
+        mock_extract.assert_called_once()
+
+    def test_attach_does_not_trigger_legacy_intake_or_extraction(self):
         meeting = _make_meeting(fireflies_id="ff-attach-no-intake-001")
 
         with patch("integration.tasks.index_fireflies_participants_task.delay"):
-            with patch("integration.tasks.extract_meeting_action_items_task.delay") as mock_extract:
-                with patch(
-                    "integration.tasks._create_intake_badges_for_meeting"
-                ) as mock_intake:
-                    response = self.api.post(
-                        ATTACH_URL,
-                        {**self.target_payload, "meeting_db_id": meeting.id},
-                        format="json",
-                    )
+            with patch("integration.tasks.extract_fireflies_context_injection_task.delay"):
+                with patch("integration.tasks.extract_meeting_action_items_task.delay") as mock_extract:
+                    with patch(
+                        "integration.tasks._create_intake_badges_for_meeting"
+                    ) as mock_intake:
+                        response = self.api.post(
+                            ATTACH_URL,
+                            {**self.target_payload, "meeting_db_id": meeting.id},
+                            format="json",
+                        )
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         mock_extract.assert_not_called()

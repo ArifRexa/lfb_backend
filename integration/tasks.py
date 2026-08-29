@@ -1538,6 +1538,32 @@ def index_fireflies_participants_task(meeting_id: int):
         return {"status": "error", "error": str(e)}
 
 
+@shared_task(name="integration.extract_fireflies_context_injection")
+def extract_fireflies_context_injection_task(injection_id: int):
+    """
+    Run Phase 2 pipeline: LLM extraction, object matching, action proposals.
+    """
+    from ai_agents.services.fireflies_context_pipeline import (
+        FirefliesContextPipelineService,
+    )
+
+    logger.info(
+        "Starting Celery task: extract_fireflies_context_injection for injection_id=%s",
+        injection_id,
+    )
+    try:
+        result = FirefliesContextPipelineService.process_injection(injection_id)
+        return result
+    except Exception as e:
+        logger.error(
+            "Failed Fireflies context extraction for injection %s: %s",
+            injection_id,
+            e,
+            exc_info=True,
+        )
+        return {"status": "error", "error": str(e)}
+
+
 @shared_task(name="integration.process_fireflies_webhook")
 def process_fireflies_webhook_task(
     meeting_id: str, client_reference_id: Optional[str] = None
