@@ -300,20 +300,15 @@ def build_restock_suggestions_for_current_data(
                 continue
             qty = stats.get("quantity")
 
-            try:
-                qty = int(qty)
-            except (TypeError, ValueError):
-                qty = 0
+            if pd.isna(qty) or qty <= 0:
+                continue
             suggestion_data = RestockSuggestionItem(
                 toast_product_identifier=item_name,
                 quantity_sold=qty,
                 gross_amount=stats.get("gross"),
+                quantity_suggested=qty,
+                quantity_accepted=qty,
             )
-            if pd.isna(qty) or qty <= 0:
-                suggestion_data.is_active = False
-            else:
-                suggestion_data.quantity_suggested = qty
-                suggestion_data.quantity_accepted = qty
             by_store.setdefault(
                 (clients_mapped_by_toast_store_identifier.get(store_name)), []
             ).append(suggestion_data)
@@ -383,7 +378,6 @@ def load_compound_restock_suggestions_with_product_information(
                 )
                 if quantity_suggested is None:
                     copy.is_active = False
-                    copy.reject_reason = "out_of_stock"
                     quantity_reserved = 0
 
             copy.product_id = matched_product.get("id")
@@ -542,7 +536,7 @@ def create_restock_suggestions_from_pmix_data(
         logger.error(f"Error pulling shopify inventory: {e}")
 
     new_restock_suggestions = build_restock_suggestions_for_current_data(
-        df, skip_items
+        df=df, skipped_toast_product_identifiers=skip_items
     )  # restock suggestions built for current data
     # old_restock_suggestions =  build_restock_suggestions_for_old_data()
 
