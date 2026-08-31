@@ -71,8 +71,8 @@ class UserSerializer(ExtendableModelSerializer):
 
     @property
     def representor_serializers(self):
-        if getattr(self.context.get("view"), "action", None) != "me":
-            return {}
+        # if getattr(self.context.get("view"), "action", None) != "me":
+        #     return {}
 
         from client.serializers import ClientShopRoleSerializer, CompanySerializer
 
