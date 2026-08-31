@@ -70,7 +70,7 @@ class UserFilterSet(BaseModelFilterSet):
 
 
 class AddressFilterSet(BaseModelFilterSet):
-    user = filters.BaseCSVFilter(method="filter_user")
+    client = filters.BaseCSVFilter(method="filter_user")
 
     def filter_user(self, queryset, name, value):
         if not value:
