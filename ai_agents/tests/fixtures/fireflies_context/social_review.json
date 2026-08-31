@@ -1,0 +1,28 @@
+{
+  "name": "social_review",
+  "description": "Story 4 — creative review approve/reject content",
+  "transcript_text": "[3:15 Jared] The hot chicken reel is perfect, let's go.\n[12:30 Jared] Kill the parking lot one, it's not on brand.",
+  "extraction_items": [
+    {
+      "statement": "Approve the hot chicken reel",
+      "speaker": "Jared",
+      "timestamp": "3:15",
+      "action_type": "approval",
+      "reference_text": "Hot Chicken Reel",
+      "extraction_confidence": 0.92
+    },
+    {
+      "statement": "Reject the parking lot content piece",
+      "speaker": "Jared",
+      "timestamp": "12:30",
+      "action_type": "rejection",
+      "reference_text": "Parking Lot Vibes",
+      "extraction_confidence": 0.9
+    }
+  ],
+  "expected_top_matches": [
+    {"reference_text": "Hot Chicken Reel", "app_label": "social"},
+    {"reference_text": "Parking Lot Vibes", "app_label": "social"}
+  ],
+  "zero_items_expected": false
+}

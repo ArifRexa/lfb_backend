@@ -25,6 +25,12 @@ class FirefliesMeeting(ModelMixin):
         ("disregarded", "Disregarded by user"),
     ]
 
+    INGESTION_SOURCE_CHOICES = [
+        ("webhook", "Webhook"),
+        ("markdown_upload", "Markdown upload"),
+        ("link_attach", "Link attach"),
+    ]
+
     fireflies_id = models.CharField(
         max_length=100,
         unique=True,
@@ -43,6 +49,12 @@ class FirefliesMeeting(ModelMixin):
         null=True,
         db_index=True,
         help_text="Custom reference ID from Fireflies upload",
+    )
+    ingestion_source = models.CharField(
+        max_length=20,
+        choices=INGESTION_SOURCE_CHOICES,
+        default="webhook",
+        help_text="How this meeting record entered Scout",
     )
     title = models.CharField(
         max_length=500,

@@ -7,6 +7,7 @@ import logging
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ..state import NLReportingState
 
 logger = logging.getLogger(__name__)
@@ -67,10 +68,17 @@ def repair_node(state: NLReportingState) -> dict:
         # fast=True: repair is a mechanical fix (wrong column name / missing alias).
         # Haiku / gpt-4o-mini handles this well and saves up to 3 expensive calls.
         # max_tokens=800: SQL output never exceeds ~500 tokens.
-        response = get_llm(fast=True, max_tokens=800).invoke([
-            SystemMessage(content=_REPAIR_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
+        response = invoke_with_trace(
+            get_llm(fast=True, max_tokens=800),
+            [
+                SystemMessage(content=_REPAIR_SYSTEM),
+                HumanMessage(content=prompt),
+            ],
+            operation_name="nl_repair_sql",
+            agent_name="nl_reporting",
+            phase="llm",
+            fast=True,
+        )
         fixed_sql = response.content.strip()
         if fixed_sql.startswith("```"):
             lines = fixed_sql.split("\n")

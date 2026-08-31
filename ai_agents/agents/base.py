@@ -15,6 +15,7 @@ from langchain_core.tools import BaseTool
 
 from ai_agents.prompts.vault_usage import VAULT_USAGE_PROMPT
 from ai_agents.prompts.voice import get_voice_prompt
+from ai_agents.observability.metadata import langchain_run_config, resolve_model, resolve_provider
 
 logger = logging.getLogger(__name__)
 
@@ -277,9 +278,16 @@ class BaseAgent(ABC):
                 self.agent_name,
                 self.default_recursion_limit,
             )
+            run_config = langchain_run_config(
+                run_name=f"{self.agent_name}_run",
+                operation_name=f"{self.agent_name}_run",
+                agent_name=self.agent_name,
+                provider=resolve_provider(),
+                model=self.model_name or resolve_model(fast=False),
+            )
             result = agent.invoke(
                 {"messages": [{"role": "user", "content": user_prompt}]},
-                config={"recursion_limit": self.default_recursion_limit},
+                config={**run_config, "recursion_limit": self.default_recursion_limit},
             )
             logger.info("[%s] Agent completed", self.agent_name)
 

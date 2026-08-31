@@ -253,10 +253,11 @@ def _call_bravo(prompt: str) -> str:
     """
     try:
         from ai_agents.agents.base import get_llm
+        from ai_agents.observability.invoke import invoke_with_trace
         from ai_agents.utils.llm_content import coerce_to_text
 
         llm = get_llm(fast=True, temperature=0.4, max_tokens=800)
-        resp = llm.invoke(prompt)
+        resp = invoke_with_trace(llm, prompt, operation_name="social_bravo", agent_name="social_bravo", phase="llm", fast=True)
         text = coerce_to_text(resp.content if hasattr(resp, "content") else resp)
         return (text or "").strip()
     except Exception:

@@ -807,6 +807,15 @@ BRAVO_COST_LIMITS = {
     "max_llm_calls_per_workflow": env.int("BRAVO_MAX_LLM_CALLS_PER_WORKFLOW", 20),
 }
 
+# LangSmith observability (LLM tracing + cost metadata)
+LANGSMITH_TRACING = env.bool("LANGSMITH_TRACING", False)
+LANGSMITH_API_KEY = env.str("LANGSMITH_API_KEY", "")
+LANGSMITH_PROJECT = env.str("LANGSMITH_PROJECT", "lfb-backend")
+LANGSMITH_ENDPOINT = env.str("LANGSMITH_ENDPOINT", "")
+LANGSMITH_REDACT_PII = env.bool("LANGSMITH_REDACT_PII", not DEBUG)
+LANGSMITH_COST_SYNC_ENABLED = env.bool("LANGSMITH_COST_SYNC_ENABLED", False)
+ENVIRONMENT = env.str("ENVIRONMENT", "development" if DEBUG else "production")
+
 # ========================================
 # Email Configuration
 # ========================================

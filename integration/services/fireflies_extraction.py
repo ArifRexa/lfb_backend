@@ -117,10 +117,11 @@ class FirefliesExtractionService:
     @classmethod
     def _call_llm(cls, prompt: str) -> str:
         from ai_agents.agents.base import get_llm
+        from ai_agents.observability.invoke import invoke_with_trace
 
         llm = get_llm(fast=False, temperature=0.2, max_tokens=3000)
         try:
-            response = llm.invoke(prompt)
+            response = invoke_with_trace(llm, prompt, operation_name="fireflies_extract", agent_name="fireflies_extraction", phase="llm", fast=False)
             if hasattr(response, "content"):
                 return response.content
             return str(response)

@@ -34,6 +34,7 @@ from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.tools import (
     SmartSearchTool,
     # Project query tools
@@ -378,7 +379,19 @@ IMPORTANT: "assign X to project" operates on PROJECT assignees (M2M) and belongs
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
-        ai_message = llm_with_tools.invoke(messages)
+        ai_message = invoke_with_trace(
+
+            llm_with_tools,
+
+            messages,
+
+            operation_name="agent_tool_loop",
+
+            agent_name=self.agent_name,
+
+            phase="decision",
+
+        )
 
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}
@@ -399,7 +412,19 @@ IMPORTANT: "assign X to project" operates on PROJECT assignees (M2M) and belongs
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
-        ai_message = llm_with_tools.invoke(messages)
+        ai_message = invoke_with_trace(
+
+            llm_with_tools,
+
+            messages,
+
+            operation_name="agent_tool_loop",
+
+            agent_name=self.agent_name,
+
+            phase="continue",
+
+        )
 
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}

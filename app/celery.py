@@ -2,7 +2,7 @@ from __future__ import absolute_import, unicode_literals
 import logging
 import os
 from celery import Celery, current_app
-from celery.signals import setup_logging, worker_ready
+from celery.signals import setup_logging, worker_process_init, worker_ready
 
 # set the default Django settings module for the 'celery' program.
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "app.settings")
@@ -33,6 +33,16 @@ for module in extra_task_modules:
         __import__(module)
     except ImportError:
         logger.warning(f"Could not import {module}")
+
+
+@worker_process_init.connect
+def _configure_langsmith_for_worker(**kwargs):
+    try:
+        from ai_agents.observability import configure_langsmith
+
+        configure_langsmith()
+    except Exception:
+        logger.exception("Failed to configure LangSmith in Celery worker")
 
 
 def is_celery_running():

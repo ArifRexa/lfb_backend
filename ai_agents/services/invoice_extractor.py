@@ -17,8 +17,10 @@ from decimal import Decimal
 
 import pdfplumber
 from PIL import Image
-from openai import OpenAI
 from django.conf import settings
+
+from ai_agents.observability.openai_client import get_openai_client
+from ai_agents.observability.traceable import trace_llm_operation
 
 from ai_agents.schemas.invoice_extraction import ExtractedInvoiceData
 
@@ -44,9 +46,10 @@ class InvoiceExtractionService:
                 "OPENAI_API_KEY not configured. "
                 "Add it to your .env file: OPENAI_API_KEY='sk-...'"
             )
-        self.client = OpenAI(api_key=api_key)
+        self.client = get_openai_client()
         self.model = "gpt-4o-mini"
 
+    @trace_llm_operation("extract_invoice_pdf", "invoice_extractor", default_provider="openai", default_model="gpt-4o-mini")
     def extract_from_pdf(
         self, pdf_file_path: str, temperature: float = 0.0, dpi: int = 400
     ) -> ExtractedInvoiceData:
@@ -493,6 +496,7 @@ CRITICAL SKU AND VARIANT EXTRACTION:
 
         return messages
 
+    @trace_llm_operation("extract_invoice_file", "invoice_extractor", default_provider="openai", default_model="gpt-4o-mini")
     def extract_from_file_object(
         self, file_object, filename: str, temperature: float = 0.0, dpi: int = 400
     ) -> ExtractedInvoiceData:

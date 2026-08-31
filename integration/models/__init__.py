@@ -15,6 +15,16 @@ from .gmail import (
 )
 from .fireflies import FirefliesMeeting
 from .fireflies_config import FirefliesUserConfig, ParticipantAlias
+from .fireflies_context import (
+    FirefliesContextInjection,
+    FirefliesContextInjectionStatus,
+    FirefliesContextInitiationSource,
+    FirefliesContextSuggestionDismissal,
+    FirefliesMeetingIngestionSource,
+    FirefliesMeetingParticipantIndex,
+    MatchedEntityType,
+    ParticipantMatchMethod,
+)
 from .toast import ToastSalesEmail, ToastItemMapping, DemandSignal
 from .extraction_feedback import ExtractionFeedback
 
@@ -38,6 +48,14 @@ __all__ = [
     "FirefliesMeeting",
     "FirefliesUserConfig",
     "ParticipantAlias",
+    "FirefliesContextInjection",
+    "FirefliesContextInjectionStatus",
+    "FirefliesContextInitiationSource",
+    "FirefliesContextSuggestionDismissal",
+    "FirefliesMeetingIngestionSource",
+    "FirefliesMeetingParticipantIndex",
+    "MatchedEntityType",
+    "ParticipantMatchMethod",
     # Toast
     "ToastSalesEmail",
     "ToastItemMapping",

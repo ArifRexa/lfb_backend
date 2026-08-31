@@ -20,6 +20,8 @@ from langgraph.graph import StateGraph, END, MessagesState
 from langgraph.prebuilt import ToolNode
 
 from ai_agents.agents.base import BaseAgent
+from ai_agents.observability.invoke import invoke_with_trace
+from ai_agents.observability.metadata import langchain_run_config
 from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.utils.messages import (
     sanitize_messages,
@@ -1134,7 +1136,14 @@ Do NOT attempt to handle those requests yourself.""" + self._client_portal_overl
         model_with_tools = self.llm.bind_tools(self.get_tools())
 
         # Single LLM call
-        response = model_with_tools.invoke(messages)
+        response = invoke_with_trace(
+            model_with_tools,
+            messages,
+            operation_name="ppm_chat_node",
+            agent_name="professional_project_manager",
+            phase="llm",
+            fast=False,
+        )
 
         # Check if conversation is complete
         # The LLM sometimes drops underscores (READYTOCREATE_PROJECT vs
@@ -1184,10 +1193,15 @@ Do NOT attempt to handle those requests yourself.""" + self._client_portal_overl
         current_state["messages"] = messages
 
         # Run graph
-        result = self.graph.invoke(
-            current_state,
-            config={"recursion_limit": 25}
+        run_config = langchain_run_config(
+            run_name="ppm_graph_invoke",
+            operation_name="ppm_process_message",
+            agent_name="professional_project_manager",
+            session_id="none",
+            user_id="system",
         )
+        run_config["recursion_limit"] = 25
+        result = self.graph.invoke(current_state, config=run_config)
 
         return result
 

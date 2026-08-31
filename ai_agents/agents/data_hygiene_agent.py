@@ -36,6 +36,7 @@ from ai_agents.tools.memory_tools import RememberPreferenceTool
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 logger = logging.getLogger(__name__)
 
 
@@ -117,7 +118,19 @@ but do not fix them. The user must decide what action to take."""
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
-        ai_message = llm_with_tools.invoke(messages)
+        ai_message = invoke_with_trace(
+
+            llm_with_tools,
+
+            messages,
+
+            operation_name="agent_tool_loop",
+
+            agent_name=self.agent_name,
+
+            phase="decision",
+
+        )
 
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}
@@ -134,7 +147,19 @@ but do not fix them. The user must decide what action to take."""
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
-        ai_message = llm_with_tools.invoke(messages)
+        ai_message = invoke_with_trace(
+
+            llm_with_tools,
+
+            messages,
+
+            operation_name="agent_tool_loop",
+
+            agent_name=self.agent_name,
+
+            phase="continue",
+
+        )
 
         messages.append(ai_message)
         updated_state = {**state, "messages": messages}

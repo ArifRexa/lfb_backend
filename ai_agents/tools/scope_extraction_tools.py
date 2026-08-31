@@ -73,15 +73,24 @@ Rules:
 
 
 def _extract_scope_from_text(text: str) -> Dict[str, Any]:
-    """Call gpt-4o-mini to extract order scope from transcript/email text."""
-    from langchain_openai import ChatOpenAI
-    from langchain_core.messages import SystemMessage, HumanMessage
+    """Call LLM to extract order scope from transcript/email text."""
+    from langchain_core.messages import HumanMessage, SystemMessage
 
-    llm = ChatOpenAI(model="gpt-4o-mini", temperature=0.1)
-    response = llm.invoke([
-        SystemMessage(content=_SYSTEM_PROMPT),
-        HumanMessage(content=f"Extract the order scope from this text:\n\n{text[:6000]}"),
-    ])
+    from ai_agents.agents.base import get_llm
+    from ai_agents.observability.invoke import invoke_with_trace
+
+    llm = get_llm(fast=True, temperature=0.1)
+    response = invoke_with_trace(
+        llm,
+        [
+            SystemMessage(content=_SYSTEM_PROMPT),
+            HumanMessage(content=f"Extract the order scope from this text:\n\n{text[:6000]}"),
+        ],
+        operation_name="extract_quote_scope",
+        agent_name="scope_extraction",
+        phase="llm",
+        fast=True,
+    )
 
     raw = response.content.strip()
     if raw.startswith("```"):

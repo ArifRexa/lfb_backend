@@ -19,6 +19,9 @@ from django.core.cache import cache
 from langchain_core.messages import AIMessage, HumanMessage
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
+from ai_agents.observability.metadata import resolve_model, resolve_provider
+from ai_agents.observability.traceable import tag_cache_hit, trace_llm_operation
 from ai_agents.schemas.plan import RouterDecision
 
 logger = logging.getLogger(__name__)
@@ -194,6 +197,7 @@ class LLMRouter:
         self.llm = get_llm(fast=True, temperature=0.0, max_tokens=400)
         self.structured = self.llm.with_structured_output(RouterDecision)
 
+    @trace_llm_operation("bravo_route", "llm_router")
     def route(
         self,
         message: str,
@@ -217,6 +221,11 @@ class LLMRouter:
             cached = cache.get(key)
             if cached:
                 logger.debug("[llm_router] cache hit %s", key[-8:])
+                tag_cache_hit(
+                    "bravo_route_llm",
+                    resolve_model(fast=True),
+                    provider=resolve_provider(),
+                )
                 try:
                     return RouterDecision.model_validate(cached)
                 except Exception:
@@ -244,7 +253,14 @@ class LLMRouter:
         )
 
         try:
-            decision: RouterDecision = self.structured.invoke(prompt)
+            decision: RouterDecision = invoke_with_trace(
+                self.structured,
+                prompt,
+                operation_name="bravo_route",
+                agent_name="llm_router",
+                phase="llm",
+                fast=True,
+            )
         except Exception as exc:
             logger.warning("[llm_router] LLM call failed, falling back to answer: %s", exc)
             return RouterDecision(

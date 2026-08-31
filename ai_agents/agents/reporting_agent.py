@@ -20,6 +20,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from ai_agents.config import REPORTING_FORCE_SQL_PIPELINE as _FORCE_SQL_PIPELINE
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.agents.delegation_mixin import classify_response
 from ai_agents.prompts.voice import get_voice_prompt
 from ai_agents.tools.agent_handoff import get_handoff_tools_for_agent
@@ -126,7 +127,19 @@ RULES:
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
-        ai_message = llm_with_tools.invoke(messages)
+        ai_message = invoke_with_trace(
+
+            llm_with_tools,
+
+            messages,
+
+            operation_name="agent_tool_loop",
+
+            agent_name=self.agent_name,
+
+            phase="decision",
+
+        )
 
         # Log which tool(s) the LLM decided to call
         tool_calls = getattr(ai_message, "tool_calls", []) or []
@@ -166,7 +179,19 @@ RULES:
         messages = sanitize_messages(messages)
 
         llm_with_tools = self.llm.bind_tools(self.tools)
-        ai_message = llm_with_tools.invoke(messages)
+        ai_message = invoke_with_trace(
+
+            llm_with_tools,
+
+            messages,
+
+            operation_name="agent_tool_loop",
+
+            agent_name=self.agent_name,
+
+            phase="continue",
+
+        )
 
         tool_calls = getattr(ai_message, "tool_calls", []) or []
         if tool_calls:
@@ -248,7 +273,16 @@ RULES:
             "pipeline_stage": "init",
         }
 
-        result = nl_reporting_graph.invoke(initial_state)
+        from ai_agents.observability.metadata import langchain_run_config
+
+        run_config = langchain_run_config(
+            run_name="nl_reporting_pipeline",
+            operation_name="nl_reporting_pipeline",
+            agent_name="reporting_agent",
+            user_id=user_id,
+            session_id="none",
+        )
+        result = nl_reporting_graph.invoke(initial_state, config=run_config)
 
         logger.info(
             "[reporting_agent] MODE=nl_pipeline | DONE | stage=%s rows=%d error=%r sql=%r",

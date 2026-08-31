@@ -36,6 +36,8 @@ from datetime import datetime, timedelta
 from celery import shared_task
 from django.utils import timezone
 
+from ai_agents.observability.celery_trace import trace_celery_llm_task
+
 
 # ============================================================================
 # Publishing
@@ -297,6 +299,7 @@ def _fetch_platform_metrics(item):
 
 
 @shared_task
+@trace_celery_llm_task("celery_weekly_narratives", "social_bravo")
 def generate_weekly_narratives():
     """Sunday night: regenerate weekly performance narratives per active social client."""
     from .bravo_prompts import generate_performance_narrative
@@ -318,6 +321,7 @@ def generate_weekly_narratives():
 
 
 @shared_task
+@trace_celery_llm_task("celery_monthly_insights", "social_bravo")
 def generate_monthly_insights():
     """First of the month: regenerate cross-portfolio strategic insights."""
     from .bravo_prompts import generate_strategic_insights
@@ -342,6 +346,7 @@ def generate_monthly_insights():
 
 
 @shared_task
+@trace_celery_llm_task("celery_monday_ready_check", "social_bravo")
 def monday_ready_check():
     """Monday 8 AM CT: post context dump to social team Slack channel."""
     from .bravo_prompts import generate_ready_check

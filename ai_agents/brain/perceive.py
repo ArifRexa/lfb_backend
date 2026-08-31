@@ -13,6 +13,7 @@ import logging
 from typing import Dict, List
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.brain.schemas import IntentFrame
 
 logger = logging.getLogger(__name__)
@@ -108,7 +109,7 @@ class Perceiver:
             f"User command:\n{message}"
         )
         try:
-            frame: IntentFrame = self.structured.invoke(prompt)
+            frame: IntentFrame = invoke_with_trace(self.structured, prompt, operation_name="brain_perceive", agent_name="brain_perceiver", phase="llm", fast=True)
         except Exception as exc:
             logger.warning("[perceive] failed, defaulting to direct/supervisor: %s", exc)
             return IntentFrame(

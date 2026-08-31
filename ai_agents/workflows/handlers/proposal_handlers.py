@@ -435,6 +435,7 @@ def generate_standalone_proposal_content(workflow_state: dict) -> dict:
     from langchain_core.messages import HumanMessage, SystemMessage
 
     from ai_agents.agents.base import get_llm
+    from ai_agents.observability.invoke import invoke_with_trace
     from ai_agents.services.proposal_skills import compose_rules_prompt
     from ai_agents.utils.llm_content import coerce_to_text
 
@@ -509,7 +510,14 @@ def generate_standalone_proposal_content(workflow_state: dict) -> dict:
 
     try:
         llm = get_llm(fast=True, temperature=0.4, max_tokens=6000)
-        response = llm.invoke([SystemMessage(content=system), HumanMessage(content=prompt)])
+        response = invoke_with_trace(
+            llm,
+            [SystemMessage(content=system), HumanMessage(content=prompt)],
+            operation_name="generate_standalone_proposal",
+            agent_name="proposal_workflow",
+            phase="llm",
+            fast=True,
+        )
         raw = coerce_to_text(response.content).strip()
         if raw.startswith("```"):
             raw = raw.split("```")[1]

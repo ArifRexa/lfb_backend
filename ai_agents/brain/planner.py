@@ -16,6 +16,7 @@ import logging
 from typing import Dict, List, Optional
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.brain.schemas import BrainPlan, BrainStep, FlowCard, IntentFrame, ToolCard
 
 logger = logging.getLogger(__name__)
@@ -147,7 +148,7 @@ class BrainPlanner:
             f"{context}\n\n"
             f"User command:\n{query}"
         )
-        plan: BrainPlan = self.structured.invoke(prompt)
+        plan: BrainPlan = invoke_with_trace(self.structured, prompt, operation_name="brain_plan", agent_name="brain_planner", phase="llm", fast=False)
         flow_agents = {c.agent for c in (flow_cards or [])}
         plan = self._validate(plan, set(agent_registry.keys()), flow_agents)
         logger.info(

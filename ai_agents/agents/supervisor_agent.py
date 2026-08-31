@@ -31,6 +31,7 @@ from ai_agents.utils.messages import (
 )
 from ai_agents.context.focus import format_focus_for_prompt
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.utils.llm_content import coerce_to_text
 
 logger = logging.getLogger(__name__)
@@ -475,7 +476,14 @@ Rules:
         messages = sanitize_messages(messages)
 
         # No tools bound - pure text response
-        ai_message = self.llm.invoke(messages)
+        ai_message = invoke_with_trace(
+            self.llm,
+            messages,
+            operation_name="bravo_supervisor",
+            agent_name="supervisor_agent",
+            phase="llm",
+            fast=True,
+        )
 
         content = coerce_to_text(ai_message.content if hasattr(ai_message, "content") else "")
         route_to = self._extract_route(content)

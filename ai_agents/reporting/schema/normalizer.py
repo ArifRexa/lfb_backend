@@ -2,6 +2,7 @@ import logging
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 
 logger = logging.getLogger(__name__)
 
@@ -260,10 +261,17 @@ class SchemaDocumentNormalizer:
             f"Fields: {field_summary}"
         )
         try:
-            response = get_llm(fast=True).invoke([
-                SystemMessage(content=_AI_DESCRIPTION_SYSTEM),
-                HumanMessage(content=prompt),
-            ])
+            response = invoke_with_trace(
+                get_llm(fast=True),
+                [
+                    SystemMessage(content=_AI_DESCRIPTION_SYSTEM),
+                    HumanMessage(content=prompt),
+                ],
+                operation_name="nl_generate_table_description",
+                agent_name="nl_reporting",
+                phase="llm",
+                fast=True,
+            )
             return response.content.strip()
         except Exception as exc:
             logger.warning(
