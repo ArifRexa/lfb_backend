@@ -11,7 +11,8 @@ from typing import Optional
 from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import Q
-from openai import OpenAI
+from ai_agents.observability.openai_client import get_openai_client
+from ai_agents.observability.traceable import trace_llm_operation
 
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models import Order
@@ -81,7 +82,7 @@ class POTrackingService:
         api_key = getattr(settings, "OPENAI_API_KEY", None)
         if not api_key:
             raise ValueError("OPENAI_API_KEY not configured.")
-        self.client = OpenAI(api_key=api_key)
+        self.client = get_openai_client()
         self.model = "gpt-4o-mini"
 
     # ------------------------------------------------------------------
@@ -106,6 +107,7 @@ class POTrackingService:
     # Extraction
     # ------------------------------------------------------------------
 
+    @trace_llm_operation("extract_po_from_text", "po_tracking", default_provider="openai", default_model="gpt-4o-mini")
     def extract_po_from_text(
         self, subject: str, body_text: str
     ) -> VendorEmailStatusUpdate:

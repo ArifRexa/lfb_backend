@@ -8,6 +8,7 @@ from langchain_core.messages import SystemMessage, HumanMessage
 from pydantic import BaseModel
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ..state import NLReportingState
 
 logger = logging.getLogger(__name__)
@@ -116,11 +117,17 @@ def format_node(state: NLReportingState) -> dict:
 
     try:
         # max_tokens=1_000: answer (≤500 tokens) + 3 follow-ups (≤150 tokens each)
-        report: FormattedReport = (
-            get_llm(fast=True, max_tokens=1_000).with_structured_output(FormattedReport).invoke([
+        structured = get_llm(fast=True, max_tokens=1_000).with_structured_output(FormattedReport)
+        report: FormattedReport = invoke_with_trace(
+            structured,
+            [
                 SystemMessage(content=_FORMAT_SYSTEM),
                 HumanMessage(content=prompt),
-            ])
+            ],
+            operation_name="nl_format_report",
+            agent_name="nl_reporting",
+            phase="llm",
+            fast=True,
         )
         logger.info(
             "[format] OK | answer_chars=%d follow_ups=%d",

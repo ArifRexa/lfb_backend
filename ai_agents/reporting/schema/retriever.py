@@ -5,6 +5,7 @@ from pgvector.django import CosineDistance
 from langchain_core.messages import SystemMessage, HumanMessage
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from .embeddings import EmbeddingService
 from .relationship_graph import expand_with_neighbors
 
@@ -39,10 +40,18 @@ def decompose_question(question: str) -> list[str]:
     """
     try:
         # max_tokens=300: list of 3-4 short strings + Anthropic tool-call wrapper overhead
-        result = get_llm(fast=True, max_tokens=300).with_structured_output(SubQueryDecomposition).invoke([
-            SystemMessage(content=_DECOMPOSE_SYSTEM),
-            HumanMessage(content=question),
-        ])
+        structured = get_llm(fast=True, max_tokens=300).with_structured_output(SubQueryDecomposition)
+        result = invoke_with_trace(
+            structured,
+            [
+                SystemMessage(content=_DECOMPOSE_SYSTEM),
+                HumanMessage(content=question),
+            ],
+            operation_name="nl_decompose_question",
+            agent_name="nl_reporting",
+            phase="llm",
+            fast=True,
+        )
         return result.sub_queries[:4]
     except Exception as exc:
         logger.warning("Question decomposition failed: %s", exc)

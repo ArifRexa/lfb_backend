@@ -148,14 +148,22 @@ class EmailDigestService:
         )
 
         from ai_agents.agents.base import get_llm  # lazy import — avoids circular dep
+        from ai_agents.observability.invoke import invoke_with_trace
         llm = get_llm(fast=True, max_tokens=500)
         structured_llm = llm.with_structured_output(EmailDigestOutput)
 
         try:
-            result: EmailDigestOutput = structured_llm.invoke([
-                SystemMessage(content=_DIGEST_SYSTEM_PROMPT),
-                HumanMessage(content=user_message),
-            ])
+            result: EmailDigestOutput = invoke_with_trace(
+                structured_llm,
+                [
+                    SystemMessage(content=_DIGEST_SYSTEM_PROMPT),
+                    HumanMessage(content=user_message),
+                ],
+                operation_name="email_digest",
+                agent_name="email_digest",
+                phase="llm",
+                fast=True,
+            )
         except Exception:
             logger.exception("EmailDigestService LLM call failed for '%s'", subject)
             return DigestResult(

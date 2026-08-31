@@ -1,0 +1,19 @@
+{
+  "name": "vendor_po",
+  "description": "Story 1 — ThinkThreads confirms PO ship date",
+  "transcript_text": "[8:12 ThinkThreads Rep] Yeah, we'll have PO-087 out by Friday.",
+  "extraction_items": [
+    {
+      "statement": "Vendor confirms PO-087 shipping Friday",
+      "speaker": "ThinkThreads Rep",
+      "timestamp": "8:12",
+      "action_type": "vendor_confirmation",
+      "reference_text": "PO-087",
+      "extraction_confidence": 0.9
+    }
+  ],
+  "expected_top_matches": [
+    {"reference_text": "PO-087", "app_label": "purchase_order", "content_type": "order"}
+  ],
+  "zero_items_expected": false
+}

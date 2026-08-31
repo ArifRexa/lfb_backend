@@ -25,6 +25,7 @@ from langchain_core.messages import (
 )
 
 from ai_agents.schemas.comprehensive_extraction import ComprehensiveProjectExtraction
+from ai_agents.observability.invoke import invoke_with_trace
 
 
 class ProjectCreationService:
@@ -154,13 +155,20 @@ For client information, only extract if the user explicitly provided it."""
 
         llm_with_structure = self.llm.with_structured_output(ComprehensiveProjectExtraction)
 
-        return llm_with_structure.invoke([
+        return invoke_with_trace(
+            llm_with_structure,
+            [
             SystemMessage(
                 content="You are a professional project information extraction specialist. "
                 "Extract complete, accurate information from conversations."
             ),
             HumanMessage(content=extraction_prompt),
-        ])
+        ],
+            operation_name="extract_project_data",
+            agent_name="project_creator",
+            phase="llm",
+            fast=False,
+        )
 
     # -------------------------------------------------------------------------
     # HTML Brief Generation
@@ -220,14 +228,21 @@ REQUIRED SECTIONS:
 
 Generate the complete HTML brief now:"""
 
-            response = self.llm.invoke([
-                SystemMessage(
-                    content="You are a professional project brief writer creating detailed HTML documents. "
-                    "Output ONLY clean HTML content (NO DOCTYPE, html, head, body, style tags). "
-                    "USE <table> for product specifications. USE <ul>/<li> for requirements."
-                ),
-                HumanMessage(content=brief_prompt),
-            ])
+            response = invoke_with_trace(
+                self.llm,
+                [
+                    SystemMessage(
+                        content="You are a professional project brief writer creating detailed HTML documents. "
+                        "Output ONLY clean HTML content (NO DOCTYPE, html, head, body, style tags). "
+                        "USE <table> for product specifications. USE <ul>/<li> for requirements."
+                    ),
+                    HumanMessage(content=brief_prompt),
+                ],
+                operation_name="generate_project_brief_html",
+                agent_name="project_creator",
+                phase="llm",
+                fast=False,
+            )
 
             html_content = response.content if hasattr(response, "content") else str(response)
             html_content = self._clean_html_content(html_content)
@@ -345,10 +360,17 @@ Generate the complete HTML brief now:"""
                 "No bullet points, no formatting."
             )
 
-            response = self.llm.invoke([
-                SystemMessage(content="Write a brief 2-4 sentence project summary. Plain text only."),
-                HumanMessage(content=prompt),
-            ])
+            response = invoke_with_trace(
+                self.llm,
+                [
+                    SystemMessage(content="Write a brief 2-4 sentence project summary. Plain text only."),
+                    HumanMessage(content=prompt),
+                ],
+                operation_name="generate_project_description",
+                agent_name="project_creator",
+                phase="llm",
+                fast=False,
+            )
 
             description = response.content if hasattr(response, "content") else str(response)
             description = description.replace("**", "").replace("*", "").strip()

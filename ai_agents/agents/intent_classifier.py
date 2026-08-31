@@ -7,6 +7,7 @@ import logging
 from typing import List
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.schemas.plan import IntentClassification
 
 logger = logging.getLogger(__name__)
@@ -50,7 +51,14 @@ class IntentClassifier:
             f"User query:\n{query}"
         )
         try:
-            result = self.structured.invoke(prompt)
+            result = invoke_with_trace(
+                self.structured,
+                prompt,
+                operation_name="bravo_classify_intent",
+                agent_name="intent_classifier",
+                phase="llm",
+                fast=True,
+            )
             logger.debug(
                 "[intent_classifier] complexity=%s domains=%s",
                 result.complexity,

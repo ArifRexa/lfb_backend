@@ -1,0 +1,7 @@
+{
+  "name": "social_informal",
+  "description": "Spec §10 zero-is-valid — casual social meeting",
+  "transcript_text": "[0:00 Andy] How was your weekend?\n[2:00 Jana] Pretty good, kids had a soccer game.\n[5:00 Andy] Nice weather out there.",
+  "extraction_items": [],
+  "zero_items_expected": true
+}

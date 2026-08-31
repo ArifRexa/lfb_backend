@@ -11,6 +11,8 @@ from celery import shared_task
 from django.db.models import Q
 from django.utils import timezone
 
+from ai_agents.observability.celery_trace import trace_celery_llm_task
+
 logger = logging.getLogger(__name__)
 
 
@@ -20,6 +22,7 @@ logger = logging.getLogger(__name__)
     max_retries=3,
     default_retry_delay=300,  # 5 minutes
 )
+@trace_celery_llm_task("celery_slack_project_task", "slack_project_task")
 def run_slack_project_task_agent_task(self):
     """
     Main Celery task to analyze Slack messages for all active projects.
@@ -272,6 +275,7 @@ def run_slack_project_task_agent_task(self):
     max_retries=2,
     default_retry_delay=60,  # 1 minute
 )
+@trace_celery_llm_task("celery_product_order_gen", "product_order_generator")
 def generate_product_order_from_project_task(self, project_id: int):
     """
     Celery task to automatically generate products and sales orders from a project.

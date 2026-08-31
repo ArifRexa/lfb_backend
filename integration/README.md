@@ -71,10 +71,15 @@ Base prefix is this app mount path (for example `/api/v1/integration`).
   - `POST /gmail/reprocess-billing-email/{billing_email_id}`: resets and requeues one billing record.
   - `GET /gmail/service-account/status`: service-account status snapshot.
   - `POST /gmail/service-account/setup-watch`: manual watch setup for service account config.
-- Fireflies endpoints
+- Fireflies endpoints (legacy intake / action-item pipeline)
   - `POST /fireflies/webhook/`: public webhook that queues transcript fetch/processing.
   - `GET /fireflies/meetings`: lists stored meetings.
   - `GET /fireflies/meetings/{meeting_id}`: fetches meeting by `fireflies_id` or DB ID.
+- **Fireflies Context Injection** (Bravo — separate from intake above; staff-only, under `ai_agents`)
+  - Base: `/v1/ai-agents/fireflies-context/` (see `docs/august/2026-08-20-fireflies-context-frontend-integration.md`)
+  - Suggestions, attach-link, dismiss, upload-markdown, injections list/detail/extract/scope/rematch/apply/retain, library list/search
+  - Models: `FirefliesContextInjection`, `FirefliesMeetingParticipantIndex`, `FirefliesContextSuggestionDismissal` in `integration/models/fireflies_context.py`
+  - Celery: `integration.index_fireflies_participants`, `integration.extract_fireflies_context_injection`
 
 ## Important models and relationships
 

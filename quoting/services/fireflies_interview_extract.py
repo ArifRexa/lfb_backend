@@ -329,10 +329,16 @@ def _extract_answers_from_transcript_block(transcript_block: str) -> dict[str, A
 
     try:
         from ai_agents.agents.base import get_llm
+        from ai_agents.observability.invoke import invoke_with_trace
 
         llm = get_llm(fast=True, temperature=0.1, max_tokens=4000)
-        response = llm.invoke(
-            [SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=human)]
+        response = invoke_with_trace(
+            llm,
+            [SystemMessage(content=_SYSTEM_PROMPT), HumanMessage(content=human)],
+            operation_name="fireflies_interview_extract",
+            agent_name="fireflies_interview",
+            phase="llm",
+            fast=True,
         )
         parsed = _parse_llm_json_object(response.content)
     except Exception as exc:

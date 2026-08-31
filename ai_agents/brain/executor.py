@@ -23,6 +23,9 @@ from typing import Any, Dict, List, Optional
 from asgiref.sync import sync_to_async
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
+from ai_agents.observability.invoke import invoke_with_trace
+from ai_agents.observability.invoke import invoke_with_trace
 from ai_agents.brain.schemas import BrainPlan, BrainStep, StepResult
 from ai_agents.orchestrator.summarizer import summarize_for_context
 from ai_agents.tools._scope import reset_acting_user, set_acting_user
@@ -297,7 +300,16 @@ class BrainExecutor:
         met, reason = False, "could not evaluate the condition"
         try:
             llm = get_llm(fast=True, temperature=0.0, max_tokens=200)
-            resp = await sync_to_async(llm.invoke)(prompt)
+            resp = await sync_to_async(
+                lambda: invoke_with_trace(
+                    llm,
+                    prompt,
+                    operation_name="brain_evaluate_condition",
+                    agent_name="brain_executor",
+                    phase="llm",
+                    fast=True,
+                )
+            )()
             text = coerce_to_text(resp.content if hasattr(resp, "content") else resp)
             data = self._parse_json_obj(text)
             met = bool(data.get("met", False))
@@ -368,7 +380,16 @@ class BrainExecutor:
             # stronger model with room to reason (cost is not the constraint;
             # answer quality is). Parallel gathering already bought back the time.
             llm = get_llm(fast=False, temperature=0.2, max_tokens=1500)
-            resp = await sync_to_async(llm.invoke)(prompt)
+            resp = await sync_to_async(
+                lambda: invoke_with_trace(
+                    llm,
+                    prompt,
+                    operation_name="brain_synthesize",
+                    agent_name="brain_executor",
+                    phase="llm",
+                    fast=False,
+                )
+            )()
 
             text = coerce_to_text(resp.content if hasattr(resp, "content") else resp)
             return (text or "").strip() or joined

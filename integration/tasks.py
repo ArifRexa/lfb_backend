@@ -11,6 +11,7 @@ from celery import shared_task
 from django.utils import timezone
 
 from integration.models.fireflies import FirefliesMeeting
+from ai_agents.observability.celery_trace import trace_celery_llm_task
 
 logger = logging.getLogger(__name__)
 
@@ -446,6 +447,7 @@ def fetch_emails_for_sender_task(
 
 
 @shared_task(name="integration.process_email_with_ai")
+@trace_celery_llm_task("celery_process_email_ai", "email_pipeline")
 def process_email_with_ai_task(email_id: int):
     """
     Process a Gmail email with AI:
@@ -964,6 +966,7 @@ def process_pending_billing_emails_task():
 
 
 @shared_task(name="integration.process_po_tracking_from_email")
+@trace_celery_llm_task("celery_po_tracking", "po_tracking")
 def process_po_tracking_from_email_task(email_id: int):
     """
     Check if an incoming email is from a vendor and contains a PO status update.
@@ -1443,6 +1446,7 @@ def renew_gmail_watches_task():
 
 
 @shared_task(name="integration.process_order_intake")
+@trace_celery_llm_task("celery_order_intake", "order_intake")
 def process_order_intake_task(fireflies_meeting_id: int):
     """
     Process Fireflies meeting transcript for order intake.
@@ -1508,6 +1512,58 @@ def process_order_intake_task(fireflies_meeting_id: int):
 # ============================================================================
 
 
+@shared_task(name="integration.index_fireflies_participants")
+def index_fireflies_participants_task(meeting_id: int):
+    """
+    Index meeting participants against Scout entities for proactive suggestions.
+    """
+    from integration.services.fireflies_participant_index import (
+        FirefliesParticipantIndexService,
+    )
+
+    logger.info(
+        "Starting Celery task: index_fireflies_participants for meeting_id=%s",
+        meeting_id,
+    )
+    try:
+        indexed = FirefliesParticipantIndexService.index_meeting(meeting_id)
+        return {"status": "success", "indexed": indexed}
+    except Exception as e:
+        logger.error(
+            "Failed to index Fireflies participants for meeting %s: %s",
+            meeting_id,
+            e,
+            exc_info=True,
+        )
+        return {"status": "error", "error": str(e)}
+
+
+@shared_task(name="integration.extract_fireflies_context_injection")
+def extract_fireflies_context_injection_task(injection_id: int):
+    """
+    Run Phase 2 pipeline: LLM extraction, object matching, action proposals.
+    """
+    from ai_agents.services.fireflies_context_pipeline import (
+        FirefliesContextPipelineService,
+    )
+
+    logger.info(
+        "Starting Celery task: extract_fireflies_context_injection for injection_id=%s",
+        injection_id,
+    )
+    try:
+        result = FirefliesContextPipelineService.process_injection(injection_id)
+        return result
+    except Exception as e:
+        logger.error(
+            "Failed Fireflies context extraction for injection %s: %s",
+            injection_id,
+            e,
+            exc_info=True,
+        )
+        return {"status": "error", "error": str(e)}
+
+
 @shared_task(name="integration.process_fireflies_webhook")
 def process_fireflies_webhook_task(
     meeting_id: str, client_reference_id: Optional[str] = None
@@ -1522,7 +1578,6 @@ def process_fireflies_webhook_task(
     """
     from integration.models import FirefliesMeeting, FirefliesUserConfig
     from integration.services import FirefliesService
-    from user.models import User
 
     logger.info(
         f"Starting Celery task: process_fireflies_webhook for meeting_id={meeting_id}"
@@ -1579,30 +1634,15 @@ def process_fireflies_webhook_task(
 
         parsed = FirefliesService.parse_transcript_data(transcript_data)
 
-        meeting.title = parsed.get("title")
-        meeting.meeting_date = parsed.get("meeting_date")
-        meeting.meeting_url = parsed.get("meeting_url")
-        meeting.duration_minutes = parsed.get("duration_minutes")
-        meeting.transcript_text = parsed.get("transcript_text")
-        meeting.transcript_json = parsed.get("transcript_json")
-        meeting.summary = parsed.get("summary")
-        meeting.action_items = parsed.get("action_items")
-        meeting.questions = parsed.get("questions")
-        meeting.topics = parsed.get("topics")
-        meeting.participants = parsed.get("participants")
-        meeting.organizer_email = parsed.get("organizer_email")
-        meeting.recording_url = parsed.get("recording_url")
+        from integration.services.fireflies_meeting_persistence import (
+            save_meeting_from_parsed_data,
+        )
 
-        organizer_email = meeting.organizer_email
-        recorded_by = None
-        if organizer_email:
-            recorded_by = User.objects.filter(
-                email__iexact=organizer_email, is_active=True
-            ).first()
-            if recorded_by:
-                meeting.recorded_by = recorded_by
-
+        save_meeting_from_parsed_data(meeting, parsed)
+        recorded_by = meeting.recorded_by
         meeting.save()
+
+        index_fireflies_participants_task.delay(meeting.id)
 
         logger.info(
             f"Meeting {meeting_id} saved to DB: title={meeting.title}, "
@@ -1695,6 +1735,7 @@ def _create_intake_badges_for_meeting(meeting, recorded_by):
 
 
 @shared_task(name="integration.extract_meeting_action_items")
+@trace_celery_llm_task("celery_fireflies_extract", "fireflies_extraction")
 def extract_meeting_action_items_task(meeting_id: int):
     """
     Extract action items from a Fireflies meeting transcript using LLM.

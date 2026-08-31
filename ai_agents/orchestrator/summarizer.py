@@ -11,6 +11,9 @@ from typing import Optional
 from django.core.cache import cache
 
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
+from ai_agents.observability.metadata import resolve_model, resolve_provider
+from ai_agents.observability.traceable import tag_cache_hit
 
 logger = logging.getLogger(__name__)
 
@@ -47,11 +50,23 @@ def summarize_for_context(
         cached: Optional[str] = cache.get(key)
         if cached is not None:
             logger.debug("[summarizer] cache hit %s", key[-8:])
+            tag_cache_hit(
+                "bravo_summarize_llm",
+                resolve_model(fast=True),
+                provider=resolve_provider(),
+            )
             return cached
 
     try:
         llm = get_llm(fast=True, temperature=0.0, max_tokens=max_tokens)
-        result = llm.invoke(f"{SYSTEM_PROMPT}\n\nAGENT OUTPUT:\n{text}")
+        result = invoke_with_trace(
+            llm,
+            f"{SYSTEM_PROMPT}\n\nAGENT OUTPUT:\n{text}",
+            operation_name="bravo_summarize",
+            agent_name="summarizer",
+            phase="llm",
+            fast=True,
+        )
         summary = getattr(result, "content", str(result)).strip()
     except Exception as exc:
         logger.warning("[summarizer] LLM failed, returning truncated input: %s", exc)

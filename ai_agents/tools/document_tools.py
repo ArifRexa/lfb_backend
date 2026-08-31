@@ -27,6 +27,8 @@ import magic
 from openai import OpenAI
 from django.conf import settings
 
+from ai_agents.observability.openai_client import get_openai_client
+
 
 class AnalyzeImageInput(BaseModel):
     """Input schema for AnalyzeImageTool."""
@@ -68,7 +70,7 @@ class AnalyzeImageTool(BaseTool):
         """Execute the tool."""
         try:
             # Initialize OpenAI client
-            client = OpenAI(api_key=settings.OPENAI_API_KEY)
+            client = get_openai_client()
 
             # Resize and encode image
             image_data = self._prepare_image(file_path)
@@ -230,7 +232,7 @@ class ExtractPDFTextTool(BaseTool):
 
             # If summarization requested, use OpenAI
             if summarize and full_text:
-                client = OpenAI(api_key=settings.OPENAI_API_KEY)
+                client = get_openai_client()
 
                 # Truncate if too long (save tokens)
                 max_chars = 10000
@@ -339,7 +341,7 @@ class ExtractDocumentTextTool(BaseTool):
 
             # Analyze with OpenAI if substantial content
             if len(text) > 100:
-                client = OpenAI(api_key=settings.OPENAI_API_KEY)
+                client = get_openai_client()
 
                 # Truncate for analysis
                 text_for_analysis = text[:8000]

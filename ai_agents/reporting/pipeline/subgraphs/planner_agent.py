@@ -14,6 +14,7 @@ from typing import Literal
 
 from langchain_core.messages import SystemMessage, HumanMessage
 from ai_agents.agents.base import get_llm
+from ai_agents.observability.invoke import invoke_with_trace
 from langgraph.graph import StateGraph, START, END
 from pydantic import BaseModel
 
@@ -77,10 +78,17 @@ def draft_plan_node(state: PlannerAgentState) -> dict:
         f"Database Schema:\n{state['schema_context']}"
     )
     try:
-        response = get_llm(fast=False).invoke([
-            SystemMessage(content=_PLAN_SYSTEM),
-            HumanMessage(content=prompt),
-        ])
+        response = invoke_with_trace(
+            get_llm(fast=False),
+            [
+                SystemMessage(content=_PLAN_SYSTEM),
+                HumanMessage(content=prompt),
+            ],
+            operation_name="nl_draft_plan",
+            agent_name="nl_reporting",
+            phase="llm",
+            fast=False,
+        )
         plan = response.content.strip()
         logger.info(
             "[planner:draft] OK | plan_chars=%d plan_preview=%r",
@@ -105,11 +113,17 @@ def identify_gaps_node(state: PlannerAgentState) -> dict:
         f"Schema context available:\n{state['schema_context'][:8000]}"
     )
     try:
-        analysis: GapAnalysis = (
-            get_llm(fast=True).with_structured_output(GapAnalysis).invoke([
+        structured = get_llm(fast=True).with_structured_output(GapAnalysis)
+        analysis: GapAnalysis = invoke_with_trace(
+            structured,
+            [
                 SystemMessage(content=_GAP_SYSTEM),
                 HumanMessage(content=prompt),
-            ])
+            ],
+            operation_name="nl_identify_gaps",
+            agent_name="nl_reporting",
+            phase="llm",
+            fast=True,
         )
         gaps = analysis.missing_tables if analysis.has_gaps else []
         logger.info(
