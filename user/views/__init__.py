@@ -156,6 +156,7 @@ class UserViewSet(BaseModelViewSet):
                 "service_markup_type",
                 "revenue_type",
                 "company",
+                "is_active"
             )
         )
         qs = self.filter_queryset(qs)
