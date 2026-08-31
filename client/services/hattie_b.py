@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from collections import defaultdict
-from typing import Iterable
+from typing import Iterable, Literal
 
 import pandas as pd
 from django.db import transaction
@@ -63,7 +63,13 @@ def get_clients_mapped_by_toast_store_identifier():
     return clients_mapped_by_toast_store_identifier
 
 
-def get_products_in_inventory(toast_product_identifiers: Iterable[str]) -> dict:
+def get_products_in_inventory(
+    toast_product_identifiers: Iterable[str] = [],
+    product_ids: Iterable[int] = [],
+    by_key: Literal[
+        "toast_product_identifier", "product_id"
+    ] = "toast_product_identifier",
+) -> dict:
     """Look up Hattie B finished products by Toast product identifier.
 
     Filters company-scoped ``FinishedProduct`` rows whose
@@ -83,12 +89,18 @@ def get_products_in_inventory(toast_product_identifiers: Iterable[str]) -> dict:
     Note:
         If multiple products share the same toast identifier, the last row wins.
     """
+
+    q = Q()
+
+    if product_ids:
+        q |= Q(id__in=product_ids)
+    if toast_product_identifiers:
+        q |= Q(additional_info__toast_product_identifier__in=toast_product_identifiers)
+
     products_in_inventory = (
         FinishedProduct.objects.filter(is_active=True)
         .filter(Q(company_id=company_id) | Q(client__company_id=company_id))
-        .filter(
-            additional_info__toast_product_identifier__in=toast_product_identifiers,
-        )
+        .filter(q)
         .values(
             "id",
             "minimum_order_quantity",
@@ -102,10 +114,11 @@ def get_products_in_inventory(toast_product_identifiers: Iterable[str]) -> dict:
         )
         .annotate(in_hands_quantity=Sum("inventory_locations__quantity"))
     )
-    mapped_products_by_toast_product_identifier = {
-        i.pop("toast_product_identifier"): {**i} for i in products_in_inventory
-    }
-    return mapped_products_by_toast_product_identifier
+    if by_key == "toast_product_identifier":
+        return {i.pop("toast_product_identifier"): {**i} for i in products_in_inventory}
+    elif by_key == "product_id":
+        return {i.pop("id"): {**i} for i in products_in_inventory}
+    return {}
 
 
 def _quantity_value(value) -> float:
@@ -218,8 +231,40 @@ def _build_suggestion_quantity(
     return quantity_suggested, quantity_suggested
 
 
+def build_restock_suggestions_for_deficit_data(deficit_df: pd.DataFrame):
+    from client.schemas import RestockSuggestionItem
+    from client.services.hattie_b import get_products_in_inventory
+
+    deficit_df.dropna(subset=["product_id"], inplace=True)
+
+    products_in_inventory = get_products_in_inventory(
+        product_ids=deficit_df["product_id"].tolist(), by_key="product_id"
+    )
+    result = []
+
+    for i in deficit_df.to_dict(orient="records"):
+        if i.get("deficit", 0) > 0:
+            inventory_product = products_in_inventory.get(i.get("product_id"), {})
+            if i.get("product_id") in products_in_inventory:
+                quantity_suggested, quantity_reserved = _build_suggestion_quantity(
+                    inventory_product,
+                    i.get("deficit", 0),
+                )
+                RestockSuggestionItem(
+                    toast_product_identifier=i.get("toast_product_identifier", ""),
+                    quantity_suggested=quantity_suggested,
+                    product_id=i.get("product_id"),
+                    product_name=inventory_product.get("name", ""),
+                    quantity_sold=0,
+                    quantity_reserved=quantity_reserved,
+                )
+    return result
+
+
 def build_restock_suggestions_for_current_data(
-    df: pd.DataFrame, skipped_toast_product_identifiers: list[str] = []
+    df: pd.DataFrame,
+    deficit_df: pd.DataFrame | None = None,
+    skipped_toast_product_identifiers: list[str] = [],
 ):
     """
     Returns a dictionary of client user ids mapped to a dictionary of product information.
@@ -270,71 +315,6 @@ def build_restock_suggestions_for_current_data(
             ).append(suggestion_data)
 
     return by_store
-
-
-# def build_restock_suggestions_for_old_data():
-#     qs = (
-#         RestockSuggestion.objects.filter(
-#             status=RestockSuggestionStatusChoices.REJECTED,
-#             client__company_id=company_id,
-#         )
-#         .alias(
-#             rn=Window(
-#                 expression=RowNumber(),
-#                 partition_by=[F("client_id")],
-#                 order_by=[
-#                     F("rejected_at").desc(nulls_last=True),
-#                     F("id").desc(),
-#                 ],
-#             )
-#         )
-#         .filter(rn=1)
-#     )
-
-#     old_by_client = defaultdict(list)
-#     for client_id, items in qs.values_list("client_id", "items").iterator():
-#         old_by_client[client_id].extend(RestockSuggestionItem(**item) for item in items)
-#     return old_by_client
-
-
-# def merge_restock_suggestions_for_current_and_old_data(
-#     new_restock_suggestions: dict[int, list[RestockSuggestionItem]],
-#     old_restock_suggestions: dict[int, list[RestockSuggestionItem]],
-# ):
-
-#     merged_by_client = {}
-
-#     client_ids = set(new_restock_suggestions) | set(old_restock_suggestions)
-
-#     for client_id in client_ids:
-#         combined = list(new_restock_suggestions.get(client_id) or []) + list(
-#             old_restock_suggestions.get(client_id) or []
-#         )
-#         deficit_df = get_deficit_quantity_df_for_client(client_id)
-
-#         grouped = {}
-#         for item in combined:
-#             key = item.toast_product_identifier.strip()
-#             if key not in grouped:
-#                 grouped[key] = item.model_copy(deep=True)
-#             else:
-#                 entry = grouped[key]
-#                 qty_suggested = entry.quantity_suggested
-#                 quantity_deficit = get_deficit_quantity_for_item(
-#                     deficit_df, client_id, entry.toast_product_identifier
-#                 )
-#                 if quantity_deficit is not None:
-#                     if quantity_deficit < 0:
-#                         qty_suggested = 0
-#                         entry.is_active = False
-#                     else:
-#                         qty_suggested = entry.quantity_sold + quantity_deficit
-
-#                 entry.quantity_suggested = qty_suggested
-#                 entry.quantity_accepted = qty_suggested
-
-#         merged_by_client[client_id] = RestockSuggestionItemList(list(grouped.values()))
-#     return merged_by_client
 
 
 def load_compound_restock_suggestions_with_product_information(
@@ -413,6 +393,13 @@ def load_compound_restock_suggestions_with_product_information(
             copy.quantity_accepted = accepted
             copy.gross_amount = item.gross_amount
             enriched.append(copy)
+
+        deficit_suggestions = build_restock_suggestions_for_deficit_data(
+            deficit_df_for_client
+        )
+
+        if deficit_suggestions:
+            enriched.extend(deficit_suggestions)
 
         if enriched:
             result[client_id] = RestockSuggestionItemList(enriched)
@@ -502,12 +489,29 @@ def get_deficit_quantity_df_for_client(client_id: int | None = None):
 
 
 def get_deficit_quantity_for_item(deficit_df, client_id, toast_product_identifier):
-    vals = deficit_df.loc[
-        (deficit_df["client_id"] == client_id)
-        & (deficit_df["toast_product_identifier"] == toast_product_identifier),
-        "deficit",
-    ]
-    return vals.iloc[0] if len(vals) else 0
+    """Look up a product deficit and consume that row from ``deficit_df``.
+
+    Finds the first row matching ``client_id`` and ``toast_product_identifier``,
+    returns its ``deficit``, then drops that row in place so the same deficit
+    cannot be applied twice.
+
+    Args:
+        deficit_df: DataFrame from ``get_deficit_quantity_df_for_client``.
+        client_id: Client user id to match.
+        toast_product_identifier: Toast product identifier to match.
+
+    Returns:
+        The matched ``deficit`` value, or ``0`` if no row matches.
+    """
+    mask = (deficit_df["client_id"] == client_id) & (
+        deficit_df["toast_product_identifier"] == toast_product_identifier
+    )
+    matched = deficit_df.loc[mask]
+    if matched.empty:
+        return 0
+    value = matched["deficit"].iloc[0]
+    deficit_df.drop(matched.index, inplace=True)
+    return value
 
 
 def create_restock_suggestions_from_pmix_data(

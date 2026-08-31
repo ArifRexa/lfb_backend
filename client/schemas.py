@@ -21,8 +21,8 @@ class RestockSuggestionItem(BaseModel):
     toast_product_identifier: str = ""
     product_id: int | None = None
     product_name: str = ""
-    quantity_sold: int = 0
-    quantity_suggested: int = 0
+    quantity_sold: int | None = 0
+    quantity_suggested: int | None = 0
     quantity_accepted: int = 0
     image: str | None = None
     minimum_order_quantity: int | None = 0
