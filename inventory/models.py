@@ -305,7 +305,7 @@ class Product(ModelMixin):
 
     company = models.ForeignKey(
         "client.Company",
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name="products",
         blank=True,
         null=True,
@@ -313,7 +313,7 @@ class Product(ModelMixin):
     )
     client = models.ForeignKey(
         ClientUser,
-        on_delete=models.CASCADE,
+        on_delete=models.SET_NULL,
         related_name="products",
         blank=True,
         null=True,
