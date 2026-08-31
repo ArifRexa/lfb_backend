@@ -249,18 +249,22 @@ def build_restock_suggestions_for_current_data(
             ):
                 continue
             qty = stats.get("quantity")
-            if pd.isna(qty) or qty <= 0:
-                continue
 
-            qty = int(qty)
-
+            try:
+                qty = int(qty)
+            except (TypeError, ValueError):
+                qty = 0
             suggestion_data = RestockSuggestionItem(
                 toast_product_identifier=item_name,
                 quantity_sold=qty,
-                quantity_suggested=qty,
-                quantity_accepted=qty,
                 gross_amount=stats.get("gross"),
             )
+            if pd.isna(qty) or qty <= 0:
+                suggestion_data.is_active = False
+                suggestion_data.reject_reason = "out_of_stock"
+            else:
+                suggestion_data.quantity_suggested = qty
+                suggestion_data.quantity_accepted = qty
             by_store.setdefault(
                 (clients_mapped_by_toast_store_identifier.get(store_name)), []
             ).append(suggestion_data)
@@ -381,6 +385,7 @@ def load_compound_restock_suggestions_with_product_information(
             if quantity_deficit_for_old_rs is not None:
                 if quantity_deficit_for_old_rs < 0:
                     copy.is_active = False
+                    copy.reject_reason = "overstock"
                     quantity_suggested = 0
                 else:
                     quantity_suggested = (
@@ -415,10 +420,11 @@ def load_compound_restock_suggestions_with_product_information(
     return result
 
 
-def get_deficit_quantity_df_for_client(client_id: int):
+def get_deficit_quantity_df_for_client(client_id: int | None = None):
+    q = Q(client_id=client_id) if client_id else Q()
 
     rows = []
-    for rs in RestockSuggestion.objects.filter(client_id=client_id).values(
+    for rs in RestockSuggestion.objects.filter(q).values(
         "items", "client_id", "status"
     ):
         for item in rs["items"] or []:

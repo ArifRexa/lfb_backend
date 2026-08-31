@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field, RootModel, model_validator
 
 
@@ -30,6 +32,7 @@ class RestockSuggestionItem(BaseModel):
         default=0.0, description="The gross amount of the product sales"
     )
     is_active: bool = True
+    reject_reason: Literal["out_of_stock", "client_rejected", "overstock"] | None = None
 
     @model_validator(mode="before")
     @classmethod

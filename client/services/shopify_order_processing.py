@@ -135,10 +135,10 @@ def create_co_from_shopify_order(
 
     shipping_address = order.get("shipping_address", {})
     shipping_address_name = f"{shipping_address.get('first_name', '')} {shipping_address.get('last_name', '')}".strip()
-    
+
     Task.objects.filter(pk=task.pk).update(
         customer_order=co,
-        name=f"Shopify: #{shopify_order_number} - {shipping_address_name}- {co.code}",
+        name=f"Shopify: #{shopify_order_number} - {shipping_address_name} - {co.code}",
         description=f"Shopify Order Number: {shopify_order_number}",
     )
     COItem.objects.bulk_create(co_items)

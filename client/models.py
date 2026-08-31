@@ -691,7 +691,16 @@ class Order(ModelMixin):
 
     @property
     def subtotal(self) -> Decimal:
-        return sum((item.amount for item in self.items.all()), start=Decimal("0"))
+        catalog_total = sum((item.amount for item in self.items.all()), start=Decimal("0"))
+        custom_total = sum(
+            (
+                Decimal(str(item["unit_price"])) * item.get("quantity", 0)
+                for item in (self.custom_items or [])
+                if item.get("unit_price") is not None
+            ),
+            start=Decimal("0"),
+        )
+        return catalog_total + custom_total
 
     def can_activate(self):
         """
