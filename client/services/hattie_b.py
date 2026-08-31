@@ -519,12 +519,12 @@ def create_restock_suggestions_from_pmix_data(
     reservation_deltas: dict[int, int] = defaultdict(int)
     restock_suggestions = []
 
-    # try:
-    #     # pull Shopify inventory quantities to get the most up to date shopify inventory
-    #     if load_shopify_inventory:
-    #         pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
-    # except Exception as e:
-    #     logger.error(f"Error pulling shopify inventory: {e}")
+    try:
+        # pull Shopify inventory quantities to get the most up to date shopify inventory
+        if load_shopify_inventory:
+            pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
+    except Exception as e:
+        logger.error(f"Error pulling shopify inventory: {e}")
 
     new_restock_suggestions = build_restock_suggestions_for_current_data(
         df, skip_items
