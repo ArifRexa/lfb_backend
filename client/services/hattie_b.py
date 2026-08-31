@@ -578,6 +578,7 @@ def create_restock_suggestions_from_pmix_data(
             for product in products:
                 product.reserved_quantity += reservation_deltas[product.id]
             FinishedProduct.objects.bulk_update(products, ["reserved_quantity"])
+        logger.info(f"Created {len(restock_suggestions)} restock suggestions")
 
     return restock_suggestions
 

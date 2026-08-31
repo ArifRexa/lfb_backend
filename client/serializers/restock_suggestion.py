@@ -151,4 +151,4 @@ class SalesReportUploadSerializer(serializers.Serializer):
     def create(self, validated_data):
         uploaded_file = validated_data["file"]
         created_data = hattie_b_create_restock_suggestions_from_pmix_csv(uploaded_file)
-        return RestockSuggestionSerializer(created_data, many=True).data
+        return RestockSuggestionListSerializer(created_data, many=True).data
