@@ -378,7 +378,8 @@ def load_compound_restock_suggestions_with_product_information(
                 )
                 if quantity_suggested is None:
                     copy.is_active = False
-                    quantity_reserved = 0
+                    copy.quantity_reserved = 0
+                    copy.reject_reason = "out_of_stock"
 
             copy.product_id = matched_product.get("id")
             copy.product_name = matched_product.get(
