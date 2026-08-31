@@ -250,14 +250,19 @@ def build_restock_suggestions_for_deficit_data(deficit_df: pd.DataFrame):
                     inventory_product,
                     i.get("deficit", 0),
                 )
-                RestockSuggestionItem(
-                    toast_product_identifier=i.get("toast_product_identifier", ""),
-                    quantity_suggested=quantity_suggested,
-                    product_id=i.get("product_id"),
-                    product_name=inventory_product.get("name", ""),
-                    quantity_sold=0,
-                    quantity_reserved=quantity_reserved,
-                )
+                if quantity_suggested is not None and quantity_suggested > 0:
+                    result.append(
+                        RestockSuggestionItem(
+                            toast_product_identifier=i.get(
+                                "toast_product_identifier", ""
+                            ),
+                            quantity_suggested=quantity_suggested,
+                            product_id=i.get("product_id"),
+                            product_name=inventory_product.get("name", ""),
+                            quantity_sold=0,
+                            quantity_reserved=quantity_reserved,
+                        )
+                    )
     return result
 
 
