@@ -476,7 +476,7 @@ class PayableBillViewSet(BaseModelViewSet):
             )
 
 
-class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
+class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet, ExportMixin):
     queryset = Invoice.objects.all().annotate(
         amount_paid=Sum("payments__amount"),
         search_code=Concat(
@@ -521,7 +521,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
     def get_queryset(self):
         qs = super().get_queryset()
 
-        if self.action not in ["list", "cross_due_date"]:
+        if self.action not in ["list", "cross_due_date", "export_xlsx"]:
             return qs.prefetch_related(
                 "task_lines",
                 "project_tracker_lines",
@@ -535,6 +535,61 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet):
                 ),
             )
         return qs
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        return super().export_xlsx(
+            request,
+            queryset=self.filter_queryset(self.get_queryset()),
+            columns=[
+                "id",
+                "search_code",
+                "name",
+                "client__name",
+                "project__name",
+                "status",
+                "bill_date",
+                "due_date",
+                "subtotal",
+                "tax_total",
+                "discount_total",
+                "total_amount",
+                "amount_paid",
+                "is_mailed",
+                "created_at",
+                "updated_at",
+            ],
+            rename_columns={
+                "id": "ID",
+                "search_code": "Code",
+                "name": "Invoice Name",
+                "client__name": "Client",
+                "project__name": "Project",
+                "status": "Status",
+                "bill_date": "Bill Date",
+                "due_date": "Due Date",
+                "subtotal": "Subtotal",
+                "tax_total": "Tax Total",
+                "discount_total": "Discount Total",
+                "total_amount": "Total Amount",
+                "amount_paid": "Amount Paid",
+                "is_mailed": "Mailed",
+                "created_at": "Created At",
+                "updated_at": "Updated At",
+            },
+            ordered_column=[
+                "id",
+                "search_code",
+                "name",
+                "client__name",
+                "project__name",
+                "status",
+                "bill_date",
+                "due_date",
+                "total_amount",
+            ],
+            filename=f"Invoices {timezone.now()}",
+        )
 
     @decorators.action(
         methods=["get"],
