@@ -311,7 +311,6 @@ def build_restock_suggestions_for_current_data(
             )
             if pd.isna(qty) or qty <= 0:
                 suggestion_data.is_active = False
-                suggestion_data.reject_reason = "out_of_stock"
             else:
                 suggestion_data.quantity_suggested = qty
                 suggestion_data.quantity_accepted = qty
@@ -384,6 +383,7 @@ def load_compound_restock_suggestions_with_product_information(
                 )
                 if quantity_suggested is None:
                     copy.is_active = False
+                    copy.reject_reason = "out_of_stock"
                     quantity_reserved = 0
 
             copy.product_id = matched_product.get("id")
