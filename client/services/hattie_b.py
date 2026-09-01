@@ -411,6 +411,17 @@ def load_compound_restock_suggestions_with_product_information(
     return result
 
 
+DEFICIT_DF_COLUMNS = [
+    "client_id",
+    "toast_product_identifier",
+    "quantity_sold_all",
+    "product_id",
+    "product_name",
+    "quantity_accepted_approved",
+    "deficit",
+]
+
+
 def get_deficit_quantity_df_for_client(client_id: int | None = None):
     q = Q(client_id=client_id) if client_id else Q()
 
@@ -431,6 +442,9 @@ def get_deficit_quantity_df_for_client(client_id: int | None = None):
                     "quantity_accepted": int(item.get("quantity_accepted") or 0),
                 }
             )
+
+    if not rows:
+        return pd.DataFrame(columns=DEFICIT_DF_COLUMNS)
 
     df = pd.DataFrame(rows)
     df["product_id"] = pd.to_numeric(df["product_id"], errors="coerce").astype("Int64")
@@ -458,38 +472,9 @@ def get_deficit_quantity_df_for_client(client_id: int | None = None):
     deficit_df["deficit"] = (
         deficit_df["quantity_sold_all"] - deficit_df["quantity_accepted_approved"]
     )
-    deficit_df = deficit_df.sort_values(
+    return deficit_df.sort_values(
         ["client_id", "deficit"], ascending=[True, False]
     )
-    deficit_df
-
-    sold = df.groupby(["client_id", "toast_product_identifier"], as_index=False).agg(
-        quantity_sold_all=("quantity_sold", "sum"),
-        product_id=("product_id", "first"),
-        product_name=("product_name", "first"),
-    )
-
-    accepted = (
-        df[df["status"] == RestockSuggestionStatusChoices.APPROVED]
-        .groupby(["client_id", "toast_product_identifier"], as_index=False)
-        .agg(quantity_accepted_approved=("quantity_accepted", "sum"))
-    )
-
-    deficit_df = sold.merge(
-        accepted,
-        on=["client_id", "toast_product_identifier"],
-        how="left",
-    )
-    deficit_df["quantity_accepted_approved"] = (
-        deficit_df["quantity_accepted_approved"].fillna(0).astype(int)
-    )
-    deficit_df["deficit"] = (
-        deficit_df["quantity_sold_all"] - deficit_df["quantity_accepted_approved"]
-    )
-    deficit_df = deficit_df.sort_values(
-        ["client_id", "deficit"], ascending=[True, False]
-    )
-    return deficit_df
 
 
 def get_deficit_quantity_for_item(deficit_df, client_id, toast_product_identifier):

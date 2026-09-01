@@ -10,7 +10,11 @@ from django.utils import timezone
 from client.constants import RestockSuggestionStatusChoices
 from client.models import RestockSuggestion
 from client.schemas import RestockSuggestionItem, RestockSuggestionItemList
-from client.services.hattie_b import create_restock_suggestions_from_pmix_data
+from client.services.hattie_b import (
+    DEFICIT_DF_COLUMNS,
+    create_restock_suggestions_from_pmix_data,
+    get_deficit_quantity_df_for_client,
+)
 from client.models import OrderItem
 from client.services.restock_suggestion import (
     create_co_order_from_restock_suggestion,
@@ -352,3 +356,27 @@ class CreateRestockSuggestionReservationTests(TestCase):
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
         self.assertEqual(_reserved_qty(created[0].items), 0)
+
+
+class GetDeficitQuantityDfForClientTests(TestCase):
+    def setUp(self):
+        _ensure_jacqueline()
+        self.client_user = _make_client_user()
+
+    def test_returns_empty_dataframe_with_expected_columns_when_no_suggestions(self):
+        deficit_df = get_deficit_quantity_df_for_client(self.client_user.pk)
+
+        self.assertTrue(deficit_df.empty)
+        self.assertEqual(list(deficit_df.columns), DEFICIT_DF_COLUMNS)
+
+    def test_get_deficit_quantity_for_item_returns_zero_on_empty_dataframe(self):
+        from client.services.hattie_b import get_deficit_quantity_for_item
+
+        deficit_df = get_deficit_quantity_df_for_client(self.client_user.pk)
+
+        self.assertEqual(
+            get_deficit_quantity_for_item(
+                deficit_df, self.client_user.pk, "some-product"
+            ),
+            0,
+        )
