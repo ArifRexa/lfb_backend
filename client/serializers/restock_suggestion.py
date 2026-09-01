@@ -122,13 +122,15 @@ class RestockSuggestionSerializer(BaseModelSerializer):
         for item in items:
             inv_product = products.get(item.get("product_id"))
             if inv_product:
+                image_url = self._get_product_image_url(inv_product)
+                item["image"] = image_url
                 item["product"] = {
                     "id": inv_product.id,
                     "name": inv_product.name,
                     "display_name": inv_product.display_name,
                     "minimum_order_quantity": inv_product.minimum_order_quantity,
                     "quantity_available": inv_product.quantity_available or 0,
-                    "image": self._get_product_image_url(inv_product),
+                    "image": image_url,
                 }
             else:
                 item["product"] = None
