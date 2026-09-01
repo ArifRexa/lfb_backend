@@ -144,3 +144,31 @@ class FirefliesContextExtractionTests(TestCase):
         mock_process.return_value = {"status": "success", "item_count": 1}
         result = FirefliesContextPipelineService.process_injection(self.injection.id)
         self.assertEqual(result["status"], "success")
+
+    def test_chunk_transcript_text_splits_long_plain_transcript(self):
+        lines = [f"Speaker {i % 3}: {'word ' * 80}{i}" for i in range(400)]
+        transcript = "\n".join(lines)
+        chunks = FirefliesContextExtractionService._chunk_transcript_text(transcript)
+        self.assertGreater(len(chunks), 1)
+        self.assertTrue(all(len(chunk) <= 13000 for chunk in chunks))
+
+    def test_parse_json_array_handles_markdown_fence(self):
+        parsed = FirefliesContextExtractionService._parse_json_array(
+            '```json\n[{"statement": "Do thing", "speaker": "A"}]\n```'
+        )
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0]["statement"], "Do thing")
+
+    def test_get_transcript_sentences_from_dict_payload(self):
+        self.meeting.transcript_json = {
+            "sentences": [
+                {"speaker_name": "Nicky", "text": "Hello", "start_time": 0},
+            ]
+        }
+        sentences = FirefliesContextExtractionService._get_transcript_sentences(self.meeting)
+        self.assertEqual(len(sentences), 1)
+        chunks = FirefliesContextExtractionService._chunk_transcript(
+            self.meeting,
+            "ignored",
+        )
+        self.assertEqual(chunks, ["[0:00 Nicky] Hello"])

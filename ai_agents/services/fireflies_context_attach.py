@@ -185,14 +185,20 @@ class FirefliesContextAttachService:
         normalized = (url or "").strip()
         if not normalized:
             return None
-        match = FIREFLIES_URL_ID_PATTERN.search(normalized)
-        if match:
-            return match.group(1)
+
         path = urlparse(normalized).path.strip("/")
         if path:
             segment = path.split("/")[-1]
             if segment and segment not in ("view", "transcript", "meetings"):
+                if "::" in segment:
+                    candidate = segment.rsplit("::", 1)[-1].strip()
+                    if candidate:
+                        return candidate
                 return segment
+
+        match = FIREFLIES_URL_ID_PATTERN.search(normalized)
+        if match:
+            return match.group(1)
         return None
 
     @classmethod

@@ -21,6 +21,7 @@ from rest_framework import status
 from rest_framework.test import APIClient
 
 from client.models import ClientProfile
+from ai_agents.services.fireflies_context_attach import FirefliesContextAttachService
 from integration.models import (
     FirefliesContextInjection,
     FirefliesContextInitiationSource,
@@ -235,6 +236,51 @@ class FirefliesContextAttachLinkTests(TestCase):
         mock_fetch.assert_called_once_with("ff-url-parse-001")
         mock_index.assert_called_once()
         mock_extract.assert_called_once()
+
+    @patch("integration.services.FirefliesService.fetch_transcript")
+    def test_meeting_url_parses_slug_with_ulid_suffix(self, mock_fetch):
+        fireflies_id = "01M150Z4CCS2HDT9Q1P2GC501A"
+        mock_fetch.return_value = {
+            "id": fireflies_id,
+            "title": "Website feedback review",
+            "date": None,
+            "meeting_link": (
+                "https://app.fireflies.ai/view/"
+                f"Website-feedback-review::{fireflies_id}"
+            ),
+            "duration": 10,
+            "transcript_url": None,
+            "host_email": None,
+            "organizer_email": self.staff.email,
+            "participants": [],
+            "speakers": [],
+            "sentences": [],
+            "summary": {
+                "action_items": [],
+                "overview": "url",
+                "short_summary": "url",
+                "topics_discussed": [],
+                "keywords": [],
+            },
+        }
+
+        response, mock_index, mock_extract = self._attach(
+            meeting_url=(
+                "https://app.fireflies.ai/view/"
+                f"Website-feedback-review::{fireflies_id}"
+            ),
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        mock_fetch.assert_called_once_with(fireflies_id)
+        mock_index.assert_called_once()
+        mock_extract.assert_called_once()
+
+    def test_parse_fireflies_id_from_url_slug_with_ulid_suffix(self):
+        parsed = FirefliesContextAttachService.parse_fireflies_id_from_url(
+            "https://app.fireflies.ai/view/Website-feedback-review::01M150Z4CCS2HDT9Q1P2GC501A"
+        )
+        self.assertEqual(parsed, "01M150Z4CCS2HDT9Q1P2GC501A")
 
     def test_from_proactive_sets_initiation_source(self):
         meeting = _make_meeting(fireflies_id="ff-attach-proactive-001")
