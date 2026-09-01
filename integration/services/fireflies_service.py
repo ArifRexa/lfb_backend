@@ -215,6 +215,17 @@ class FirefliesService:
             elif isinstance(meeting_date, (int, float)):
                 meeting_date = datetime.fromtimestamp(meeting_date / 1000)
 
+        sentence_rows = [
+            {
+                "speaker_name": sentence.get("speaker_name"),
+                "text": sentence.get("text") or "",
+                "start_time": sentence.get("start_time"),
+                "end_time": sentence.get("end_time"),
+            }
+            for sentence in sentences
+            if isinstance(sentence, dict)
+        ]
+
         return {
             "fireflies_id": transcript.get("id"),
             "title": transcript.get("title"),
@@ -224,7 +235,8 @@ class FirefliesService:
             "transcript_text": transcript_text,
             "transcript_json": {
                 "transcript_url": transcript.get("transcript_url"),
-                "sentences_count": len(sentences),
+                "sentences_count": len(sentence_rows),
+                "sentences": sentence_rows,
             },
             "summary": summary.get("overview") or summary.get("short_summary"),
             "action_items": action_items,

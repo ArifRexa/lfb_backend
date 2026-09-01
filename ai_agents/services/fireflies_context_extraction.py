@@ -61,6 +61,7 @@ Return [] when nothing actionable. No markdown. JSON array only.
 """
 
 CHUNK_SECONDS = 900  # ~15 minutes per chunk
+CHUNK_TEXT_CHARS = 12000  # fallback when sentence timestamps are unavailable
 
 
 class LLMExtractionError(Exception):
@@ -145,7 +146,8 @@ class FirefliesContextExtractionService:
 
     @classmethod
     def _ensure_transcript(cls, meeting) -> None:
-        if meeting.transcript_text and meeting.transcript_text.strip():
+        needs_fetch = not (meeting.transcript_text and meeting.transcript_text.strip())
+        if not needs_fetch and cls._get_transcript_sentences(meeting):
             return
         if meeting.fireflies_id and not str(meeting.fireflies_id).startswith("md-"):
             raw = FirefliesService.fetch_transcript(meeting.fireflies_id)
@@ -163,47 +165,80 @@ class FirefliesContextExtractionService:
                 meeting.refresh_from_db()
 
     @classmethod
+    def _get_transcript_sentences(cls, meeting) -> list[dict]:
+        payload = meeting.transcript_json
+        if isinstance(payload, list):
+            return [s for s in payload if isinstance(s, dict)]
+        if isinstance(payload, dict):
+            sentences = payload.get("sentences") or []
+            if isinstance(sentences, list):
+                return [s for s in sentences if isinstance(s, dict)]
+        return []
+
+    @classmethod
     def _transcript_body(cls, meeting) -> str:
         if meeting.transcript_text:
             return meeting.transcript_text
-        sentences = meeting.transcript_json or []
-        if isinstance(sentences, list) and sentences:
+        sentences = cls._get_transcript_sentences(meeting)
+        if sentences:
             lines = []
             for s in sentences:
-                if isinstance(s, dict):
-                    speaker = s.get("speaker_name") or s.get("speaker") or "Speaker"
-                    text = s.get("text") or ""
-                    start = s.get("start_time")
-                    prefix = f"[{speaker}]"
-                    if start is not None:
-                        prefix = f"[{cls._format_seconds(start)} {speaker}]"
-                    lines.append(f"{prefix} {text}")
+                speaker = s.get("speaker_name") or s.get("speaker") or "Speaker"
+                text = s.get("text") or ""
+                start = s.get("start_time")
+                prefix = f"[{speaker}]"
+                if start is not None:
+                    prefix = f"[{cls._format_seconds(start)} {speaker}]"
+                lines.append(f"{prefix} {text}")
             return "\n".join(lines)
         return meeting.summary or ""
 
     @classmethod
     def _chunk_transcript(cls, meeting, transcript_text: str) -> list[str]:
-        sentences = meeting.transcript_json or []
-        if not isinstance(sentences, list) or not sentences:
+        sentences = cls._get_transcript_sentences(meeting)
+        if sentences:
+            chunks: list[str] = []
+            current_lines: list[str] = []
+            chunk_start = 0.0
+
+            for s in sentences:
+                start = float(s.get("start_time") or 0)
+                if start - chunk_start >= CHUNK_SECONDS and current_lines:
+                    chunks.append("\n".join(current_lines))
+                    current_lines = []
+                    chunk_start = start
+                speaker = s.get("speaker_name") or s.get("speaker") or "Speaker"
+                text = s.get("text") or ""
+                current_lines.append(
+                    f"[{cls._format_seconds(start)} {speaker}] {text}",
+                )
+
+            if current_lines:
+                chunks.append("\n".join(current_lines))
+            if chunks:
+                return chunks
+
+        return cls._chunk_transcript_text(transcript_text)
+
+    @classmethod
+    def _chunk_transcript_text(cls, transcript_text: str) -> list[str]:
+        lines = [line for line in transcript_text.splitlines() if line.strip()]
+        if not lines:
             return [transcript_text]
 
         chunks: list[str] = []
         current_lines: list[str] = []
-        chunk_start = 0.0
+        current_size = 0
 
-        for s in sentences:
-            if not isinstance(s, dict):
-                continue
-            start = float(s.get("start_time") or 0)
-            if start - chunk_start >= CHUNK_SECONDS and current_lines:
+        for line in lines:
+            line_size = len(line) + 1
+            if current_lines and current_size + line_size > CHUNK_TEXT_CHARS:
                 chunks.append("\n".join(current_lines))
-                current_lines = []
-                chunk_start = start
-            speaker = s.get("speaker_name") or s.get("speaker") or "Speaker"
-            text = s.get("text") or ""
-            current_lines.append(
-                f"[{cls._format_seconds(start)} {speaker}] {text}",
-            )
+                current_lines = [line]
+                current_size = line_size
+            else:
+                current_lines.append(line)
+                current_size += line_size
 
         if current_lines:
             chunks.append("\n".join(current_lines))
@@ -233,7 +268,7 @@ class FirefliesContextExtractionService:
         from ai_agents.agents.base import get_llm
         from ai_agents.observability.invoke import invoke_with_trace
 
-        llm = get_llm(fast=False, temperature=0.2, max_tokens=4000)
+        llm = get_llm(fast=False, temperature=0.2, max_tokens=8000)
         try:
             response = invoke_with_trace(
                 llm,
@@ -251,23 +286,47 @@ class FirefliesContextExtractionService:
 
     @classmethod
     def _parse_json_array(cls, response: str) -> list[dict]:
-        if not (response or "").strip():
+        text = (response or "").strip()
+        if not text:
             raise ExtractionParseError("Empty LLM response")
-        try:
-            json_str = response.strip()
-            match = re.search(r"\[.*\]", json_str, re.DOTALL)
-            if not match:
-                raise ExtractionParseError("LLM response did not contain a JSON array")
-            json_str = match.group(0)
-            items = json.loads(json_str)
-            if not isinstance(items, list):
-                raise ExtractionParseError("LLM JSON root is not an array")
-            return [i for i in items if isinstance(i, dict)]
-        except ExtractionParseError:
-            raise
-        except (json.JSONDecodeError, ValueError) as exc:
-            logger.warning("Failed to parse extraction JSON: %s", exc)
-            raise ExtractionParseError(f"Invalid JSON: {exc}") from exc
+
+        fence_match = re.search(
+            r"```(?:json)?\s*(.*?)\s*```",
+            text,
+            re.DOTALL | re.IGNORECASE,
+        )
+        if fence_match:
+            text = fence_match.group(1).strip()
+
+        candidates = [text]
+        array_match = re.search(r"\[.*\]", text, re.DOTALL)
+        if array_match:
+            candidates.append(array_match.group(0))
+
+        object_match = re.search(r"\{.*\}", text, re.DOTALL)
+        if object_match:
+            candidates.append(object_match.group(0))
+
+        last_error: Exception | None = None
+        for candidate in candidates:
+            try:
+                parsed = json.loads(candidate)
+            except (json.JSONDecodeError, ValueError) as exc:
+                last_error = exc
+                continue
+
+            if isinstance(parsed, list):
+                return [item for item in parsed if isinstance(item, dict)]
+            if isinstance(parsed, dict):
+                for key in ("items", "results", "extracted_items", "data"):
+                    nested = parsed.get(key)
+                    if isinstance(nested, list):
+                        return [item for item in nested if isinstance(item, dict)]
+
+        if last_error is not None:
+            logger.warning("Failed to parse extraction JSON: %s", last_error)
+            raise ExtractionParseError(f"Invalid JSON: {last_error}") from last_error
+        raise ExtractionParseError("LLM response did not contain a JSON array")
 
     @classmethod
     def _dedupe_items(cls, items: list[dict]) -> list[dict]:
