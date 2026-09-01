@@ -471,6 +471,8 @@ def create_co_order_from_restock_suggestion(
     products_by_id: dict[int, Product] = {}
     unmatched_items: list[dict] = []
     for _, row, product in resolved:
+        if row.get("is_active") is False:
+            continue
         accepted = _nonnegative_integer(
             row.get("quantity_accepted", row.get("quantity_suggested", 0)),
             "quantity_accepted",

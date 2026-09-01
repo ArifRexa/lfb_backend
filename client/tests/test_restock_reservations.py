@@ -11,7 +11,9 @@ from client.constants import RestockSuggestionStatusChoices
 from client.models import RestockSuggestion
 from client.schemas import RestockSuggestionItem, RestockSuggestionItemList
 from client.services.hattie_b import create_restock_suggestions_from_pmix_data
+from client.models import OrderItem
 from client.services.restock_suggestion import (
+    create_co_order_from_restock_suggestion,
     release_restock_item_reservations,
     sync_restock_item_reservations,
 )
@@ -246,6 +248,47 @@ class RestockSuggestionModelReservationTests(TestCase):
 
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
+
+
+class CreateCoOrderFromRestockSuggestionTests(TestCase):
+    def setUp(self):
+        _ensure_jacqueline()
+        self.client_user = _make_client_user()
+        self.active_product = _make_product(self.client_user, name="Active Product")
+        self.inactive_product = _make_product(self.client_user, name="Inactive Product")
+        self.suggestion = _make_suggestion(
+            self.client_user,
+            [
+                _item(
+                    self.active_product,
+                    reserved=0,
+                    suggested=5,
+                    accepted=5,
+                    is_active=True,
+                ),
+                _item(
+                    self.inactive_product,
+                    reserved=0,
+                    suggested=5,
+                    accepted=5,
+                    is_active=False,
+                ),
+            ],
+        )
+
+    @patch("client.services.restock_suggestion.create_packing_slip_file")
+    def test_skips_inactive_items_with_quantity_accepted(self, mock_packing_slip):
+        from django.core.files.base import ContentFile
+
+        mock_packing_slip.return_value = ContentFile(b"pdf", name="slip.pdf")
+
+        order = create_co_order_from_restock_suggestion(self.suggestion)
+
+        self.assertIsNotNone(order)
+        items = OrderItem.objects.filter(order=order)
+        self.assertEqual(items.count(), 1)
+        self.assertEqual(items.first().product_id, self.active_product.pk)
+        self.assertEqual(items.first().quantity, 5)
 
 
 class CreateRestockSuggestionReservationTests(TestCase):
