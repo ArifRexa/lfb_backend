@@ -41,8 +41,10 @@ STORE_MAP = {
     "16": "East Nashville",
     "17": "Plano",
     "18": "Auburn",
-    "19": "Chattanooga",
-    "20": "Knoxville",
+    "19": "Chicago - River North",
+    "20": "Knoxville - UT",
+    "21": "Chicago - Wicker Park",
+    "22": "Chattanooga",
 }
 
 
