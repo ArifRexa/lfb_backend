@@ -41,6 +41,8 @@ STORE_MAP = {
     "16": "East Nashville",
     "17": "Plano",
     "18": "Auburn",
+    "19": "Chattanooga",
+    "20": "Knoxville",
 }
 
 
