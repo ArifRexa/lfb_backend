@@ -388,6 +388,11 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(hour=6, minute=0, day_of_week=1),
         "kwargs": {"domain": None, "incremental": True},
     },
+    # Badge: Monday 7 AM — weekly buried-problem scan (8 rules)
+    "scan-monday-morning-badges": {
+        "task": "ai_agents.scan_monday_morning_badges",
+        "schedule": crontab(hour=7, minute=0, day_of_week=1),  # Monday 7:00 AM CT
+    },
     # Audit: Hourly escalation check for audit badges (Day 10/20 logic)
     "check-audit-escalations": {
         "task": "ai_agents.check_audit_escalations",

@@ -987,6 +987,81 @@ def scan_periodic_badges_task(self):
 
 
 @shared_task(
+    name="ai_agents.scan_monday_morning_badges",
+    bind=True,
+    max_retries=1,
+)
+def scan_monday_morning_badges_task(self):
+    """
+    Weekly sweep of 8 "buried problem" badge rules. Fires every Monday
+    at 7:00 AM CT via Celery Beat.
+
+    Evaluates only rules with timing="monday" — these intentionally do NOT
+    run in the daily periodic sweep so they surface as fresh Monday signals
+    rather than accumulating noise all week.
+
+    Rules covered:
+      prj_stale_no_update    — active project silent for 7+ days
+      tsk_overdue_no_comment — overdue task with no comment
+      content_client_unresponded — content awaiting client review 5+ days
+      po_past_lead_time      — SENT PO past vendor lead time
+      inv_past_due           — invoice past due, not paid
+      content_past_publish_date — content past publish date, not deployed
+      shoot_no_crew          — scheduled shoot with no crew
+    Note: tsk_forgotten_timer uses timing="periodic" (daily auto-resolve needed).
+    """
+    from billing.models import Bill
+    from project.models import Project
+    from project.models.task import Task
+    from purchase_order.models import Order as PO
+    from social.models import ContentItem, Shoot
+
+    from ai_agents.services.badge_rules import BadgeRulesEngine
+
+    engine = BadgeRulesEngine()
+    total_created = 0
+    total_resolved = 0
+
+    qs_map = {
+        "project": Project.objects.exclude(
+            status__in=["completed", "cancelled", "archived"]
+        ),
+        "task": Task.objects.exclude(
+            status__in=["completed", "cancelled", "archived"]
+        ),
+        # Only SENT POs are relevant for the lead-time rule; narrow the scan.
+        "order_po": PO.objects.filter(status="sent"),
+        "bill": Bill.objects.exclude(
+            status__in=["paid", "cancelled", "deposited"]
+        ),
+        "contentitem": ContentItem.objects.exclude(
+            status__in=["deployed", "cancelled"]
+        ),
+        "shoot": Shoot.objects.filter(status="scheduled"),
+    }
+
+    for obj_type, qs in qs_map.items():
+        for obj in qs.iterator():
+            try:
+                created, resolved = engine.evaluate_object(obj, timing="monday")
+                total_created += len(created)
+                total_resolved += len(resolved)
+            except Exception:
+                logger.exception(
+                    "Monday badge scan failed for %s pk=%s",
+                    obj_type,
+                    getattr(obj, "pk", None),
+                )
+
+    logger.info(
+        "Monday morning badge scan complete — created=%d resolved=%d",
+        total_created,
+        total_resolved,
+    )
+    return {"created": total_created, "resolved": total_resolved}
+
+
+@shared_task(
     name="ai_agents.scan_email_badges",
     bind=True,
     max_retries=1,
