@@ -69,3 +69,10 @@ class EndCustomerAddressSchema(BaseModel):
     is_residential: bool = True
     province_code: str = ""
     country_code: str = ""
+
+
+class COAdditionalInfoSchema(BaseModel):
+    shopify_order_number: str = Field(
+        description="The order number from Shopify",
+        default="",
+    )

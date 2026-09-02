@@ -22,6 +22,7 @@ from client.constants import (
     ShipmentStatusChoices,
 )
 from client.schemas import (
+    COAdditionalInfoSchema,
     CustomItemListSchema,
     EndCustomerAddressSchema,
     RestockSuggestionItemList,
@@ -676,6 +677,12 @@ class Order(ModelMixin):
     is_restock_order = models.BooleanField(
         default=False, help_text="Whether this order is a restock suggestion order"
     )
+    additional_info = SchemaField(
+        schema=COAdditionalInfoSchema,
+        blank=True,
+        null=True,
+        help_text="Additional information about the order",
+    )
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
@@ -691,7 +698,9 @@ class Order(ModelMixin):
 
     @property
     def subtotal(self) -> Decimal:
-        catalog_total = sum((item.amount for item in self.items.all()), start=Decimal("0"))
+        catalog_total = sum(
+            (item.amount for item in self.items.all()), start=Decimal("0")
+        )
         custom_total = sum(
             (
                 Decimal(str(item["unit_price"])) * item.get("quantity", 0)

@@ -60,7 +60,7 @@ class OrderItemSerializer(BaseModelSerializer):
         minimum = product.minimum_order_quantity
         if minimum and quantity < minimum:
             return (
-                f"Minimum order for {product.name} is {minimum} units. "
+                f"Minimum order for {product.name} is {minimum} unit(s). "
                 f"Adjust quantity to {minimum} or more."
             )
         return None
