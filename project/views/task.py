@@ -104,6 +104,7 @@ from project.serializers import (
 )
 from project.serializers.task import (
     ActiveTaskTimeTrackerSerializer,
+    ArchivedTaskListSerializer,
     ProductionTimelineSerializer,
     TaskListSerializer,
     TaskOrderRowSerializer,
@@ -1825,13 +1826,18 @@ class TaskViewSet(BaseModelViewSet, TaskReportMixin):
 
 
 class ArchivedTaskViewSet(TaskViewSet):
-    queryset = queryset = (
+    queryset = (
         TaskArchive.objects.select_related(
             "parent",
+            "parent__project",
             "depends_on",
             "assignee",
             "assigned_by",
             "parent_version",
+            "project",
+            "customer_order",
+            "purchase_order",
+            "billing",
         )
         .prefetch_related("tagged_objects")
         .all()
@@ -1844,6 +1850,11 @@ class ArchivedTaskViewSet(TaskViewSet):
             count_revisions=Count("revisions"),
         )
     )
+    serializer_class = ArchivedTaskListSerializer
+    action_querysets = {}
+    action_serializers = {
+        "list": ArchivedTaskListSerializer,
+    }
     http_method_names = ["get", "patch"]
 
     @decorators.action(methods=["patch"], detail=True, url_path="unarchive")

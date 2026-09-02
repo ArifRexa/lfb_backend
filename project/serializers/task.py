@@ -749,3 +749,17 @@ class TaskListSerializer(BaseModelSerializer):
             "created_at",
             "updated_at",
         ]
+
+
+class ArchivedTaskListSerializer(TaskListSerializer):
+    count_subtasks = serializers.IntegerField(read_only=True)
+    count_completed_subtasks = serializers.IntegerField(read_only=True)
+    count_revisions = serializers.IntegerField(read_only=True)
+
+    class Meta(TaskListSerializer.Meta):
+        fields = [
+            *TaskListSerializer.Meta.fields,
+            "count_subtasks",
+            "count_completed_subtasks",
+            "count_revisions",
+        ]
