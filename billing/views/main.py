@@ -524,7 +524,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet, ExportMixin):
         if self.action == "clients_portal_invoices":
             qs = qs.filter(
                 status__in=[BillStatusChoices.SENT, BillStatusChoices.PAID],
-                client__company=self.request.user.client_user.company
+                client__company=self.request.user.company
             )
 
         if self.action not in ["list", "cross_due_date", "export_xlsx","clients_portal_invoices"]:
