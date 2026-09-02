@@ -40,6 +40,8 @@ class ListOrderSerializer(BaseModelSerializer):
             "order_date",
             "created_at",
             "updated_at",
+            "in_delivery_at",
+            "delivered_at",
         ]
 
 
