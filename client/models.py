@@ -44,6 +44,7 @@ class Company(NameModelMixin):
     address = models.TextField(blank=True, default="")
     website = models.URLField(blank=True, null=True)
     email = models.EmailField(unique=True, blank=True, null=True)
+    shipstation_store_id = models.CharField(max_length=255, blank=True, default="")
 
 
 class ClientProfile(ModelMixin):
@@ -955,21 +956,35 @@ class Shipment(ModelMixin):
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
+        help_text="Subtotal of the shipment products",
+        db_comment="Subtotal of the shipment products",
     )
     tax_amount = models.DecimalField(
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
-    )
-    amount = models.GeneratedField(
-        expression=F("subtotal") + F("tax_amount"),
-        output_field=models.DecimalField(max_digits=16, decimal_places=3),
-        db_persist=True,
+        help_text="Tax amount of the shipment",
+        db_comment="Tax amount of the shipment",
     )
     shipping_amount = models.DecimalField(
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
+        help_text="Shipping amount of the shipment",
+        db_comment="Shipping amount of the shipment",
+    )
+
+    amount = models.GeneratedField(
+        expression=F("subtotal") + F("tax_amount"),
+        output_field=models.DecimalField(max_digits=16, decimal_places=3),
+        db_persist=True,
+    )
+    amount_paid = models.DecimalField(
+        max_digits=16,
+        decimal_places=3,
+        default=Decimal(0),
+        help_text="Amount paid for the shipment",
+        db_comment="Amount paid for the shipment",
     )
 
     code = models.GeneratedField(

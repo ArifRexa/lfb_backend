@@ -31,12 +31,9 @@ from django.db.models.functions import Coalesce, Extract, Round, TruncMonth, Tru
 from django.http import JsonResponse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
-from django.utils.decorators import method_decorator
 from django.utils.timezone import now
 from django.views import View
-from django.views.decorators.cache import cache_page
 from drf_spectacular.utils import OpenApiExample, extend_schema, inline_serializer
-from environs import Env
 from rest_framework import decorators, serializers, viewsets
 from rest_framework.authentication import TokenAuthentication
 from rest_framework.exceptions import ValidationError
@@ -46,25 +43,17 @@ from rest_framework.viewsets import GenericViewSet, ViewSet
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 from app.utils.filters import client_company_audience_lookups
-from app.utils.pagination import DummyPagination, StandardCursorPagination
 from app.utils.views import BaseListView, BaseModelViewSet, ExportMixin
 from billing.constants import BillStatusChoices
 from billing.models import Bill
-from client.constants import OrderStatusChoices, ShipmentStatusChoices
+from client.constants import OrderStatusChoices
 from client.filters import (
     BrandKitFilterSet,
     ClientProjectTimeTrackingReportFilterSet,
     OrderFilterSet,
     OrderItemFilterSet,
-    ShipmentFilterSet,
 )
-from client.integrations.shipstation import (
-    SHIPSTATION_TRACKING_STATUS_MAPPING,
-    create_or_update_shipstation_order_for_shipment,
-    format_shipment_update_for_shipstation,
-    get_shipstation_carriers,
-    update_shipstation_shipment,
-)
+from client.integrations.shipstation import SHIPSTATION_TRACKING_STATUS_MAPPING
 from client.models import (
     BrandKit,
     Order,
@@ -79,10 +68,8 @@ from client.serializers import (
     ClientProjectTaskTimerElapsedSerializer,
     OrderItemSerializer,
     OrderSerializer,
-    ShipmentSerializer,
 )
 from client.serializers.order import ListOrderSerializer
-from client.serializers.shipment import ListShipmentSerializer
 from client.services.shopify_order_processing import create_co_from_shopify_order
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -105,31 +92,12 @@ from purchase_order.models import OrderVendorService as POService
 from purchase_order.serializers.order import DraftPOSerializer
 from purchase_order.services.draft_po import build_draft_pos_from_client_order
 from user.constants import UserRoleChoices
-from user.models import Address, User
+from user.models import User
 from user.serializers import UserBasicInfoSerializer
 
 User = get_user_model()
 
 logger = logging.getLogger(__name__)
-env = Env()
-env.read_env()
-
-
-def get_shipstation_env(name: str, default: str = "") -> str:
-    value = os.getenv(name)
-    if not value:
-        value = env.str(name, default)
-    return value.strip() if isinstance(value, str) else value
-
-
-def get_shipstation_address_validation_url() -> str:
-    base_url = get_shipstation_env("SHIPSTATION_API_URL", "https://api.shipstation.com")
-    base_url = base_url.rstrip("/")
-    for suffix in ("/v2/shipments", "/v2"):
-        if base_url.endswith(suffix):
-            base_url = base_url[: -len(suffix)]
-            break
-    return f"{base_url}/v2/addresses/validate"
 
 
 class BrandKitViewSet(BaseModelViewSet):
@@ -1146,282 +1114,6 @@ class ShippingReportViewSet(viewsets.GenericViewSet, ExportMixin):
             filename=f"ShipStation Shipments Report {now()}",
         )
 
-
-class ShipmentViewSet(BaseModelViewSet):
-    serializer_class = ShipmentSerializer
-    ordering = ["-created_at"]
-    queryset = (
-        Shipment.objects.select_related(
-            "ship_from_address", "ship_to_address", "return_to_address"
-        )
-        .prefetch_related()
-        .all()
-    )
-    action_serializers = {
-        "list": ListShipmentSerializer,
-    }
-    search_fields = [
-        "id",
-        "tracking_number",
-        "order__id",
-        "order__code",
-        "client__name",
-        "task__name",
-        "task__project__name",
-    ]
-    action_querysets = {
-        "list": Shipment.objects.select_related(
-            "client", "order", "task", "task__project"
-        ).all(),
-    }
-    filterset_class = ShipmentFilterSet
-    audience_lookups = client_company_audience_lookups("client")
-    ordering_fields = [
-        "id",
-        "tracking_number",
-        "status",
-        "ship_via",
-        "order",
-        "client",
-        "order_date",
-        "created_at",
-        "updated_at",
-        "task",
-        "project",
-    ]
-    ordering_field_map = {
-        "client": "client__name",
-        "project": "task__project__name",
-        "task": "task__name",
-    }
-
-    @method_decorator(cache_page(60 * 60 * 24))
-    @decorators.action(
-        detail=False,
-        methods=["get"],
-        url_path="shipstation-carriers",
-        pagination_class=DummyPagination,
-    )
-    def shipstation_carriers(self, request, *args, **kwargs):
-        response_data = get_shipstation_carriers()
-        if not response_data:
-            return Response(
-                {"detail": "Failed to fetch carriers from ShipStation."},
-                status=502,
-            )
-
-        carriers = response_data.get("carriers") or []
-        page = self.paginate_queryset(carriers)
-        return self.get_paginated_response(page)
-
-    @decorators.action(
-        detail=False, methods=["post"], url_path="validate-shipstation-addresses"
-    )
-    def validate_shipstation_addresses(self, request, *args, **kwargs):
-        address_id = request.data.get("address_id") or request.query_params.get(
-            "address_id"
-        )
-        if not address_id:
-            return Response(
-                {"detail": "address_id is required."},
-                status=400,
-            )
-
-        try:
-            address = Address.objects.get(id=address_id)
-        except (Address.DoesNotExist, ValueError, TypeError):
-            return Response(
-                {"detail": f"Address {address_id} not found."},
-                status=404,
-            )
-
-        data = {
-            "name": address.name or "",
-            "phone": address.phone or "",
-            "address_line1": address.address_line1,
-            "city_locality": address.city,
-            "state_province": address.state,
-            "postal_code": address.postal_code,
-            "country_code": "US",
-        }
-        if address.email:
-            data["email"] = address.email
-        if address.address_line2:
-            data["address_line2"] = address.address_line2
-        if address.is_residential is not None:
-            data["address_residential_indicator"] = (
-                "yes" if address.is_residential else "no"
-            )
-
-        api_key = get_shipstation_env("SHIPSTATION_V2_API_KEY")
-        if not api_key:
-            return Response(
-                {"detail": "SHIPSTATION_V2_API_KEY is not configured."},
-                status=400,
-            )
-
-        try:
-            response = requests.post(
-                get_shipstation_address_validation_url(),
-                headers={
-                    "Content-Type": "application/json",
-                    "API-Key": api_key,
-                },
-                json=data,
-                timeout=30,
-            )
-        except requests.RequestException as exc:
-            return Response({"detail": str(exc)}, status=502)
-
-        try:
-            response_data = response.json()
-        except ValueError:
-            response_data = response.text
-
-        return Response(response_data, status=response.status_code)
-
-    @decorators.action(
-        detail=False, methods=["get", "post"], url_path="shipstation-tracking-webhook"
-    )
-    def shipstation_tracking_webhook(self, request, *args, **kwargs):
-        data = request.data
-        resource_type = data.get("resource_type")
-        if resource_type == "TRACK_EVENT_V2":
-            body = data.get("data", {})
-            tracking_number = body.get("tracking_number")
-            status = body.get("status_description")
-            status_description = body.get("status_detail_description")
-
-            shipments = Shipment.objects.filter(tracking_number=tracking_number).update(
-                status=status,
-                status_description=status_description,
-            )
-        return Response({"detail": "Webhook processed"})
-
-    @decorators.action(
-        detail=True, methods=["post"], url_path="create-shipment-at-shipstation"
-    )
-    def create_shipment_at_shipstation(self, request, pk=None):
-        shipment = self.get_object()
-        store_id = os.getenv("SHIPSTATION_STORE_ID")
-        print("store id ", store_id)
-        logger.info(f"shipping station store id {store_id}")
-        if not store_id:
-            return Response(
-                {"detail": "SHIPSTATION_STORE_ID is not configured."},
-                status=400,
-            )
-
-        try:
-            response = create_or_update_shipstation_order_for_shipment(shipment)
-            print("response ", response)
-            if not response:
-                return Response(
-                    {
-                        "detail": "Failed to create shipment in ShipStation.",
-                    },
-                    status=502,
-                )
-
-            return Response(
-                {
-                    "detail": "Shipment created in ShipStation.",
-                    "shipment_id": shipment.pk,
-                    "shipstation_shipment_id": shipment.shipstation_shipment_id,
-                    "shipstation_sales_order_id": shipment.shipstation_sales_order_id,
-                    "tracking_number": shipment.tracking_number,
-                    "shipstation_data": shipment.shipstation_data,
-                    "shipstation_response": response,
-                }
-            )
-        except Exception as exc:
-            logger.error(
-                "Error creating ShipStation shipment from action for shipment %s: %s",
-                shipment.pk,
-                exc,
-            )
-            return Response(
-                {"detail": "Error creating shipment in ShipStation."},
-                status=500,
-            )
-
-    @decorators.action(
-        detail=True, methods=["put"], url_path="update-shipment-at-shipstation"
-    )
-    def update_shipment_at_shipstation(self, request, pk=None):
-        shipment = self.get_object()
-        shipstation_shipment_id = (shipment.shipstation_shipment_id or "").strip()
-        if not shipstation_shipment_id:
-            return Response(
-                {"detail": "Shipment does not have a ShipStation shipment ID."},
-                status=400,
-            )
-
-        shipment_data = format_shipment_update_for_shipstation(shipment)
-
-        try:
-            response = update_shipstation_shipment(
-                shipstation_shipment_id,
-                shipment_data,
-            )
-            if not response:
-                return Response(
-                    {"detail": "Failed to update shipment in ShipStation."},
-                    status=502,
-                )
-
-            update_fields = ["shipstation_data", "updated_at"]
-            shipment.shipstation_data = {
-                **(shipment.shipstation_data or {}),
-                "last_update_request": shipment_data.dump(),
-                "last_update_response": response,
-            }
-
-            shipment.save(update_fields=update_fields)
-
-            return Response(
-                {
-                    "detail": "Shipment updated in ShipStation.",
-                    "shipment_id": shipment.pk,
-                    "shipstation_shipment_id": shipment.shipstation_shipment_id,
-                    "shipstation_response": response,
-                }
-            )
-        except Exception as exc:
-            logger.error(
-                "Error updating ShipStation shipment from action for shipment %s: %s",
-                shipment.pk,
-                exc,
-            )
-            return Response(
-                {"detail": "Error updating shipment in ShipStation."},
-                status=500,
-            )
-
-    @decorators.action(
-    detail=False, methods=["post"], url_path="bulk-update-status"
-)
-    def bulk_update_status(self, request, *args, **kwargs):
-        shipment_ids = request.data.get("shipment_ids")
-        status = request.data.get("status")
-
-        if not isinstance(shipment_ids, list) or not shipment_ids:
-            return Response(
-                {"detail": "shipment_ids must be a non-empty list."},
-                status=400,
-            )
-        if status not in ShipmentStatusChoices.values:
-            return Response(
-                {"detail": f"Invalid status: {status}."},
-                status=400,
-            )
-
-        updated = (
-            self.filter_queryset(self.get_queryset())
-            .filter(id__in=shipment_ids)
-            .update(status=status)
-        )
-        return Response({"updated": updated})
 
 # Shipment tracking webhook view
 class ShipStationTrackingWebhookView(View):

@@ -2,24 +2,39 @@ import json
 import logging
 import os
 from datetime import date, datetime
-from typing import Any
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal
 
 import httpx
 import requests
+from django.core.cache import cache
+from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import Q
 from environs import Env
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import ValidationError as PydanticValidationError
 
+from app.settings import APP_URL
+from app.utils import as_money
 from client.constants import ShipmentStatusChoices
-from client.models import Shipment
-from client.schemas import EndCustomerAddressSchema
+from client.models import Order as COrder
+from client.models import OrderItem, Shipment, ShipmentItem
+from client.schemas import (
+    CustomItemSchema,
+    EndCustomerAddressSchema,
+    PackageListSchema,
+    PackageSchema,
+)
 from client.utils import get_product_name
 from inventory.constants import VariantTypeChoices
-from inventory.models import Product
+from inventory.models import FinishedProduct, Product
 from user.models import Address
 
 env = Env()
 
 logger = logging.getLogger(__name__)
+
 
 SHIPSTATION_API_URL_V1 = "https://ssapi.shipstation.com"
 SHIPSTATION_API_URL_V2 = "https://api.shipstation.com"
@@ -59,19 +74,47 @@ _SHIPMENT_STATUS_MAP = {
     "ready_to_ship": "processing",
 }
 
+_SS_INBOUND_STATUS_MAP = {
+    "pending": ShipmentStatusChoices.PENDING,
+    "processing": ShipmentStatusChoices.PLACED,
+    "label_purchased": ShipmentStatusChoices.PLACED,
+    "in_transit": ShipmentStatusChoices.IN_TRANSIT,
+    "out_for_delivery": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "delivered": ShipmentStatusChoices.DELIVERED,
+    "returned": ShipmentStatusChoices.RETURNED,
+}
+
 
 class TShipstationAddress(BaseModel):
-    name: str
-    phone: str
-    email: str
-    address_line1: str
-    address_line2: str = ""
-    city_locality: str
-    state_province: str
-    postal_code: str
-    country_code: str = ""
-    address_residential_indicator: str = "unknown"
-    shipstation_address_id: str = ""
+    model_config = ConfigDict(extra="ignore")
+
+    name: str | None = ""
+    phone: str | None = ""
+    email: str | None = ""
+    address_line1: str | None = ""
+    address_line2: str | None = ""
+    city_locality: str | None = ""
+    state_province: str | None = ""
+    postal_code: str | None = ""
+    country_code: str | None = ""
+    address_residential_indicator: str | None = "unknown"
+    shipstation_address_id: str | None = ""
+
+    def to_scout_custom_address(self) -> EndCustomerAddressSchema:
+        return EndCustomerAddressSchema(
+            name=self.name or "",
+            phone=self.phone or "",
+            email=self.email or "",
+            address_line1=self.address_line1 or "",
+            address_line2=self.address_line2 or "",
+            city=self.city_locality or "",
+            state=self.state_province or "",
+            postal_code=self.postal_code or "",
+            country=self.country_code or "",
+            is_residential=self.address_residential_indicator == "yes",
+            province_code=self.state_province or "",
+            country_code=self.country_code or "",
+        )
 
 
 class TShipstationWeight(BaseModel):
@@ -87,8 +130,12 @@ class TShipstationDimensions(BaseModel):
 
 
 class TShipstationPackage(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    package_id: str | None = None
     weight: TShipstationWeight
     dimensions: TShipstationDimensions | None = None
+    tracking_number: str | None = None
 
 
 class TShipstationItemOption(BaseModel):
@@ -97,6 +144,8 @@ class TShipstationItemOption(BaseModel):
 
 
 class TShipstationItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     name: str
     quantity: int
     sku: str
@@ -107,9 +156,17 @@ class TShipstationItem(BaseModel):
     product_id: str | None = None
     image_url: str | None = None
     weight: TShipstationWeight | None = None
+    sales_order_id: str | None = None
+
+
+class ShipstationAmount(BaseModel):
+    currency: str
+    amount: float
 
 
 class TShipstationData(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     external_shipment_id: str
     items: list[TShipstationItem] = Field(default_factory=list)
     ship_to: TShipstationAddress | None = None
@@ -132,9 +189,56 @@ class TShipstationData(BaseModel):
     deliver_by_date: str | None = None
     service_code: str | None = None
     warehouse_id: str | None = None
+    shipment_id: str | None = None
+    shipment_number: str | None = None
+    tracking_number: str | None = None
+    total_weight: TShipstationWeight | None = None
+    amount_paid: ShipstationAmount | None = None
+    shipping_paid: ShipstationAmount | None = None
+    tax_paid: ShipstationAmount | None = None
+
+    @computed_field
+    @property
+    def subtotal(self) -> float:
+        return sum((item.quantity or 1) * (item.unit_price or 0) for item in self.items)
+
+    @computed_field
+    @property
+    def sales_order_id(self) -> str:
+        for item in self.items:
+            if item.sales_order_id:
+                return item.sales_order_id
+        return ""
+
+    @computed_field
+    @property
+    def scout_status(self) -> str:
+        status = (self.shipment_status or "").lower()
+        if status in ShipmentStatusChoices.values:
+            return status
+        return _SS_INBOUND_STATUS_MAP.get(status, ShipmentStatusChoices.PENDING)
+
+    @computed_field
+    @property
+    def scout_warehouse_address(self) -> int | None:
+        if address := Address.objects.filter(
+            shipstation_address_id=self.warehouse_id
+        ).first():
+            return address.pk
+        return None
+
+    @computed_field
+    @property
+    def scout_packages(self) -> PackageListSchema:
+        return PackageListSchema.model_validate(
+            [
+                PackageSchema.model_validate(package.model_dump())
+                for package in self.packages or []
+            ]
+        )
 
     def dump(self) -> dict[str, Any]:
-        return self.model_dump(exclude_none=True)
+        return self.model_dump(exclude_none=True, exclude={"subtotal"})
 
 
 def _headers() -> dict[str, str]:
@@ -148,10 +252,13 @@ def _headers() -> dict[str, str]:
 
 def _invoke(
     method: str,
-    path: str,
+    path: str = "",
     payload: Any | None = None,
     params: Any | None = None,
+    *,
+    url: str | None = None,
 ) -> Any | None:
+    request_url = url or f"{SHIPSTATION_API_URL_V2}{path}"
     try:
         kwargs: dict[str, Any] = {
             "headers": _headers(),
@@ -159,7 +266,6 @@ def _invoke(
         }
         if payload is not None:
             kwargs["json"] = payload
-        url = f"{SHIPSTATION_API_URL_V2}{path}"
         safe_headers = {
             **kwargs["headers"],
             "API-Key": "***",
@@ -167,13 +273,13 @@ def _invoke(
         logger.info(
             "ShipStation request %s %s\nheaders=%s\nbody=%s",
             method.upper(),
-            url,
+            request_url,
             json.dumps(safe_headers, indent=2),
             json.dumps(payload, indent=2, default=str) if payload is not None else None,
         )
         response = requests.request(
             method.upper(),
-            url,
+            request_url,
             params=params,
             **kwargs,
         )
@@ -187,14 +293,17 @@ def _invoke(
         logger.error(
             "Failed to invoke ShipStation API %s %s: %s%s",
             method.upper(),
-            path,
+            request_url,
             exc,
             f" - {body}" if body else "",
         )
         return None
     except requests.RequestException as exc:
         logger.error(
-            "Failed to invoke ShipStation API %s %s: %s", method.upper(), path, exc
+            "Failed to invoke ShipStation API %s %s: %s",
+            method.upper(),
+            request_url,
+            exc,
         )
         return None
 
@@ -667,12 +776,19 @@ def create_or_update_shipstation_order_for_shipment(
     }
 
 
-def list_shipstation_stores():
+def list_shipstation_stores(from_cache: bool = True) -> list[dict[str, Any]]:
+    cache_key = "shipstation_stores"
+    if from_cache:
+        cached_data = cache.get(cache_key)
+        if cached_data:
+            return cached_data
     response = httpx.get(
         f"{SHIPSTATION_API_URL_V1}/stores", auth=(v1_api_key, v1_api_secret)
     )
     response.raise_for_status()
-    return response.json()
+    data = response.json()
+    cache.set(cache_key, data, timeout=60 * 60 * 24 * 30)
+    return data
 
 
 def get_shipment_details(shipstation_shipment_id: str) -> dict[str, Any] | None:
@@ -681,3 +797,211 @@ def get_shipment_details(shipstation_shipment_id: str) -> dict[str, Any] | None:
         f"/v2/shipments/{shipstation_shipment_id}",
     )
     return response if isinstance(response, dict) else None
+
+
+class ShipstationOrder:
+    @staticmethod
+    def create_shipment_from_shipstation_payload(
+        data: TShipstationData,
+    ) -> Literal["created", "skipped"]:
+        found_store = next(
+            filter(
+                lambda s: (
+                    str(s.get("storeId"))
+                    == str(data.store_id).removeprefix("se-").strip()
+                ),
+                list_shipstation_stores(from_cache=False),
+            ),
+            {},
+        )
+        if found_store.get("marketplaceName", "").lower() == "shopify":
+            if co := COrder.objects.filter(
+                additional_info__shopify_order_number=data.shipment_number,
+                client__company__shipstation_store_id=data.store_id,
+            ).first():
+                shipment = Shipment(
+                    task=co.task,
+                    tracking_number=data.tracking_number,
+                    order=co,
+                    order_date=data.order_date,
+                    status=data.scout_status,
+                    client=co.client,
+                    ship_from_address_id=data.scout_warehouse_address,
+                    return_to_address_id=data.scout_warehouse_address,
+                    service=data.requested_shipment_service,
+                    packages=data.scout_packages.model_dump(),
+                    due_date=data.deliver_by_date,
+                    is_shipstation_order=True,
+                    shipstation_shipment_id=data.shipment_id,
+                    subtotal=data.subtotal,
+                    shipping_amount=data.shipping_paid.amount
+                    if data.shipping_paid
+                    else 0,
+                    tax_amount=data.tax_paid.amount if data.tax_paid else 0,
+                    amount_paid=data.amount_paid.amount if data.amount_paid else 0,
+                    shipstation_sales_order_id=data.sales_order_id,
+                    end_customer_address=data.ship_to.to_scout_custom_address()
+                    if data.ship_to
+                    else None,
+                    zone=data.zone,
+                    shipstation_data={
+                        "carrier_id": data.carrier_id,
+                        "is_valid_return_to_address": None,
+                        "is_valid_ship_to_address": None,
+                        "is_valid_ship_from_address": None,
+                    },
+                )
+                product_q = Q(client_id=co.client_id)
+                if co.client.company_id:
+                    product_q |= Q(company_id=co.client.company_id)
+
+                sku_to_find = [i.sku for i in data.items]
+                products_in_shipment = (
+                    FinishedProduct.objects.filter(product_q)
+                    .filter(sku__in=sku_to_find)
+                    .values("id", "sku")
+                )
+                to_create_shipment_items = []
+                for i in list(data.items):
+                    matched_product = next(
+                        (x for x in products_in_shipment if x["sku"] == i.sku),
+                        None,
+                    )
+                    if matched_product:
+                        to_create_shipment_items.append(
+                            ShipmentItem(
+                                shipment=shipment,
+                                product_id=matched_product["id"],
+                                quantity=i.quantity,
+                                unit_price=i.unit_price,
+                            )
+                        )
+                        data.items.remove(i)
+
+                shipment.custom_items = [
+                    CustomItemSchema(
+                        name=item.name,
+                        sku=item.sku,
+                        unit_price=item.unit_price,
+                        quantity=item.quantity,
+                    )
+                    for item in data.items
+                ]
+                shipment.save()
+                ShipmentItem.objects.bulk_create(to_create_shipment_items)
+                return "created"
+        return "skipped"
+
+
+class ShipstationWebhook:
+    endpoint = "/v2/environment/webhooks"
+
+    class WebhookData(BaseModel):
+        webhook_id: str | None = ""
+        name: str
+        url: str = f"{APP_URL}/api/v1/client/shipments/callback/shipstation/"
+        event: Literal[
+            "batch",
+            "carrier_connected",
+            "order_source_refresh_complete",
+            "rate",
+            "report_complete",
+            "sales_orders_imported",
+            "track",
+            "batch_processed_v2",
+            "fulfillment_rejected_v2",
+            "fulfillment_shipped_v2",
+            "label_created_v2",
+            "shipment_created_v2",
+            "track_event_v2",
+        ]
+        store_id: int | None = None
+
+    @staticmethod
+    def get(webhook_id: str) -> dict[str, Any] | None:
+        response = _invoke(
+            "GET",
+            f"{ShipstationWebhook.endpoint}/{webhook_id}",
+        )
+        return response if isinstance(response, dict) else None
+
+    @staticmethod
+    def list() -> list[dict[str, Any]]:
+        response = _invoke(
+            "GET",
+            ShipstationWebhook.endpoint,
+        )
+        return response if isinstance(response, list) else []
+
+    @staticmethod
+    def create(webhook_data: WebhookData) -> dict[str, Any] | None:
+        response = _invoke(
+            "POST",
+            ShipstationWebhook.endpoint,
+            webhook_data.model_dump(exclude_none=True, exclude={"webhook_id"}),
+        )
+        return response if isinstance(response, dict) else None
+
+    @staticmethod
+    def update(webhook_data: WebhookData) -> dict[str, Any] | None:
+        response = _invoke(
+            "PUT",
+            f"{ShipstationWebhook.endpoint}/{webhook_data.webhook_id}",
+            webhook_data.model_dump(exclude_none=True, exclude={"webhook_id"}),
+        )
+        return response if isinstance(response, dict) else None
+
+    @staticmethod
+    def delete(webhook_id: str) -> dict[str, Any] | None:
+        response = _invoke(
+            "DELETE",
+            f"{ShipstationWebhook.endpoint}/{webhook_id}",
+        )
+        return response if isinstance(response, dict) else None
+
+    @staticmethod
+    def handle_shipment_created_v2(data: dict[str, Any]) -> None:
+        if data.get("resource_type") != "SHIPMENT_CREATED_V2":
+            return
+
+        url = data.get("resource_url")
+        if not url:
+            logger.error("SHIPMENT_CREATED_V2 webhook missing resource_url")
+            return
+
+        created = 0
+        skipped = 0
+        while url:
+            response = _invoke("GET", url=url)
+            if not isinstance(response, dict):
+                logger.error("Failed to fetch ShipStation shipment batch: %s", url)
+                break
+
+            for ss_shipment in response.get("shipments") or []:
+                if not isinstance(ss_shipment, dict):
+                    continue
+                try:
+                    payload = TShipstationData.model_validate(ss_shipment)
+                except PydanticValidationError as exc:
+                    logger.error(
+                        "Invalid ShipStation shipment payload: %s",
+                        exc,
+                    )
+                    skipped += 1
+                    continue
+                result = ShipstationOrder.create_shipment_from_shipstation_payload(
+                    payload
+                )
+                if result == "created":
+                    created += 1
+                else:
+                    skipped += 1
+
+            next_link = (response.get("links") or {}).get("next") or {}
+            url = next_link.get("href") if isinstance(next_link, dict) else None
+
+        logger.info(
+            "SHIPMENT_CREATED_V2 processed: created=%s skipped=%s",
+            created,
+            skipped,
+        )

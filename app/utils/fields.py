@@ -78,4 +78,10 @@ class SchemaField(JSONField):
         return self._validate(value)
 
     def get_prep_value(self, value: Any) -> Any:
-        return self._validate(value)
+        if self.schema is None:
+            return super().get_prep_value(value)
+        if isinstance(value, self.schema) or isinstance(value, dict):
+            return super().get_prep_value(self._validate(value))
+        if isinstance(value, list) and issubclass(self.schema, RootModel):
+            return super().get_prep_value(self._validate(value))
+        return super().get_prep_value(value)
