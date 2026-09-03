@@ -44,7 +44,12 @@ class Company(NameModelMixin):
     address = models.TextField(blank=True, default="")
     website = models.URLField(blank=True, null=True)
     email = models.EmailField(unique=True, blank=True, null=True)
-    shipstation_store_id = models.CharField(max_length=255, blank=True, default="")
+    shipstation_store_id = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="ShipStation store ID. Without 'se-' prefix.",
+    )
 
 
 class ClientProfile(ModelMixin):

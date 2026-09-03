@@ -276,6 +276,15 @@ class TShipstationData(BaseModel):
 
     @computed_field
     @property
+    def scout_store_id(self) -> str:
+        return (
+            str(self.store_id).removeprefix("se-")
+            if str(self.store_id).startswith("se-")
+            else str(self.store_id)
+        )
+
+    @computed_field
+    @property
     def subtotal(self) -> float:
         return sum((item.quantity or 1) * (item.unit_price or 0) for item in self.items)
 
@@ -864,7 +873,7 @@ def list_shipstation_stores(from_cache: bool = True) -> list[dict[str, Any]]:
     )
     response.raise_for_status()
     data = response.json()
-    cache.set(cache_key, data, timeout=60 * 60 * 24 * 30)
+    cache.set(cache_key, data, timeout=60 * 60 * 24)
     return data
 
 
@@ -899,7 +908,7 @@ class ShipstationOrder:
         if found_store.get("marketplaceName", "").lower() == "shopify":
             if co := COrder.objects.filter(
                 additional_info__shopify_order_number=data.shipment_number,
-                client__company__shipstation_store_id=data.store_id,
+                client__company__shipstation_store_id=data.scout_store_id,
             ).first():
                 shipment = Shipment(
                     task=co.task,

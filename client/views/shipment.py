@@ -19,6 +19,7 @@ from client.integrations.shipstation import (
     create_or_update_shipstation_order_for_shipment,
     format_shipment_update_for_shipstation,
     get_shipstation_carriers,
+    list_shipstation_stores,
     update_shipstation_shipment,
 )
 from client.models import Shipment
@@ -336,3 +337,13 @@ class ShipmentViewSet(BaseModelViewSet):
             .update(status=status)
         )
         return Response({"updated": updated})
+
+    @decorators.action(
+        detail=False,
+        methods=["get"],
+        url_path="list-shipstation-stores",
+        pagination_class=DummyPagination,
+    )
+    def list_shipstation_stores(self, request, *args, **kwargs):
+        response = list_shipstation_stores()
+        return self.get_paginated_response(response)
