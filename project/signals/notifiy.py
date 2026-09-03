@@ -83,7 +83,7 @@ def notify_on_project_update(sender, instance: Project, created, **kwargs):
         if not creator or getattr(creator, "role", None) not in {
             UserRoleChoices.CLIENT,
             UserRoleChoices.COMPANY_ADMIN,
-            UserRoleChoices.OWNER,
+            UserRoleChoices.COMPANY_MANAGER,
         }:
             return
         messages = {
