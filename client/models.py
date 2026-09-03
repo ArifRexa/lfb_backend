@@ -998,8 +998,9 @@ class Shipment(ModelMixin):
         output_field=models.CharField(max_length=24),
         db_persist=True,
     )
-
+    tracking_url = models.URLField(null=True, blank=True)
     due_date = models.DateField(null=True, blank=True)
+    estimated_delivery_date = models.DateField(null=True, blank=True)
 
     shipstation_data = models.JSONField(
         default=dict,

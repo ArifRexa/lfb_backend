@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
@@ -58,8 +59,84 @@ SHIPSTATION_TRACKING_STATUS_MAPPING = {
     "In Transit": ShipmentStatusChoices.IN_TRANSIT,
     "Delivered": ShipmentStatusChoices.DELIVERED,
     "Exception": ShipmentStatusChoices.PENDING,
+    "Unknown": ShipmentStatusChoices.PENDING,
     "Not Yet In System": ShipmentStatusChoices.PENDING,
     "Delivered To The Collection Location": ShipmentStatusChoices.DELIVERED,
+}
+
+# detailed status mapping from https://docs.shipstation.com/apis/openapi/labels/get_tracking_log_from_label
+SHIPSTATION_TRACKING_DETAIL_STATUS_MAPPING = {
+    "AWAITING_ELECTRONIC_ADVICE": ShipmentStatusChoices.PENDING,
+    "AWAITING_DESPATCH": ShipmentStatusChoices.ACCEPTED,
+    "COLLECTION_REQUESTED": ShipmentStatusChoices.ACCEPTED,
+    "COLLECTION_FAILED": ShipmentStatusChoices.ACCEPTED,
+    "ELEC_ADVICE_RECD_BY_CARRIER": ShipmentStatusChoices.ACCEPTED,
+    "NOT_YET_RECEIVED_BY_CARRIER": ShipmentStatusChoices.ACCEPTED,
+    "COLLECTION_MADE": ShipmentStatusChoices.IN_TRANSIT,
+    "DESPATCHED": ShipmentStatusChoices.IN_TRANSIT,
+    "RECEIVED_BY_CARRIER": ShipmentStatusChoices.IN_TRANSIT,
+    "RECD_BY_CARRIER_NO_ELEC_ADVICE": ShipmentStatusChoices.IN_TRANSIT,
+    "IN_TRANSIT": ShipmentStatusChoices.IN_TRANSIT,
+    "HUB_SCAN_OUT": ShipmentStatusChoices.IN_TRANSIT,
+    "RECEIVED_LOCAL_DELIVERY_DEPOT": ShipmentStatusChoices.IN_TRANSIT,
+    "SUB_CONTRACTOR_EVENT": ShipmentStatusChoices.IN_TRANSIT,
+    "SUB_CONTRACTOR_RECEIVED": ShipmentStatusChoices.IN_TRANSIT,
+    "MISSORTED": ShipmentStatusChoices.IN_TRANSIT,
+    "ROUTING_ERROR": ShipmentStatusChoices.IN_TRANSIT,
+    "CARRIER_DELAYS": ShipmentStatusChoices.IN_TRANSIT,
+    "DELAYED_NOT_CARRIER": ShipmentStatusChoices.IN_TRANSIT,
+    "CUSTOMS_CLEARED": ShipmentStatusChoices.IN_TRANSIT,
+    "CUSTOMS_PROCESSING": ShipmentStatusChoices.IN_TRANSIT,
+    "HELD_BY_CARRIER": ShipmentStatusChoices.IN_TRANSIT,
+    "HELD_BY_CARRIER_FOR_CLEARANCE_PRE_PROCESSING": ShipmentStatusChoices.IN_TRANSIT,
+    "HELD_BY_CUSTOMS": ShipmentStatusChoices.IN_TRANSIT,
+    "HELD_BY_EXPORT_CUSTOMS": ShipmentStatusChoices.IN_TRANSIT,
+    "HELD_BY_IMPORT_CUSTOMS": ShipmentStatusChoices.IN_TRANSIT,
+    "ADDRESS_QUERY": ShipmentStatusChoices.IN_TRANSIT,
+    "INCORRECT_DECLARATION": ShipmentStatusChoices.IN_TRANSIT,
+    "INFORMATION": ShipmentStatusChoices.IN_TRANSIT,
+    "PARCEL_OVER_LABELLED": ShipmentStatusChoices.IN_TRANSIT,
+    "PARCEL_REPACKED": ShipmentStatusChoices.IN_TRANSIT,
+    "PARCEL_UPDATE_NOTIFICATION_VIA_EMAIL": ShipmentStatusChoices.IN_TRANSIT,
+    "PARCEL_UPDATE_NOTIFICATION_VIA_SMS": ShipmentStatusChoices.IN_TRANSIT,
+    "POST_TRANSIT_STATUS": ShipmentStatusChoices.IN_TRANSIT,
+    "OUT_FOR_DELIVERY": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "DELIVERY_ARRANGED_WITH_RECIPIENT": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "ATTEMPTED_DELIVERY": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "ATTEMPTED_DELIVERY_2ND": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "ATTEMPTED_DELIVERY_3RD": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "CUSTOMER_CARDED": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "CUSTOMER_IDENTIFICATION_FAILED": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "NO_ACCESS_TO_RECIPIENTS_ADDRESS": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "COD_AMOUNT_NOT_PAID": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "INVALID_METHOD_OF_PAYMENT": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "AWAITING_COLLECTION_FROM_PICKUP_POINT": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "COLLECT_AT_LOCAL_PO": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "CUSTOMER_TO_COLLECT_FROM_CARRIER": ShipmentStatusChoices.OUT_FOR_DELIVERY,
+    "DELIVERED": ShipmentStatusChoices.DELIVERED,
+    "DELIVERED_DAMAGED": ShipmentStatusChoices.DELIVERED,
+    "DELIVERED_IN_PART": ShipmentStatusChoices.DELIVERED,
+    "DELIVERED_SPECIFIED_SAFE_PLACE": ShipmentStatusChoices.DELIVERED,
+    "DELIVERED_TO_ALTERNATIVE_DELIVERY_LOCATION": ShipmentStatusChoices.DELIVERED,
+    "DELIVERED_TO_NEIGHBOUR": ShipmentStatusChoices.DELIVERED,
+    "DELIVERED_TO_PO_BOX": ShipmentStatusChoices.DELIVERED,
+    "DELIVERED_TO_LOCKER_COLLECTION_POINT": ShipmentStatusChoices.DELIVERED,
+    "PARCEL_COLLECTED_FROM_PICKUP_POINT": ShipmentStatusChoices.DELIVERED,
+    "COD_AMOUNT_PAID": ShipmentStatusChoices.DELIVERED,
+    "PROOF_OF_DELIVERY": ShipmentStatusChoices.DELIVERED,
+    "CUSTOMER_MOVED": ShipmentStatusChoices.RETURNED,
+    "HAZARDOUS_PROHIBITED": ShipmentStatusChoices.RETURNED,
+    "NOT_COLLECTED_FROM_PICKUP_POINT": ShipmentStatusChoices.RETURNED,
+    "NOT_DELIVERED": ShipmentStatusChoices.RETURNED,
+    "NOT_DELIVERED_ADDRESSEE_DECEASED": ShipmentStatusChoices.RETURNED,
+    "PARCEL_DAMAGED": ShipmentStatusChoices.RETURNED,
+    "PARCEL_DISPOSED": ShipmentStatusChoices.RETURNED,
+    "PARCEL_LOST": ShipmentStatusChoices.RETURNED,
+    "PARCEL_OUTSIDE_OF_SERVICE_CAPABILITY": ShipmentStatusChoices.RETURNED,
+    "REFUSED_BY_CUSTOMER": ShipmentStatusChoices.RETURNED,
+    "RETURN_TO_SENDER": ShipmentStatusChoices.RETURNED,
+    "CANCELLED": ShipmentStatusChoices.CANCELED,
+    "CANCELLED_BEFORE_DESPATCH": ShipmentStatusChoices.CANCELED,
 }
 
 _SHIPMENT_STATUS_MAP = {
@@ -799,6 +876,11 @@ def get_shipment_details(shipstation_shipment_id: str) -> dict[str, Any] | None:
     return response if isinstance(response, dict) else None
 
 
+def get_label_details(label_id: str):
+    response = _invoke("GET", path=f"/v2/labels/{label_id}")
+    return response if isinstance(response, dict) else None
+
+
 class ShipstationOrder:
     @staticmethod
     def create_shipment_from_shipstation_payload(
@@ -926,12 +1008,17 @@ class ShipstationWebhook:
         return response if isinstance(response, dict) else None
 
     @staticmethod
-    def list() -> list[dict[str, Any]]:
+    def list() -> list[WebhookData]:
         response = _invoke(
             "GET",
             ShipstationWebhook.endpoint,
         )
-        return response if isinstance(response, list) else []
+        if not isinstance(response, list):
+            return []
+        return [
+            ShipstationWebhook.WebhookData.model_validate(webhook)
+            for webhook in response
+        ]
 
     @staticmethod
     def create(webhook_data: WebhookData) -> dict[str, Any] | None:
@@ -960,11 +1047,8 @@ class ShipstationWebhook:
         return response if isinstance(response, dict) else None
 
     @staticmethod
-    def handle_shipment_created_v2(data: dict[str, Any]) -> None:
-        if data.get("resource_type") != "SHIPMENT_CREATED_V2":
-            return
-
-        url = data.get("resource_url")
+    def handle_shipment_created_v2(callback_data: dict[str, Any]) -> None:
+        url = callback_data.get("resource_url")
         if not url:
             logger.error("SHIPMENT_CREATED_V2 webhook missing resource_url")
             return
@@ -1005,3 +1089,84 @@ class ShipstationWebhook:
             created,
             skipped,
         )
+
+    @staticmethod
+    def handle_track_event_v2(callback_data: dict[str, Any]) -> None:
+        # first check the callback data, if shipment is found from the tracking number, use that to find shipment. if not, use label id to find shipstation shipment id and find shipment.
+
+        def _set_value_if_changed(shipment: Shipment, field: str, value: Any):
+            if getattr(shipment, field) != value:
+                setattr(shipment, field, value)
+                return field
+            return
+
+        def _get_label_id_from_resource_url(resource_url: str) -> str:
+
+            resource_url = "https://api.shipstation.com/v2/labels/se-456815694/track"
+            label_from_index = resource_url.split("/")[-2]
+            label_from_regex = re.search(r"(se-(\d+))", resource_url)
+            return (
+                label_from_index
+                if label_from_index.startswith("se-")
+                else label_from_regex.group(1)
+                if label_from_regex
+                else ""
+            )
+
+        data = callback_data.get("data", {})
+        label_id = _get_label_id_from_resource_url(
+            callback_data.get("resource_url", "")
+        )
+
+        shipment = Shipment.objects.filter(
+            tracking_number=data.get("tracking_number")
+        ).first()
+
+        if not shipment:
+            label_details = get_label_details(label_id)
+            shipment = Shipment.objects.filter(
+                shipstation_shipment_id=label_details.get("shipment_id")
+            ).first()
+
+        if not shipment:
+            logger.error(
+                f"Shipment not found for tracking number {data.get('tracking_number')} and label id {label_id}"
+            )
+            return
+
+        update_fields = []
+
+        fields_value_mapping = {
+            "tracking_number": data.get("tracking_number"),
+            "tracking_url": data.get("tracking_url"),
+            "estimated_delivery_date": data.get("estimated_delivery_date"),
+            "status": SHIPSTATION_TRACKING_DETAIL_STATUS_MAPPING.get(
+                data.get("status_detail_code", ""), shipment.status
+            ),
+            "status_description": data.get("status_detail_description"),
+        }
+
+        for field, value in fields_value_mapping.items():
+            if value:
+                update_fields.append(_set_value_if_changed(shipment, field, value))
+        shipment.save(update_fields=update_fields)
+        return shipment
+
+    @staticmethod
+    def ensure_shipstation_webhook_exists() -> None:
+        callback_url = f"{APP_URL}/api/v1/client/shipments/callback/shipstation/"
+        required_events = ("shipment_created_v2", "track_event_v2", "label_created_v2")
+        existing_events = {
+            webhook.event
+            for webhook in ShipstationWebhook.list()
+            if webhook.url == callback_url
+        }
+        for event in required_events:
+            if event not in existing_events:
+                ShipstationWebhook.create(
+                    ShipstationWebhook.WebhookData(
+                        name=f"Scout {event}",
+                        url=callback_url,
+                        event=event,
+                    )
+                )

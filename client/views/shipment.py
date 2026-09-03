@@ -191,22 +191,21 @@ class ShipmentViewSet(BaseModelViewSet):
     def listen_shipstation_callback(self, request, *args, **kwargs):
         data = request.data
         resource_type = data.get("resource_type")
-        # if resource_type == "TRACK_EVENT_V2":
-        #     body = data.get("data", {})
-        #     tracking_number = body.get("tracking_number")
-        #     status = body.get("status_description")
-        #     status_description = body.get("status_detail_description")
-
-        #     shipments = Shipment.objects.filter(tracking_number=tracking_number).update(
-        #         status=status,
-        #         status_description=status_description,
-        #     )
-
         with open(".temp/shipstation_callback.json", "w") as f:
             json.dump(data, f)
 
-        if resource_type == "SHIPMENT_CREATED_V2":
-            ShipstationWebhook.handle_shipment_created_v2(data)
+        callback_func_mapping = {
+            "SHIPMENT_CREATED_V2": ShipstationWebhook.handle_shipment_created_v2,
+            "TRACK_EVENT_V2": ShipstationWebhook.handle_track_event_v2,
+        }
+
+        callback_func = callback_func_mapping.get(resource_type)
+        if not callback_func:
+            return Response(
+                {"detail": f"Invalid resource type: {resource_type}."},
+                status=400,
+            )
+        callback_func(data)
 
         return Response({"detail": "Webhook processed"})
 
