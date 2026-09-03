@@ -1853,6 +1853,7 @@ class ArchivedTaskViewSet(TaskViewSet):
     serializer_class = ArchivedTaskListSerializer
     action_querysets = {}
     action_serializers = {
+        **TaskViewSet.action_serializers,
         "list": ArchivedTaskListSerializer,
     }
     http_method_names = ["get", "patch"]
