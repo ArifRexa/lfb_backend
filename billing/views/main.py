@@ -513,6 +513,7 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet, ExportMixin):
         "get_project_co_items": BillableOrderItemSerializer,
         "cl_payments": InvoicePaymentSerializer,  # create/list payments
         "update_status": InvoiceUpdateStatusSerializer,
+        "clients_portal_invoices": InvoiceListSerializer,
     }
     serializer_class = InvoiceSerializer
     idempotent_actions = ["create"]  # only create action is idempotent.
@@ -520,8 +521,13 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet, ExportMixin):
 
     def get_queryset(self):
         qs = super().get_queryset()
+        if self.action == "clients_portal_invoices":
+            qs = qs.filter(
+                status__in=[BillStatusChoices.SENT, BillStatusChoices.PAID],
+                client__company=self.request.user.company
+            )
 
-        if self.action not in ["list", "cross_due_date", "export_xlsx"]:
+        if self.action not in ["list", "cross_due_date", "export_xlsx","clients_portal_invoices"]:
             return qs.prefetch_related(
                 "task_lines",
                 "project_tracker_lines",
@@ -535,6 +541,15 @@ class InvoiceViewSet(IdempotencyMixin, BaseModelViewSet, ExportMixin):
                 ),
             )
         return qs
+
+
+    @decorators.action(
+    methods=["get"],
+    detail=False,
+    url_path="clients-portal-invoices",
+)
+    def clients_portal_invoices(self, request, *args, **kwargs):
+        return self.list(request, *args, **kwargs)
 
     @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
     def export_xlsx(self, request):

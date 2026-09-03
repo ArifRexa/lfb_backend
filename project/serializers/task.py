@@ -536,8 +536,8 @@ class UserWiseRunningTimeTrackerSerializer(serializers.Serializer):
 class ActiveTaskTimeTrackerTaskSerializer(serializers.Serializer):
     task_name = serializers.CharField(read_only=True)
     task_id = serializers.IntegerField(read_only=True)
-    task_total_duration = serializers.CharField(read_only=True)
-    tracker_total_duration = serializers.CharField(read_only=True)
+    # task_total_duration = serializers.CharField(read_only=True)
+    # tracker_total_duration = serializers.CharField(read_only=True)
 
 
 class ActiveTaskTimeTrackerSerializer(serializers.Serializer):
@@ -748,4 +748,18 @@ class TaskListSerializer(BaseModelSerializer):
             "billing",
             "created_at",
             "updated_at",
+        ]
+
+
+class ArchivedTaskListSerializer(TaskListSerializer):
+    count_subtasks = serializers.IntegerField(read_only=True)
+    count_completed_subtasks = serializers.IntegerField(read_only=True)
+    count_revisions = serializers.IntegerField(read_only=True)
+
+    class Meta(TaskListSerializer.Meta):
+        fields = [
+            *TaskListSerializer.Meta.fields,
+            "count_subtasks",
+            "count_completed_subtasks",
+            "count_revisions",
         ]
