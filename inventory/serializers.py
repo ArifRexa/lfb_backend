@@ -143,8 +143,16 @@ class MiniProductSerializer(ClientProductNameSerializer):
         return data
 
 
-class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
+class MiniProductSerializerNoInventoryLocation(BaseModelSerializer):
     # same as MiniProductSerializer but excluding inventory_locations
+    quantity = serializers.IntegerField(read_only=True)
+    reserved_quantity = serializers.IntegerField(read_only=True)
+    available_quantity = serializers.IntegerField(read_only=True)
+
+    representor_serializers = {
+        "supplier": VendorMiniSerializer,
+    }
+
     class Meta:
         model = Product
         fields = [
@@ -157,7 +165,27 @@ class MiniProductSerializerNoInventoryLocation(MiniProductSerializer):
             "category",
             "color",
             "dynamic_cost",
+            "quantity",
+            "reserved_quantity",
+            "available_quantity",
+            "image",
         ]
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        depth = self.context.get("depth", 1)
+        if depth > 3:
+            data["parent"] = None
+            return data
+        if instance.parent:
+            serializer = MiniProductSerializerNoInventoryLocation(
+                instance.parent,
+                context={**self.context, "depth": depth + 1},
+            )
+            data["parent"] = serializer.to_representation(instance.parent)
+        else:
+            data["parent"] = None
+        return data
 
 
 class StockMovementSerializer(BaseModelSerializer):

@@ -53,9 +53,14 @@ class ShipmentViewSet(BaseModelViewSet):
     ordering = ["-created_at"]
     queryset = (
         Shipment.objects.select_related(
-            "ship_from_address", "ship_to_address", "return_to_address"
+            "order",
+            # "task",
+            # "task__project",
+            "ship_from_address",
+            "ship_to_address",
+            "return_to_address",
         )
-        .prefetch_related()
+        .prefetch_related("items", "items__product")
         .all()
     )
     action_serializers = {

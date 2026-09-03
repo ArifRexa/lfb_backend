@@ -1149,8 +1149,9 @@ class ShipstationWebhook:
         for field, value in fields_value_mapping.items():
             if value:
                 update_fields.append(_set_value_if_changed(shipment, field, value))
-        shipment.save(update_fields=update_fields)
-        return shipment
+        if update_fields:
+            shipment.save(update_fields=update_fields)
+            return shipment
 
     @staticmethod
     def ensure_shipstation_webhook_exists() -> None:

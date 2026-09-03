@@ -4,7 +4,7 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from client.constants import ShipmentStatusChoices
 from client.models import Shipment, ShipmentItem
-from inventory.serializers import MiniProductSerializer
+from inventory.serializers import MiniProductSerializerNoInventoryLocation
 from user.serializers import AddressSerializer, UserBasicInfoSerializer
 
 from .order import OrderMiniSerializer
@@ -45,7 +45,7 @@ class ShipmentMiniSerializer(BaseModelSerializer):
 
 
 class ShipmentItemSerializer(BaseModelSerializer):
-    representor_serializers = {"product": MiniProductSerializer}
+    representor_serializers = {"product": MiniProductSerializerNoInventoryLocation}
     amount = serializers.DecimalField(
         max_digits=10,
         decimal_places=3,
