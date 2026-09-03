@@ -1101,8 +1101,6 @@ class ShipstationWebhook:
             return
 
         def _get_label_id_from_resource_url(resource_url: str) -> str:
-
-            resource_url = "https://api.shipstation.com/v2/labels/se-456815694/track"
             label_from_index = resource_url.split("/")[-2]
             label_from_regex = re.search(r"(se-(\d+))", resource_url)
             return (
