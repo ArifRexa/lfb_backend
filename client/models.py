@@ -919,6 +919,7 @@ class Shipment(ModelMixin):
     out_for_delivery_at = models.DateTimeField(null=True, blank=True, editable=False)
     delivered_at = models.DateTimeField(null=True, blank=True, editable=False)
     returned_at = models.DateTimeField(null=True, blank=True, editable=False)
+    canceled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
     ship_via = models.CharField(
         max_length=255,
