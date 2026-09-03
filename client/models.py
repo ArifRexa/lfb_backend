@@ -1046,7 +1046,27 @@ class Shipment(ModelMixin):
             return self.order.client
         return value
 
+    def calculate_subtotal(self) -> Decimal:
+        items_total = (
+            sum(
+                (item.amount for item in self.items.all()),
+                start=Decimal("0"),
+            )
+            if self.pk
+            else Decimal("0")
+        )
+        custom_total = sum(
+            (
+                Decimal(str(item["unit_price"])) * item.get("quantity", 0)
+                for item in (self.custom_items or [])
+                if item.get("unit_price") is not None
+            ),
+            start=Decimal("0"),
+        )
+        return items_total + custom_total
+
     def save(self, *args, **kwargs):
+        self.subtotal = self.calculate_subtotal()
         status_changed = self.pk and self.status != self._old_status
 
         super().save(*args, **kwargs)

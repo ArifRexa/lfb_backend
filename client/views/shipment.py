@@ -3,6 +3,7 @@ import logging
 import os
 
 import requests
+from django.db.models import Prefetch
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from environs import Env
@@ -22,7 +23,7 @@ from client.integrations.shipstation import (
     list_shipstation_stores,
     update_shipstation_shipment,
 )
-from client.models import Shipment
+from client.models import Shipment, ShipmentItem
 from client.serializers import ShipmentSerializer
 from client.serializers.shipment import ListShipmentSerializer
 from user.models import Address
@@ -61,7 +62,14 @@ class ShipmentViewSet(BaseModelViewSet):
             "ship_to_address",
             "return_to_address",
         )
-        .prefetch_related("items", "items__product")
+        .prefetch_related(
+            Prefetch(
+                "items",
+                queryset=ShipmentItem.objects.select_related("product").order_by(
+                    "product__display_name", "quantity"
+                ),
+            )
+        )
         .all()
     )
     action_serializers = {
