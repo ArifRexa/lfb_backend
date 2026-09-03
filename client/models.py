@@ -22,6 +22,7 @@ from client.constants import (
     ShipmentStatusChoices,
 )
 from client.schemas import (
+    COAdditionalInfoSchema,
     CustomItemListSchema,
     EndCustomerAddressSchema,
     RestockSuggestionItemList,
@@ -43,6 +44,7 @@ class Company(NameModelMixin):
     address = models.TextField(blank=True, default="")
     website = models.URLField(blank=True, null=True)
     email = models.EmailField(unique=True, blank=True, null=True)
+    shipstation_store_id = models.CharField(max_length=255, blank=True, default="")
 
 
 class ClientProfile(ModelMixin):
@@ -676,6 +678,12 @@ class Order(ModelMixin):
     is_restock_order = models.BooleanField(
         default=False, help_text="Whether this order is a restock suggestion order"
     )
+    additional_info = SchemaField(
+        schema=COAdditionalInfoSchema,
+        blank=True,
+        null=True,
+        help_text="Additional information about the order",
+    )
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
@@ -691,7 +699,9 @@ class Order(ModelMixin):
 
     @property
     def subtotal(self) -> Decimal:
-        catalog_total = sum((item.amount for item in self.items.all()), start=Decimal("0"))
+        catalog_total = sum(
+            (item.amount for item in self.items.all()), start=Decimal("0")
+        )
         custom_total = sum(
             (
                 Decimal(str(item["unit_price"])) * item.get("quantity", 0)
@@ -946,21 +956,35 @@ class Shipment(ModelMixin):
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
+        help_text="Subtotal of the shipment products",
+        db_comment="Subtotal of the shipment products",
     )
     tax_amount = models.DecimalField(
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
-    )
-    amount = models.GeneratedField(
-        expression=F("subtotal") + F("tax_amount"),
-        output_field=models.DecimalField(max_digits=16, decimal_places=3),
-        db_persist=True,
+        help_text="Tax amount of the shipment",
+        db_comment="Tax amount of the shipment",
     )
     shipping_amount = models.DecimalField(
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
+        help_text="Shipping amount of the shipment",
+        db_comment="Shipping amount of the shipment",
+    )
+
+    amount = models.GeneratedField(
+        expression=F("subtotal") + F("tax_amount"),
+        output_field=models.DecimalField(max_digits=16, decimal_places=3),
+        db_persist=True,
+    )
+    amount_paid = models.DecimalField(
+        max_digits=16,
+        decimal_places=3,
+        default=Decimal(0),
+        help_text="Amount paid for the shipment",
+        db_comment="Amount paid for the shipment",
     )
 
     code = models.GeneratedField(
@@ -974,8 +998,9 @@ class Shipment(ModelMixin):
         output_field=models.CharField(max_length=24),
         db_persist=True,
     )
-
+    tracking_url = models.URLField(null=True, blank=True)
     due_date = models.DateField(null=True, blank=True)
+    estimated_delivery_date = models.DateField(null=True, blank=True)
 
     shipstation_data = models.JSONField(
         default=dict,

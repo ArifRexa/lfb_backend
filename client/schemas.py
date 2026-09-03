@@ -69,3 +69,39 @@ class EndCustomerAddressSchema(BaseModel):
     is_residential: bool = True
     province_code: str = ""
     country_code: str = ""
+
+
+class COAdditionalInfoSchema(BaseModel):
+    shopify_order_number: str = Field(
+        description="The order number from Shopify",
+        default="",
+    )
+
+
+class WeightSchema(BaseModel):
+    unit: str | None = None
+    value: float | None = None
+
+
+class DimensionsSchema(BaseModel):
+    unit: str | None = None
+    width: float | None = None
+    height: float | None = None
+    length: float | None = None
+
+
+class PackageWeightSchema(BaseModel):
+    weight: WeightSchema | None = None
+    dimensions: DimensionsSchema | None = None
+
+
+class PackageSchema(BaseModel):
+    weight: WeightSchema | None = None
+    dimensions: DimensionsSchema | None = None
+
+
+class PackageListSchema(RootModel):
+    root: list[PackageSchema]
+
+    def __iter__(self):
+        return iter(self.root)

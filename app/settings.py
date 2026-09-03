@@ -836,3 +836,5 @@ CACHES = {
 AWS_S3_OBJECT_PARAMETERS = {
     "CacheControl": "public, max-age=2592000",
 }
+
+APP_URL = os.getenv("APP_URL", "https://lfb-api.new901.io")

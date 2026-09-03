@@ -25,6 +25,7 @@ class ShipmentStatusChoices(models.TextChoices):
     OUT_FOR_DELIVERY = "out_for_delivery", "Out for Delivery"
     DELIVERED = "delivered", "Delivered"
     RETURNED = "returned", "Returned"
+    CANCELED = "canceled", "Canceled"
 
 
 class ClientBillingTypeChoices(models.TextChoices):
