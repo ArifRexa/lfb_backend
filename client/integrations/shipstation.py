@@ -12,6 +12,7 @@ from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from django.utils.dateparse import parse_date, parse_datetime
 from environs import Env
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 from pydantic import ValidationError as PydanticValidationError
@@ -1143,10 +1144,16 @@ class ShipstationWebhook:
 
         update_fields = []
 
+        raw_eta = data.get("estimated_delivery_date")
+        eta_date = None
+        if raw_eta:
+            dt = parse_datetime(raw_eta) if isinstance(raw_eta, str) else None
+            eta_date = dt.date() if dt else parse_date(raw_eta)
+
         fields_value_mapping = {
             "tracking_number": data.get("tracking_number"),
             "tracking_url": data.get("tracking_url"),
-            "estimated_delivery_date": data.get("estimated_delivery_date"),
+            "estimated_delivery_date": eta_date,
             "status": SHIPSTATION_TRACKING_DETAIL_STATUS_MAPPING.get(
                 data.get("status_detail_code", ""), shipment.status
             ),
@@ -1155,7 +1162,9 @@ class ShipstationWebhook:
 
         for field, value in fields_value_mapping.items():
             if value:
-                update_fields.append(_set_value_if_changed(shipment, field, value))
+                changed = _set_value_if_changed(shipment, field, value)
+                if changed:
+                    update_fields.append(changed)
         if update_fields:
             shipment.save(update_fields=update_fields)
             return shipment
