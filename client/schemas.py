@@ -4,11 +4,11 @@ from pydantic import BaseModel, Field, RootModel, model_validator
 
 
 class CustomItemSchema(BaseModel):
-    name: str
+    name: str = ""
     size: str | None = ""
     color: str = ""
     quantity: int = 1
-    sku: str = ""
+    sku: str | None = ""
     unit_price: float | None = None
     unit_cost: float | None = None
 
@@ -72,7 +72,7 @@ class EndCustomerAddressSchema(BaseModel):
 
 
 class COAdditionalInfoSchema(BaseModel):
-    shopify_order_number: str = Field(
+    shopify_order_number: str | int = Field(
         description="The order number from Shopify",
         default="",
     )
