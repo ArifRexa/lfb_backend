@@ -7,9 +7,10 @@ arbitrary extra data to pass through untouched.
 
 from __future__ import annotations
 
+import datetime
 from typing import Any, Dict, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class ProductAdditionalInfo(BaseModel):
@@ -50,3 +51,17 @@ class DynamicQtyPriceSchema(BaseModel):
         description="Maximum quantity for the cost or no limit (None)", default=None
     )
     unit_cost: float = Field(description="Cost per unit")
+
+
+class ShopifyIntegrationSchema(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int | str | None = Field(default="")
+    last_sync_at: datetime.datetime | str | None = Field(default=None)
+    inventory_item_id: int | str | None = Field(default="")
+
+    @field_validator("last_sync_at", mode="before")
+    def validate_last_sync_at(cls, v):
+        if isinstance(v, datetime.datetime):
+            return v.isoformat()
+        return v

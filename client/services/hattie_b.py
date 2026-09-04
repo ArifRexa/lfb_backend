@@ -472,9 +472,7 @@ def get_deficit_quantity_df_for_client(client_id: int | None = None):
     deficit_df["deficit"] = (
         deficit_df["quantity_sold_all"] - deficit_df["quantity_accepted_approved"]
     )
-    return deficit_df.sort_values(
-        ["client_id", "deficit"], ascending=[True, False]
-    )
+    return deficit_df.sort_values(["client_id", "deficit"], ascending=[True, False])
 
 
 def get_deficit_quantity_for_item(deficit_df, client_id, toast_product_identifier):
@@ -518,12 +516,13 @@ def create_restock_suggestions_from_pmix_data(
     reservation_deltas: dict[int, int] = defaultdict(int)
     restock_suggestions = []
 
-    try:
-        # pull Shopify inventory quantities to get the most up to date shopify inventory
-        if load_shopify_inventory:
-            pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
-    except Exception as e:
-        logger.error(f"Error pulling shopify inventory: {e}")
+    # WE DONT PULL SHOPIFY INVENTORY BECAUSE SCOUT IS THE SOURCE OF TRUTH
+    # try:
+    #     # pull Shopify inventory quantities to get the most up to date shopify inventory
+    #     if load_shopify_inventory:
+    #         pull_shopify_inventory_quantities(SHOPIFY_HBS_STORE_CODE)
+    # except Exception as e:
+    #     logger.error(f"Error pulling shopify inventory: {e}")
 
     new_restock_suggestions = build_restock_suggestions_for_current_data(
         df=df, skipped_toast_product_identifiers=skip_items

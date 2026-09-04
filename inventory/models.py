@@ -41,6 +41,7 @@ from inventory.schemas import (
     DynamicQtyPriceSchema,
     ProductAdditionalInfo,
     ProductCaseInfoSchema,
+    ShopifyIntegrationSchema,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -371,10 +372,8 @@ class Product(ModelMixin):
         help_text="Selling price per unit of the product",
     )
     category = models.CharField(max_length=512, default="", blank=True, db_index=True)
-    shopify_integration = models.JSONField(
-        blank=True,
-        default=dict,
-        help_text="Schema: {id, last_sync_at, inventory_item_id}",
+    shopify_integration = SchemaField(
+        schema=ShopifyIntegrationSchema, null=True, blank=True
     )
     brand = models.CharField(
         max_length=255,

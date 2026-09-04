@@ -1524,3 +1524,30 @@ def simplify_product_set_data(data: dict) -> dict:
         result["variants"].append(variant_entry)
 
     return result
+
+
+def invoke_shopify_graphql(
+    store_code: str,
+    query: str,
+    access_token: str = "",
+    variables: Optional[Dict] = None,
+) -> Dict:
+    """Execute a Shopify GraphQL request and return the JSON payload."""
+
+    with httpx.Client(timeout=SHOPIFY_API_TIMEOUT) as client:
+        access_token = access_token or get_access_token(store_code)
+        response = client.post(
+            get_admin_graphql_url(store_code),
+            headers={"X-Shopify-Access-Token": access_token},
+            json={"query": query, "variables": variables or {}},
+        )
+        response.raise_for_status()
+        payload = response.json()
+        logger.info(f"Shopify GraphQL response: {payload}")
+        if payload.get("errors"):
+            raise httpx.HTTPStatusError(
+                message=str(payload["errors"]),
+                request=response.request,
+                response=response,
+            )
+        return payload["data"]
