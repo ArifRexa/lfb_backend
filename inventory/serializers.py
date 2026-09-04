@@ -88,9 +88,6 @@ class LocationSerializer(BaseModelSerializer):
 
 
 class InventoryLocationSerializer(BaseModelSerializer):
-    shopify_integration = ShopifyIntegrationLocationSerializer(
-        allow_null=True, required=False, many=True
-    )
     representor_serializers = {"location": LocationSerializer}
 
     class Meta:

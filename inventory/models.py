@@ -39,9 +39,10 @@ from inventory.integration.shopify import (
 )
 from inventory.schemas import (
     DynamicQtyPriceSchema,
+    InventoryLocationShopifyIntegrationSchema,
     ProductAdditionalInfo,
     ProductCaseInfoSchema,
-    ShopifyIntegrationSchema,
+    ProductShopifyIntegrationSchema,
 )
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -373,7 +374,7 @@ class Product(ModelMixin):
     )
     category = models.CharField(max_length=512, default="", blank=True, db_index=True)
     shopify_integration = SchemaField(
-        schema=ShopifyIntegrationSchema, null=True, blank=True
+        schema=ProductShopifyIntegrationSchema, null=True, blank=True
     )
     brand = models.CharField(
         max_length=255,
@@ -771,6 +772,12 @@ class InventoryLocation(ModelMixin):
         Product, on_delete=models.CASCADE, related_name="inventory_locations"
     )
     quantity = models.PositiveIntegerField()
+    quantity_reserved = models.PositiveIntegerField(default=0)
+    quantity_available = models.GeneratedField(
+        expression=models.F("quantity") - models.F("quantity_reserved"),
+        output_field=models.PositiveIntegerField(),
+        db_persist=True,
+    )
     location = models.ForeignKey(
         Location, on_delete=models.CASCADE, related_name="inventory_locations"
     )
@@ -788,12 +795,9 @@ class InventoryLocation(ModelMixin):
     #     blank=True,
     #     help_text="Shopify location name where this inventory is stored",
     # )
-    shopify_integration = models.JSONField(
-        blank=True,
-        null=True,
-        help_text="Schema: [{id, store_code, last_sync_at, location_name, quantity}]",
+    shopify_integration = SchemaField(
+        schema=InventoryLocationShopifyIntegrationSchema, null=True, blank=True
     )
-
     objects = InventoryLocationManager()
 
     def get_shopify_quantity_change_models(
