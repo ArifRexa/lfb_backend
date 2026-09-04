@@ -832,6 +832,22 @@ class FinishedProductViewSet(BaseModelViewSet):
         "display_name",
         "additional_info__toast_product_identifier",
     ]
+    ordering_fields = [
+        "_name",
+        "unit_cost",
+        "unit_price",
+        "created_at",
+        "updated_at",
+        "total_quantity",
+        "reserved_quantity",
+        "company",
+        "client",
+    ]
+    ordering_field_map = {
+        "name": "_name",
+        "client": "client__name",
+        "company": "company__name",
+    }
 
     def get_queryset(self):
         qs = super().get_queryset()

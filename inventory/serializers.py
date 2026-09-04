@@ -704,6 +704,8 @@ class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
             "parent",
             "unit_cost",
             "unit_price",
+            "created_at",
+            "updated_at",
             "minimum_order_quantity",
         ]
 
