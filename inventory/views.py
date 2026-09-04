@@ -49,6 +49,7 @@ from inventory.models import (
 from inventory.serializers import (
     FinishedProductSerializer,
     InventoryLocationSerializer,
+    ListFinishedProductSerializer,
     ListProductSerializer,
     LocationSerializer,
     ProductImageUploadSerializer,
@@ -575,26 +576,6 @@ class InventoryLocationViewSet(BaseModelViewSet):
         "lfb_locations": LocationSerializer,
     }
 
-    def create(self, request: Request, *args, **kwargs) -> Response:
-        if self.action == "create":
-            raise APIException("Use POST:StockMovement please")
-        return super().create(request=request, *args, **kwargs)
-
-    def partial_update(self, request: Request, *args, **kwargs) -> Response:
-        if self.action == "partial_update":
-            raise APIException("Use POST:StockMovement please")
-        return super().partial_update(request=request, *args, **kwargs)
-
-    def update(self, request: Request, *args, **kwargs) -> Response:
-        if self.action == "update":
-            raise APIException("Use POST:StockMovement please")
-        return super().update(request=request, *args, **kwargs)
-
-    def destroy(self, request: Request, *args, **kwargs) -> Response:
-        if self.action == "destroy":
-            raise APIException("Use POST:StockMovement please")
-        return super().destroy(request, *args, **kwargs)
-
     @extend_schema(
         parameters=[
             OpenApiParameter(
@@ -831,6 +812,17 @@ class FinishedProductViewSet(BaseModelViewSet):
             default=F("display_name"),
         )
     )
+    action_querysets = {
+        "list": FinishedProduct.objects.prefetch_related("inventory_locations").alias(
+            _name=Case(
+                When(display_name=Value(""), then=F("name")),
+                default=F("display_name"),
+            )
+        )
+    }
+    action_serializers = {
+        "list": ListFinishedProductSerializer,
+    }
     ordering = ["_name"]
     filterset_class = FinishedProductFilterSet
     search_fields = [

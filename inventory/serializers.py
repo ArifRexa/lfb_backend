@@ -678,6 +678,36 @@ class ProductVariantOnlyMiniSerializer(ClientProductNameSerializer):
         fields = ["id", "name", "display_name", "sku", "image", "unit_weight", "color"]
 
 
+class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
+    @property
+    def representor_serializers(self):
+        from client.serializers import CompanySerializer
+
+        return {
+            "parent": ProductVariantOnlyMiniSerializer,
+            "client": InventoryClientSerializer,
+            "company": CompanySerializer,
+        }
+
+    class Meta:
+        model = FinishedProduct
+        fields = [
+            "id",
+            "name",
+            "display_name",
+            "sku",
+            "image",
+            "unit_weight",
+            "color",
+            "client",
+            "company",
+            "parent",
+            "unit_cost",
+            "unit_price",
+            "minimum_order_quantity",
+        ]
+
+
 class FinishedProductSerializer(ProductVariantSerializer):
     stock_movement = StockMovementSerializer(write_only=True, required=False)
 
