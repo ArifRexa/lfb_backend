@@ -175,10 +175,10 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet, ExportMixin):
 
         return Response(
             {
-                "grand_total_gross": grand["grand_total_gross"] or 0,
-                "grand_total_quantity_sold": grand["grand_total_quantity_sold"] or 0,
-                "grand_total_quantity_suggested": grand["grand_total_quantity_suggested"] or 0,
-                "grand_total_quantity_accepted": grand["grand_total_quantity_accepted"] or 0,
+                "grand_total_gross": grand.get("grand_total_gross") or 0,
+                "grand_total_quantity_sold": grand.get("grand_total_quantity_sold") or 0,
+                "grand_total_quantity_suggested": grand.get("grand_total_quantity_suggested") or 0,
+                "grand_total_quantity_accepted": grand.get("grand_total_quantity_accepted") or 0,
                 "results": qs,
             }
         )
