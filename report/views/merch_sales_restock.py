@@ -73,44 +73,10 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet, ExportMixin):
         return RestockSuggestion.objects.filter(**filters)
 
     @staticmethod
-    def _item_metric_expressions():
-        gross_expr = Cast(
-            JSONArrayKeySum(
-                "items",
-                "gross_amount",
-                output_field=FloatField(),
-            ),
+    def _json_key_sum(key):
+        return Cast(
+            JSONArrayKeySum("items", key, output_field=FloatField()),
             output_field=FloatField(),
-        )
-        quantity_sold_expr = Cast(
-            JSONArrayKeySum(
-                "items",
-                "quantity_sold",
-                output_field=FloatField(),
-            ),
-            output_field=FloatField(),
-        )
-        quantity_suggested_expr = Cast(
-            JSONArrayKeySum(
-                "items",
-                "quantity_suggested",
-                output_field=FloatField(),
-            ),
-            output_field=FloatField(),
-        )
-        quantity_accepted_expr = Cast(
-            JSONArrayKeySum(
-                "items",
-                "quantity_accepted",
-                output_field=FloatField(),
-            ),
-            output_field=FloatField(),
-        )
-        return (
-            gross_expr,
-            quantity_sold_expr,
-            quantity_suggested_expr,
-            quantity_accepted_expr,
         )
 
     def _get_aggregated_report_queryset(self):
@@ -124,12 +90,10 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet, ExportMixin):
         week_4_start = weeks["week_4_start"]
         next_month_start = weeks["next_month_start"]
 
-        (
-            gross_expr,
-            quantity_sold_expr,
-            quantity_suggested_expr,
-            quantity_accepted_expr,
-        ) = self._item_metric_expressions()
+        gross_expr = self._json_key_sum("gross_amount")
+        quantity_sold_expr = self._json_key_sum("quantity_sold")
+        quantity_suggested_expr = self._json_key_sum("quantity_suggested")
+        quantity_accepted_expr = self._json_key_sum("quantity_accepted")
 
         return (
             self.get_queryset()
@@ -202,18 +166,11 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet, ExportMixin):
 
     def list(self, request, *args, **kwargs):
         qs = self._get_aggregated_report_queryset()
-        (
-            gross_expr,
-            quantity_sold_expr,
-            quantity_suggested_expr,
-            quantity_accepted_expr,
-        ) = self._item_metric_expressions()
-
-        grand = self.get_queryset().aggregate(
-            grand_total_gross=Sum(gross_expr),
-            grand_total_quantity_sold=Sum(quantity_sold_expr),
-            grand_total_quantity_suggested=Sum(quantity_suggested_expr),
-            grand_total_quantity_accepted=Sum(quantity_accepted_expr),
+        grand = qs.aggregate(
+            grand_total_gross=Sum("total_gross"),
+            grand_total_quantity_sold=Sum("total_quantity_sold"),
+            grand_total_quantity_suggested=Sum("total_quantity_suggested"),
+            grand_total_quantity_accepted=Sum("total_quantity_accepted"),
         )
 
         return Response(
