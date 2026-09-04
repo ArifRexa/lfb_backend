@@ -1,28 +1,53 @@
 """Merch sales and restock report API."""
 
-
-from drf_spectacular.utils import extend_schema
 from rest_framework.response import Response
 
-from app.utils.views import BaseModelViewSet
+from app.utils.views import BaseModelViewSet, ExportMixin
 from client.models import RestockSuggestion
 from rest_framework import decorators
 import pandas as pd
-
-from datetime import timedelta
 
 from django.db.models import Case, When, Sum, FloatField
 from django.db.models.functions import Cast
 from django.utils import timezone
 
 from app.utils.db.functions import JSONArrayKeySum
-from client.models import RestockSuggestion
 from django.db.models import Count, Q
 from django.contrib.postgres.aggregates import ArrayAgg
 
 from report.services.merch_sales_restock import get_week_starts
 
-class MerchSalesRestockReportViewSet(BaseModelViewSet):
+
+MERCH_SALES_RESTOCK_EXPORT_COLUMNS = [
+    "client_id",
+    "client__name",
+    "total_gross",
+    "total_quantity_sold",
+    "total_quantity_suggested",
+    "total_quantity_accepted",
+    "week_1_quantity_sold",
+    "week_2_quantity_sold",
+    "week_3_quantity_sold",
+    "week_4_quantity_sold",
+    "approved_restock_count",
+]
+
+MERCH_SALES_RESTOCK_EXPORT_RENAME_COLUMNS = {
+    "client_id": "Client ID",
+    "client__name": "Client",
+    "total_gross": "Total Gross",
+    "total_quantity_sold": "Quantity Sold",
+    "total_quantity_suggested": "Quantity Suggested",
+    "total_quantity_accepted": "Quantity Accepted",
+    "week_1_quantity_sold": "Week 1 Qty Sold",
+    "week_2_quantity_sold": "Week 2 Qty Sold",
+    "week_3_quantity_sold": "Week 3 Qty Sold",
+    "week_4_quantity_sold": "Week 4 Qty Sold",
+    "approved_restock_count": "Approved Restocks",
+}
+
+
+class MerchSalesRestockReportViewSet(BaseModelViewSet, ExportMixin):
     queryset = RestockSuggestion.objects.all()
     http_method_names = ["get", "head", "options"]
 
@@ -47,18 +72,8 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
 
         return RestockSuggestion.objects.filter(**filters)
 
-    def list(self, request, *args, **kwargs):
-        weeks = get_week_starts(
-            request.query_params.get("period"),
-            int(request.query_params.get("year")),
-        )
-
-        week_1_start = weeks["week_1_start"]
-        week_2_start = weeks["week_2_start"]
-        week_3_start = weeks["week_3_start"]
-        week_4_start = weeks["week_4_start"]
-        next_month_start = weeks["next_month_start"]
-
+    @staticmethod
+    def _item_metric_expressions():
         gross_expr = Cast(
             JSONArrayKeySum(
                 "items",
@@ -67,7 +82,6 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
             ),
             output_field=FloatField(),
         )
-
         quantity_sold_expr = Cast(
             JSONArrayKeySum(
                 "items",
@@ -76,7 +90,6 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
             ),
             output_field=FloatField(),
         )
-
         quantity_suggested_expr = Cast(
             JSONArrayKeySum(
                 "items",
@@ -85,7 +98,6 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
             ),
             output_field=FloatField(),
         )
-
         quantity_accepted_expr = Cast(
             JSONArrayKeySum(
                 "items",
@@ -94,8 +106,32 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
             ),
             output_field=FloatField(),
         )
+        return (
+            gross_expr,
+            quantity_sold_expr,
+            quantity_suggested_expr,
+            quantity_accepted_expr,
+        )
 
-        qs = (
+    def _get_aggregated_report_queryset(self):
+        weeks = get_week_starts(
+            self.request.query_params.get("period"),
+            int(self.request.query_params.get("year")),
+        )
+        week_1_start = weeks["week_1_start"]
+        week_2_start = weeks["week_2_start"]
+        week_3_start = weeks["week_3_start"]
+        week_4_start = weeks["week_4_start"]
+        next_month_start = weeks["next_month_start"]
+
+        (
+            gross_expr,
+            quantity_sold_expr,
+            quantity_suggested_expr,
+            quantity_accepted_expr,
+        ) = self._item_metric_expressions()
+
+        return (
             self.get_queryset()
             .values("client_id", "client__name")
             .annotate(
@@ -164,6 +200,15 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
             )
         )
 
+    def list(self, request, *args, **kwargs):
+        qs = self._get_aggregated_report_queryset()
+        (
+            gross_expr,
+            quantity_sold_expr,
+            quantity_suggested_expr,
+            quantity_accepted_expr,
+        ) = self._item_metric_expressions()
+
         grand = self.get_queryset().aggregate(
             grand_total_gross=Sum(gross_expr),
             grand_total_quantity_sold=Sum(quantity_sold_expr),
@@ -180,7 +225,17 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
                 "results": qs,
             }
         )
-        return Response(qs)
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        return super().export_xlsx(
+            request,
+            queryset=self._get_aggregated_report_queryset(),
+            columns=MERCH_SALES_RESTOCK_EXPORT_COLUMNS,
+            rename_columns=MERCH_SALES_RESTOCK_EXPORT_RENAME_COLUMNS,
+            ordered_column=MERCH_SALES_RESTOCK_EXPORT_COLUMNS,
+            filename=f"Merch Sales Restock Report {timezone.now()}",
+        )
 
     @decorators.action(
         detail=False,
@@ -218,8 +273,7 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
                         ) or 0,
                     }
                 )
-        # print(rows)
-        
+
         if not rows:
             return Response([])
 
@@ -240,12 +294,10 @@ class MerchSalesRestockReportViewSet(BaseModelViewSet):
             )
             .reset_index()
         )
-       
-       
+
         grouped["unit_price"] = (
             grouped["gross_amount"] / grouped["quantity_sold"].replace(0, pd.NA)
         ).fillna(0)
-       
 
         grouped = grouped.sort_values("gross_amount", ascending=False)
         return Response(grouped.to_dict(orient="records"))
