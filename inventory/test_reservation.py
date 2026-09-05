@@ -11,7 +11,7 @@ from client.constants import OrderStatusChoices as COStatus
 from client.constants import RestockSuggestionStatusChoices
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
-from client.models import RestockSuggestion
+from client.models import RestockSuggestion, RestockSuggestionItem
 from inventory.constants import (
     ReservationKindChoices,
     ReservationStatusChoices,
@@ -89,13 +89,22 @@ def _suggestion(client):
             password="testpass",
             role=UserRoleChoices.OTHER,
         )
-    # RestockSuggestion.items may not be blank; holds are created via the
-    # service directly in these tests, so a placeholder line is enough.
     return RestockSuggestion.objects.create(
         client=client,
         status=RestockSuggestionStatusChoices.PENDING,
         date=date.today(),
-        items=[{"product_name": "placeholder", "quantity_suggested": 1}],
+    )
+
+
+def _line(suggestion, product, *, accepted=0, ordering=0, **kwargs):
+    return RestockSuggestionItem.objects.create(
+        restock_suggestion=suggestion,
+        product=product,
+        product_name=product.name,
+        quantity_suggested=accepted,
+        quantity_accepted=accepted,
+        ordering=ordering,
+        **kwargs,
     )
 
 
@@ -119,16 +128,17 @@ class SetReservedQuantityTests(TestCase):
         self.inv_a = _stock(self.product, self.loc_a, 5)
         self.inv_b = _stock(self.product, self.loc_b, 10)
         self.suggestion = _suggestion(self.client_user)
+        self.line = _line(self.suggestion, self.product, accepted=12)
 
     def test_allocates_across_locations_most_available_first(self):
         held = svc.set_reserved_quantity(
-            self.product, 12, restock_suggestion=self.suggestion
+            self.product, 12, restock_suggestion_item=self.line
         )
 
         self.assertEqual(held, 12)
         rows = {
             r.inventory_location_id: r.quantity
-            for r in _active(restock_suggestion=self.suggestion)
+            for r in _active(restock_suggestion_item=self.line)
         }
         self.assertEqual(rows, {self.inv_b.pk: 10, self.inv_a.pk: 2})
         self.assertEqual(_reserved_at(self.inv_b), 10)
@@ -148,21 +158,21 @@ class SetReservedQuantityTests(TestCase):
             self.product,
             2,
             client_id=self.client_user.pk,
-            restock_suggestion=self.suggestion,
+            restock_suggestion_item=self.line,
         )
 
-        row = _active(restock_suggestion=self.suggestion).get()
+        row = _active(restock_suggestion_item=self.line).get()
         self.assertEqual(row.inventory_location_id, inv_c.pk)
 
     def test_shrink_reduces_most_recent_rows_and_deletes_empty_rows(self):
-        svc.set_reserved_quantity(self.product, 12, restock_suggestion=self.suggestion)
+        svc.set_reserved_quantity(self.product, 12, restock_suggestion_item=self.line)
 
         held = svc.set_reserved_quantity(
-            self.product, 3, restock_suggestion=self.suggestion
+            self.product, 3, restock_suggestion_item=self.line
         )
 
         self.assertEqual(held, 3)
-        rows = list(_active(restock_suggestion=self.suggestion))
+        rows = list(_active(restock_suggestion_item=self.line))
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0].inventory_location_id, self.inv_b.pk)
         self.assertEqual(rows[0].quantity, 3)
@@ -173,7 +183,7 @@ class SetReservedQuantityTests(TestCase):
 
     def test_caps_at_available_and_reports_held_total(self):
         held = svc.set_reserved_quantity(
-            self.product, 40, restock_suggestion=self.suggestion
+            self.product, 40, restock_suggestion_item=self.line
         )
         self.assertEqual(held, 15)
 
@@ -183,27 +193,28 @@ class SetReservedQuantityTests(TestCase):
                 self.product,
                 40,
                 allow_shortfall=False,
-                restock_suggestion=self.suggestion,
+                restock_suggestion_item=self.line,
             )
 
     def test_two_sources_share_availability(self):
         other = _suggestion(self.client_user)
-        svc.set_reserved_quantity(self.product, 10, restock_suggestion=self.suggestion)
+        other_line = _line(other, self.product, accepted=10)
+        svc.set_reserved_quantity(self.product, 10, restock_suggestion_item=self.line)
 
-        held = svc.set_reserved_quantity(self.product, 10, restock_suggestion=other)
+        held = svc.set_reserved_quantity(self.product, 10, restock_suggestion_item=other_line)
 
         self.assertEqual(held, 5)
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 15)
 
     def test_release_and_fulfill_close_rows_and_zero_counters(self):
-        svc.set_reserved_quantity(self.product, 12, restock_suggestion=self.suggestion)
+        svc.set_reserved_quantity(self.product, 12, restock_suggestion_item=self.line)
 
-        released = svc.release(restock_suggestion=self.suggestion, note="rejected")
+        released = svc.release(restock_suggestion_item=self.line, note="rejected")
 
         self.assertEqual(released, 2)
-        self.assertFalse(_active(restock_suggestion=self.suggestion).exists())
-        rows = InventoryReservation.objects.filter(restock_suggestion=self.suggestion)
+        self.assertFalse(_active(restock_suggestion_item=self.line).exists())
+        rows = InventoryReservation.objects.filter(restock_suggestion_item=self.line)
         self.assertTrue(all(r.status == ReservationStatusChoices.RELEASED for r in rows))
         self.assertTrue(all(r.released_at is not None for r in rows))
         self.assertEqual(_reserved_at(self.inv_a), 0)
@@ -212,7 +223,7 @@ class SetReservedQuantityTests(TestCase):
         self.assertEqual(self.product.reserved_quantity, 0)
 
         # Once closed, rows stay closed and idempotent re-release is a no-op.
-        self.assertEqual(svc.release(restock_suggestion=self.suggestion), 0)
+        self.assertEqual(svc.release(restock_suggestion_item=self.line), 0)
 
     def test_requires_exactly_one_source(self):
         with self.assertRaises(ValueError):
@@ -221,14 +232,14 @@ class SetReservedQuantityTests(TestCase):
             svc.set_reserved_quantity(
                 self.product,
                 1,
-                restock_suggestion=self.suggestion,
+                restock_suggestion_item=self.line,
                 customer_order_item=1,
             )
 
     def test_deleting_source_cascades_and_recomputes_counters(self):
-        svc.set_reserved_quantity(self.product, 12, restock_suggestion=self.suggestion)
+        svc.set_reserved_quantity(self.product, 12, restock_suggestion_item=self.line)
 
-        InventoryReservation.objects.filter(restock_suggestion=self.suggestion).delete()
+        InventoryReservation.objects.filter(restock_suggestion_item=self.line).delete()
 
         self.assertEqual(_reserved_at(self.inv_a), 0)
         self.assertEqual(_reserved_at(self.inv_b), 0)
@@ -244,9 +255,13 @@ class TransferRestockToCoTests(TestCase):
         self.inv = _stock(self.product, _location("A"), 20)
         self.other_inv = _stock(self.other_product, _location("B"), 20)
         self.suggestion = _suggestion(self.client_user)
-        svc.set_reserved_quantity(self.product, 5, restock_suggestion=self.suggestion)
+        self.line = _line(self.suggestion, self.product, accepted=5)
+        self.other_line = _line(
+            self.suggestion, self.other_product, accepted=4, ordering=1
+        )
+        svc.set_reserved_quantity(self.product, 5, restock_suggestion_item=self.line)
         svc.set_reserved_quantity(
-            self.other_product, 4, restock_suggestion=self.suggestion
+            self.other_product, 4, restock_suggestion_item=self.other_line
         )
         self.order = COrder.objects.create(client=self.client_user)
 
@@ -258,10 +273,12 @@ class TransferRestockToCoTests(TestCase):
 
         svc.transfer_restock_to_co(self.suggestion, [item])
 
-        self.assertFalse(_active(restock_suggestion=self.suggestion).exists())
+        self.assertFalse(
+            _active(restock_suggestion_item__restock_suggestion=self.suggestion).exists()
+        )
         co_row = _active(customer_order_item=item).get()
         self.assertEqual(co_row.quantity, 7)  # grown from 5 to the CO quantity
-        self.assertIsNone(co_row.restock_suggestion_id)
+        self.assertIsNone(co_row.restock_suggestion_item_id)
         self.assertEqual(_reserved_at(self.inv), 7)
         # Product without a CO item is released.
         orphan = InventoryReservation.objects.get(product=self.other_product)
@@ -451,9 +468,10 @@ class ShopifyPullTests(TestCase):
         self.held_loc = _stock(self.product, _location("Held"), 5)
         self.stale_loc = _stock(self.product, _location("Stale"), 5)
         self.suggestion = _suggestion(self.client_user)
+        self.line = _line(self.suggestion, self.product, accepted=8)
         # Hold 3 on the Shopify location and 5 on the "Held" location.
         svc.set_reserved_quantity(
-            self.product, 8, restock_suggestion=self.suggestion
+            self.product, 8, restock_suggestion_item=self.line
         )
 
     def _payload(self, on_hand=12, committed=7):
@@ -499,7 +517,7 @@ class ShopifyPullTests(TestCase):
         self.assertTrue(InventoryLocation.objects.filter(pk=self.held_loc.pk).exists())
         self.assertFalse(InventoryLocation.objects.filter(pk=self.stale_loc.pk).exists())
         self.assertEqual(
-            _active(restock_suggestion=self.suggestion).aggregate(
+            _active(restock_suggestion_item=self.line).aggregate(
                 total=Sum("quantity")
             )["total"],
             8,

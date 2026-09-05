@@ -126,6 +126,9 @@ class InventoryReservationFilterSet(BaseModelFilterSet):
     location = filters.NumberFilter(field_name="inventory_location__location")
     customer_order = filters.NumberFilter(field_name="customer_order_item__order")
     purchase_order = filters.NumberFilter(field_name="purchase_order_item__order")
+    restock_suggestion = filters.NumberFilter(
+        field_name="restock_suggestion_item__restock_suggestion"
+    )
 
     def filter_product(self, queryset, name, value):
         if value:
@@ -140,6 +143,7 @@ class InventoryReservationFilterSet(BaseModelFilterSet):
             "location",
             "kind",
             "status",
+            "restock_suggestion_item",
             "restock_suggestion",
             "customer_order_item",
             "purchase_order_item",

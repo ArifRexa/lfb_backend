@@ -4,10 +4,11 @@ from client.models import (
     BrandKit,
     ClientMembership,
     ClientProfile,
+    Company,
     Order,
     OrderItem,
     RestockSuggestion,
-    Company,
+    RestockSuggestionItem,
 )
 
 admin.site.register([BrandKit])
@@ -68,10 +69,52 @@ class OrderItemAdmin(admin.ModelAdmin):
     list_select_related = ["order", "product"]
 
 
+class RestockSuggestionItemInline(admin.TabularInline):
+    model = RestockSuggestionItem
+    extra = 0
+    raw_id_fields = ["product"]
+    fields = (
+        "ordering",
+        "product",
+        "product_name",
+        "toast_product_identifier",
+        "quantity_sold",
+        "quantity_suggested",
+        "quantity_accepted",
+        "is_active",
+        "reject_reason",
+    )
+
+
 @admin.register(RestockSuggestion)
 class RestockSuggestionAdmin(admin.ModelAdmin):
     search_fields = ("id", "client__name", "client__email")
     list_select_related = ["client"]
+    inlines = [RestockSuggestionItemInline]
+
+
+@admin.register(RestockSuggestionItem)
+class RestockSuggestionItemAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "restock_suggestion",
+        "product",
+        "product_name",
+        "quantity_suggested",
+        "quantity_accepted",
+        "is_active",
+        "reject_reason",
+        "ordering",
+    )
+    list_filter = ("is_active", "reject_reason")
+    search_fields = (
+        "product_name",
+        "toast_product_identifier",
+        "product__sku",
+        "restock_suggestion__id",
+    )
+    raw_id_fields = ("restock_suggestion", "product")
+    list_select_related = ("restock_suggestion", "product")
 
 
 @admin.register(Company)

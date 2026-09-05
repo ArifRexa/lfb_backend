@@ -952,8 +952,8 @@ class InventoryReservation(ModelMixin):
     )
     note = models.CharField(max_length=512, blank=True, default="")
 
-    restock_suggestion = models.ForeignKey(
-        "client.RestockSuggestion",
+    restock_suggestion_item = models.ForeignKey(
+        "client.RestockSuggestionItem",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -977,7 +977,7 @@ class InventoryReservation(ModelMixin):
     objects = InventoryReservationManager()
 
     SOURCE_FIELDS = (
-        "restock_suggestion",
+        "restock_suggestion_item",
         "customer_order_item",
         "purchase_order_item",
     )
@@ -988,17 +988,17 @@ class InventoryReservation(ModelMixin):
             models.CheckConstraint(
                 condition=(
                     Q(
-                        restock_suggestion__isnull=False,
+                        restock_suggestion_item__isnull=False,
                         customer_order_item__isnull=True,
                         purchase_order_item__isnull=True,
                     )
                     | Q(
-                        restock_suggestion__isnull=True,
+                        restock_suggestion_item__isnull=True,
                         customer_order_item__isnull=False,
                         purchase_order_item__isnull=True,
                     )
                     | Q(
-                        restock_suggestion__isnull=True,
+                        restock_suggestion_item__isnull=True,
                         customer_order_item__isnull=True,
                         purchase_order_item__isnull=False,
                     )

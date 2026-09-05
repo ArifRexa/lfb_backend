@@ -1,3 +1,4 @@
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import BaseModel, Field, RootModel, model_validator
@@ -17,7 +18,13 @@ class CustomItemListSchema(RootModel):
     root: list[CustomItemSchema]
 
 
-class RestockSuggestionItem(BaseModel):
+class RestockSuggestionItemSchema(BaseModel):
+    """In-memory DTO used while building suggestions from Toast PMIX data.
+
+    Persisted rows live in ``client.RestockSuggestionItem``; use
+    ``to_model_kwargs()`` to build one.
+    """
+
     toast_product_identifier: str = ""
     product_id: int | None = None
     product_name: str = ""
@@ -46,12 +53,37 @@ class RestockSuggestionItem(BaseModel):
                 data["is_active"] = True
         return data
 
+    def to_model_kwargs(self) -> dict:
+        """Field values for ``client.RestockSuggestionItem`` (no FK/ordering)."""
+        return {
+            "product_id": self.product_id,
+            "toast_product_identifier": self.toast_product_identifier or "",
+            "product_name": self.product_name or "",
+            "image": self.image or None,
+            "quantity_sold": int(self.quantity_sold or 0),
+            "quantity_suggested": int(self.quantity_suggested or 0),
+            "quantity_accepted": int(self.quantity_accepted or 0),
+            "minimum_order_quantity": int(self.minimum_order_quantity or 0),
+            "gross_amount": Decimal(str(round(self.gross_amount or 0, 2))),
+            "is_active": bool(self.is_active),
+            "reject_reason": self.reject_reason or "",
+        }
 
-class RestockSuggestionItemList(RootModel):
-    root: list[RestockSuggestionItem]
+
+class RestockSuggestionItemListSchema(RootModel):
+    root: list[RestockSuggestionItemSchema]
 
     def __iter__(self):
         return iter(self.root)
+
+    def __len__(self):
+        return len(self.root)
+
+
+# Backward-compatible aliases: historical migrations (client 0062/0063) import
+# these names for the legacy JSON `items` SchemaField.
+RestockSuggestionItem = RestockSuggestionItemSchema
+RestockSuggestionItemList = RestockSuggestionItemListSchema
 
 
 class EndCustomerAddressSchema(BaseModel):

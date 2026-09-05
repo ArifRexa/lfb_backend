@@ -97,6 +97,11 @@ class InventoryReservationSerializer(BaseModelSerializer):
     product_sku = serializers.CharField(source="product.sku", read_only=True)
     source_type = serializers.SerializerMethodField()
     source_label = serializers.SerializerMethodField()
+    restock_suggestion = serializers.IntegerField(
+        source="restock_suggestion_item.restock_suggestion_id",
+        read_only=True,
+        default=None,
+    )
 
     class Meta:
         model = InventoryReservation
@@ -112,6 +117,7 @@ class InventoryReservationSerializer(BaseModelSerializer):
             "status",
             "released_at",
             "note",
+            "restock_suggestion_item",
             "restock_suggestion",
             "customer_order_item",
             "purchase_order_item",
@@ -129,8 +135,12 @@ class InventoryReservationSerializer(BaseModelSerializer):
         return None
 
     def get_source_label(self, obj: InventoryReservation) -> str | None:
-        if obj.restock_suggestion_id:
-            return f"Restock suggestion #{obj.restock_suggestion_id}"
+        if obj.restock_suggestion_item_id:
+            item = obj.restock_suggestion_item
+            return (
+                f"Restock suggestion #{item.restock_suggestion_id} "
+                f"item #{obj.restock_suggestion_item_id}"
+            )
         if obj.customer_order_item_id:
             order = getattr(obj.customer_order_item, "order", None)
             code = getattr(order, "code", None) or f"CO #{getattr(order, 'pk', '')}"

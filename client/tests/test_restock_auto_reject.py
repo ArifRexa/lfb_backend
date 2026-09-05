@@ -8,7 +8,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from client.constants import RestockSuggestionStatusChoices
-from client.models import RestockSuggestion
+from client.models import RestockSuggestion, RestockSuggestionItem
 from client.services.restock_suggestion import (
     auto_reject_unapproved_restock_suggestions,
 )
@@ -56,32 +56,41 @@ def _make_product(client, *, stock=20, name=None):
     return product
 
 
-def _hold(suggestion, product, quantity):
-    """Location-level hold for a suggestion (what pmix creation produces)."""
+def _hold(item, quantity):
+    """Location-level hold for a restock line (what pmix creation produces)."""
     return set_reserved_quantity(
-        product.pk,
+        item.product_id,
         quantity,
-        client_id=suggestion.client_id,
-        restock_suggestion=suggestion,
+        client_id=item.restock_suggestion.client_id,
+        restock_suggestion_item=item,
     )
 
 
-def _make_suggestion(client, status=RestockSuggestionStatusChoices.PENDING, **kwargs):
-    defaults = {
-        "client": client,
-        "status": status,
-        "date": timezone.localdate(),
-        "items": [
-            {
-                "product_name": "Test Tee",
-                "quantity_sold": 1,
-                "quantity_suggested": 2,
-                "quantity_accepted": 2,
-            }
-        ],
-    }
-    defaults.update(kwargs)
-    return RestockSuggestion.objects.create(**defaults)
+def _make_suggestion(client, status=RestockSuggestionStatusChoices.PENDING, items=None):
+    suggestion = RestockSuggestion.objects.create(
+        client=client,
+        status=status,
+        date=timezone.localdate(),
+    )
+    rows = items or [
+        {
+            "product_name": "Test Tee",
+            "quantity_sold": 1,
+            "quantity_suggested": 2,
+            "quantity_accepted": 2,
+        }
+    ]
+    for index, row in enumerate(rows):
+        RestockSuggestionItem.objects.create(
+            restock_suggestion=suggestion,
+            ordering=index,
+            **row,
+        )
+    return suggestion
+
+
+def _first_item(suggestion):
+    return suggestion.items.order_by("ordering", "id").first()
 
 
 class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
@@ -192,22 +201,32 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
             RestockSuggestionStatusChoices.PENDING,
             items=[
                 {
-                    "product_id": product.pk,
+                    "product": product,
                     "product_name": product.name,
                     "quantity_sold": 5,
                     "quantity_suggested": 5,
                     "quantity_accepted": 5,
-                    "quantity_reserved": 5,
                     "toast_product_identifier": product.name,
                 }
             ],
         )
-        _hold(suggestion, product, 5)
+        _hold(_first_item(suggestion), 5)
         # An unrelated, already-approved suggestion keeps its own hold of 2.
         other = _make_suggestion(
-            self.client_user, RestockSuggestionStatusChoices.CLIENT_APPROVED
+            self.client_user,
+            RestockSuggestionStatusChoices.CLIENT_APPROVED,
+            items=[
+                {
+                    "product": product,
+                    "product_name": product.name,
+                    "quantity_sold": 2,
+                    "quantity_suggested": 2,
+                    "quantity_accepted": 2,
+                    "toast_product_identifier": product.name,
+                }
+            ],
         )
-        _hold(other, product, 2)
+        _hold(_first_item(other), 2)
 
         result = auto_reject_unapproved_restock_suggestions()
 
@@ -220,7 +239,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
             suggestion.status, RestockSuggestionStatusChoices.REJECTED
         )
         self.assertEqual(product.reserved_quantity, 2)
-        self.assertEqual(suggestion.items[0]["quantity_reserved"], 0)
+        self.assertEqual(_first_item(suggestion).quantity_reserved, 0)
         mock_send.assert_not_called()
 
     @patch(
@@ -251,21 +270,31 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
             RestockSuggestionStatusChoices.EMAIL_SENT,
             items=[
                 {
-                    "product_id": product.pk,
+                    "product": product,
                     "product_name": product.name,
                     "quantity_sold": 3,
                     "quantity_suggested": 3,
                     "quantity_accepted": 3,
-                    "quantity_reserved": 3,
                     "toast_product_identifier": product.name,
                 }
             ],
         )
-        _hold(suggestion, product, 3)
+        _hold(_first_item(suggestion), 3)
         other = _make_suggestion(
-            self.client_user, RestockSuggestionStatusChoices.CLIENT_APPROVED
+            self.client_user,
+            RestockSuggestionStatusChoices.CLIENT_APPROVED,
+            items=[
+                {
+                    "product": product,
+                    "product_name": product.name,
+                    "quantity_sold": 1,
+                    "quantity_suggested": 1,
+                    "quantity_accepted": 1,
+                    "toast_product_identifier": product.name,
+                }
+            ],
         )
-        _hold(other, product, 1)
+        _hold(_first_item(other), 1)
 
         result = auto_reject_unapproved_restock_suggestions()
 
@@ -276,7 +305,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
             suggestion.status, RestockSuggestionStatusChoices.REJECTED
         )
         self.assertEqual(product.reserved_quantity, 1)
-        self.assertEqual(suggestion.items[0]["quantity_reserved"], 0)
+        self.assertEqual(_first_item(suggestion).quantity_reserved, 0)
         mock_send.assert_called_once()
 
 

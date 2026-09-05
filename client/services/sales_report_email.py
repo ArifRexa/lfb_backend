@@ -12,7 +12,6 @@ from environs import Env
 from app.tasks import send_gmail_emails
 from client.constants import RestockSuggestionStatusChoices
 from client.models import RestockSuggestion
-from client.schemas import RestockSuggestionItem, RestockSuggestionItemList
 from client.services.restock_suggestion import build_restock_action_url
 
 env = Env()
@@ -56,12 +55,19 @@ def _positive_quantity(value) -> bool:
         return False
 
 
-def _suggestions_by_product(restock_suggestion) -> dict[str, dict]:
+def _suggestion_items(restock_suggestion) -> list:
+    """Ordered ``RestockSuggestionItem`` rows (uses the prefetch when present)."""
+    if not getattr(restock_suggestion, "pk", None):
+        return []
+    return list(restock_suggestion.items.all())
+
+
+def _suggestions_by_product(restock_suggestion) -> dict[str, object]:
     suggestions = {}
-    for row in getattr(restock_suggestion, "items", []) or []:
-        product_name = str(row.get("product_name") or "").strip()
+    for item in _suggestion_items(restock_suggestion):
+        product_name = str(item.product_name or "").strip()
         if product_name:
-            suggestions[product_name.casefold()] = row
+            suggestions[product_name.casefold()] = item
     return suggestions
 
 
@@ -87,16 +93,16 @@ def build_restock_email(
     restock_date = getattr(restock_suggestion, "date", None) or timezone.localdate()
     header_period = f"{restock_date.strftime('%B')} {restock_date.day}"
 
-    items = RestockSuggestionItemList.model_validate(restock_suggestion.items)
+    items = _suggestion_items(restock_suggestion)
 
     active_items = sorted(
-        list[RestockSuggestionItem](filter(lambda x: x.is_active, items)),
-        key=lambda x: x.quantity_suggested,
+        (item for item in items if item.is_active),
+        key=lambda x: int(x.quantity_suggested or 0),
         reverse=True,
     )
 
-    total_qty_sold = sum(item.quantity_sold for item in items)
-    total_qty_suggested = sum(item.quantity_suggested for item in active_items)
+    total_qty_sold = sum(int(item.quantity_sold or 0) for item in items)
+    total_qty_suggested = sum(int(item.quantity_suggested or 0) for item in active_items)
 
     display_items = []
     for item in active_items:
@@ -117,7 +123,7 @@ def build_restock_email(
         "header_period": header_period,
         "report_reference": report_reference,
         "total_qty_sold": total_qty_sold,
-        "count_sold_sku": len(items.root),
+        "count_sold_sku": len(items),
         "total_qty_suggested": total_qty_suggested,
         "display_items": display_items,
         "count_suggested_items": len(active_items),
@@ -189,10 +195,10 @@ def _week_key_from_store_info(restock_suggestion) -> str | None:
 
 def _items_from_restock_suggestion(restock_suggestion) -> dict:
     items = {}
-    for row in getattr(restock_suggestion, "items", []) or []:
-        product_name = str(row.get("product_name") or "").strip()
+    for item in _suggestion_items(restock_suggestion):
+        product_name = str(item.product_name or "").strip()
         if product_name:
-            items[product_name] = row.get("quantity_sold")
+            items[product_name] = item.quantity_sold
     return items
 
 

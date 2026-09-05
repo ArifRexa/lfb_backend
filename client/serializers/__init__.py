@@ -18,6 +18,7 @@ from client.serializers.order import (
     OrderSerializer,
 )
 from client.serializers.restock_suggestion import (
+    RestockSuggestionItemSerializer,
     RestockSuggestionSerializer,
     SalesReportUploadSerializer,
 )
@@ -50,6 +51,7 @@ __all__ = [
     "ShipmentSerializer",
     "ShipmentMiniSerializer",
     "RestockSuggestionSerializer",
+    "RestockSuggestionItemSerializer",
     "SalesReportUploadSerializer",
 ]
 

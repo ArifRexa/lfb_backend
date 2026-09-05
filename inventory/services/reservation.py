@@ -6,7 +6,7 @@ cache ``Product.reserved_quantity``.
 
 Sources (exactly one per row):
 
-- ``restock_suggestion`` -> ``client.RestockSuggestion`` (kind ``reserved``)
+- ``restock_suggestion_item`` -> ``client.RestockSuggestionItem`` (kind ``reserved``)
 - ``customer_order_item`` -> ``client.OrderItem`` (kind ``reserved``)
 - ``purchase_order_item`` -> ``purchase_order.OrderItem`` (kind ``incoming``)
 
@@ -366,19 +366,56 @@ def fulfill(note: str = "", **source) -> int:
     return len(rows)
 
 
-def reserved_totals_by_product(**source) -> dict[int, int]:
-    """Active reserved units per product for a source (no locking)."""
-    source_filter = _source_filter(source)
-    rows = (
-        InventoryReservation.objects.filter(
-            kind=ReservationKindChoices.RESERVED,
-            status=ReservationStatusChoices.ACTIVE,
-            **source_filter,
+# --------------------------------------------------------------------------- #
+# restock suggestion items
+# --------------------------------------------------------------------------- #
+
+
+@transaction.atomic
+def sync_restock_item_reservations(items: Iterable) -> dict[int, int]:
+    """Align each ``RestockSuggestionItem``'s hold with its desired quantity.
+
+    Desired is ``item.desired_reserved_quantity`` (0 when inactive, else
+    ``quantity_accepted``). Lines without a resolved product cannot hold stock
+    and have any existing rows released. The hold is capped at available stock.
+    Returns ``{item_id: units_now_held}``.
+    """
+    held: dict[int, int] = {}
+    for item in items:
+        if not item.pk:
+            continue
+        if not item.product_id:
+            release(
+                restock_suggestion_item=item,
+                note="Restock line has no matching product",
+            )
+            held[item.pk] = 0
+            continue
+        suggestion = item.restock_suggestion
+        held[item.pk] = set_reserved_quantity(
+            item.product_id,
+            item.desired_reserved_quantity,
+            client_id=getattr(suggestion, "client_id", None),
+            note=f"Restock suggestion #{item.restock_suggestion_id}",
+            restock_suggestion_item=item,
         )
-        .values("product_id")
-        .annotate(total=Sum("quantity"))
+    return held
+
+
+@transaction.atomic
+def release_for_restock_suggestion(restock_suggestion, note: str = "") -> int:
+    """Release every active hold on all items of ``restock_suggestion``."""
+    rows = list(
+        InventoryReservation.objects.select_for_update().filter(
+            status=ReservationStatusChoices.ACTIVE,
+            restock_suggestion_item__restock_suggestion_id=restock_suggestion.pk,
+        )
     )
-    return {row["product_id"]: int(row["total"] or 0) for row in rows}
+    location_ids, product_ids = _close_rows(
+        rows, ReservationStatusChoices.RELEASED, note
+    )
+    recompute_location_counters(location_ids, product_ids=product_ids)
+    return len(rows)
 
 
 # --------------------------------------------------------------------------- #
@@ -388,7 +425,7 @@ def reserved_totals_by_product(**source) -> dict[int, int]:
 
 @transaction.atomic
 def transfer_restock_to_co(restock_suggestion, co_items: Sequence) -> None:
-    """Re-point the suggestion's active holds onto the created CO items.
+    """Re-point the suggestion items' active holds onto the created CO items.
 
     Rows whose product has no CO item are released. Afterwards each CO item's
     hold is aligned to its ordered quantity (grows/shrinks as needed).
@@ -397,10 +434,14 @@ def transfer_restock_to_co(restock_suggestion, co_items: Sequence) -> None:
     for item in co_items:
         items_by_product.setdefault(item.product_id, item)
 
-    rows = _active_rows(
-        ReservationKindChoices.RESERVED,
-        None,
-        restock_suggestion_id=restock_suggestion.pk,
+    rows = list(
+        InventoryReservation.objects.select_for_update()
+        .filter(
+            kind=ReservationKindChoices.RESERVED,
+            status=ReservationStatusChoices.ACTIVE,
+            restock_suggestion_item__restock_suggestion_id=restock_suggestion.pk,
+        )
+        .order_by("id")
     )
     touched: set[int] = set()
     product_ids: set[int] = set()
@@ -426,12 +467,12 @@ def transfer_restock_to_co(restock_suggestion, co_items: Sequence) -> None:
             existing.save(update_fields=["quantity", "updated_at"])
             row.delete()
         else:
-            row.restock_suggestion = None
+            row.restock_suggestion_item = None
             row.customer_order_item = item
             row.note = f"Transferred from restock suggestion #{restock_suggestion.pk}"
             row.save(
                 update_fields=[
-                    "restock_suggestion",
+                    "restock_suggestion_item",
                     "customer_order_item",
                     "note",
                     "updated_at",

@@ -127,7 +127,7 @@ class InventoryReservationAdmin(admin.ModelAdmin):
         "kind",
         "quantity",
         "status",
-        "restock_suggestion",
+        "restock_suggestion_item",
         "customer_order_item",
         "purchase_order_item",
         "created_at",
@@ -137,7 +137,7 @@ class InventoryReservationAdmin(admin.ModelAdmin):
     raw_id_fields = (
         "inventory_location",
         "product",
-        "restock_suggestion",
+        "restock_suggestion_item",
         "customer_order_item",
         "purchase_order_item",
     )

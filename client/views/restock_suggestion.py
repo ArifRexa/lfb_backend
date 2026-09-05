@@ -10,10 +10,13 @@ from rest_framework.response import Response
 from app.utils.filters import client_company_audience_lookups
 from app.utils.views import BaseModelViewSet
 from client.constants import RestockSuggestionStatusChoices
-from client.filters import RestockSuggestionFilterSet
-from client.models import RestockSuggestion
+from client.filters import RestockSuggestionFilterSet, RestockSuggestionItemFilterSet
+from client.models import RestockSuggestion, RestockSuggestionItem
 from client.serializers import RestockSuggestionSerializer
-from client.serializers.restock_suggestion import RestockSuggestionListSerializer
+from client.serializers.restock_suggestion import (
+    RestockSuggestionItemSerializer,
+    RestockSuggestionListSerializer,
+)
 from client.services.sales_report_email import (
     send_low_quantity_rejection_email,
     send_restock_suggestion_email,
@@ -34,7 +37,7 @@ class RestockSuggestionViewSet(BaseModelViewSet):
     }
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = super().get_queryset().with_items()
         user = self.request.user
         if user and getattr(user, "role", None) in [
             UserRoleChoices.CLIENT,
@@ -144,3 +147,19 @@ class RestockSuggestionViewSet(BaseModelViewSet):
         restock_suggestion.refresh_from_db()
         serializer = self.get_serializer(restock_suggestion)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class RestockSuggestionItemViewSet(BaseModelViewSet):
+    """Read-only restock lines. Writes go through nested ``items`` on the suggestion."""
+
+    serializer_class = RestockSuggestionItemSerializer
+    queryset = (
+        RestockSuggestionItem.objects.with_quantity_reserved()
+        .select_related("product", "restock_suggestion")
+        .prefetch_related("product__inventory_locations")
+        .order_by("restock_suggestion_id", "ordering", "id")
+    )
+    http_method_names = ["get"]
+    filterset_class = RestockSuggestionItemFilterSet
+    search_fields = ["product_name", "toast_product_identifier", "product__sku"]
+    audience_lookups = client_company_audience_lookups("restock_suggestion__client")

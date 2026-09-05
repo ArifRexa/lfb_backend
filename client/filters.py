@@ -9,6 +9,7 @@ from client.models import (
     Order,
     OrderItem,
     RestockSuggestion,
+    RestockSuggestionItem,
     Shipment,
 )
 from project.models import Project
@@ -95,6 +96,26 @@ class RestockSuggestionFilterSet(BaseModelFilterSet):
     class Meta:
         model = RestockSuggestion
         fields = ["client", "client_id", "status", "date", "company"]
+
+
+class RestockSuggestionItemFilterSet(BaseModelFilterSet):
+    restock_suggestion = filters.NumberFilter()
+    product = filters.NumberFilter()
+    is_active = filters.BooleanFilter()
+    reject_reason = filters.CharFilter()
+    status = filters.CharFilter(field_name="restock_suggestion__status")
+    client = filters.NumberFilter(field_name="restock_suggestion__client")
+
+    class Meta:
+        model = RestockSuggestionItem
+        fields = [
+            "restock_suggestion",
+            "product",
+            "is_active",
+            "reject_reason",
+            "status",
+            "client",
+        ]
 
 
 class ClientProjectTimeTrackingReportFilterSet(BaseModelFilterSet):

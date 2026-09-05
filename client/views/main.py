@@ -58,7 +58,6 @@ from client.models import (
     BrandKit,
     Order,
     OrderItem,
-    Product,
     RestockSuggestion,
     Shipment,
 )
@@ -927,15 +926,10 @@ class ClientViewSet(BaseModelViewSet, ClientReportsViewSetMixin):
         sum = 0
 
         if sold_last_week:
-            all_products = sold_last_week.items
-            for product in all_products:
-                if not product.get("product_id"):
-                    continue
-
-                lfb_product = Product.objects.get(id=product.get("product_id"))
-                if lfb_product:
-                    sum += lfb_product.unit_cost * product.get("quantity_sold", 0)
-                    continue
+            for item in sold_last_week.items.select_related("product").exclude(
+                product__isnull=True
+            ):
+                sum += (item.product.unit_cost or 0) * int(item.quantity_sold or 0)
 
         return Response(
             {

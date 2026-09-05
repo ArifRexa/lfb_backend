@@ -46,6 +46,12 @@ class RestockSuggestionStatusChoices(models.TextChoices):
     REJECTED = "rejected", "Rejected"
 
 
+class RestockRejectReasonChoices(models.TextChoices):
+    OUT_OF_STOCK = "out_of_stock", "Out of stock"
+    CLIENT_REJECTED = "client_rejected", "Rejected by client"
+    OVERSTOCK = "overstock", "Overstock"
+
+
 class ClientRevenueTypeChoices(models.TextChoices):
     """How a client's invoice value is treated in profitability reporting."""
 
