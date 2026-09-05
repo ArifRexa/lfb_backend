@@ -679,6 +679,8 @@ class ProductVariantOnlyMiniSerializer(ClientProductNameSerializer):
 
 
 class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
+    total_quantity = serializers.ReadOnlyField()
+
     @property
     def representor_serializers(self):
         from client.serializers import CompanySerializer
@@ -707,6 +709,7 @@ class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
             "created_at",
             "updated_at",
             "minimum_order_quantity",
+            "total_quantity",
         ]
 
 

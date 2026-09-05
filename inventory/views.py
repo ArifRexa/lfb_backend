@@ -810,14 +810,36 @@ class FinishedProductViewSet(BaseModelViewSet):
         _name=Case(
             When(display_name=Value(""), then=F("name")),
             default=F("display_name"),
-        )
+        ),
+        total_quantity=Sum("inventory_locations__quantity"),
     )
     action_querysets = {
-        "list": FinishedProduct.objects.prefetch_related("inventory_locations").alias(
+        "list": FinishedProduct.objects.alias(
             _name=Case(
                 When(display_name=Value(""), then=F("name")),
                 default=F("display_name"),
-            )
+            ),
+        ).annotate(
+            total_quantity=Coalesce(
+                Sum("inventory_locations__quantity"),
+                Value(0),
+            ),
+        ).only(
+            "id",
+            "name",
+            "display_name",
+            "sku",
+            "image",
+            "unit_weight",
+            "color",
+            "client",
+            "company",
+            "parent",
+            "created_at",
+            "updated_at",
+            "unit_cost",
+            "unit_price",
+            "minimum_order_quantity",
         )
     }
     action_serializers = {

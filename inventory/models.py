@@ -803,45 +803,46 @@ class InventoryLocation(ModelMixin):
     def get_shopify_quantity_change_models(
         self, shopify_store_code: str = ""
     ) -> list[dict] | None:
-        if not self.product.client or (
-            self.product.client and not self.product.client.is_shopify_inventory
-        ):
-            # no shopify integration for this product's client
-            return
-        store_code = shopify_store_code or self.product.client.shopify_store_code
-        product_shopify_integration = (
-            self.product.shopify_integration if self.product.shopify_integration else {}
-        )
-        inventory_item_id = (
-            product_shopify_integration.get("inventory_item_id")
-            if isinstance(product_shopify_integration, dict)
-            else None
-        )
-        if not inventory_item_id and store_code:
-            inventory_item_id = (
-                product_shopify_integration.get(store_code, {}).get("inventory_item_id")
-                if isinstance(product_shopify_integration, dict)
-                else None
-            )
-        if not inventory_item_id:
-            # meaning, product is being created (probably)
-            return [
-                {
-                    "quantity": item.get("quantity"),
-                    "locationId": item.get("id"),
-                    # "compareQuantity": item.get("prev_quantity", 0),
-                }
-                for item in self.shopify_integration or []
-            ]
-        return [
-            {
-                "inventoryItemId": inventory_item_id,
-                "quantity": item.get("quantity"),
-                "locationId": item.get("id"),
-                # "compareQuantity": item.get("prev_quantity", 0),
-            }
-            for item in self.shopify_integration or []
-        ]
+        # if not self.product.client or (
+        #     self.product.client and not self.product.client.is_shopify_inventory
+        # ):
+        #     # no shopify integration for this product's client
+        #     return
+        # store_code = shopify_store_code or self.product.client.shopify_store_code
+        # product_shopify_integration = (
+        #     self.product.shopify_integration if self.product.shopify_integration else {}
+        # )
+        # inventory_item_id = (
+        #     product_shopify_integration.get("inventory_item_id")
+        #     if isinstance(product_shopify_integration, dict)
+        #     else None
+        # )
+        # if not inventory_item_id and store_code:
+        #     inventory_item_id = (
+        #         product_shopify_integration.get(store_code, {}).get("inventory_item_id")
+        #         if isinstance(product_shopify_integration, dict)
+        #         else None
+        #     )
+        # if not inventory_item_id:
+        #     # meaning, product is being created (probably)
+        #     return [
+        #         {
+        #             "quantity": item.get("quantity"),
+        #             "locationId": item.get("id"),
+        #             # "compareQuantity": item.get("prev_quantity", 0),
+        #         }
+        #         for item in self.shopify_integration or []
+        #     ]
+        # return [
+        #     {
+        #         "inventoryItemId": inventory_item_id,
+        #         "quantity": item.get("quantity"),
+        #         "locationId": item.get("id"),
+        #         # "compareQuantity": item.get("prev_quantity", 0),
+        #     }
+        #     for item in self.shopify_integration or []
+        # ]
+        return {}
 
     class Meta:
         unique_together = ("product", "location", "client")
