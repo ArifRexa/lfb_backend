@@ -1,7 +1,13 @@
 from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
-from inventory.models import InventoryLocation, Location, Product, StockMovement
+from inventory.models import (
+    InventoryLocation,
+    InventoryReservation,
+    Location,
+    Product,
+    StockMovement,
+)
 
 admin.site.register(Location)
 
@@ -101,4 +107,38 @@ class StockMovementAdmin(admin.ModelAdmin):
 
 @admin.register(InventoryLocation)
 class InventoryLocationAdmin(admin.ModelAdmin):
-    list_display = ("product", "location", "quantity", "shopify_integration")
+    list_display = (
+        "product",
+        "location",
+        "quantity",
+        "quantity_reserved",
+        "quantity_incoming",
+        "shopify_integration",
+    )
+    readonly_fields = ("quantity_reserved", "quantity_incoming")
+
+
+@admin.register(InventoryReservation)
+class InventoryReservationAdmin(admin.ModelAdmin):
+    list_display = (
+        "id",
+        "product",
+        "inventory_location",
+        "kind",
+        "quantity",
+        "status",
+        "restock_suggestion",
+        "customer_order_item",
+        "purchase_order_item",
+        "created_at",
+    )
+    list_filter = ("kind", "status")
+    search_fields = ("product__name", "product__sku", "note")
+    raw_id_fields = (
+        "inventory_location",
+        "product",
+        "restock_suggestion",
+        "customer_order_item",
+        "purchase_order_item",
+    )
+    readonly_fields = ("released_at",)

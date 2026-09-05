@@ -27,7 +27,13 @@ from rest_framework.exceptions import ValidationError
 
 from app.utils.fields import SchemaField
 from app.utils.mixins.models import ModelManager, ModelMixin, ModelQuerySet
-from inventory.constants import MovementTypeChoices, SourceChoices, VariantTypeChoices
+from inventory.constants import (
+    MovementTypeChoices,
+    ReservationKindChoices,
+    ReservationStatusChoices,
+    SourceChoices,
+    VariantTypeChoices,
+)
 from inventory.integration.shopify import (
     SHOPIFY_INVENTORY_WEBHOOK_URL,
     ShopifyWebhookTopics,
@@ -772,7 +778,20 @@ class InventoryLocation(ModelMixin):
         Product, on_delete=models.CASCADE, related_name="inventory_locations"
     )
     quantity = models.PositiveIntegerField()
-    quantity_reserved = models.PositiveIntegerField(default=0)
+    quantity_reserved = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "Derived: sum of active `reserved` InventoryReservation rows for this "
+            "location. Maintained by inventory.services.reservation."
+        ),
+    )
+    quantity_incoming = models.PositiveIntegerField(
+        default=0,
+        help_text=(
+            "Derived: sum of active `incoming` InventoryReservation rows (open PO "
+            "quantity expected at this location)."
+        ),
+    )
     quantity_available = models.GeneratedField(
         expression=models.F("quantity") - models.F("quantity_reserved"),
         output_field=models.PositiveIntegerField(),
@@ -864,6 +883,166 @@ class InventoryLocation(ModelMixin):
         #     update_shopify=is_shopify_inventory and bool(store_code),
         # )[0]
         super().save(*args, **kwargs)
+
+
+class InventoryReservationQuerySet(ModelQuerySet):
+    def active(self):
+        return self.filter(status=ReservationStatusChoices.ACTIVE)
+
+    def reserved(self):
+        return self.filter(kind=ReservationKindChoices.RESERVED)
+
+    def incoming(self):
+        return self.filter(kind=ReservationKindChoices.INCOMING)
+
+
+class InventoryReservationManager(ModelManager):
+    queryset_class = InventoryReservationQuerySet
+
+    def active(self):
+        return self.get_queryset().active()
+
+    def reserved(self):
+        return self.get_queryset().reserved()
+
+    def incoming(self):
+        return self.get_queryset().incoming()
+
+
+class InventoryReservation(ModelMixin):
+    """Ledger row pinning a soft hold or an expected inbound quantity to a location.
+
+    - ``kind=reserved``: outgoing hold from a restock suggestion line or a customer
+      order item. Sums into ``InventoryLocation.quantity_reserved``.
+    - ``kind=incoming``: open purchase-order quantity expected to land at the
+      location. Sums into ``InventoryLocation.quantity_incoming``.
+
+    Exactly one source FK is set per row. One row exists per
+    (source, product, inventory_location); quantity is adjusted in place.
+    Only ``status=active`` rows count toward the location counters. Never write
+    the counters directly; go through ``inventory.services.reservation``.
+    """
+
+    inventory_location = models.ForeignKey(
+        InventoryLocation,
+        on_delete=models.CASCADE,
+        related_name="reservations",
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="reservations",
+        help_text="Denormalized from inventory_location.product for aggregation",
+    )
+    kind = models.CharField(
+        max_length=16,
+        choices=ReservationKindChoices.choices,
+        default=ReservationKindChoices.RESERVED,
+    )
+    quantity = models.PositiveIntegerField()
+    status = models.CharField(
+        max_length=16,
+        choices=ReservationStatusChoices.choices,
+        default=ReservationStatusChoices.ACTIVE,
+    )
+    released_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the row left the active state (released or fulfilled)",
+    )
+    note = models.CharField(max_length=512, blank=True, default="")
+
+    restock_suggestion = models.ForeignKey(
+        "client.RestockSuggestion",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="inventory_reservations",
+    )
+    customer_order_item = models.ForeignKey(
+        "client.OrderItem",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="inventory_reservations",
+    )
+    purchase_order_item = models.ForeignKey(
+        "purchase_order.OrderItem",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="inventory_reservations",
+    )
+
+    objects = InventoryReservationManager()
+
+    SOURCE_FIELDS = (
+        "restock_suggestion",
+        "customer_order_item",
+        "purchase_order_item",
+    )
+
+    class Meta:
+        ordering = ["-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        restock_suggestion__isnull=False,
+                        customer_order_item__isnull=True,
+                        purchase_order_item__isnull=True,
+                    )
+                    | Q(
+                        restock_suggestion__isnull=True,
+                        customer_order_item__isnull=False,
+                        purchase_order_item__isnull=True,
+                    )
+                    | Q(
+                        restock_suggestion__isnull=True,
+                        customer_order_item__isnull=True,
+                        purchase_order_item__isnull=False,
+                    )
+                ),
+                name="inventoryreservation_exactly_one_source",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        kind=ReservationKindChoices.INCOMING,
+                        purchase_order_item__isnull=False,
+                    )
+                    | Q(
+                        kind=ReservationKindChoices.RESERVED,
+                        purchase_order_item__isnull=True,
+                    )
+                ),
+                name="inventoryreservation_kind_matches_source",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["inventory_location", "status"],
+                name="invres_location_status_idx",
+            ),
+            models.Index(fields=["kind", "status"], name="invres_kind_status_idx"),
+            models.Index(
+                fields=["product", "kind", "status"],
+                name="invres_product_kind_status_idx",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return (
+            f"{self.kind}:{self.quantity} of product {self.product_id} "
+            f"@ inventory_location {self.inventory_location_id} ({self.status})"
+        )
+
+    @property
+    def source(self):
+        for field in self.SOURCE_FIELDS:
+            if getattr(self, f"{field}_id", None):
+                return getattr(self, field)
+        return None
 
 
 class StockMovement(ModelMixin):

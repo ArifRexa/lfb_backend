@@ -1204,9 +1204,16 @@ class RestockSuggestion(ModelMixin):
             create_co_order_from_restock_suggestion,
             release_restock_item_reservations,
         )
+        from inventory.services.reservation import transfer_restock_to_co
 
-        self.items = release_restock_item_reservations(self.items)
         co = create_co_order_from_restock_suggestion(self)
+        if co is not None:
+            # Move the location-level holds from this suggestion onto the CO
+            # items so stock stays reserved until the order is delivered.
+            transfer_restock_to_co(self, list(co.items.select_related("order")))
+            self.items = release_restock_item_reservations(self, self.items)
+        else:
+            self.items = release_restock_item_reservations(self)
         self.customer_order = co
         super().save(update_fields=["customer_order", "items"])
 
@@ -1215,7 +1222,7 @@ class RestockSuggestion(ModelMixin):
             release_restock_item_reservations,
         )
 
-        self.items = release_restock_item_reservations(self.items)
+        self.items = release_restock_item_reservations(self)
 
     @transaction.atomic
     def delete(self, *args, **kwargs):
@@ -1223,7 +1230,7 @@ class RestockSuggestion(ModelMixin):
             release_restock_item_reservations,
         )
 
-        release_restock_item_reservations(self.items)
+        release_restock_item_reservations(self)
         return super().delete(*args, **kwargs)
 
     @transaction.atomic

@@ -77,6 +77,13 @@ class InventoryLocationShopifyIntegrationSchema(BaseModel):
     id: int | str | None = Field(default="")
     last_sync_at: datetime.datetime | str | None = Field(default=None)
     location_name: str | None = Field(default="")
+    committed: int | None = Field(
+        default=None,
+        description=(
+            "Shopify `committed` quantity at this location (units on unfulfilled "
+            "Shopify orders). Informational only; not part of quantity_reserved."
+        ),
+    )
 
     @model_validator(mode="before")
     @classmethod

@@ -10,6 +10,7 @@ from app.schemas import PackageSchema
 from app.utils.serializers import BaseModelSerializer
 from inventory.constants import MovementTypeChoices, VariantTypeChoices
 from inventory.models import Product, StockMovement
+from inventory.services.reservation import sync_incoming_for_po_items
 from purchase_order.constants import OrderStatusChoices
 from purchase_order.models import Order, OrderItem
 from purchase_order.models.receive_shipment import ReceiveShipment, ReceiveShipmentItem
@@ -130,6 +131,7 @@ class ReceiveShipmentSerializer(BaseModelSerializer):
                 OrderItem.objects.bulk_update(
                     to_update_items, fields=["received_quantity", "updated_at"]
                 )
+                sync_incoming_for_po_items(to_update_items)
         created_stock_movements = StockMovement.objects.bulk_create(
             to_create_stock_movements
         )

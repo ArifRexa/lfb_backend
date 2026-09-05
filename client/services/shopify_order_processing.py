@@ -148,5 +148,9 @@ def create_co_from_shopify_order(
         name=f"Shopify: #{shopify_order_number} - {shipping_address_name} - {co.code}",
         description=f"Shopify Order Number: {shopify_order_number}",
     )
-    COItem.objects.bulk_create(co_items)
+    co_items = COItem.objects.bulk_create(co_items)
+    if co_items:
+        from inventory.services.reservation import sync_co_item_reservations
+
+        sync_co_item_reservations(co, co_items)
     return co

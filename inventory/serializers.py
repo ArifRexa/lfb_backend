@@ -9,6 +9,7 @@ from inventory.constants import VariantTypeChoices
 from inventory.models import (
     FinishedProduct,
     InventoryLocation,
+    InventoryReservation,
     Location,
     Product,
     StockMovement,
@@ -84,6 +85,61 @@ class InventoryLocationSerializer(BaseModelSerializer):
         model = InventoryLocation
         fields = "__all__"
         extra_kwargs = {"product": {"required": False}}
+        # Derived from InventoryReservation rows; never written through the API.
+        read_only_fields = ["quantity_reserved", "quantity_incoming"]
+
+
+class InventoryReservationSerializer(BaseModelSerializer):
+    """Read-only view of location-level holds and incoming quantities."""
+
+    location = LocationSerializer(source="inventory_location.location", read_only=True)
+    product_name = serializers.CharField(source="product.name", read_only=True)
+    product_sku = serializers.CharField(source="product.sku", read_only=True)
+    source_type = serializers.SerializerMethodField()
+    source_label = serializers.SerializerMethodField()
+
+    class Meta:
+        model = InventoryReservation
+        fields = [
+            "id",
+            "inventory_location",
+            "location",
+            "product",
+            "product_name",
+            "product_sku",
+            "kind",
+            "quantity",
+            "status",
+            "released_at",
+            "note",
+            "restock_suggestion",
+            "customer_order_item",
+            "purchase_order_item",
+            "source_type",
+            "source_label",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = fields
+
+    def get_source_type(self, obj: InventoryReservation) -> str | None:
+        for field in InventoryReservation.SOURCE_FIELDS:
+            if getattr(obj, f"{field}_id", None):
+                return field
+        return None
+
+    def get_source_label(self, obj: InventoryReservation) -> str | None:
+        if obj.restock_suggestion_id:
+            return f"Restock suggestion #{obj.restock_suggestion_id}"
+        if obj.customer_order_item_id:
+            order = getattr(obj.customer_order_item, "order", None)
+            code = getattr(order, "code", None) or f"CO #{getattr(order, 'pk', '')}"
+            return f"{code} item #{obj.customer_order_item_id}"
+        if obj.purchase_order_item_id:
+            order = getattr(obj.purchase_order_item, "order", None)
+            code = getattr(order, "po_number", None) or f"PO #{getattr(order, 'pk', '')}"
+            return f"{code} item #{obj.purchase_order_item_id}"
+        return None
 
 
 class MiniProductSerializer(ClientProductNameSerializer):

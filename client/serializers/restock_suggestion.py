@@ -78,18 +78,18 @@ class RestockSuggestionSerializer(BaseModelSerializer):
         new_status = validated_data.get("status", instance.status)
 
         if items is not None and instance.status in ACTIVE_RESTOCK_STATUSES:
-            items = sync_restock_item_reservations(instance.items, items)
+            items = sync_restock_item_reservations(instance, items)
             validated_data["items"] = items
 
-        if new_status in {
-            RestockSuggestionStatusChoices.APPROVED,
-            RestockSuggestionStatusChoices.REJECTED,
-        }:
+        # Rejection releases the location-level holds here. Approval is handled
+        # by RestockSuggestion.on_status_approved, which transfers the holds to
+        # the created customer order items instead of releasing them.
+        if new_status == RestockSuggestionStatusChoices.REJECTED:
             items_to_release = (
                 validated_data["items"] if "items" in validated_data else instance.items
             )
             validated_data["items"] = release_restock_item_reservations(
-                items_to_release
+                instance, items_to_release
             )
 
         return super().update(instance, validated_data)

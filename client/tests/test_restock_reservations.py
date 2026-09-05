@@ -1,6 +1,7 @@
-"""Tests for restock suggestion reserved_quantity sync and release."""
+"""Tests for restock suggestion location-level reservation sync and release."""
 
 import uuid
+from decimal import Decimal
 from unittest.mock import patch
 
 import pandas as pd
@@ -8,21 +9,30 @@ from django.test import TestCase
 from django.utils import timezone
 
 from client.constants import RestockSuggestionStatusChoices
-from client.models import RestockSuggestion
+from client.models import OrderItem, RestockSuggestion
 from client.schemas import RestockSuggestionItem, RestockSuggestionItemList
 from client.services.hattie_b import (
     DEFICIT_DF_COLUMNS,
     create_restock_suggestions_from_pmix_data,
     get_deficit_quantity_df_for_client,
 )
-from client.models import OrderItem
 from client.services.restock_suggestion import (
     create_co_order_from_restock_suggestion,
     release_restock_item_reservations,
     sync_restock_item_reservations,
 )
-from inventory.constants import VariantTypeChoices
-from inventory.models import FinishedProduct
+from inventory.constants import (
+    ReservationKindChoices,
+    ReservationStatusChoices,
+    VariantTypeChoices,
+)
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    InventoryReservation,
+    Location,
+)
+from inventory.services.reservation import set_reserved_quantity
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -31,16 +41,25 @@ def _uid():
     return uuid.uuid4().hex[:8]
 
 
-def _ensure_jacqueline():
-    if User.objects.filter(email="jacqueline@wearelfb.com").exists():
+def _ensure_staff_user(email, username, name):
+    if User.objects.filter(email=email).exists():
         return
     User.objects.create_user(
-        email="jacqueline@wearelfb.com",
-        username="jacqueline",
-        name="Jacqueline",
+        email=email,
+        username=username,
+        name=name,
         password="testpass",
         role=UserRoleChoices.OTHER,
     )
+
+
+def _ensure_jacqueline():
+    _ensure_staff_user("jacqueline@wearelfb.com", "jacqueline", "Jacqueline")
+
+
+def _ensure_katie():
+    # create_co_order_from_restock_suggestion assigns the restock task to Katie.
+    _ensure_staff_user("katie@wearelfb.com", "katie", "Katie")
 
 
 def _make_client_user(name="RestockClient"):
@@ -54,14 +73,22 @@ def _make_client_user(name="RestockClient"):
     )
 
 
-def _make_product(client, *, reserved_quantity=0, name=None):
-    return FinishedProduct.objects.create(
+def _make_product(client, *, stock=20, name=None):
+    product = FinishedProduct.objects.create(
         name=name or f"Product {_uid()}",
         client=client,
-        reserved_quantity=reserved_quantity,
         is_active=True,
         variant_type=VariantTypeChoices.FINISHED,
+        # CO creation reads unit_price/unit_cost from the product (or its parent).
+        unit_price=Decimal("10"),
+        unit_cost=Decimal("4"),
     )
+    InventoryLocation.objects.create(
+        product=product,
+        location=Location.get_default_location(),
+        quantity=stock,
+    )
+    return product
 
 
 def _item(product, *, reserved=5, suggested=5, accepted=None, is_active=True):
@@ -88,6 +115,16 @@ def _make_suggestion(client, items, status=RestockSuggestionStatusChoices.PENDIN
     )
 
 
+def _hold(suggestion, product, quantity):
+    """Create location-level holds for a suggestion (mirrors pmix creation)."""
+    return set_reserved_quantity(
+        product.pk,
+        quantity,
+        client_id=suggestion.client_id,
+        restock_suggestion=suggestion,
+    )
+
+
 def _reserved_qty(items, index=0):
     row = items[index]
     if isinstance(row, dict):
@@ -95,75 +132,121 @@ def _reserved_qty(items, index=0):
     return getattr(row, "quantity_reserved", None)
 
 
+def _active_rows(**filters):
+    return InventoryReservation.objects.filter(
+        status=ReservationStatusChoices.ACTIVE, **filters
+    )
+
+
+def _location_reserved(product):
+    return sum(
+        InventoryLocation.objects.filter(product=product).values_list(
+            "quantity_reserved", flat=True
+        )
+    )
+
+
 class SyncReleaseHelpersTests(TestCase):
     def setUp(self):
         _ensure_jacqueline()
         self.client_user = _make_client_user()
-        self.product = _make_product(self.client_user, reserved_quantity=10)
+        self.product = _make_product(self.client_user, stock=20)
+        self.suggestion = _make_suggestion(
+            self.client_user,
+            [_item(self.product, reserved=10, suggested=10, accepted=10)],
+        )
+        _hold(self.suggestion, self.product, 10)
 
-    def test_sync_adjusts_product_by_delta_and_rewrites_quantity_reserved(self):
-        old_items = [_item(self.product, reserved=10, suggested=10, accepted=10)]
+    def test_sync_shrinks_hold_and_rewrites_quantity_reserved(self):
         new_items = [_item(self.product, reserved=10, suggested=10, accepted=6)]
 
-        result = sync_restock_item_reservations(old_items, new_items)
+        result = sync_restock_item_reservations(self.suggestion, new_items)
 
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 6)
+        self.assertEqual(_location_reserved(self.product), 6)
         self.assertEqual(result[0]["quantity_reserved"], 6)
+        self.assertEqual(
+            _active_rows(restock_suggestion=self.suggestion).count(), 1
+        )
 
-    def test_sync_increases_reserved_when_accepted_rises(self):
-        old_items = [_item(self.product, reserved=4, suggested=4, accepted=4)]
-        new_items = [_item(self.product, reserved=4, suggested=4, accepted=7)]
+    def test_sync_grows_hold_when_accepted_rises(self):
+        new_items = [_item(self.product, reserved=10, suggested=10, accepted=13)]
 
-        sync_restock_item_reservations(old_items, new_items)
+        result = sync_restock_item_reservations(self.suggestion, new_items)
 
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 13)
+        self.assertEqual(result[0]["quantity_reserved"], 13)
 
-    def test_release_zeros_items_and_decrements_product(self):
-        items = [_item(self.product, reserved=10, suggested=10)]
+    def test_sync_caps_at_available_stock(self):
+        new_items = [_item(self.product, reserved=10, suggested=50, accepted=50)]
 
-        result = release_restock_item_reservations(items)
+        result = sync_restock_item_reservations(self.suggestion, new_items)
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 20)
+        self.assertEqual(result[0]["quantity_reserved"], 20)
+
+    def test_release_zeros_items_and_location_counters(self):
+        result = release_restock_item_reservations(self.suggestion)
 
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
+        self.assertEqual(_location_reserved(self.product), 0)
         self.assertEqual(result[0]["quantity_reserved"], 0)
+        rows = InventoryReservation.objects.filter(restock_suggestion=self.suggestion)
+        self.assertEqual(rows.count(), 1)
+        self.assertEqual(rows.first().status, ReservationStatusChoices.RELEASED)
+        self.assertIsNotNone(rows.first().released_at)
 
     def test_second_release_is_noop(self):
-        items = [_item(self.product, reserved=10, suggested=10)]
-        once = release_restock_item_reservations(items)
-        release_restock_item_reservations(once)
+        release_restock_item_reservations(self.suggestion)
+        release_restock_item_reservations(self.suggestion)
 
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
+        self.assertEqual(
+            InventoryReservation.objects.filter(
+                restock_suggestion=self.suggestion
+            ).count(),
+            1,
+        )
 
     def test_sync_releases_when_item_deactivated(self):
-        old_items = [
-            _item(self.product, reserved=10, suggested=10, accepted=10, is_active=True)
-        ]
         new_items = [
             _item(self.product, reserved=10, suggested=10, accepted=10, is_active=False)
         ]
 
-        result = sync_restock_item_reservations(old_items, new_items)
+        result = sync_restock_item_reservations(self.suggestion, new_items)
 
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
         self.assertEqual(result[0]["quantity_reserved"], 0)
+        self.assertFalse(_active_rows(restock_suggestion=self.suggestion).exists())
 
     def test_sync_holds_when_item_reactivated(self):
-        old_items = [
-            _item(self.product, reserved=0, suggested=10, accepted=10, is_active=False)
-        ]
+        release_restock_item_reservations(self.suggestion)
         new_items = [
             _item(self.product, reserved=0, suggested=10, accepted=7, is_active=True)
         ]
 
-        result = sync_restock_item_reservations(old_items, new_items)
+        result = sync_restock_item_reservations(self.suggestion, new_items)
 
         self.product.refresh_from_db()
-        self.assertEqual(self.product.reserved_quantity, 17)
+        self.assertEqual(self.product.reserved_quantity, 7)
         self.assertEqual(result[0]["quantity_reserved"], 7)
+
+    def test_sync_releases_products_dropped_from_items(self):
+        other = _make_product(self.client_user, stock=5)
+        new_items = [_item(other, reserved=0, suggested=3, accepted=3)]
+
+        sync_restock_item_reservations(self.suggestion, new_items)
+
+        self.product.refresh_from_db()
+        other.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 0)
+        self.assertEqual(other.reserved_quantity, 3)
 
 
 class RestockSuggestionSerializerReservationTests(TestCase):
@@ -173,11 +256,12 @@ class RestockSuggestionSerializerReservationTests(TestCase):
         self.RestockSuggestionSerializer = RestockSuggestionSerializer
         _ensure_jacqueline()
         self.client_user = _make_client_user()
-        self.product = _make_product(self.client_user, reserved_quantity=8)
+        self.product = _make_product(self.client_user, stock=20)
         self.suggestion = _make_suggestion(
             self.client_user,
             [_item(self.product, reserved=8, suggested=8, accepted=8)],
         )
+        _hold(self.suggestion, self.product, 8)
 
     def test_update_items_while_pending_syncs_reserved(self):
         serializer = self.RestockSuggestionSerializer(
@@ -195,6 +279,7 @@ class RestockSuggestionSerializerReservationTests(TestCase):
         self.product.refresh_from_db()
         self.suggestion.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 3)
+        self.assertEqual(_location_reserved(self.product), 3)
         self.assertEqual(_reserved_qty(self.suggestion.items), 3)
 
     def test_update_status_rejected_releases_reserved(self):
@@ -209,6 +294,7 @@ class RestockSuggestionSerializerReservationTests(TestCase):
         self.product.refresh_from_db()
         self.suggestion.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
+        self.assertEqual(_location_reserved(self.product), 0)
         self.assertEqual(
             self.suggestion.status, RestockSuggestionStatusChoices.REJECTED
         )
@@ -218,12 +304,14 @@ class RestockSuggestionSerializerReservationTests(TestCase):
 class RestockSuggestionModelReservationTests(TestCase):
     def setUp(self):
         _ensure_jacqueline()
+        _ensure_katie()
         self.client_user = _make_client_user()
-        self.product = _make_product(self.client_user, reserved_quantity=5)
+        self.product = _make_product(self.client_user, stock=20)
         self.suggestion = _make_suggestion(
             self.client_user,
             [_item(self.product, reserved=5, suggested=5, accepted=5)],
         )
+        _hold(self.suggestion, self.product, 5)
 
     def test_reject_releases_reserved(self):
         self.suggestion.status = RestockSuggestionStatusChoices.REJECTED
@@ -238,7 +326,7 @@ class RestockSuggestionModelReservationTests(TestCase):
         "client.services.restock_suggestion.create_co_order_from_restock_suggestion",
         return_value=None,
     )
-    def test_approve_releases_reserved(self, _mock_create_order):
+    def test_approve_without_order_releases_reserved(self, _mock_create_order):
         self.suggestion.status = RestockSuggestionStatusChoices.APPROVED
         self.suggestion.save()
 
@@ -247,16 +335,43 @@ class RestockSuggestionModelReservationTests(TestCase):
         self.assertEqual(self.product.reserved_quantity, 0)
         self.assertEqual(_reserved_qty(self.suggestion.items), 0)
 
+    @patch("client.services.restock_suggestion.create_packing_slip_file")
+    def test_approve_transfers_hold_to_customer_order_items(self, mock_packing_slip):
+        from django.core.files.base import ContentFile
+
+        mock_packing_slip.return_value = ContentFile(b"pdf", name="slip.pdf")
+
+        self.suggestion.status = RestockSuggestionStatusChoices.APPROVED
+        self.suggestion.save()
+
+        self.suggestion.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertIsNotNone(self.suggestion.customer_order)
+        co_item = OrderItem.objects.get(order=self.suggestion.customer_order)
+
+        # Hold stays on the product, now owned by the CO item.
+        self.assertEqual(self.product.reserved_quantity, 5)
+        self.assertEqual(_location_reserved(self.product), 5)
+        self.assertFalse(_active_rows(restock_suggestion=self.suggestion).exists())
+        co_rows = _active_rows(customer_order_item=co_item)
+        self.assertEqual(co_rows.count(), 1)
+        self.assertEqual(co_rows.first().quantity, 5)
+        self.assertEqual(co_rows.first().kind, ReservationKindChoices.RESERVED)
+        self.assertEqual(_reserved_qty(self.suggestion.items), 0)
+
     def test_delete_releases_reserved(self):
         self.suggestion.delete()
 
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
+        self.assertEqual(_location_reserved(self.product), 0)
+        self.assertFalse(InventoryReservation.objects.exists())
 
 
 class CreateCoOrderFromRestockSuggestionTests(TestCase):
     def setUp(self):
         _ensure_jacqueline()
+        _ensure_katie()
         self.client_user = _make_client_user()
         self.active_product = _make_product(self.client_user, name="Active Product")
         self.inactive_product = _make_product(self.client_user, name="Inactive Product")
@@ -299,56 +414,61 @@ class CreateRestockSuggestionReservationTests(TestCase):
     def setUp(self):
         _ensure_jacqueline()
         self.client_user = _make_client_user()
-        self.product = _make_product(self.client_user, reserved_quantity=0)
+        self.product = _make_product(self.client_user, stock=20)
 
-    @patch(
-        "client.services.hattie_b.load_compound_restock_suggestions_with_product_information"
-    )
-    def test_create_increments_product_reserved_quantity(self, mock_load):
-        mock_load.return_value = {
+    def _items(self, *, quantity=4, is_active=True):
+        return {
             self.client_user.pk: RestockSuggestionItemList(
                 [
                     RestockSuggestionItem(
                         toast_product_identifier=self.product.name,
                         product_id=self.product.pk,
                         product_name=self.product.name,
-                        quantity_sold=4,
-                        quantity_suggested=4,
-                        quantity_accepted=4,
-                        quantity_reserved=4,
-                        is_active=True,
+                        quantity_sold=quantity,
+                        quantity_suggested=quantity,
+                        quantity_accepted=quantity,
+                        quantity_reserved=quantity,
+                        is_active=is_active,
                     )
                 ]
             )
         }
+
+    @patch(
+        "client.services.hattie_b.load_compound_restock_suggestions_with_product_information"
+    )
+    def test_create_reserves_at_location_level(self, mock_load):
+        mock_load.return_value = self._items(quantity=4)
 
         created = create_restock_suggestions_from_pmix_data(pd.DataFrame())
 
         self.assertEqual(len(created), 1)
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 4)
+        self.assertEqual(_location_reserved(self.product), 4)
         self.assertEqual(_reserved_qty(created[0].items), 4)
+        row = _active_rows(restock_suggestion=created[0]).get()
+        self.assertEqual(row.quantity, 4)
+        self.assertEqual(row.product_id, self.product.pk)
+
+    @patch(
+        "client.services.hattie_b.load_compound_restock_suggestions_with_product_information"
+    )
+    def test_create_caps_reservation_at_available_stock(self, mock_load):
+        mock_load.return_value = self._items(quantity=30)
+
+        created = create_restock_suggestions_from_pmix_data(pd.DataFrame())
+
+        created[0].refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 20)
+        self.assertEqual(_reserved_qty(created[0].items), 20)
 
     @patch(
         "client.services.hattie_b.load_compound_restock_suggestions_with_product_information"
     )
     def test_create_skips_reservation_for_inactive_items(self, mock_load):
-        mock_load.return_value = {
-            self.client_user.pk: RestockSuggestionItemList(
-                [
-                    RestockSuggestionItem(
-                        toast_product_identifier=self.product.name,
-                        product_id=self.product.pk,
-                        product_name=self.product.name,
-                        quantity_sold=4,
-                        quantity_suggested=4,
-                        quantity_accepted=4,
-                        quantity_reserved=4,
-                        is_active=False,
-                    )
-                ]
-            )
-        }
+        mock_load.return_value = self._items(quantity=4, is_active=False)
 
         created = create_restock_suggestions_from_pmix_data(pd.DataFrame())
 
@@ -356,6 +476,7 @@ class CreateRestockSuggestionReservationTests(TestCase):
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 0)
         self.assertEqual(_reserved_qty(created[0].items), 0)
+        self.assertFalse(InventoryReservation.objects.exists())
 
 
 class GetDeficitQuantityDfForClientTests(TestCase):

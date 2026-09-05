@@ -5,7 +5,13 @@ from django.db.models.expressions import RawSQL
 from django_filters import filters
 
 from app.utils.filters import BaseModelFilterSet
-from inventory.models import FinishedProduct, InventoryLocation, Product, StockMovement
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    InventoryReservation,
+    Product,
+    StockMovement,
+)
 
 
 class ProductFilterSet(BaseModelFilterSet):
@@ -113,6 +119,33 @@ class InventoryLocationFilterSet(BaseModelFilterSet):
     class Meta:
         model = InventoryLocation
         fields = ["product"]
+
+
+class InventoryReservationFilterSet(BaseModelFilterSet):
+    product = filters.NumberFilter(method="filter_product")
+    location = filters.NumberFilter(field_name="inventory_location__location")
+    customer_order = filters.NumberFilter(field_name="customer_order_item__order")
+    purchase_order = filters.NumberFilter(field_name="purchase_order_item__order")
+
+    def filter_product(self, queryset, name, value):
+        if value:
+            return queryset.filter(Q(product=value) | Q(product__parent=value))
+        return queryset
+
+    class Meta:
+        model = InventoryReservation
+        fields = [
+            "product",
+            "inventory_location",
+            "location",
+            "kind",
+            "status",
+            "restock_suggestion",
+            "customer_order_item",
+            "purchase_order_item",
+            "customer_order",
+            "purchase_order",
+        ]
 
 
 class StockMovementFilterSet(BaseModelFilterSet):

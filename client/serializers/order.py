@@ -7,6 +7,7 @@ from rest_framework import serializers
 from app.utils.serializers import BaseModelSerializer
 from client.models import Order, OrderItem
 from inventory.serializers import MiniProductSerializer
+from inventory.services.reservation import sync_co_item_reservations
 from project.models import Task
 from user.serializers import UserBasicInfoSerializer
 
@@ -197,6 +198,9 @@ class OrderSerializer(BaseModelSerializer):
             ],
         )
         OrderItem.objects.filter(id__in=existing_items.keys()).delete()
+        # bulk_create / bulk_update bypass signals: align location-level holds
+        # for the (new) item set explicitly.
+        sync_co_item_reservations(instance, list(instance.items.all()))
 
     @transaction.atomic
     def create(self, validated_data):

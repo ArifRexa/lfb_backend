@@ -68,16 +68,6 @@ def _item_product_id(row: dict) -> int | None:
         return None
 
 
-def _item_reserved_quantity(row: dict) -> int:
-    raw = row.get("quantity_reserved")
-    if raw in (None, "", False):
-        return 0
-    try:
-        return max(0, int(raw))
-    except (TypeError, ValueError):
-        return 0
-
-
 def _desired_reserved_quantity(row: dict) -> int:
     # Missing is_active matches RestockSuggestionItem default (True).
     if row.get("is_active") is False:
@@ -94,80 +84,78 @@ def _desired_reserved_quantity(row: dict) -> int:
 
 
 @transaction.atomic
-def _apply_reservation_deltas(deltas: dict[int, int]) -> None:
-    """Apply signed deltas to Product.reserved_quantity (floored at 0).
-
-    Must run inside a transaction because ``select_for_update`` requires one.
-    Nested ``atomic`` (e.g. from serializer/model ``save``) is fine (savepoint).
-    """
-    if not deltas:
-        return
-    products = list(
-        Product.objects.select_for_update().filter(pk__in=deltas.keys()).order_by("pk")
-    )
-    for product in products:
-        product.reserved_quantity = max(
-            0, int(product.reserved_quantity or 0) + deltas[product.pk]
-        )
-    Product.objects.bulk_update(products, ["reserved_quantity"])
-
-
-def sync_restock_item_reservations(old_items, new_items) -> list[dict]:
-    """Sync Product.reserved_quantity to match edited suggestion lines.
+def sync_restock_item_reservations(
+    restock_suggestion: RestockSuggestion, new_items
+) -> list[dict]:
+    """Align location-level holds for ``restock_suggestion`` with edited lines.
 
     Desired reserve per line is 0 when ``is_active`` is False, else
-    ``quantity_accepted`` when set, else ``quantity_suggested``. Matched by
-    ``product_id``. Returns new items with ``quantity_reserved`` rewritten to
-    the desired amounts.
+    ``quantity_accepted`` when set, else ``quantity_suggested``. Holds are
+    stored as ``InventoryReservation`` rows pinned to ``InventoryLocation``s;
+    products no longer present in ``new_items`` are released. Returns the new
+    items with ``quantity_reserved`` rewritten to what was actually held
+    (may be lower than desired when stock is short).
     """
-    old_by_product: dict[int, int] = defaultdict(int)
-    for item in old_items or []:
-        row = _as_item_dict(item)
-        product_id = _item_product_id(row)
-        if product_id is None:
-            continue
-        old_by_product[product_id] += _item_reserved_quantity(row)
+    from inventory.services.reservation import (
+        reserved_totals_by_product,
+        set_reserved_quantity,
+    )
 
     normalized: list[dict] = []
-    new_by_product: dict[int, int] = defaultdict(int)
+    desired_by_product: dict[int, int] = defaultdict(int)
     for item in new_items or []:
         row = _as_item_dict(item)
         product_id = _item_product_id(row)
-        if product_id is None:
-            normalized.append(row)
-            continue
-        desired = _desired_reserved_quantity(row)
-        row["quantity_reserved"] = desired
-        new_by_product[product_id] += desired
+        if product_id is not None:
+            desired_by_product[product_id] += _desired_reserved_quantity(row)
         normalized.append(row)
 
-    deltas: dict[int, int] = {}
-    for product_id in set(old_by_product) | set(new_by_product):
-        delta = new_by_product.get(product_id, 0) - old_by_product.get(product_id, 0)
-        if delta:
-            deltas[product_id] = delta
-    _apply_reservation_deltas(deltas)
+    previously_held = reserved_totals_by_product(restock_suggestion=restock_suggestion)
+    allocated_by_product: dict[int, int] = {}
+    for product_id in set(desired_by_product) | set(previously_held):
+        allocated_by_product[product_id] = set_reserved_quantity(
+            product_id,
+            desired_by_product.get(product_id, 0),
+            client_id=restock_suggestion.client_id,
+            restock_suggestion=restock_suggestion,
+        )
+
+    # Distribute the held total back onto the lines, in order.
+    remaining = dict(allocated_by_product)
+    for row in normalized:
+        product_id = _item_product_id(row)
+        if product_id is None:
+            continue
+        wanted = _desired_reserved_quantity(row)
+        take = min(wanted, remaining.get(product_id, 0))
+        remaining[product_id] = remaining.get(product_id, 0) - take
+        row["quantity_reserved"] = take
     return normalized
 
 
-def release_restock_item_reservations(items) -> list[dict]:
-    """Release all line reservations from Product and zero ``quantity_reserved``.
+@transaction.atomic
+def release_restock_item_reservations(
+    restock_suggestion: RestockSuggestion, items=None
+) -> list[dict]:
+    """Release every hold for ``restock_suggestion`` and zero ``quantity_reserved``.
 
-    Safe to call repeatedly: lines with ``quantity_reserved`` already 0/None
-    are skipped.
+    ``items`` defaults to ``restock_suggestion.items``; pass the edited list
+    when releasing as part of an update. Safe to call repeatedly.
     """
+    from inventory.services.reservation import release
+
+    if restock_suggestion.pk:
+        release(
+            restock_suggestion=restock_suggestion,
+            note=f"Restock suggestion #{restock_suggestion.pk} {restock_suggestion.status}",
+        )
     normalized: list[dict] = []
-    deltas: dict[int, int] = defaultdict(int)
-    for item in items or []:
+    source = items if items is not None else restock_suggestion.items
+    for item in source or []:
         row = _as_item_dict(item)
-        product_id = _item_product_id(row)
-        reserved = _item_reserved_quantity(row)
-        if product_id is not None and reserved:
-            deltas[product_id] -= reserved
-        if product_id is not None:
+        if _item_product_id(row) is not None:
             row["quantity_reserved"] = 0
         normalized.append(row)
-    _apply_reservation_deltas(dict(deltas))
     return normalized
 
 
@@ -201,7 +189,7 @@ def auto_reject_unapproved_restock_suggestions() -> dict:
 
     for suggestion in queryset.iterator():
         prior_status = suggestion.status
-        suggestion.items = release_restock_item_reservations(suggestion.items)
+        suggestion.items = release_restock_item_reservations(suggestion)
         suggestion.status = RestockSuggestionStatusChoices.REJECTED
         suggestion.save(update_fields=["status", "items"])
         rejected_ids.append(suggestion.pk)

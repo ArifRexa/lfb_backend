@@ -16,7 +16,8 @@ from client.services.sales_report_email import (
     build_auto_reject_missed_restock_email,
 )
 from inventory.constants import VariantTypeChoices
-from inventory.models import FinishedProduct
+from inventory.models import FinishedProduct, InventoryLocation, Location
+from inventory.services.reservation import set_reserved_quantity
 from user.constants import UserRoleChoices
 from user.models import User
 
@@ -40,13 +41,28 @@ def _make_client_user(name="RestockClient", *, store_name=None):
     return user
 
 
-def _make_product(client, *, reserved_quantity=0, name=None):
-    return FinishedProduct.objects.create(
+def _make_product(client, *, stock=20, name=None):
+    product = FinishedProduct.objects.create(
         name=name or f"Product {_uid()}",
         client=client,
-        reserved_quantity=reserved_quantity,
         is_active=True,
         variant_type=VariantTypeChoices.FINISHED,
+    )
+    InventoryLocation.objects.create(
+        product=product,
+        location=Location.get_default_location(),
+        quantity=stock,
+    )
+    return product
+
+
+def _hold(suggestion, product, quantity):
+    """Location-level hold for a suggestion (what pmix creation produces)."""
+    return set_reserved_quantity(
+        product.pk,
+        quantity,
+        client_id=suggestion.client_id,
+        restock_suggestion=suggestion,
     )
 
 
@@ -170,7 +186,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         "client.services.sales_report_email.send_auto_reject_missed_restock_email"
     )
     def test_releases_reserved_quantity(self, mock_send):
-        product = _make_product(self.client_user, reserved_quantity=7)
+        product = _make_product(self.client_user)
         suggestion = _make_suggestion(
             self.client_user,
             RestockSuggestionStatusChoices.PENDING,
@@ -186,6 +202,12 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
                 }
             ],
         )
+        _hold(suggestion, product, 5)
+        # An unrelated, already-approved suggestion keeps its own hold of 2.
+        other = _make_suggestion(
+            self.client_user, RestockSuggestionStatusChoices.CLIENT_APPROVED
+        )
+        _hold(other, product, 2)
 
         result = auto_reject_unapproved_restock_suggestions()
 
@@ -223,7 +245,7 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
         side_effect=ValueError("Toast store identifier is missing"),
     )
     def test_email_failure_does_not_block_rejection(self, mock_send):
-        product = _make_product(self.client_user, reserved_quantity=4)
+        product = _make_product(self.client_user)
         suggestion = _make_suggestion(
             self.client_user,
             RestockSuggestionStatusChoices.EMAIL_SENT,
@@ -239,6 +261,11 @@ class AutoRejectUnapprovedRestockSuggestionsTests(TestCase):
                 }
             ],
         )
+        _hold(suggestion, product, 3)
+        other = _make_suggestion(
+            self.client_user, RestockSuggestionStatusChoices.CLIENT_APPROVED
+        )
+        _hold(other, product, 1)
 
         result = auto_reject_unapproved_restock_suggestions()
 

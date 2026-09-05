@@ -1,0 +1,506 @@
+"""Tests for location-level inventory reservations (inventory.services.reservation)."""
+
+import uuid
+from datetime import date
+from unittest.mock import patch
+
+from django.db.models import Sum
+from django.test import TestCase
+
+from client.constants import OrderStatusChoices as COStatus
+from client.constants import RestockSuggestionStatusChoices
+from client.models import Order as COrder
+from client.models import OrderItem as COItem
+from client.models import RestockSuggestion
+from inventory.constants import (
+    ReservationKindChoices,
+    ReservationStatusChoices,
+    VariantTypeChoices,
+)
+from inventory.integration.shopify.schemas import (
+    ShopifyInventoryBySkuData,
+    ShopifyInventoryItem,
+    ShopifyInventoryLevel,
+    ShopifyLocationRef,
+    ShopifyQuantity,
+    ShopifyVariantRef,
+)
+from inventory.models import (
+    FinishedProduct,
+    InventoryLocation,
+    InventoryReservation,
+    Location,
+)
+from inventory.services import reservation as svc
+from purchase_order.constants import OrderStatusChoices as POStatus
+from purchase_order.models import Order as POrder
+from purchase_order.models import OrderItem as POItem
+from purchase_order.models import Vendor
+from user.constants import UserRoleChoices
+from user.models import User
+
+
+def _uid():
+    return uuid.uuid4().hex[:8]
+
+
+def _client(shopify_store_code=""):
+    uid = _uid()
+    return User.objects.create_user(
+        email=f"client{uid}@example.com",
+        username=f"client{uid}",
+        name=f"Client {uid}",
+        password="testpass",
+        role=UserRoleChoices.CLIENT,
+        shopify_store_code=shopify_store_code,
+    )
+
+
+def _product(client=None, sku=""):
+    return FinishedProduct.objects.create(
+        name=f"Product {_uid()}",
+        client=client,
+        sku=sku,
+        is_active=True,
+        variant_type=VariantTypeChoices.FINISHED,
+    )
+
+
+def _location(name, ordering=0):
+    return Location.objects.create(name=name, ordering=ordering)
+
+
+def _stock(product, location, quantity, client=None, shopify_id=None):
+    kwargs = {}
+    if shopify_id:
+        kwargs["shopify_integration"] = {"id": shopify_id, "location_name": location.name}
+    return InventoryLocation.objects.create(
+        product=product, location=location, quantity=quantity, client=client, **kwargs
+    )
+
+
+def _suggestion(client):
+    # RestockSuggestion post_save notifies Jacqueline; make sure she exists.
+    if not User.objects.filter(email="jacqueline@wearelfb.com").exists():
+        User.objects.create_user(
+            email="jacqueline@wearelfb.com",
+            username="jacqueline",
+            name="Jacqueline",
+            password="testpass",
+            role=UserRoleChoices.OTHER,
+        )
+    # RestockSuggestion.items may not be blank; holds are created via the
+    # service directly in these tests, so a placeholder line is enough.
+    return RestockSuggestion.objects.create(
+        client=client,
+        status=RestockSuggestionStatusChoices.PENDING,
+        date=date.today(),
+        items=[{"product_name": "placeholder", "quantity_suggested": 1}],
+    )
+
+
+def _active(**filters):
+    return InventoryReservation.objects.filter(
+        status=ReservationStatusChoices.ACTIVE, **filters
+    )
+
+
+def _reserved_at(inventory_location):
+    inventory_location.refresh_from_db()
+    return inventory_location.quantity_reserved
+
+
+class SetReservedQuantityTests(TestCase):
+    def setUp(self):
+        self.client_user = _client()
+        self.product = _product(self.client_user)
+        self.loc_a = _location("A", ordering=1)
+        self.loc_b = _location("B", ordering=2)
+        self.inv_a = _stock(self.product, self.loc_a, 5)
+        self.inv_b = _stock(self.product, self.loc_b, 10)
+        self.suggestion = _suggestion(self.client_user)
+
+    def test_allocates_across_locations_most_available_first(self):
+        held = svc.set_reserved_quantity(
+            self.product, 12, restock_suggestion=self.suggestion
+        )
+
+        self.assertEqual(held, 12)
+        rows = {
+            r.inventory_location_id: r.quantity
+            for r in _active(restock_suggestion=self.suggestion)
+        }
+        self.assertEqual(rows, {self.inv_b.pk: 10, self.inv_a.pk: 2})
+        self.assertEqual(_reserved_at(self.inv_b), 10)
+        self.assertEqual(_reserved_at(self.inv_a), 2)
+        self.inv_b.refresh_from_db()
+        self.assertEqual(self.inv_b.quantity_available, 0)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 12)
+
+    def test_prefers_client_matching_location(self):
+        other_client = _client()
+        loc_c = _location("C", ordering=3)
+        inv_c = _stock(self.product, loc_c, 3, client=self.client_user)
+        _stock(self.product, _location("D"), 50, client=other_client)
+
+        svc.set_reserved_quantity(
+            self.product,
+            2,
+            client_id=self.client_user.pk,
+            restock_suggestion=self.suggestion,
+        )
+
+        row = _active(restock_suggestion=self.suggestion).get()
+        self.assertEqual(row.inventory_location_id, inv_c.pk)
+
+    def test_shrink_reduces_most_recent_rows_and_deletes_empty_rows(self):
+        svc.set_reserved_quantity(self.product, 12, restock_suggestion=self.suggestion)
+
+        held = svc.set_reserved_quantity(
+            self.product, 3, restock_suggestion=self.suggestion
+        )
+
+        self.assertEqual(held, 3)
+        rows = list(_active(restock_suggestion=self.suggestion))
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0].inventory_location_id, self.inv_b.pk)
+        self.assertEqual(rows[0].quantity, 3)
+        self.assertEqual(_reserved_at(self.inv_a), 0)
+        self.assertEqual(_reserved_at(self.inv_b), 3)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 3)
+
+    def test_caps_at_available_and_reports_held_total(self):
+        held = svc.set_reserved_quantity(
+            self.product, 40, restock_suggestion=self.suggestion
+        )
+        self.assertEqual(held, 15)
+
+    def test_shortfall_raises_when_not_allowed(self):
+        with self.assertRaises(ValueError):
+            svc.set_reserved_quantity(
+                self.product,
+                40,
+                allow_shortfall=False,
+                restock_suggestion=self.suggestion,
+            )
+
+    def test_two_sources_share_availability(self):
+        other = _suggestion(self.client_user)
+        svc.set_reserved_quantity(self.product, 10, restock_suggestion=self.suggestion)
+
+        held = svc.set_reserved_quantity(self.product, 10, restock_suggestion=other)
+
+        self.assertEqual(held, 5)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 15)
+
+    def test_release_and_fulfill_close_rows_and_zero_counters(self):
+        svc.set_reserved_quantity(self.product, 12, restock_suggestion=self.suggestion)
+
+        released = svc.release(restock_suggestion=self.suggestion, note="rejected")
+
+        self.assertEqual(released, 2)
+        self.assertFalse(_active(restock_suggestion=self.suggestion).exists())
+        rows = InventoryReservation.objects.filter(restock_suggestion=self.suggestion)
+        self.assertTrue(all(r.status == ReservationStatusChoices.RELEASED for r in rows))
+        self.assertTrue(all(r.released_at is not None for r in rows))
+        self.assertEqual(_reserved_at(self.inv_a), 0)
+        self.assertEqual(_reserved_at(self.inv_b), 0)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 0)
+
+        # Once closed, rows stay closed and idempotent re-release is a no-op.
+        self.assertEqual(svc.release(restock_suggestion=self.suggestion), 0)
+
+    def test_requires_exactly_one_source(self):
+        with self.assertRaises(ValueError):
+            svc.set_reserved_quantity(self.product, 1)
+        with self.assertRaises(ValueError):
+            svc.set_reserved_quantity(
+                self.product,
+                1,
+                restock_suggestion=self.suggestion,
+                customer_order_item=1,
+            )
+
+    def test_deleting_source_cascades_and_recomputes_counters(self):
+        svc.set_reserved_quantity(self.product, 12, restock_suggestion=self.suggestion)
+
+        InventoryReservation.objects.filter(restock_suggestion=self.suggestion).delete()
+
+        self.assertEqual(_reserved_at(self.inv_a), 0)
+        self.assertEqual(_reserved_at(self.inv_b), 0)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 0)
+
+
+class TransferRestockToCoTests(TestCase):
+    def setUp(self):
+        self.client_user = _client()
+        self.product = _product(self.client_user)
+        self.other_product = _product(self.client_user)
+        self.inv = _stock(self.product, _location("A"), 20)
+        self.other_inv = _stock(self.other_product, _location("B"), 20)
+        self.suggestion = _suggestion(self.client_user)
+        svc.set_reserved_quantity(self.product, 5, restock_suggestion=self.suggestion)
+        svc.set_reserved_quantity(
+            self.other_product, 4, restock_suggestion=self.suggestion
+        )
+        self.order = COrder.objects.create(client=self.client_user)
+
+    def test_transfers_matching_rows_releases_orphans_and_aligns_quantity(self):
+        # bulk_create mirrors create_co_order_from_restock_suggestion (no signals)
+        (item,) = COItem.objects.bulk_create(
+            [COItem(order=self.order, product=self.product, quantity=7)]
+        )
+
+        svc.transfer_restock_to_co(self.suggestion, [item])
+
+        self.assertFalse(_active(restock_suggestion=self.suggestion).exists())
+        co_row = _active(customer_order_item=item).get()
+        self.assertEqual(co_row.quantity, 7)  # grown from 5 to the CO quantity
+        self.assertIsNone(co_row.restock_suggestion_id)
+        self.assertEqual(_reserved_at(self.inv), 7)
+        # Product without a CO item is released.
+        orphan = InventoryReservation.objects.get(product=self.other_product)
+        self.assertEqual(orphan.status, ReservationStatusChoices.RELEASED)
+        self.assertEqual(_reserved_at(self.other_inv), 0)
+
+
+class CustomerOrderLifecycleTests(TestCase):
+    def setUp(self):
+        self.client_user = _client()
+        self.product = _product(self.client_user)
+        self.inv = _stock(self.product, _location("A"), 20)
+        self.order = COrder.objects.create(client=self.client_user)
+
+    def test_item_create_reserves_and_quantity_edit_resyncs(self):
+        item = COItem.objects.create(order=self.order, product=self.product, quantity=6)
+
+        self.assertEqual(_active(customer_order_item=item).get().quantity, 6)
+        self.assertEqual(_reserved_at(self.inv), 6)
+
+        item.quantity = 9
+        item.save()
+        self.assertEqual(_active(customer_order_item=item).get().quantity, 9)
+        self.assertEqual(_reserved_at(self.inv), 9)
+
+        item.delivered_quantity = 4
+        item.save()
+        self.assertEqual(_active(customer_order_item=item).get().quantity, 5)
+
+    def test_cancelled_releases_and_reopen_reholds(self):
+        item = COItem.objects.create(order=self.order, product=self.product, quantity=6)
+
+        self.order.status = COStatus.CANCELLED
+        self.order.save()
+
+        row = InventoryReservation.objects.get(customer_order_item=item)
+        self.assertEqual(row.status, ReservationStatusChoices.RELEASED)
+        self.assertEqual(_reserved_at(self.inv), 0)
+
+        order = COrder.objects.get(pk=self.order.pk)
+        order.status = COStatus.CONFIRMED
+        order.save()
+        self.assertEqual(_active(customer_order_item=item).get().quantity, 6)
+        self.assertEqual(_reserved_at(self.inv), 6)
+
+    def test_delivered_fulfils(self):
+        item = COItem.objects.create(order=self.order, product=self.product, quantity=6)
+
+        self.order.status = COStatus.DELIVERED
+        with patch("client.models.Order.on_set_status_delivered", create=True):
+            self.order.save()
+
+        row = InventoryReservation.objects.get(customer_order_item=item)
+        self.assertEqual(row.status, ReservationStatusChoices.FULFILLED)
+        self.assertEqual(_reserved_at(self.inv), 0)
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity, 20)  # no stock deduction
+
+    def test_item_delete_cascades_and_recomputes(self):
+        item = COItem.objects.create(order=self.order, product=self.product, quantity=6)
+        self.assertEqual(_reserved_at(self.inv), 6)
+
+        item.delete()
+
+        self.assertFalse(InventoryReservation.objects.exists())
+        self.assertEqual(_reserved_at(self.inv), 0)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 0)
+
+    def test_sync_co_item_reservations_for_bulk_created_items(self):
+        items = COItem.objects.bulk_create(
+            [COItem(order=self.order, product=self.product, quantity=3)]
+        )
+        self.assertFalse(InventoryReservation.objects.exists())
+
+        svc.sync_co_item_reservations(self.order, items)
+
+        self.assertEqual(_active(customer_order_item=items[0]).get().quantity, 3)
+
+
+class PurchaseOrderIncomingTests(TestCase):
+    def setUp(self):
+        self.client_user = _client()
+        self.product = _product(self.client_user)
+        self.inv = _stock(self.product, _location("A"), 2)
+        self.vendor = Vendor.objects.create(name=f"Vendor {_uid()}")
+        self.co = COrder.objects.create(client=self.client_user)
+        self.co_item = COItem.objects.create(
+            order=self.co, product=self.product, quantity=10
+        )
+        self.po = POrder.objects.create(
+            vendor=self.vendor, order_date=date.today(), sale_order=self.co
+        )
+
+    def _incoming(self, item):
+        return InventoryReservation.objects.filter(
+            purchase_order_item=item, kind=ReservationKindChoices.INCOMING
+        )
+
+    def test_item_create_records_incoming_at_product_location(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+
+        row = self._incoming(item).get()
+        self.assertEqual(row.status, ReservationStatusChoices.ACTIVE)
+        self.assertEqual(row.quantity, 10)
+        self.assertEqual(row.inventory_location_id, self.inv.pk)
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity_incoming, 10)
+        # Incoming never counts as reserved / available.
+        self.assertEqual(self.inv.quantity_reserved, 2)  # CO item hold on 2 in stock
+        self.assertEqual(self.inv.quantity_available, 0)
+
+    def test_partial_and_full_receipt(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+
+        item.received_quantity = 4
+        item.save()
+        self.assertEqual(self._incoming(item).get().quantity, 6)
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity_incoming, 6)
+
+        item.received_quantity = 10
+        item.save()
+        row = self._incoming(item).get()
+        self.assertEqual(row.status, ReservationStatusChoices.FULFILLED)
+        self.assertEqual(row.quantity, 6)
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity_incoming, 0)
+
+    def test_quantity_increase_grows_incoming(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+        item.quantity = 15
+        item.save()
+        self.assertEqual(self._incoming(item).get().quantity, 15)
+
+    def test_po_cancel_releases_and_reopen_restores(self):
+        item = POItem.objects.create(
+            order=self.po, product=self.product, quantity=10, client_order_item=self.co_item
+        )
+
+        self.po.status = POStatus.CANCELED
+        self.po.save()
+        row = self._incoming(item).get()
+        self.assertEqual(row.status, ReservationStatusChoices.RELEASED)
+        self.inv.refresh_from_db()
+        self.assertEqual(self.inv.quantity_incoming, 0)
+
+        po = POrder.objects.get(pk=self.po.pk)
+        po.status = POStatus.PLACED
+        with patch("purchase_order.models.order.Order.on_status_placed", create=True):
+            po.save()
+        self.assertEqual(
+            self._incoming(item).filter(status=ReservationStatusChoices.ACTIVE).get().quantity,
+            10,
+        )
+
+    def test_creates_default_location_when_product_has_none(self):
+        bare_product = _product(self.client_user)
+        co_item = COItem.objects.create(order=self.co, product=bare_product, quantity=3)
+
+        item = POItem.objects.create(
+            order=self.po, product=bare_product, quantity=3, client_order_item=co_item
+        )
+
+        row = self._incoming(item).get()
+        location = row.inventory_location
+        self.assertEqual(location.location, Location.get_default_location())
+        self.assertEqual(location.quantity, 0)
+        self.assertEqual(location.client_id, self.client_user.pk)
+        self.assertEqual(location.quantity_incoming, 3)
+
+
+class ShopifyPullTests(TestCase):
+    def setUp(self):
+        self.store = f"store-{_uid()}"
+        self.client_user = _client(shopify_store_code=self.store)
+        self.product = _product(self.client_user, sku=f"SKU-{_uid()}")
+        self.shopify_loc = _stock(
+            self.product, _location("Shopify"), 5, shopify_id="gid://shopify/Location/1"
+        )
+        self.held_loc = _stock(self.product, _location("Held"), 5)
+        self.stale_loc = _stock(self.product, _location("Stale"), 5)
+        self.suggestion = _suggestion(self.client_user)
+        # Hold 3 on the Shopify location and 5 on the "Held" location.
+        svc.set_reserved_quantity(
+            self.product, 8, restock_suggestion=self.suggestion
+        )
+
+    def _payload(self, on_hand=12, committed=7):
+        return ShopifyInventoryBySkuData(
+            items=[
+                ShopifyInventoryItem(
+                    id="gid://shopify/InventoryItem/1",
+                    sku=self.product.sku,
+                    tracked=True,
+                    variant=ShopifyVariantRef(id="gid://shopify/ProductVariant/1", title="v"),
+                    inventory_levels=[
+                        ShopifyInventoryLevel(
+                            location=ShopifyLocationRef(
+                                id="gid://shopify/Location/1", name="Shopify"
+                            ),
+                            quantities=[
+                                ShopifyQuantity(name="on_hand", quantity=on_hand),
+                                ShopifyQuantity(name="committed", quantity=committed),
+                            ],
+                        )
+                    ],
+                )
+            ]
+        )
+
+    @patch("inventory.integration.shopify.services.get_inventory_by_sku")
+    def test_pull_keeps_our_reserved_and_stores_committed(self, mock_get):
+        from inventory.integration.shopify.services import ShopifyInventoryService
+
+        mock_get.return_value = self._payload(on_hand=12, committed=7)
+        before = _reserved_at(self.shopify_loc)
+        self.assertGreater(before, 0)
+
+        ShopifyInventoryService.pull_shopify_inventory_to_finished_products(
+            self.store, update_inventory=True
+        )
+
+        self.shopify_loc.refresh_from_db()
+        self.assertEqual(self.shopify_loc.quantity, 12)
+        self.assertEqual(self.shopify_loc.quantity_reserved, before)
+        self.assertEqual(self.shopify_loc.shopify_integration["committed"], 7)
+        # Location with active holds survives; unreserved stale one is removed.
+        self.assertTrue(InventoryLocation.objects.filter(pk=self.held_loc.pk).exists())
+        self.assertFalse(InventoryLocation.objects.filter(pk=self.stale_loc.pk).exists())
+        self.assertEqual(
+            _active(restock_suggestion=self.suggestion).aggregate(
+                total=Sum("quantity")
+            )["total"],
+            8,
+        )

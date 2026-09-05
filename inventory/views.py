@@ -29,6 +29,7 @@ from inventory.constants import shirt_size_order_case
 from inventory.filters import (
     FinishedProductFilterSet,
     InventoryLocationFilterSet,
+    InventoryReservationFilterSet,
     ProductFilterSet,
     ProductVariantFilterSet,
     StockMovementFilterSet,
@@ -42,6 +43,7 @@ from inventory.integration.shopify import (
 from inventory.models import (
     FinishedProduct,
     InventoryLocation,
+    InventoryReservation,
     Location,
     Product,
     StockMovement,
@@ -49,6 +51,7 @@ from inventory.models import (
 from inventory.serializers import (
     FinishedProductSerializer,
     InventoryLocationSerializer,
+    InventoryReservationSerializer,
     ListFinishedProductSerializer,
     ListProductSerializer,
     LocationSerializer,
@@ -727,6 +730,24 @@ class StockMovementViewSet(BaseModelViewSet):
     ).all()
     http_method_names = ["get", "post"]
     filterset_class = StockMovementFilterSet
+
+
+class InventoryReservationViewSet(BaseModelViewSet):
+    """Read-only ledger of location-level holds (restock / CO) and PO incoming.
+
+    Rows are created and closed by the reservation service as suggestions,
+    customer orders, and purchase orders move through their lifecycles.
+    """
+
+    serializer_class = InventoryReservationSerializer
+    queryset = InventoryReservation.objects.select_related(
+        "inventory_location__location",
+        "product",
+        "customer_order_item__order",
+        "purchase_order_item__order",
+    ).all()
+    http_method_names = ["get"]
+    filterset_class = InventoryReservationFilterSet
 
 
 class ShopifyInventoryWebhookView(APIView):

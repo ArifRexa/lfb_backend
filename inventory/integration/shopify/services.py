@@ -62,10 +62,14 @@ class ShopifyInventoryService:
 
                 if update_inventory:
                     for inventory_level in item.inventory_levels:
+                        # Shopify `committed` is informational only. Our own
+                        # holds live in InventoryReservation rows and drive
+                        # `quantity_reserved`; never overwrite that column here.
                         shopify_location = InventoryLocationShopifyIntegrationSchema(
                             id=inventory_level.location.id,
                             last_sync_at=timezone.now(),
                             location_name=inventory_level.location.name,
+                            committed=inventory_level.committed,
                         )
                         inventory_location = InventoryLocation.objects.filter(
                             shopify_integration__id=inventory_level.location.id,
@@ -74,16 +78,12 @@ class ShopifyInventoryService:
                         if inventory_location:
                             inventory_location.shopify_integration = shopify_location
                             inventory_location.quantity = inventory_level.on_hand
-                            inventory_location.quantity_reserved = (
-                                inventory_level.committed
-                            )
                             to_update_inventory_locations.append(inventory_location)
                         else:
                             inventory_location = InventoryLocation(
                                 product=finished_product,
                                 location=default_location,
                                 quantity=inventory_level.on_hand,
-                                quantity_reserved=inventory_level.committed,
                                 shopify_integration=shopify_location,
                             )
                             to_create_inventory_locations.append(inventory_location)
@@ -93,20 +93,35 @@ class ShopifyInventoryService:
         )
 
         if update_inventory:
+            from inventory.services.reservation import recompute_product_reserved
+
             keep_ids = [
                 inventory_location.id
                 for inventory_location in to_update_inventory_locations
             ]
-            InventoryLocation.objects.filter(
-                product_id__in=finished_products.values("id")
-            ).exclude(id__in=keep_ids).delete()
+            # Locations holding active reservations (restock / CO holds or PO
+            # incoming) are kept even when Shopify no longer reports them, so
+            # the holds are not silently cascaded away.
+            stale_locations = (
+                InventoryLocation.objects.filter(
+                    product_id__in=finished_products.values("id")
+                )
+                .exclude(id__in=keep_ids)
+                .exclude(reservations__status="active")
+            )
+            deleted_product_ids = set(
+                stale_locations.values_list("product_id", flat=True)
+            )
+            stale_locations.delete()
             if to_update_inventory_locations:
                 InventoryLocation.objects.bulk_update(
                     to_update_inventory_locations,
-                    ["shopify_integration", "quantity", "quantity_reserved"],
+                    ["shopify_integration", "quantity"],
                 )
             if to_create_inventory_locations:
                 InventoryLocation.objects.bulk_create(to_create_inventory_locations)
+            if deleted_product_ids:
+                recompute_product_reserved(deleted_product_ids)
 
     @staticmethod
     def push_shopify_inventory_from_scout(

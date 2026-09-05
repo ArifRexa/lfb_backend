@@ -21,6 +21,17 @@ class VariantTypeChoices(models.TextChoices):
     FINISHED = "finished", "Finished"
 
 
+class ReservationKindChoices(models.TextChoices):
+    RESERVED = "reserved", "Reserved (outgoing hold)"
+    INCOMING = "incoming", "Incoming (expected from PO)"
+
+
+class ReservationStatusChoices(models.TextChoices):
+    ACTIVE = "active", "Active"
+    RELEASED = "released", "Released"
+    FULFILLED = "fulfilled", "Fulfilled"
+
+
 def shirt_size_order_case(field_name: str = "name"):
     size_ranks = [
         (0, ("XXS",)),
