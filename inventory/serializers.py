@@ -1,5 +1,3 @@
-import logging
-
 from django.db.models import Sum
 from django.db.transaction import atomic
 from drf_spectacular.utils import OpenApiExample, extend_schema_serializer
@@ -8,11 +6,6 @@ from rest_framework.exceptions import APIException
 
 from app.utils.serializers import BaseModelSerializer
 from inventory.constants import VariantTypeChoices
-from inventory.integration.shopify import (
-    InventoryLocationData,
-    ProductSetData,
-    ProductVariantsData,
-)
 from inventory.models import (
     FinishedProduct,
     InventoryLocation,
@@ -20,13 +13,10 @@ from inventory.models import (
     Product,
     StockMovement,
 )
-from inventory.tasks import sync_with_shopify
 from purchase_order.serializers.vendor import VendorMiniSerializer
 from user.constants import UserRoleChoices
 from user.models import ClientUser
 from user.serializers import UserBasicInfoSerializer
-
-logger = logging.getLogger(__name__)
 
 
 class ClientProductNameSerializer(BaseModelSerializer):
@@ -479,8 +469,6 @@ class ProductSerializer(ProductVariantSerializer):
 
     @atomic
     def create(self, validated_data):
-        from app.celery import is_celery_running
-
         variants_data = validated_data.pop("variants", [])
         stock_movement_data = validated_data.pop("stock_movement", None)
 
@@ -497,45 +485,7 @@ class ProductSerializer(ProductVariantSerializer):
             ]
 
         product = Product.objects.create(**validated_data)
-        created_variants = self._upsert_variants(product, variants_data)
-
-        try:
-            if product.client and product.client.is_shopify_inventory:
-                shopify_product_data = ProductSetData(
-                    id=product.id,
-                    name=product.name,
-                    variants=[
-                        ProductVariantsData(
-                            id=item.id,
-                            name=item.name,
-                            unit_price=item.unit_price,
-                            sku=item.sku,
-                            inventory_quantities=[
-                                InventoryLocationData(
-                                    location_id=shopify_location.get("id"),
-                                    quantity=shopify_location.get("quantity"),
-                                )
-                                for entry in item._inventory_locations
-                                for shopify_location in (
-                                    entry.shopify_integration or []
-                                )
-                            ],
-                        )
-                        for item in created_variants
-                    ],
-                )
-                if is_celery_running():
-                    sync_with_shopify.s(
-                        store_code=product.client.shopify_store_code,
-                        product_data=shopify_product_data,
-                    ).apply_async()
-                else:
-                    sync_with_shopify(
-                        store_code=product.client.shopify_store_code,
-                        product_data=shopify_product_data,
-                    )
-        except Exception as e:
-            logger.error(str(e))
+        self._upsert_variants(product, variants_data)
         return product
 
     @atomic
@@ -546,48 +496,7 @@ class ProductSerializer(ProductVariantSerializer):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
         instance.save()
-        updated_variants = self._upsert_variants(instance, variants_data)
-        try:
-            if (
-                instance.client
-                and instance.client.is_shopify_inventory
-                and updated_variants
-            ):
-                shopify_product_data = ProductSetData(
-                    id=instance.id,
-                    name=instance.name,
-                    variants=[
-                        ProductVariantsData(
-                            id=item.id,
-                            name=item.name,
-                            unit_price=item.unit_price,
-                            sku=item.sku,
-                            inventory_quantities=[
-                                InventoryLocationData(
-                                    location_id=shopify_location.get("id"),
-                                    quantity=shopify_location.get("quantity"),
-                                )
-                                for entry in item._inventory_locations
-                                for shopify_location in (
-                                    entry.shopify_integration or []
-                                )
-                            ],
-                        )
-                        for item in updated_variants
-                    ],
-                )
-                if is_celery_running():
-                    sync_with_shopify.s(
-                        store_code=instance.client.shopify_store_code,
-                        product_data=shopify_product_data,
-                    ).apply_async()
-                else:
-                    sync_with_shopify(
-                        store_code=instance.client.shopify_store_code,
-                        product_data=shopify_product_data,
-                    )
-        except Exception as e:
-            logger.error(str(e))
+        self._upsert_variants(instance, variants_data)
         return instance
 
 
