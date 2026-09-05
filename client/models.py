@@ -50,6 +50,12 @@ class Company(NameModelMixin):
         default="",
         help_text="ShipStation store ID. Without 'se-' prefix.",
     )
+    shopify_store_code = models.CharField(
+        max_length=255,
+        blank=True,
+        default="",
+        help_text="Shopify store code. Example: 'lfb-scout', for lfb-scout.myshopify.com",
+    )
 
 
 class ClientProfile(ModelMixin):

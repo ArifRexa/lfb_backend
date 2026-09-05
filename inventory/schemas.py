@@ -66,6 +66,10 @@ class ProductShopifyIntegrationSchema(BaseModel):
             return v.isoformat()
         return v
 
+    @property
+    def is_valid(self) -> bool:
+        return self.id not in [None, ""] and self.inventory_item_id not in [None, ""]
+
 
 class InventoryLocationShopifyIntegrationSchema(BaseModel):
     model_config = ConfigDict(extra="ignore")
@@ -89,3 +93,7 @@ class InventoryLocationShopifyIntegrationSchema(BaseModel):
         if isinstance(v, datetime.datetime):
             return v.isoformat()
         return v
+
+    @property
+    def is_valid(self) -> bool:
+        return self.id not in [None, ""]

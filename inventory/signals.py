@@ -5,7 +5,8 @@ from django.db.models.signals import post_migrate, post_save
 from django.dispatch import receiver
 
 from inventory.integration.shopify import normalize_store_code, sync_store_webhooks
-from inventory.models import Location
+from inventory.integration.shopify.services import ShopifyInventoryService
+from inventory.models import InventoryLocation, Location
 from user.constants import UserRoleChoices
 from user.models import ClientUser, User
 
@@ -42,3 +43,18 @@ def sync_shopify_webhooks_on_client_save(sender, instance, created, **kwargs):
     transaction.on_commit(
         lambda: _safe_sync(store, enabled=enabled, user_id=instance.pk)
     )
+
+
+@receiver(post_save, sender=InventoryLocation)
+def push_shopify_inventory_from_scout_on_inventory_location_save(
+    sender, instance, created, **kwargs
+):
+    if instance.product.shopify_integration and instance.shopify_integration:
+        shopify_store_code = (
+            instance.product.company.shopify_store_code
+            or instance.client.company.shopify_store_code
+        )
+        ShopifyInventoryService.push_shopify_inventory_from_scout(
+            inventory_locations=[instance],
+            shopify_store_code=shopify_store_code,
+        )

@@ -1,6 +1,12 @@
+import logging
+from collections import defaultdict
+from collections.abc import Iterable
+
+from celery.app import task
 from django.db.models import Q
 from django.utils import timezone
 
+from inventory.integration.shopify import set_inventory_quantities
 from inventory.integration.shopify.queries import get_inventory_by_sku
 from inventory.models import FinishedProduct, InventoryLocation, Location
 from inventory.schemas import (
@@ -8,10 +14,20 @@ from inventory.schemas import (
     ProductShopifyIntegrationSchema,
 )
 
+logger = logging.getLogger(__name__)
+
+
+def _integration_value(integration, key):
+    if integration is None:
+        return None
+    if isinstance(integration, dict):
+        return integration.get(key)
+    return getattr(integration, key, None)
+
 
 class ShopifyInventoryService:
     @staticmethod
-    def sync_shopify_inventory_to_finished_products(
+    def pull_shopify_inventory_to_finished_products(
         shopify_store_code: str,
         update_inventory: bool = False,
     ):
@@ -91,3 +107,48 @@ class ShopifyInventoryService:
                 )
             if to_create_inventory_locations:
                 InventoryLocation.objects.bulk_create(to_create_inventory_locations)
+
+    @staticmethod
+    def push_shopify_inventory_from_scout(
+        inventory_locations: Iterable[InventoryLocation],
+        shopify_store_code: str,
+    ) -> dict | None:
+        grouped: dict[tuple, int] = defaultdict(int)
+        for inventory_location in inventory_locations:
+            shopify_integration_location_data = (
+                InventoryLocationShopifyIntegrationSchema.model_validate(
+                    inventory_location.shopify_integration
+                )
+            )
+            shopify_integration_product_data = (
+                ProductShopifyIntegrationSchema.model_validate(
+                    inventory_location.product.shopify_integration
+                )
+            )
+            if (
+                not shopify_integration_location_data.is_valid
+                or not shopify_integration_product_data.is_valid
+            ):
+                logger.warning(
+                    "Skipping inventory location %s; missing Shopify inventory_item_id or location id",
+                    getattr(inventory_location, "pk", None),
+                )
+                continue
+
+            inventory_item_id = shopify_integration_product_data.inventory_item_id
+            location_id = shopify_integration_location_data.id
+            grouped[(inventory_item_id, location_id)] += int(
+                inventory_location.quantity or 0
+            )
+
+        quantities = [
+            {
+                "inventoryItemId": inventory_item_id,
+                "locationId": location_id,
+                "quantity": quantity,
+            }
+            for (inventory_item_id, location_id), quantity in grouped.items()
+        ]
+        if not quantities:
+            return None
+        return set_inventory_quantities(shopify_store_code, quantities)
