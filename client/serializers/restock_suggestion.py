@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.db.models import F, Sum
+from django.utils import timezone
 from rest_framework import serializers
 
 from app.utils.serializers import BaseModelSerializer
@@ -142,6 +143,11 @@ class SalesReportUploadSerializer(serializers.Serializer):
         required=True,
         help_text="Hattie B's sales report in .xlsx or .csv format.",
     )
+    date = serializers.DateField(
+        required=False,
+        help_text="Date of the sales report. If not provided, the current date will be used.",
+        default=timezone.localdate(),
+    )
 
     def validate_file(self, value):
         if not value.name.lower().endswith((".csv")):
@@ -150,7 +156,18 @@ class SalesReportUploadSerializer(serializers.Serializer):
             raise serializers.ValidationError("File size must not exceed 10 MB.")
         return value
 
+    def validate_date(self, value):
+        if RestockSuggestion.objects.filter(
+            date__week=value.isocalendar().week, date__year=value.year
+        ).exists():
+            raise serializers.ValidationError(
+                "Restock suggestions for this week already exist. Please delete the existing suggestions and try again."
+            )
+        return value
+
     def create(self, validated_data):
         uploaded_file = validated_data["file"]
-        created_data = hattie_b_create_restock_suggestions_from_pmix_csv(uploaded_file)
+        created_data = hattie_b_create_restock_suggestions_from_pmix_csv(
+            uploaded_file, date=validated_data["date"]
+        )
         return RestockSuggestionListSerializer(created_data, many=True).data

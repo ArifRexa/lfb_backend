@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import logging
 import os
 from collections import defaultdict
@@ -502,7 +503,9 @@ def get_deficit_quantity_for_item(deficit_df, client_id, toast_product_identifie
 
 
 def create_restock_suggestions_from_pmix_data(
-    df: pd.DataFrame, skip_items: list[str] = [], load_shopify_inventory: bool = True
+    df: pd.DataFrame,
+    date: datetime.date = timezone.localdate(),
+    skip_items: list[str] = [],
 ):
     """
     Create restock suggestions from a Toast PMIX DataFrame.
@@ -548,7 +551,7 @@ def create_restock_suggestions_from_pmix_data(
             RestockSuggestion(
                 client_id=client_id,
                 items=items.model_dump(),
-                date=timezone.localdate(),
+                date=date,
             )
         )
 
@@ -566,6 +569,10 @@ def create_restock_suggestions_from_pmix_data(
     return restock_suggestions
 
 
-def create_restock_suggestions_from_pmix_csv(csv_file, skip_items: list[str] = []):
+def create_restock_suggestions_from_pmix_csv(
+    csv_file, date: datetime.date, skip_items: list[str] = []
+):
     df = pd.read_csv(csv_file)
-    return create_restock_suggestions_from_pmix_data(df, skip_items)
+    return create_restock_suggestions_from_pmix_data(
+        df, date=date, skip_items=skip_items
+    )
