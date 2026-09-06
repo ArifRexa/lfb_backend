@@ -147,7 +147,9 @@ class InventoryReservationSerializer(BaseModelSerializer):
             return f"{code} item #{obj.customer_order_item_id}"
         if obj.purchase_order_item_id:
             order = getattr(obj.purchase_order_item, "order", None)
-            code = getattr(order, "po_number", None) or f"PO #{getattr(order, 'pk', '')}"
+            code = (
+                getattr(order, "po_number", None) or f"PO #{getattr(order, 'pk', '')}"
+            )
             return f"{code} item #{obj.purchase_order_item_id}"
         return None
 
@@ -574,9 +576,14 @@ class ListProductSerializer(ClientProductNameSerializer):
 
     supplier = VendorMiniSerializer(read_only=True)
     count_variant = serializers.ReadOnlyField()
-    total_quantity = serializers.ReadOnlyField()
+    total_quantity = serializers.SerializerMethodField()
     reserved_quantity = serializers.SerializerMethodField()
     available_quantity = serializers.SerializerMethodField()
+
+    def get_total_quantity(self, instance):
+        return int(
+            getattr(instance, "aggregated_total_quantity", instance.total_quantity) or 0
+        )
 
     def get_reserved_quantity(self, instance):
         return int(
@@ -589,10 +596,7 @@ class ListProductSerializer(ClientProductNameSerializer):
         )
 
     def get_available_quantity(self, instance):
-        quantity = getattr(instance, "total_quantity", None)
-        if quantity is None:
-            quantity = instance.quantity
-        return int(quantity or 0) - self.get_reserved_quantity(instance)
+        return self.get_total_quantity(instance) - self.get_reserved_quantity(instance)
 
     # variants = ListProductVariantSerializer(many=True, read_only=True)
 
@@ -654,8 +658,6 @@ class ProductVariantOnlyMiniSerializer(ClientProductNameSerializer):
 
 
 class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
-    total_quantity = serializers.ReadOnlyField()
-
     @property
     def representor_serializers(self):
         from client.serializers import CompanySerializer
@@ -685,6 +687,7 @@ class ListFinishedProductSerializer(ProductVariantOnlyMiniSerializer):
             "updated_at",
             "minimum_order_quantity",
             "total_quantity",
+            "reserved_quantity",
         ]
 
 

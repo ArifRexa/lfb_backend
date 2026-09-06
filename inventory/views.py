@@ -128,6 +128,9 @@ class ProductViewSet(BaseModelViewSet):
         "reserved_quantity",
         "count_children",
     ]
+    ordering_field_map = {
+        "total_quantity": "aggregated_total_quantity",
+    }
 
     def get_queryset(self):
         if self.action == "list":
@@ -832,18 +835,12 @@ class FinishedProductViewSet(BaseModelViewSet):
             When(display_name=Value(""), then=F("name")),
             default=F("display_name"),
         ),
-        total_quantity=Sum("inventory_locations__quantity"),
     )
     action_querysets = {
         "list": FinishedProduct.objects.alias(
             _name=Case(
                 When(display_name=Value(""), then=F("name")),
                 default=F("display_name"),
-            ),
-        ).annotate(
-            total_quantity=Coalesce(
-                Sum("inventory_locations__quantity"),
-                Value(0),
             ),
         ).only(
             "id",
@@ -861,6 +858,8 @@ class FinishedProductViewSet(BaseModelViewSet):
             "unit_cost",
             "unit_price",
             "minimum_order_quantity",
+            "reserved_quantity",
+            "total_quantity",
         )
     }
     action_serializers = {

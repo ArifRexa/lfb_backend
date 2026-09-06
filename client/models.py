@@ -976,19 +976,23 @@ class Shipment(ModelMixin):
         max_digits=16,
         decimal_places=3,
         default=Decimal(0),
+        null=True,
+        blank=True,
         help_text="Tax amount of the shipment",
         db_comment="Tax amount of the shipment",
     )
     shipping_amount = models.DecimalField(
         max_digits=16,
         decimal_places=3,
+        null=True,
+        blank=True,
         default=Decimal(0),
         help_text="Shipping amount of the shipment",
         db_comment="Shipping amount of the shipment",
     )
 
     amount = models.GeneratedField(
-        expression=F("subtotal") + F("tax_amount"),
+        expression=F("subtotal") + F("tax_amount") + F("shipping_amount"),
         output_field=models.DecimalField(max_digits=16, decimal_places=3),
         db_persist=True,
     )

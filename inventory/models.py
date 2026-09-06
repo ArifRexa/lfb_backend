@@ -122,7 +122,7 @@ class ProductModelQuerySet(ModelQuerySet):
                 default=Value(0),
                 output_field=IntegerField(),
             ),
-            total_quantity=F("quantity"),
+            aggregated_total_quantity=F("quantity"),
         )
 
     def with_parent_list_annotations(self):
@@ -157,7 +157,7 @@ class ProductModelQuerySet(ModelQuerySet):
             .values("total")[:1]
         )
         return self.annotate(
-            total_quantity=qty_variants + qty_sub_variants,
+            aggregated_total_quantity=qty_variants + qty_sub_variants,
             total_reserved_quantity=(
                 F("reserved_quantity")
                 + Coalesce(
@@ -265,6 +265,15 @@ class InventoryLocationManager(ModelManager):
                 )
             except Exception as e:
                 logging.error("Error syncing shopify")
+        product_ids = {
+            int(obj.product_id)
+            for obj in created_items
+            if getattr(obj, "product_id", None)
+        }
+        if product_ids:
+            from inventory.services.reservation import recompute_product_reserved
+
+            recompute_product_reserved(product_ids)
         return created_items
 
     def bulk_update(
@@ -276,7 +285,17 @@ class InventoryLocationManager(ModelManager):
         *args,
         **kwargs,
     ) -> int:
-        return super().bulk_update(objs, fields, *args, **kwargs)
+        field_set = set(fields)
+        updated = super().bulk_update(objs, fields, *args, **kwargs)
+        if "quantity" in field_set:
+            product_ids = {
+                int(obj.product_id) for obj in objs if getattr(obj, "product_id", None)
+            }
+            if product_ids:
+                from inventory.services.reservation import recompute_product_reserved
+
+                recompute_product_reserved(product_ids)
+        return updated
 
     def bulk_delete(
         self,
@@ -284,8 +303,16 @@ class InventoryLocationManager(ModelManager):
         shopify_store_code: str = "",
         update_shopify=True,
     ):
+        objs = list(objs)
+        product_ids = {
+            int(obj.product_id) for obj in objs if getattr(obj, "product_id", None)
+        }
         for obj in objs:
             obj.delete()
+        if product_ids:
+            from inventory.services.reservation import recompute_product_reserved
+
+            recompute_product_reserved(product_ids)
 
 
 class FinishedProductManager(ModelManager):
@@ -435,7 +462,19 @@ class Product(ModelMixin):
         editable=False,
         help_text="Quantity reserved by pending restock suggestions",
     )
-
+    total_quantity = models.PositiveIntegerField(
+        default=0,
+        editable=False,
+        help_text=(
+            "On-hand units across this product's inventory locations. "
+            "Maintained by inventory.services.reservation."
+        ),
+    )
+    available_quantity = models.GeneratedField(
+        expression=F("total_quantity") - F("reserved_quantity"),
+        output_field=models.PositiveIntegerField(),
+        db_persist=True,
+    )
     case_info = SchemaField(
         schema=ProductCaseInfoSchema,
         help_text="Case information for the product",
@@ -883,6 +922,19 @@ class InventoryLocation(ModelMixin):
         #     update_shopify=is_shopify_inventory and bool(store_code),
         # )[0]
         super().save(*args, **kwargs)
+        if self.product_id:
+            from inventory.services.reservation import recompute_product_reserved
+
+            recompute_product_reserved([self.product_id])
+
+    def delete(self, *args, **kwargs):
+        product_id = self.product_id
+        result = super().delete(*args, **kwargs)
+        if product_id:
+            from inventory.services.reservation import recompute_product_reserved
+
+            recompute_product_reserved([product_id])
+        return result
 
 
 class InventoryReservationQuerySet(ModelQuerySet):

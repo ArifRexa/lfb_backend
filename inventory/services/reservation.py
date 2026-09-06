@@ -2,7 +2,7 @@
 
 Single write path for ``InventoryReservation`` rows and the derived counters
 ``InventoryLocation.quantity_reserved`` / ``quantity_incoming`` and the product
-cache ``Product.reserved_quantity``.
+cache ``Product.reserved_quantity`` / ``Product.total_quantity``.
 
 Sources (exactly one per row):
 
@@ -163,20 +163,33 @@ def _close_rows(
 
 @transaction.atomic
 def recompute_product_reserved(product_ids: Iterable[int]) -> None:
-    """``Product.reserved_quantity`` = sum of its locations' ``quantity_reserved``."""
+    """Refresh ``Product.reserved_quantity`` and ``Product.total_quantity``.
+
+    ``reserved_quantity`` = sum of location ``quantity_reserved``.
+    ``total_quantity`` = sum of location on-hand ``quantity``.
+    """
     product_ids = {int(pk) for pk in product_ids if pk}
     if not product_ids:
         return
-    totals = (
+    reserved_totals = (
         InventoryLocation.objects.filter(product_id=OuterRef("pk"))
         .values("product_id")
         .annotate(total=Sum("quantity_reserved"))
         .values("total")[:1]
     )
+    on_hand_totals = (
+        InventoryLocation.objects.filter(product_id=OuterRef("pk"))
+        .values("product_id")
+        .annotate(total=Sum("quantity"))
+        .values("total")[:1]
+    )
     Product._base_manager.filter(pk__in=product_ids).update(
         reserved_quantity=Coalesce(
-            Subquery(totals, output_field=IntegerField()), Value(0)
-        )
+            Subquery(reserved_totals, output_field=IntegerField()), Value(0)
+        ),
+        total_quantity=Coalesce(
+            Subquery(on_hand_totals, output_field=IntegerField()), Value(0)
+        ),
     )
 
 
@@ -188,8 +201,9 @@ def recompute_location_counters(
 ) -> None:
     """Rewrite ``quantity_reserved`` / ``quantity_incoming`` from active rows.
 
-    Also refreshes ``Product.reserved_quantity`` for the affected products (and
-    any extra ``product_ids`` passed, e.g. products whose location was deleted).
+    Also refreshes ``Product.reserved_quantity`` and ``Product.total_quantity``
+    for the affected products (and any extra ``product_ids`` passed, e.g.
+    products whose location was deleted).
     """
     location_ids = {int(pk) for pk in location_ids if pk}
     extra_product_ids = {int(pk) for pk in (product_ids or []) if pk}

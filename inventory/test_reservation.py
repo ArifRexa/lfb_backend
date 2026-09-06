@@ -148,6 +148,20 @@ class SetReservedQuantityTests(TestCase):
         self.product.refresh_from_db()
         self.assertEqual(self.product.reserved_quantity, 12)
 
+    def test_product_total_quantity_tracks_location_on_hand(self):
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.total_quantity, 15)
+
+        self.inv_a.quantity = 8
+        self.inv_a.save()
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.total_quantity, 18)
+
+        svc.set_reserved_quantity(self.product, 12, restock_suggestion_item=self.line)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.total_quantity, 18)
+        self.assertEqual(self.product.reserved_quantity, 12)
+
     def test_prefers_client_matching_location(self):
         other_client = _client()
         loc_c = _location("C", ordering=3)
