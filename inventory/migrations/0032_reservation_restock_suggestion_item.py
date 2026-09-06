@@ -19,6 +19,12 @@ ACTIVE = "active"
 RELEASED = "released"
 
 
+def _flush_deferred_constraints(schema_editor):
+    """Fire deferred FK checks so a later ALTER TABLE in this transaction can proceed."""
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+
+
 def _recompute(apps, location_ids, product_ids):
     InventoryLocation = apps.get_model("inventory", "InventoryLocation")
     InventoryReservation = apps.get_model("inventory", "InventoryReservation")
@@ -59,6 +65,7 @@ def forwards(apps, schema_editor):
         )
     )
     if not rows:
+        _flush_deferred_constraints(schema_editor)
         return
 
     suggestion_ids = {r.restock_suggestion_id for r in rows}
@@ -144,6 +151,7 @@ def forwards(apps, schema_editor):
         InventoryReservation.objects.bulk_create(new_rows)
 
     _recompute(apps, touched_locations, touched_products)
+    _flush_deferred_constraints(schema_editor)
 
 
 def backwards(apps, schema_editor):
@@ -162,6 +170,7 @@ def backwards(apps, schema_editor):
             row.status = RELEASED
             row.released_at = timezone.now()
         row.save()
+    _flush_deferred_constraints(schema_editor)
 
 
 class Migration(migrations.Migration):
