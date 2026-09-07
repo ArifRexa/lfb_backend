@@ -19,9 +19,7 @@ env.read_env()
 
 logger = logging.getLogger(__name__)
 
-RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE = env.list(
-    "RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE", default=[]
-)
+EMAIL_RECIPIENTS_OVERRIDE = env.list("EMAIL_RECIPIENTS_OVERRIDE", default=[])
 
 DISPLAYED_ITEM_LIMIT = 12
 RESTOCK_EMAIL_TEMPLATE = "client/email/restock_report.html"
@@ -73,7 +71,7 @@ def _suggestions_by_product(restock_suggestion) -> dict[str, object]:
 
 def _restock_email_recipients(client) -> list[str]:
     """Return override recipients when configured, otherwise the client's email."""
-    override = RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
+    override = EMAIL_RECIPIENTS_OVERRIDE
     if override:
         return override
     return [client.email]
@@ -102,7 +100,9 @@ def build_restock_email(
     )
 
     total_qty_sold = sum(int(item.quantity_sold or 0) for item in items)
-    total_qty_suggested = sum(int(item.quantity_suggested or 0) for item in active_items)
+    total_qty_suggested = sum(
+        int(item.quantity_suggested or 0) for item in active_items
+    )
 
     display_items = []
     for item in active_items:
@@ -138,9 +138,7 @@ def build_restock_email(
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
-        cc=["warehouse@wearelfb.com"]
-        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
-        else [],
+        cc=["warehouse@wearelfb.com"] if not EMAIL_RECIPIENTS_OVERRIDE else [],
     )
     email.content_subtype = "html"
     return email
@@ -279,9 +277,7 @@ def build_low_quantity_rejection_email(restock_suggestion: RestockSuggestion):
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
-        cc=["warehouse@wearelfb.com"]
-        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
-        else [],
+        cc=["warehouse@wearelfb.com"] if not EMAIL_RECIPIENTS_OVERRIDE else [],
     )
     email.content_subtype = "html"
     return email
@@ -314,9 +310,7 @@ def build_auto_reject_missed_restock_email(restock_suggestion: RestockSuggestion
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
-        cc=["warehouse@wearelfb.com"]
-        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
-        else [],
+        cc=["warehouse@wearelfb.com"] if not EMAIL_RECIPIENTS_OVERRIDE else [],
     )
     email.content_subtype = "html"
     return email
@@ -352,9 +346,7 @@ def build_restock_followup_email(restock_suggestion: RestockSuggestion):
         body=html_body,
         from_email=settings.DEFAULT_FROM_EMAIL,
         to=recipients,
-        cc=["warehouse@wearelfb.com"]
-        if not RESTOCK_SUGGESTION_EMAIL_RECIPIENTS_OVERRIDE
-        else [],
+        cc=["warehouse@wearelfb.com"] if not EMAIL_RECIPIENTS_OVERRIDE else [],
     )
     email.content_subtype = "html"
     return email
