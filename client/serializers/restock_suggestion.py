@@ -12,47 +12,19 @@ from client.services.hattie_b import (
 )
 from client.services.restock_suggestion import upsert_restock_items
 from inventory.models import Product
+from inventory.serializers import (
+    ProductBasicInfoSerializer,
+)
 from user.constants import UserRoleChoices
-
-
-def _product_image_url(product: Product | None, request) -> str | None:
-    if not product or not product.image:
-        return None
-    image_url = product.image.url
-    if request:
-        return request.build_absolute_uri(image_url)
-    return image_url
-
-
-def _product_quantity_available(product: Product | None) -> int:
-    if product is None:
-        return 0
-    annotated = getattr(product, "quantity_available", None)
-    if annotated is not None:
-        return int(annotated or 0)
-    locations = list(product.inventory_locations.all())
-    if locations:
-        total = sum(int(location.quantity or 0) for location in locations)
-    else:
-        total = int(
-            product.inventory_locations.aggregate(total=Sum("quantity"))["total"] or 0
-        )
-    return max(0, total - int(product.reserved_quantity or 0))
 
 
 class RestockSuggestionItemSerializer(BaseModelSerializer):
     """Nested / standalone restock line. Payload keys match the old JSON items."""
 
     id = serializers.IntegerField(required=False)
-    product_id = serializers.PrimaryKeyRelatedField(
-        source="product",
-        queryset=Product.objects.all(),
-        required=False,
-        allow_null=True,
-    )
-    product = serializers.SerializerMethodField()
     quantity_reserved = serializers.IntegerField(read_only=True)
-    image = serializers.SerializerMethodField()
+
+    representor_serializers = {"product": ProductBasicInfoSerializer}
 
     class Meta:
         model = RestockSuggestionItem
@@ -60,40 +32,37 @@ class RestockSuggestionItemSerializer(BaseModelSerializer):
             "id",
             "restock_suggestion",
             "ordering",
-            "product_id",
             "product",
             "toast_product_identifier",
-            "product_name",
-            "image",
             "quantity_sold",
             "quantity_suggested",
             "quantity_accepted",
-            "minimum_order_quantity",
             "quantity_reserved",
             "gross_amount",
             "is_active",
             "reject_reason",
+            "product",
         ]
         extra_kwargs = {
             "restock_suggestion": {"read_only": True},
         }
 
-    def get_image(self, obj: RestockSuggestionItem) -> str | None:
-        return _product_image_url(obj.product, self.context.get("request")) or obj.image
+    # def get_image(self, obj: RestockSuggestionItem) -> str | None:
+    #     return _product_image_url(obj.product, self.context.get("request")) or obj.image
 
-    def get_product(self, obj: RestockSuggestionItem) -> dict | None:
-        product = obj.product
-        if product is None:
-            return None
-        image_url = _product_image_url(product, self.context.get("request"))
-        return {
-            "id": product.id,
-            "name": product.name,
-            "display_name": product.display_name,
-            "minimum_order_quantity": product.minimum_order_quantity,
-            "quantity_available": _product_quantity_available(product),
-            "image": image_url,
-        }
+    # def get_product(self, obj: RestockSuggestionItem) -> dict | None:
+    #     product: Product = obj.product
+    #     if product is None:
+    #         return None
+    #     image_url = _product_image_url(product, self.context.get("request"))
+    #     return {
+    #         "id": product.id,
+    #         "name": product.name,
+    #         "display_name": product.display_name,
+    #         "minimum_order_quantity": product.minimum_order_quantity,
+    #         "quantity_available": product.available_quantity,
+    #         "image": image_url,
+    #     }
 
 
 class RestockSuggestionListItemSerializer(BaseModelSerializer):

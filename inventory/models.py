@@ -475,6 +475,7 @@ class Product(ModelMixin):
         output_field=models.PositiveIntegerField(),
         db_persist=True,
     )
+
     case_info = SchemaField(
         schema=ProductCaseInfoSchema,
         help_text="Case information for the product",
@@ -624,9 +625,9 @@ class Product(ModelMixin):
         self._quantity_cache = int(value)
         self.__dict__["quantity"] = self._quantity_cache
 
-    @property
-    def available_quantity(self) -> int:
-        return self.quantity - self.reserved_quantity
+    # @property
+    # def available_quantity(self) -> int:
+    #     return self.quantity - self.reserved_quantity
 
     def _create_low_stock_task_and_notification(self, managers):
         from project.models import Task

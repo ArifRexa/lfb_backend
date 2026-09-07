@@ -806,3 +806,19 @@ class ProductImageUploadSerializer(serializers.Serializer):
         if request and image_url:
             image_url = request.build_absolute_uri(image_url)
         return {"product": product.id, "image": image_url}
+
+
+class ProductBasicInfoSerializer(BaseModelSerializer):
+    class Meta:
+        model = Product
+        fields = [
+            "id",
+            "name",
+            "display_name",
+            "sku",
+            "image",
+            "unit_weight",
+            "color",
+            "minimum_order_quantity",
+            "unit_price",
+        ]
