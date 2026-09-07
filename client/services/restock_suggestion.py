@@ -11,7 +11,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core import signing
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Q, QuerySet
 from django.utils import timezone
 from environs import Env
 from rest_framework.exceptions import ValidationError
@@ -24,13 +24,14 @@ from client.constants import (
 from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion, RestockSuggestionItem
-from client.schemas import CustomItemSchema
+from client.schemas import CustomItemListSchema, CustomItemSchema
 from client.services.packing_slip import create_packing_slip_file
 from inventory.models import Product
 from library.constants import AssetTypeChoices, FileTypeChoices
 from library.models import Asset
 from project.models import Project, Task, TaskAsset
 from user.lookups import get_katie_user
+from user.models import ClientUser
 
 env = Env()
 env.read_env()
@@ -114,9 +115,13 @@ def upsert_restock_items(
         item = existing.get(int(raw_id)) if raw_id not in (None, "") else None
         if item is None:
             item = RestockSuggestionItem(restock_suggestion=restock_suggestion)
-            payload = {field: row[field] for field in ITEM_EDITABLE_FIELDS if field in row}
+            payload = {
+                field: row[field] for field in ITEM_EDITABLE_FIELDS if field in row
+            }
             if "quantity_accepted" not in payload:
-                payload["quantity_accepted"] = int(payload.get("quantity_suggested") or 0)
+                payload["quantity_accepted"] = int(
+                    payload.get("quantity_suggested") or 0
+                )
             for field, value in payload.items():
                 setattr(item, field, value)
             if product is not None:
@@ -124,17 +129,27 @@ def upsert_restock_items(
                 if not item.product_name:
                     item.product_name = product.name
                 if not item.minimum_order_quantity:
-                    item.minimum_order_quantity = int(product.minimum_order_quantity or 0)
-            item.ordering = int(row.get("ordering") if row.get("ordering") is not None else index)
+                    item.minimum_order_quantity = int(
+                        product.minimum_order_quantity or 0
+                    )
+            item.ordering = int(
+                row.get("ordering") if row.get("ordering") is not None else index
+            )
             to_create.append(item)
         else:
             seen_ids.add(item.pk)
             for field in ITEM_EDITABLE_FIELDS:
                 if field in row:
                     setattr(item, field, row[field])
-            if "product" in row or "product_id" in row or "toast_product_identifier" in row:
+            if (
+                "product" in row
+                or "product_id" in row
+                or "toast_product_identifier" in row
+            ):
                 item.product = product
-            item.ordering = int(row.get("ordering") if row.get("ordering") is not None else index)
+            item.ordering = int(
+                row.get("ordering") if row.get("ordering") is not None else index
+            )
             to_update.append(item)
         if item.reject_reason is None:
             item.reject_reason = ""
@@ -398,6 +413,19 @@ def _resolve_products_for_rows(
     return resolved
 
 
+def _get_restock_project(client: ClientUser) -> Project:
+    restock_project = Project.objects.filter(
+        client=client,
+        name=f"Restock: {client.name}",
+    ).first()
+    if not restock_project:
+        restock_project = Project.objects.create(
+            client=client,
+            name=f"Restock: {client.name}",
+        )
+    return restock_project
+
+
 @transaction.atomic
 def create_co_order_from_restock_suggestion(
     restock_suggestion: RestockSuggestion,
@@ -457,15 +485,7 @@ def create_co_order_from_restock_suggestion(
     if not quantities_by_product and not unmatched_items:
         return None
 
-    restock_project = Project.objects.filter(
-        client=client,
-        name=f"Restock: {client.name}",
-    ).first()
-    if not restock_project:
-        restock_project = Project.objects.create(
-            client=client,
-            name=f"Restock: {client.name}",
-        )
+    restock_project = _get_restock_project(client)
 
     description_rows = [
         "<table>",
@@ -494,7 +514,7 @@ def create_co_order_from_restock_suggestion(
 
     task = Task.objects.create(
         project=restock_project,
-        name=f"{format_restock_week_label(restock_suggestion.date)}-{client.name}: Restock",
+        name=f"Restock: {format_restock_week_label(restock_suggestion.date)}-{client.name}",
         description="".join(description_rows),
         assignee=get_katie_user(),  # Manually Assign to Katie
     )
@@ -537,3 +557,47 @@ def create_co_order_from_restock_suggestion(
     TaskAsset.objects.create(task=task, asset=asset)
 
     return corder
+
+
+def create_restock_order_task_from_co(order: COrder):
+    if order.task:
+        raise ValidationError("Order already has a task")
+
+    restock_project = _get_restock_project(order.client)
+    description_rows = [
+        "<table>",
+        "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
+    ]
+    order_items: QuerySet[COItem] = order.items.all()
+    custom_items = order.custom_items
+
+    for item in order_items:
+        description_rows.append(
+            "<tr>"
+            f"<td>{escape(item.product.name)}</td>"
+            f"<td>{escape(item.product.sku or '')}</td>"
+            f"<td>{item.quantity}</td>"
+            "</tr>"
+        )
+    if custom_items:
+        custom_items = CustomItemListSchema.model_validate(custom_items)
+        description_rows.append('<tr><td colspan="3">&nbsp;</td></tr>')
+        description_rows.append(
+            '<tr><td colspan="3"><em>These products are not in the system:</em></td></tr>'
+        )
+        for item in custom_items:
+            description_rows.append(
+                f"<tr><td>{escape(item.name)}</td><td></td>"
+                f"<td>{item.quantity}</td></tr>"
+            )
+    description_rows.append("</table>")
+    task = Task.objects.create(
+        project=restock_project,
+        name=f"Restock: {format_restock_week_label(order.order_date)}-{order.client.name}",
+        description="".join(description_rows),
+        assignee=get_katie_user(),  # Manually Assign to Katie,
+        customer_order=order,
+    )
+    order.task = task
+    order.save(update_fields=["task"])
+    return task

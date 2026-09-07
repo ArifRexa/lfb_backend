@@ -69,6 +69,7 @@ from client.serializers import (
     OrderSerializer,
 )
 from client.serializers.order import ListOrderSerializer
+from client.services.restock_suggestion import create_restock_order_task_from_co
 from client.services.shopify_order_processing import create_co_from_shopify_order
 from notification.constants import NotificationTypeChoices
 from notification.models import Notification
@@ -509,6 +510,12 @@ class OrderViewSet(BaseModelViewSet, ExportMixin):
         order = self.get_object()
         drafts = build_draft_pos_from_client_order(order)
         return Response(DraftPOSerializer(drafts, many=True).data)
+
+    @decorators.action(detail=True, methods=["post"], url_path="create-restock-task")
+    def create_restock_task(self, request, pk=None):
+        order = self.get_object()
+        create_restock_order_task_from_co(order)
+        return Response(status=200)
 
 
 class OrderItemViewSet(BaseModelViewSet):

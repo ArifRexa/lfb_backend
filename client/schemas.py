@@ -17,6 +17,9 @@ class CustomItemSchema(BaseModel):
 class CustomItemListSchema(RootModel):
     root: list[CustomItemSchema]
 
+    def __iter__(self):
+        return iter(self.root)
+
 
 class RestockSuggestionItemSchema(BaseModel):
     """In-memory DTO used while building suggestions from Toast PMIX data.
