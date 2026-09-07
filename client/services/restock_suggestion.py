@@ -587,7 +587,7 @@ def create_restock_order_task_from_co(order: COrder):
         )
         for item in custom_items:
             description_rows.append(
-                f"<tr><td>{escape(item.name)}</td><td></td>"
+                f"<tr><td>{escape(item.display_name) + ' (' + item.name + ')' if item.name else ''}</td><td></td>"
                 f"<td>{item.quantity}</td></tr>"
             )
     description_rows.append("</table>")
