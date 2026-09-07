@@ -597,6 +597,7 @@ def create_restock_order_task_from_co(order: COrder):
         description="".join(description_rows),
         assignee=get_katie_user(),  # Manually Assign to Katie,
         customer_order=order,
+        is_restock_order=True,
     )
     order.task = task
     order.save(update_fields=["task"])
