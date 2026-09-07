@@ -17,6 +17,7 @@ from client.serializers.restock_suggestion import (
     RestockSuggestionItemSerializer,
     RestockSuggestionListSerializer,
 )
+from client.services.restock_suggestion import refresh_restock_suggestion_items
 from client.services.sales_report_email import (
     send_low_quantity_rejection_email,
     send_restock_suggestion_email,
@@ -145,6 +146,39 @@ class RestockSuggestionViewSet(BaseModelViewSet):
         restock_suggestion.save()
 
         restock_suggestion.refresh_from_db()
+        serializer = self.get_serializer(restock_suggestion)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    @extend_schema(
+        summary="Rerun restock quantities after inventory changes",
+        description=(
+            "Release this pending suggestion's inventory holds, recalculate "
+            "suggested quantities from current available stock, and re-reserve. "
+            "Only allowed while the suggestion is pending."
+        ),
+        request=None,
+        responses={
+            200: RestockSuggestionSerializer,
+            400: OpenApiResponse(description="Suggestion is not pending."),
+            404: OpenApiResponse(description="Restock suggestion not found."),
+        },
+        tags=["Client - Restock Suggestions"],
+    )
+    @action(detail=True, methods=["post"], url_path="refresh")
+    def refresh(self, request, *args, **kwargs):
+        restock_suggestion = self.get_object()
+        if restock_suggestion.status != RestockSuggestionStatusChoices.PENDING:
+            raise ValidationError(
+                {
+                    "detail": (
+                        f"Cannot refresh a suggestion with status "
+                        f"'{restock_suggestion.status}'."
+                    )
+                }
+            )
+
+        refresh_restock_suggestion_items(restock_suggestion)
+        restock_suggestion = self.get_queryset().get(pk=restock_suggestion.pk)
         serializer = self.get_serializer(restock_suggestion)
         return Response(serializer.data, status=status.HTTP_200_OK)
 

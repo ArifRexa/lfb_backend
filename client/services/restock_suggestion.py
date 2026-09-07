@@ -11,7 +11,7 @@ from django.conf import settings
 from django.contrib.contenttypes.models import ContentType
 from django.core import signing
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import Q, QuerySet, Sum
 from django.utils import timezone
 from environs import Env
 from rest_framework.exceptions import ValidationError
@@ -19,6 +19,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 
 from client.constants import (
     RESTOCK_LINK_MAX_AGE_SECONDS,
+    RestockRejectReasonChoices,
     RestockSuggestionStatusChoices,
 )
 from client.models import Order as COrder
@@ -488,7 +489,7 @@ def create_co_order_from_restock_suggestion(
     restock_project = _get_restock_project(client)
 
     description_rows = [
-        "<table>",
+        "<table id='order-products'>",
         "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
     ]
     for product_id, quantity in quantities_by_product.items():
@@ -565,7 +566,7 @@ def create_restock_order_task_from_co(order: COrder):
 
     restock_project = _get_restock_project(order.client)
     description_rows = [
-        "<table>",
+        "<table id='order-products'>",
         "<tr><th>Product</th><th>SKU</th><th>Quantity</th></tr>",
     ]
     order_items: QuerySet[COItem] = order.items.all()
@@ -614,3 +615,92 @@ def create_restock_order_task_from_co(order: COrder):
     TaskAsset.objects.create(task=task, asset=asset)
 
     return task
+
+
+def _inventory_map_for_items(items: list[RestockSuggestionItem]) -> dict[int, dict]:
+    """Current on-hand / reserved snapshot for the items' products.
+
+    ``in_hands`` is the live sum of location quantities so a stock change is
+    visible even if ``Product.total_quantity`` is stale. ``reserved`` is the
+    product cache after this suggestion's holds have been released.
+    """
+    product_ids = {item.product_id for item in items if item.product_id}
+    if not product_ids:
+        return {}
+    products = Product.objects.filter(pk__in=product_ids).annotate(
+        in_hands_quantity=Sum("inventory_locations__quantity")
+    )
+    return {
+        product.pk: {
+            "id": product.pk,
+            "minimum_order_quantity": product.minimum_order_quantity,
+            "in_hands_quantity": int(product.in_hands_quantity or 0),
+            "reserved_quantity": int(product.reserved_quantity or 0),
+        }
+        for product in products
+    }
+
+
+@transaction.atomic
+def refresh_restock_suggestion_items(restock_suggestion: RestockSuggestion):
+    """Rerun quantity calc for a pending suggestion after inventory changes.
+
+    Releases this suggestion's location-level holds first so the old
+    reservation does not mask a stock drop, then reapplies
+    ``_build_suggestion_quantity`` against current on-hand and re-reserves.
+    Other suggestions' holds stay in place and still reduce available stock.
+    """
+    from client.services.hattie_b import _build_suggestion_quantity
+    from inventory.services.reservation import (
+        release_for_restock_suggestion,
+        sync_restock_item_reservations,
+    )
+
+    if restock_suggestion.status not in [RestockSuggestionStatusChoices.PENDING]:
+        return
+
+    items = list(
+        RestockSuggestionItem.objects.select_for_update(of=("self",))
+        .select_related("product")
+        .filter(restock_suggestion_id=restock_suggestion.pk)
+        .order_by("ordering", "id")
+    )
+    if not items:
+        return items
+
+    release_for_restock_suggestion(
+        restock_suggestion, note="Released before restock refresh"
+    )
+
+    inventory = _inventory_map_for_items(items)
+
+    for item in items:
+        if item.reject_reason == RestockRejectReasonChoices.CLIENT_REJECTED:
+            continue
+        if (
+            not item.is_active
+            and item.reject_reason != RestockRejectReasonChoices.OUT_OF_STOCK
+        ):
+            continue
+
+        inventory_product = inventory.get(item.product_id) or {}
+        quantity_suggested, _quantity_reserved = _build_suggestion_quantity(
+            inventory_product,
+            int(item.quantity_sold or 0),
+        )
+
+        if quantity_suggested is None:
+            item.is_active = False
+            item.quantity_suggested = 0
+            item.quantity_accepted = 0
+            item.reject_reason = RestockRejectReasonChoices.OUT_OF_STOCK
+        else:
+            if item.reject_reason == RestockRejectReasonChoices.OUT_OF_STOCK:
+                item.is_active = True
+                item.reject_reason = ""
+            item.quantity_suggested = quantity_suggested
+            item.quantity_accepted = quantity_suggested
+        item.save()
+
+    sync_restock_item_reservations(items)
+    return items

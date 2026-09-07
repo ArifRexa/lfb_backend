@@ -7,8 +7,11 @@ from unittest.mock import patch
 import pandas as pd
 from django.test import TestCase
 from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APITestCase
 
-from client.constants import RestockSuggestionStatusChoices
+import project.serializers  # noqa: F401
+from client.constants import RestockRejectReasonChoices, RestockSuggestionStatusChoices
 from client.models import OrderItem, RestockSuggestion, RestockSuggestionItem
 from client.schemas import RestockSuggestionItemListSchema, RestockSuggestionItemSchema
 from client.services.hattie_b import (
@@ -18,6 +21,7 @@ from client.services.hattie_b import (
 )
 from client.services.restock_suggestion import (
     create_co_order_from_restock_suggestion,
+    refresh_restock_suggestion_items,
     upsert_restock_items,
 )
 from inventory.constants import (
@@ -172,6 +176,18 @@ def _location_reserved(product):
             "quantity_reserved", flat=True
         )
     )
+
+
+def _set_stock(product, quantity):
+    """Set on-hand without violating generated ``quantity_available`` (>= 0)."""
+    from inventory.services.reservation import recompute_product_reserved
+
+    location = product.inventory_locations.first()
+    updates = {"quantity": quantity}
+    if int(location.quantity_reserved or 0) > quantity:
+        updates["quantity_reserved"] = quantity
+    InventoryLocation.objects.filter(pk=location.pk).update(**updates)
+    recompute_product_reserved([product.pk])
 
 
 class SyncReleaseHelpersTests(TestCase):
@@ -515,3 +531,175 @@ class GetDeficitQuantityDfForClientTests(TestCase):
             ),
             0,
         )
+
+
+class RefreshRestockSuggestionItemsTests(TestCase):
+    def setUp(self):
+        _ensure_jacqueline()
+        self.client_user = _make_client_user()
+        self.product = _make_product(self.client_user, stock=20)
+        self.suggestion = _make_suggestion(self.client_user)
+        self.item = _make_item(
+            self.suggestion, self.product, suggested=10, accepted=10
+        )
+        _hold(self.item, 10)
+
+    def test_stock_drop_recaps_suggested_and_rereserves(self):
+        _set_stock(self.product, 4)
+
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(self.item.quantity_suggested, 4)
+        self.assertEqual(self.item.quantity_accepted, 4)
+        self.assertEqual(self.item.quantity_reserved, 4)
+        self.assertTrue(self.item.is_active)
+        self.assertEqual(self.product.reserved_quantity, 4)
+        self.assertEqual(_location_reserved(self.product), 4)
+
+        rows = InventoryReservation.objects.filter(restock_suggestion_item=self.item)
+        self.assertEqual(rows.count(), 2)
+        self.assertEqual(
+            rows.filter(status=ReservationStatusChoices.RELEASED).count(), 1
+        )
+        active = rows.get(status=ReservationStatusChoices.ACTIVE)
+        self.assertEqual(active.quantity, 4)
+
+    def test_stock_increase_grows_back_to_quantity_sold(self):
+        _set_stock(self.product, 4)
+        refresh_restock_suggestion_items(self.suggestion)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.quantity_suggested, 4)
+
+        _set_stock(self.product, 20)
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(self.item.quantity_sold, 10)
+        self.assertEqual(self.item.quantity_suggested, 10)
+        self.assertEqual(self.item.quantity_accepted, 10)
+        self.assertEqual(self.item.quantity_reserved, 10)
+        self.assertEqual(self.product.reserved_quantity, 10)
+
+    def test_non_pending_is_noop(self):
+        RestockSuggestion.objects.filter(pk=self.suggestion.pk).update(
+            status=RestockSuggestionStatusChoices.EMAIL_SENT
+        )
+        self.suggestion.refresh_from_db()
+
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(self.item.quantity_suggested, 10)
+        self.assertEqual(self.item.quantity_accepted, 10)
+        self.assertEqual(self.item.quantity_reserved, 10)
+        self.assertEqual(self.product.reserved_quantity, 10)
+        self.assertEqual(
+            _active_rows(restock_suggestion_item=self.item).count(), 1
+        )
+
+    def test_out_of_stock_line_reactivates_when_stock_returns(self):
+        _set_stock(self.product, 0)
+        refresh_restock_suggestion_items(self.suggestion)
+        self.item.refresh_from_db()
+        self.assertFalse(self.item.is_active)
+        self.assertEqual(
+            self.item.reject_reason, RestockRejectReasonChoices.OUT_OF_STOCK
+        )
+        self.assertEqual(self.item.quantity_suggested, 0)
+        self.assertEqual(self.item.quantity_reserved, 0)
+
+        _set_stock(self.product, 10)
+        self.suggestion.refresh_from_db()
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertTrue(self.item.is_active)
+        self.assertEqual(self.item.reject_reason, "")
+        self.assertEqual(self.item.quantity_suggested, 10)
+        self.assertEqual(self.item.quantity_accepted, 10)
+        self.assertEqual(self.item.quantity_reserved, 10)
+
+    def test_other_suggestion_holds_are_not_released(self):
+        other = _make_suggestion(self.client_user)
+        other_item = _make_item(other, self.product, suggested=6, accepted=6)
+        _hold(other_item, 6)
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.reserved_quantity, 16)
+
+        refresh_restock_suggestion_items(self.suggestion)
+
+        other_item.refresh_from_db()
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(other_item.quantity_reserved, 6)
+        self.assertTrue(_active_rows(restock_suggestion_item=other_item).exists())
+        self.assertEqual(self.item.quantity_reserved, 10)
+        self.assertEqual(self.product.reserved_quantity, 16)
+
+
+class RefreshRestockSuggestionApiTests(APITestCase):
+    url_template = "/api/v1/client/restock-suggestions/{pk}/refresh/"
+
+    def setUp(self):
+        _ensure_jacqueline()
+        self.staff = User.objects.create_user(
+            email=f"staff{_uid()}@example.com",
+            username=f"staff{_uid()}",
+            name="Staff",
+            password="testpass",
+            role=UserRoleChoices.ADMIN,
+        )
+        self.client_user = _make_client_user()
+        self.product = _make_product(self.client_user, stock=20)
+        self.suggestion = _make_suggestion(self.client_user)
+        self.item = _make_item(
+            self.suggestion, self.product, suggested=10, accepted=10
+        )
+        _hold(self.item, 10)
+        self.client.force_authenticate(user=self.staff)
+
+    def _url(self, pk=None):
+        return self.url_template.format(pk=pk or self.suggestion.pk)
+
+    def test_refresh_pending_returns_updated_quantities(self):
+        _set_stock(self.product, 4)
+
+        response = self.client.post(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        line = response.data["items"][0]
+        self.assertEqual(line["quantity_suggested"], 4)
+        self.assertEqual(line["quantity_accepted"], 4)
+        self.assertEqual(line["quantity_reserved"], 4)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.quantity_suggested, 4)
+
+    def test_refresh_email_sent_returns_400(self):
+        RestockSuggestion.objects.filter(pk=self.suggestion.pk).update(
+            status=RestockSuggestionStatusChoices.EMAIL_SENT
+        )
+
+        response = self.client.post(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.quantity_suggested, 10)
+        self.assertEqual(self.item.quantity_reserved, 10)
+
+    def test_refresh_approved_returns_400(self):
+        RestockSuggestion.objects.filter(pk=self.suggestion.pk).update(
+            status=RestockSuggestionStatusChoices.APPROVED
+        )
+
+        response = self.client.post(self._url())
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.item.refresh_from_db()
+        self.assertEqual(self.item.quantity_suggested, 10)
+        self.assertEqual(self.item.quantity_reserved, 10)
+
