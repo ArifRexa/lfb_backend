@@ -527,7 +527,7 @@ class GetDeficitQuantityDfForClientTests(TestCase):
 
         self.assertEqual(
             get_deficit_quantity_for_item(
-                deficit_df, self.client_user.pk, "some-product"
+                deficit_df, self.client_user.pk, 12345
             ),
             0,
         )

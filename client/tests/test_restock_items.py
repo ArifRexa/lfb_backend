@@ -18,8 +18,10 @@ from client.schemas import RestockSuggestionItemListSchema, RestockSuggestionIte
 import project.serializers  # noqa: F401
 from client.serializers.restock_suggestion import RestockSuggestionSerializer
 from client.services.hattie_b import (
+    DEFICIT_DF_COLUMNS,
     create_restock_suggestions_from_pmix_data,
     get_deficit_quantity_df_for_client,
+    load_compound_restock_suggestions_with_product_information,
 )
 from inventory.constants import ReservationStatusChoices, VariantTypeChoices
 from inventory.models import (
@@ -347,6 +349,81 @@ class DeficitAndReportTests(TestCase):
         self.assertEqual(int(row["quantity_sold_all"]), 10)
         self.assertEqual(int(row["quantity_accepted_approved"]), 4)
         self.assertEqual(int(row["deficit"]), 6)
+
+    def test_deficit_groups_by_product_id_across_toast_names(self):
+        suggestion = _suggestion(self.client_user)
+        RestockSuggestionItem.objects.create(
+            restock_suggestion=suggestion,
+            product=self.product,
+            toast_product_identifier="Tee A",
+            product_name="Tee A",
+            quantity_sold=5,
+            quantity_accepted=0,
+        )
+        RestockSuggestionItem.objects.create(
+            restock_suggestion=suggestion,
+            product=self.product,
+            toast_product_identifier="Tee B",
+            product_name="Tee B",
+            quantity_sold=7,
+            quantity_accepted=0,
+        )
+        RestockSuggestionItem.objects.create(
+            restock_suggestion=suggestion,
+            product=None,
+            toast_product_identifier="Unmatched",
+            product_name="Unmatched",
+            quantity_sold=9,
+            quantity_accepted=0,
+        )
+
+        deficit_df = get_deficit_quantity_df_for_client(self.client_user.pk)
+        self.assertEqual(len(deficit_df), 1)
+        row = deficit_df.iloc[0]
+        self.assertEqual(int(row["product_id"]), self.product.pk)
+        self.assertEqual(int(row["quantity_sold_all"]), 12)
+        self.assertEqual(int(row["quantity_accepted_approved"]), 0)
+        self.assertEqual(int(row["deficit"]), 12)
+
+    @patch("client.services.hattie_b.get_products_in_inventory")
+    @patch("client.services.hattie_b.get_deficit_quantity_df_for_client")
+    def test_unmatched_pmix_lines_are_omitted(self, mock_deficit, mock_products):
+        mock_products.return_value = {
+            "Known Tee": {
+                "id": self.product.pk,
+                "name": "Known Tee",
+                "display_name": "Known Tee",
+                "image": None,
+                "minimum_order_quantity": 1,
+                "in_hands_quantity": 20,
+                "reserved_quantity": 0,
+            }
+        }
+        mock_deficit.return_value = pd.DataFrame(columns=DEFICIT_DF_COLUMNS)
+
+        result = load_compound_restock_suggestions_with_product_information(
+            {
+                self.client_user.pk: RestockSuggestionItemListSchema(
+                    [
+                        RestockSuggestionItemSchema(
+                            toast_product_identifier="Known Tee",
+                            quantity_sold=4,
+                            quantity_suggested=4,
+                        ),
+                        RestockSuggestionItemSchema(
+                            toast_product_identifier="Unknown Tee",
+                            quantity_sold=3,
+                            quantity_suggested=3,
+                        ),
+                    ]
+                )
+            }
+        )
+
+        items = list(result[self.client_user.pk])
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0].toast_product_identifier, "Known Tee")
+        self.assertEqual(items[0].product_id, self.product.pk)
 
     def test_merch_sales_restock_aggregates_item_join(self):
         suggestion = _suggestion(self.client_user)

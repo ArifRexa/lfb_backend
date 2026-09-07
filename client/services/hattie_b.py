@@ -343,12 +343,13 @@ def load_compound_restock_suggestions_with_product_information(
                 toast_product_identifier
                 not in mapped_products_by_toast_product_identifier
             ):
-                enriched.append(item.model_copy(deep=True))
                 continue
 
             matched_product = mapped_products_by_toast_product_identifier[
                 toast_product_identifier
             ]
+            if not matched_product.get("id"):
+                continue
             # quantity_suggested, quantity_reserved = _build_suggestion_quantity(
             #     matched_product,
             #     item.quantity_suggested,
@@ -357,7 +358,7 @@ def load_compound_restock_suggestions_with_product_information(
             #     continue
 
             quantity_deficit_for_old_rs = get_deficit_quantity_for_item(
-                deficit_df_for_client, client_id, toast_product_identifier
+                deficit_df_for_client, client_id, matched_product.get("id")
             )
 
             copy = item.model_copy(deep=True)
@@ -456,22 +457,25 @@ def get_deficit_quantity_df_for_client(client_id: int | None = None):
 
     df = pd.DataFrame(rows)
     df["product_id"] = pd.to_numeric(df["product_id"], errors="coerce").astype("Int64")
+    df.dropna(subset=["product_id"], inplace=True)
+    if df.empty:
+        return pd.DataFrame(columns=DEFICIT_DF_COLUMNS)
 
-    sold = df.groupby(["client_id", "toast_product_identifier"], as_index=False).agg(
+    sold = df.groupby(["client_id", "product_id"], as_index=False).agg(
         quantity_sold_all=("quantity_sold", "sum"),
-        product_id=("product_id", "first"),
+        toast_product_identifier=("toast_product_identifier", "first"),
         product_name=("product_name", "first"),
     )
 
     accepted = (
         df[df["status"] == RestockSuggestionStatusChoices.APPROVED]
-        .groupby(["client_id", "toast_product_identifier"], as_index=False)
+        .groupby(["client_id", "product_id"], as_index=False)
         .agg(quantity_accepted_approved=("quantity_accepted", "sum"))
     )
 
     deficit_df = sold.merge(
         accepted,
-        on=["client_id", "toast_product_identifier"],
+        on=["client_id", "product_id"],
         how="left",
     )
     deficit_df["quantity_accepted_approved"] = (
@@ -483,23 +487,25 @@ def get_deficit_quantity_df_for_client(client_id: int | None = None):
     return deficit_df.sort_values(["client_id", "deficit"], ascending=[True, False])
 
 
-def get_deficit_quantity_for_item(deficit_df, client_id, toast_product_identifier):
+def get_deficit_quantity_for_item(deficit_df, client_id, product_id):
     """Look up a product deficit and consume that row from ``deficit_df``.
 
-    Finds the first row matching ``client_id`` and ``toast_product_identifier``,
+    Finds the first row matching ``client_id`` and ``product_id``,
     returns its ``deficit``, then drops that row in place so the same deficit
     cannot be applied twice.
 
     Args:
         deficit_df: DataFrame from ``get_deficit_quantity_df_for_client``.
         client_id: Client user id to match.
-        toast_product_identifier: Toast product identifier to match.
+        product_id: Inventory product id to match.
 
     Returns:
         The matched ``deficit`` value, or ``0`` if no row matches.
     """
+    if product_id is None or pd.isna(product_id):
+        return 0
     mask = (deficit_df["client_id"] == client_id) & (
-        deficit_df["toast_product_identifier"] == toast_product_identifier
+        deficit_df["product_id"] == product_id
     )
     matched = deficit_df.loc[mask]
     if matched.empty:
