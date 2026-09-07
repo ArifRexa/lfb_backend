@@ -597,8 +597,20 @@ def create_restock_order_task_from_co(order: COrder):
         description="".join(description_rows),
         assignee=get_katie_user(),  # Manually Assign to Katie,
         customer_order=order,
-        is_restock_order=True,
     )
     order.task = task
     order.save(update_fields=["task"])
+
+    packing_slip_file = create_packing_slip_file(order)
+    asset = Asset.objects.create(
+        file=packing_slip_file,
+        asset_type=AssetTypeChoices.TASK_ATTACHMENT,
+        file_type=FileTypeChoices.DOCUMENT,
+        content_type=ContentType.objects.get_for_model(task),
+        object_id=task.pk,
+        details=f"Packing slip for {order.code}",
+        tags=["packing_slip", order.code],
+    )
+    TaskAsset.objects.create(task=task, asset=asset)
+
     return task
