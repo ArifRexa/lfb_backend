@@ -6,6 +6,8 @@ from unittest.mock import patch
 
 from django.db.models import Sum
 from django.test import TestCase
+from rest_framework import status
+from rest_framework.test import APITestCase
 
 from client.constants import OrderStatusChoices as COStatus
 from client.constants import RestockSuggestionStatusChoices
@@ -536,3 +538,65 @@ class ShopifyPullTests(TestCase):
             )["total"],
             8,
         )
+
+
+class InventoryReservationViewSetTests(APITestCase):
+    url = "/api/v1/inventory/reservations/"
+
+    def setUp(self):
+        self.staff = User.objects.create_user(
+            email=f"staff{_uid()}@example.com",
+            username=f"staff{_uid()}",
+            name="Staff",
+            password="testpass",
+            role=UserRoleChoices.ADMIN,
+        )
+        self.client_user = _client()
+        self.product = _product(self.client_user, sku=f"SKU-{_uid()}")
+        self.warehouse = _location("Warehouse", ordering=1)
+        self.inv = _stock(
+            self.product, self.warehouse, 10, client=self.client_user
+        )
+        self.suggestion = _suggestion(self.client_user)
+        self.line = _line(self.suggestion, self.product, accepted=4)
+        svc.set_reserved_quantity(
+            self.product,
+            4,
+            client_id=self.client_user.pk,
+            restock_suggestion_item=self.line,
+        )
+        self.client.force_authenticate(user=self.staff)
+
+    def test_list_active_by_product(self):
+        response = self.client.get(
+            self.url,
+            {"status": ReservationStatusChoices.ACTIVE, "product": self.product.pk},
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        rows = response.data["results"]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["product"], self.product.pk)
+        self.assertEqual(rows[0]["source_type"], "restock_suggestion_item")
+        self.assertEqual(rows[0]["quantity"], 4)
+
+    def test_filter_client_and_source_type(self):
+        restock = self.client.get(
+            self.url,
+            {
+                "client": self.client_user.pk,
+                "source_type": "restock_suggestion_item",
+            },
+        )
+        self.assertEqual(restock.status_code, status.HTTP_200_OK)
+        self.assertEqual(restock.data["count"], 1)
+
+        co_only = self.client.get(
+            self.url, {"source_type": "customer_order_item"}
+        )
+        self.assertEqual(co_only.status_code, status.HTTP_200_OK)
+        self.assertEqual(co_only.data["count"], 0)
+
+    def test_search_by_sku(self):
+        response = self.client.get(self.url, {"search": self.product.sku})
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["count"], 1)

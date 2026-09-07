@@ -122,18 +122,24 @@ class InventoryLocationFilterSet(BaseModelFilterSet):
 
 
 class InventoryReservationFilterSet(BaseModelFilterSet):
-    product = filters.NumberFilter(method="filter_product")
+   
     location = filters.NumberFilter(field_name="inventory_location__location")
+    client = filters.NumberFilter(field_name="inventory_location__client")
     customer_order = filters.NumberFilter(field_name="customer_order_item__order")
     purchase_order = filters.NumberFilter(field_name="purchase_order_item__order")
     restock_suggestion = filters.NumberFilter(
         field_name="restock_suggestion_item__restock_suggestion"
     )
+    source_type = filters.CharFilter(method="filter_source_type")
 
-    def filter_product(self, queryset, name, value):
-        if value:
-            return queryset.filter(Q(product=value) | Q(product__parent=value))
-        return queryset
+
+
+    def filter_source_type(self, queryset, name, value):
+        if not value:
+            return queryset
+        if value not in InventoryReservation.SOURCE_FIELDS:
+            return queryset.none()
+        return queryset.filter(**{f"{value}__isnull": False})
 
     class Meta:
         model = InventoryReservation
@@ -141,8 +147,10 @@ class InventoryReservationFilterSet(BaseModelFilterSet):
             "product",
             "inventory_location",
             "location",
+            "client",
             "kind",
             "status",
+            "source_type",
             "restock_suggestion_item",
             "restock_suggestion",
             "customer_order_item",
