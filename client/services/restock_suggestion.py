@@ -672,6 +672,16 @@ def refresh_restock_suggestion_items(restock_suggestion: RestockSuggestion):
         restock_suggestion, note="Released before restock refresh"
     )
 
+    matched: list[RestockSuggestionItem] = []
+    for item in items:
+        if not item.product_id:
+            item.delete()
+            continue
+        matched.append(item)
+    items = matched
+    if not items:
+        return items
+
     inventory = _inventory_map_for_items(items)
 
     for item in items:

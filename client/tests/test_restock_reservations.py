@@ -641,6 +641,30 @@ class RefreshRestockSuggestionItemsTests(TestCase):
         self.assertEqual(self.item.quantity_reserved, 10)
         self.assertEqual(self.product.reserved_quantity, 16)
 
+    def test_refresh_deletes_unmatched_lines(self):
+        unmatched = RestockSuggestionItem.objects.create(
+            restock_suggestion=self.suggestion,
+            ordering=1,
+            product=None,
+            product_name="Unknown Tee",
+            toast_product_identifier="Unknown Tee",
+            quantity_sold=3,
+            quantity_suggested=3,
+            quantity_accepted=3,
+        )
+
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.assertFalse(
+            RestockSuggestionItem.objects.filter(pk=unmatched.pk).exists()
+        )
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertEqual(self.suggestion.items.count(), 1)
+        self.assertEqual(self.item.quantity_suggested, 10)
+        self.assertEqual(self.item.quantity_reserved, 10)
+        self.assertEqual(self.product.reserved_quantity, 10)
+
 
 class RefreshRestockSuggestionApiTests(APITestCase):
     url_template = "/api/v1/client/restock-suggestions/{pk}/refresh/"
