@@ -26,7 +26,7 @@ from user.constants import UserRoleChoices
 
 
 class RestockSuggestionViewSet(BaseModelViewSet):
-    queryset = RestockSuggestion.objects.all()
+    queryset = RestockSuggestion.objects.with_items().all()
     serializer_class = RestockSuggestionSerializer
     filterset_class = RestockSuggestionFilterSet
     search_fields = ["client__name", "client__email"]
@@ -48,7 +48,7 @@ class RestockSuggestionViewSet(BaseModelViewSet):
     }
 
     def get_queryset(self):
-        qs = super().get_queryset().with_items()
+        qs = super().get_queryset()
         user = self.request.user
         if user and getattr(user, "role", None) in [
             UserRoleChoices.CLIENT,

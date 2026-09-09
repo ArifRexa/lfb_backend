@@ -8,7 +8,7 @@ from django.contrib.contenttypes.fields import GenericRelation
 from django.contrib.postgres.fields import ArrayField
 from django.db import models, transaction
 from django.db.models import F, IntegerField, OuterRef, Prefetch, Subquery, Sum, Value
-from django.db.models.functions import Cast, Coalesce, Concat
+from django.db.models.functions import Cast, Coalesce, Concat, NullIf
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
 from simple_history.models import HistoricalRecords
@@ -41,6 +41,34 @@ CLIENT_USER_MODEL = "user.ClientUser"
 USER_MODEL = "user.User"
 
 logger = logging.getLogger(__name__)
+
+
+class OrderQuerySet(ModelQuerySet):
+    def with_items(self):
+        return self.prefetch_related(
+            Prefetch(
+                "items",
+                queryset=OrderItem.objects.select_related("product")
+                .alias(
+                    product_category=Coalesce(
+                        NullIf("product__category", Value("")),
+                        NullIf("product__parent__category", Value("")),
+                        NullIf("product__parent__parent__category", Value("")),
+                        Value(""),
+                    ),
+                    size_rank=shirt_size_order_case("product__parent__name"),
+                )
+                .order_by("product_category", "size_rank"),
+            ),
+        )
+
+
+class OrderManager(ModelManager):
+    def get_queryset(self):
+        return OrderQuerySet(self.model)
+
+    def with_items(self):
+        return self.get_queryset().with_items()
 
 
 class Company(NameModelMixin):
@@ -700,6 +728,8 @@ class Order(ModelMixin):
         null=True,
         help_text="Additional information about the order",
     )
+
+    objects = OrderManager()
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):

@@ -472,7 +472,7 @@ class Product(ModelMixin):
     )
     available_quantity = models.GeneratedField(
         expression=F("total_quantity") - F("reserved_quantity"),
-        output_field=models.PositiveIntegerField(),
+        output_field=models.IntegerField(),
         db_persist=True,
     )
 
