@@ -28,13 +28,21 @@ def create_packing_slip_file(co: CustomerOrder) -> ContentFile:
                 "amount": unit_price * quantity,
             }
         )
-    template_name = "client/packing-slip.html"
+    template_name = "client/pick_list.html"
     html = get_template(template_name).render(
-        {"co": co, "custom_items": custom_items}
+        {
+            "co": co,
+            "custom_items": custom_items,
+            "total_products": co.items.count() + len(custom_items)
+            if custom_items
+            else 0,
+            "total_quantity": sum(item.quantity for item in co.items)
+            + sum(item.quantity for item in custom_items),
+        }
     )
     pdf_buffer = io.BytesIO()
     pdf_status = pisa.CreatePDF(html, dest=pdf_buffer, encoding="utf-8")
     if pdf_status.err:
         raise RuntimeError(f"Failed to generate packing slip PDF for {co.code}")
-    filename = f"packing-slip-{co.code}.pdf"
+    filename = f"pick_list-{co.code}.pdf"
     return ContentFile(pdf_buffer.getvalue(), name=filename)
