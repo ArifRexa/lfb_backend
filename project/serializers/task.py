@@ -748,6 +748,10 @@ class TaskListSerializer(BaseModelSerializer):
             "billing",
             "created_at",
             "updated_at",
+            # Throttle fields
+            "estimated_hours",
+            "task_type",
+            "complexity",
         ]
 
 

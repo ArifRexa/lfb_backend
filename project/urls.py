@@ -21,6 +21,7 @@ from project.views.task import (
     ProductionTaskPipeline,
     TimeTrackerViewSet,
 )
+from project.views.workload import WorkloadViewSet
 
 
 app_name = "project"
@@ -56,5 +57,6 @@ router.register(
 router.register(
     "additional-fees", ProjectAdditionalFeeViewSet, basename="project-additional-fee"
 )
+router.register("workload", WorkloadViewSet, basename="workload")
 
 urlpatterns = router.urls

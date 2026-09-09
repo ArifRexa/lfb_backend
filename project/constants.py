@@ -405,3 +405,9 @@ class TaskTypeChoices(models.TextChoices):
     DESIGN       = "design",       "Design"
     SOCIAL_POST  = "social_post",  "Social Post"
     SYSTEM       = "system",       "System"
+
+
+class TaskComplexityChoices(models.TextChoices):
+    SIMPLE  = "simple",  "Simple"
+    MEDIUM  = "medium",  "Medium"
+    COMPLEX = "complex", "Complex"

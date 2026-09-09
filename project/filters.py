@@ -25,7 +25,7 @@ from project.models.catalog import DecorationMethod, MerchItem, WorkType
 from project.models.project import ProjectAdditionalFee
 from project.models.task import Section, TimeTracker
 from project.task_vertical import VERTICAL_FILTER_CHOICES
-from user.models import UserRoleChoices
+from user.models import User, UserRoleChoices
 
 
 class ProjectFilterSet(BaseModelFilterSet):
@@ -530,3 +530,12 @@ class BillableTaskReportFilterSet(BaseModelFilterSet):
             "cumulative_hours",
             "client",
         ]
+
+
+class WorkloadFilterSet(BaseModelFilterSet):
+    role = filters.CharFilter(field_name="role", lookup_expr="exact")
+    user_ids = filters.BaseCSVFilter(field_name="id", lookup_expr="in")
+
+    class Meta:
+        model = User
+        fields = ["role", "user_ids"]

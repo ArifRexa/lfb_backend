@@ -18,10 +18,12 @@ from project.constants import (
     ProductionStageChoices,
     ProjectStatusChoices,
     TaskAssetEntryTypeChoices,
+    TaskComplexityChoices,
     TaskRecurrenceFrequencyChoices,
     TaskRecurrenceStatusChoices,
     TaskRecurrenceUnitChoices,
     TaskStatusChoices,
+    TaskTypeChoices,
 )
 from bs4 import BeautifulSoup, MarkupResemblesLocatorWarning
 import warnings
@@ -348,6 +350,38 @@ class Task(ModelMixin, Timer):
     #         and not self.is_timer_billable
     #         and self.invoice_item_id is None
     #     )
+
+    # Throttle / workload fields
+    estimated_hours = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Estimated hours. Auto-populated on creation; human-overridable.",
+    )
+    task_type = models.CharField(
+        max_length=32,
+        choices=TaskTypeChoices.choices,
+        null=True,
+        blank=True,
+        db_index=True,
+        help_text="Work category. Auto-inferred on creation via infer_task_type().",
+    )
+    complexity = models.CharField(
+        max_length=16,
+        choices=TaskComplexityChoices.choices,
+        null=True,
+        blank=True,
+        help_text="Simple / medium / complex. Auto-inferred via infer_complexity().",
+    )
+    block_frees_capacity = models.BooleanField(
+        default=False,
+        help_text=(
+            "True = this blocked task frees the assignee's capacity "
+            "Set by infer_block_frees_capacity(). "
+            "Blocked tasks with this flag are excluded from utilisation sums."
+        ),
+    )
 
     objects: TaskModelManager = TaskModelManager()
 
