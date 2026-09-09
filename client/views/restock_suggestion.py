@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from django.db.models import Count, Q, Sum
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework import status
 from rest_framework.decorators import action
@@ -34,6 +35,16 @@ class RestockSuggestionViewSet(BaseModelViewSet):
 
     action_serializers = {
         "list": RestockSuggestionListSerializer,
+    }
+
+    action_querysets = {
+        "list": RestockSuggestion.objects.annotate(
+            count_items=Count("items", filter=Q(items__is_active=True)),
+            total_sold=Sum("items__quantity_sold"),
+            total_suggested=Sum(
+                "items__quantity_suggested", filter=Q(items__is_active=True)
+            ),
+        )
     }
 
     def get_queryset(self):
