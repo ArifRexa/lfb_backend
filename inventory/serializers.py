@@ -822,3 +822,22 @@ class InventoryReservationSerializer(BaseModelSerializer):
             )
             return f"{code} item #{obj.purchase_order_item_id}"
         return None
+
+
+class InventoryReservationMiniSerializer(BaseModelSerializer):
+    location = LocationSerializer(source="inventory_location.location", read_only=True)
+    representor_serializers = {
+        "product": ProductBasicInfoSerializer,
+    }
+
+    class Meta:
+        model = InventoryReservation
+        fields = [
+            "id",
+            "quantity",
+            "status",
+            "released_at",
+            "note",
+            "product",
+            "location",
+        ]

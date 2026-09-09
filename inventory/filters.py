@@ -122,7 +122,6 @@ class InventoryLocationFilterSet(BaseModelFilterSet):
 
 
 class InventoryReservationFilterSet(BaseModelFilterSet):
-   
     location = filters.NumberFilter(field_name="inventory_location__location")
     client = filters.NumberFilter(field_name="inventory_location__client")
     customer_order = filters.NumberFilter(field_name="customer_order_item__order")
@@ -131,8 +130,6 @@ class InventoryReservationFilterSet(BaseModelFilterSet):
         field_name="restock_suggestion_item__restock_suggestion"
     )
     source_type = filters.CharFilter(method="filter_source_type")
-
-
 
     def filter_source_type(self, queryset, name, value):
         if not value:

@@ -1,10 +1,10 @@
-from app.utils.views import BaseModelViewSet
-from preference.models import UserPreference
-from preference.serializers.userPreferenceConfig import UserPreferenceConfigSerializer
-
 from django.shortcuts import get_object_or_404
 from rest_framework import decorators, response, status
 from rest_framework.parsers import FormParser, JSONParser
+
+from app.utils.views import BaseModelViewSet
+from preference.models import UserPreference
+from preference.serializers.userPreferenceConfig import UserPreferenceConfigSerializer
 from user.models import User
 
 
