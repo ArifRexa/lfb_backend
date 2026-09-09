@@ -4,6 +4,7 @@ import os
 
 import requests
 from django.db.models import Prefetch
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views.decorators.cache import cache_page
 from environs import Env
@@ -12,7 +13,7 @@ from rest_framework.response import Response
 
 from app.utils.filters import client_company_audience_lookups
 from app.utils.pagination import DummyPagination
-from app.utils.views import BaseModelViewSet
+from app.utils.views import BaseModelViewSet, ExportMixin
 from client.constants import ShipmentStatusChoices
 from client.filters import ShipmentFilterSet
 from client.integrations.shipstation import (
@@ -50,7 +51,7 @@ def get_shipstation_address_validation_url() -> str:
     return f"{base_url}/v2/addresses/validate"
 
 
-class ShipmentViewSet(BaseModelViewSet):
+class ShipmentViewSet(BaseModelViewSet, ExportMixin):
     serializer_class = ShipmentSerializer
     ordering = ["-created_at"]
     queryset = (
@@ -109,6 +110,65 @@ class ShipmentViewSet(BaseModelViewSet):
         "project": "task__project__name",
         "task": "task__name",
     }
+
+    @decorators.action(detail=False, methods=["get"], url_path="export/xlsx")
+    def export_xlsx(self, request):
+        return super().export_xlsx(
+            request,
+            queryset=self.filter_queryset(self.get_queryset()),
+            columns=[
+                "id",
+                "code",
+                "tracking_number",
+                "tracking_url",
+                "status",
+                "ship_via",
+                "client__name",
+                "order__code",
+                "order_date",
+                "created_at",
+                "subtotal",
+                "tax_amount",
+                "shipping_amount",
+                "amount",
+                "amount_paid",
+            ],
+            rename_columns={
+                "id": "ID",
+                "code": "Code",
+                "tracking_number": "Tracking Number",
+                "tracking_url": "Tracking URL",
+                "status": "Status",
+                "ship_via": "Ship Via",
+                "client__name": "Client",
+                "order__code": "Order",
+                "order_date": "Order Date",
+                "created_at": "Created At",
+                "subtotal": "Subtotal",
+                "tax_amount": "Tax Amount",
+                "shipping_amount": "Shipping Amount",
+                "amount": "Total Amount",
+                "amount_paid": "Amount Paid",
+            },
+            ordered_column=[
+                "id",
+                "code",
+                "tracking_number",
+                "tracking_url",
+                "status",
+                "ship_via",
+                "client__name",
+                "order__code",
+                "order_date",
+                "created_at",
+                "subtotal",
+                "tax_amount",
+                "shipping_amount",
+                "amount",
+                "amount_paid",
+            ],
+            filename=f"Shipments {timezone.now()}",
+        )
 
     @method_decorator(cache_page(60 * 60 * 24))
     @decorators.action(
