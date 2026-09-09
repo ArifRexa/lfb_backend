@@ -27,7 +27,11 @@ from client.schemas import (
     CustomItemListSchema,
     EndCustomerAddressSchema,
 )
-from inventory.constants import ReservationKindChoices, ReservationStatusChoices
+from inventory.constants import (
+    ReservationKindChoices,
+    ReservationStatusChoices,
+    shirt_size_order_case,
+)
 from inventory.models import InventoryReservation, Product
 from learning.models import NameModelMixin
 from project.constants import TaskStatusChoices
@@ -1132,8 +1136,8 @@ class RestockSuggestionQuerySet(ModelQuerySet):
                 "items",
                 queryset=RestockSuggestionItem.objects.with_quantity_reserved()
                 .select_related("product")
-                .prefetch_related("product__inventory_locations")
-                .order_by("ordering", "id"),
+                .alias(size_rank=shirt_size_order_case("product__parent__name"))
+                .order_by("restock_suggestion_id", "size_rank", "id"),
             )
         )
 
