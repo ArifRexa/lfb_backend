@@ -374,6 +374,33 @@ class CustomerOrderLifecycleTests(TestCase):
 
         self.assertEqual(_active(customer_order_item=items[0]).get().quantity, 3)
 
+    def test_upsert_items_clears_stale_prefetch_when_removing_line(self):
+        """OrderViewSet loads with_items(); delete must not sync deleted PKs."""
+        from client.serializers.order import OrderSerializer
+
+        product_b = _product(self.client_user)
+        inv_b = _stock(product_b, _location("B"), 20)
+        item_a = COItem.objects.create(
+            order=self.order, product=self.product, quantity=6
+        )
+        item_b = COItem.objects.create(order=self.order, product=product_b, quantity=4)
+        self.assertEqual(_active(customer_order_item=item_a).get().quantity, 6)
+        self.assertEqual(_active(customer_order_item=item_b).get().quantity, 4)
+
+        order = COrder.objects.with_items().get(pk=self.order.pk)
+        OrderSerializer()._upsert_items(
+            order,
+            [{"id": item_a.pk, "product_id": self.product.pk, "quantity": 6}],
+        )
+
+        self.assertFalse(COItem.objects.filter(pk=item_b.pk).exists())
+        self.assertEqual(_active(customer_order_item=item_a).get().quantity, 6)
+        self.assertEqual(_reserved_at(self.inv), 6)
+        self.assertEqual(_reserved_at(inv_b), 0)
+        self.assertFalse(
+            InventoryReservation.objects.filter(customer_order_item_id=item_b.pk).exists()
+        )
+
 
 class PurchaseOrderIncomingTests(TestCase):
     def setUp(self):

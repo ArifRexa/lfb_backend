@@ -198,9 +198,11 @@ class OrderSerializer(BaseModelSerializer):
             ],
         )
         OrderItem.objects.filter(id__in=existing_items.keys()).delete()
-        # bulk_create / bulk_update bypass signals: align location-level holds
-        # for the (new) item set explicitly.
-        sync_co_item_reservations(instance, list(instance.items.all()))
+        # Prefetch from with_items() stays stale after delete/create; sync the
+        # live item set and drop the cache so later reads hit the DB.
+        if getattr(instance, "_prefetched_objects_cache", None):
+            instance._prefetched_objects_cache.pop("items", None)
+        sync_co_item_reservations(instance, to_update_items + to_create_items)
 
     @transaction.atomic
     def create(self, validated_data):
