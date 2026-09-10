@@ -545,17 +545,17 @@ def create_co_order_from_restock_suggestion(
         )
     COItem.objects.bulk_create(co_items)
 
-    packing_slip_file = create_pick_list_file(corder)
-    asset = Asset.objects.create(
-        file=packing_slip_file,
-        asset_type=AssetTypeChoices.TASK_ATTACHMENT,
-        file_type=FileTypeChoices.DOCUMENT,
-        content_type=ContentType.objects.get_for_model(task),
-        object_id=task.pk,
-        details=f"Packing slip for {corder.code}",
-        tags=["packing_slip", corder.code],
-    )
-    TaskAsset.objects.create(task=task, asset=asset)
+    # packing_slip_file = create_pick_list_file(corder)
+    # asset = Asset.objects.create(
+    #     file=packing_slip_file,
+    #     asset_type=AssetTypeChoices.TASK_ATTACHMENT,
+    #     file_type=FileTypeChoices.DOCUMENT,
+    #     content_type=ContentType.objects.get_for_model(task),
+    #     object_id=task.pk,
+    #     details=f"Packing slip for {corder.code}",
+    #     tags=["packing_slip", corder.code],
+    # )
+    # TaskAsset.objects.create(task=task, asset=asset)
 
     return corder
 
@@ -602,17 +602,17 @@ def create_restock_order_task_from_co(order: COrder):
     order.task = task
     order.save(update_fields=["task"])
 
-    packing_slip_file = create_pick_list_file(order)
-    asset = Asset.objects.create(
-        file=packing_slip_file,
-        asset_type=AssetTypeChoices.TASK_ATTACHMENT,
-        file_type=FileTypeChoices.DOCUMENT,
-        content_type=ContentType.objects.get_for_model(task),
-        object_id=task.pk,
-        details=f"Packing slip for {order.code}",
-        tags=["packing_slip", order.code],
-    )
-    TaskAsset.objects.create(task=task, asset=asset)
+    # packing_slip_file = create_pick_list_file(order)
+    # asset = Asset.objects.create(
+    #     file=packing_slip_file,
+    #     asset_type=AssetTypeChoices.TASK_ATTACHMENT,
+    #     file_type=FileTypeChoices.DOCUMENT,
+    #     content_type=ContentType.objects.get_for_model(task),
+    #     object_id=task.pk,
+    #     details=f"Packing slip for {order.code}",
+    #     tags=["packing_slip", order.code],
+    # )
+    # TaskAsset.objects.create(task=task, asset=asset)
 
     return task
 
