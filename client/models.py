@@ -1052,15 +1052,33 @@ class Shipment(ModelMixin):
         null=True,
         blank=True,
         default=Decimal(0),
-        help_text="Shipping amount of the shipment",
-        db_comment="Shipping amount of the shipment",
+        help_text="Shipping amount of the shipment from Integration (ShipStation, etc.)",
+        db_comment="Shipping amount of the shipment from Integration. Might not be the actual shipping amount.",
+    )
+    shipping_amount_override = models.DecimalField(
+        max_digits=16,
+        decimal_places=3,
+        null=True,
+        blank=True,
+        default=Decimal(0),
+        help_text="Actual Shipping amount of the shipment",
+        db_comment="Actual Shipping amount of the shipment",
     )
 
     amount = models.GeneratedField(
-        expression=F("subtotal") + F("tax_amount") + F("shipping_amount"),
+        expression=(
+            F("subtotal")
+            + Coalesce(F("tax_amount"), Value(Decimal("0")))
+            + Coalesce(
+                NullIf(F("shipping_amount_override"), Value(Decimal("0"))),
+                F("shipping_amount"),
+                Value(Decimal("0")),
+            )
+        ),
         output_field=models.DecimalField(max_digits=16, decimal_places=3),
         db_persist=True,
     )
+
     amount_paid = models.DecimalField(
         max_digits=16,
         decimal_places=3,
