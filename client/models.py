@@ -1403,7 +1403,8 @@ class RestockSuggestionItem(ModelMixin):
         """Units this line should hold: ``quantity_accepted`` while active.
 
         ``quantity_accepted`` always mirrors ``quantity_suggested`` until the
-        client edits it (see ``RestockSuggestionItemSchema`` and the serializer).
+        client edits it (see ``client.services.hattie_b._new_item`` and the
+        serializer).
         """
         if not self.is_active:
             return 0

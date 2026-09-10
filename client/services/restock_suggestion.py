@@ -674,7 +674,10 @@ def refresh_restock_suggestion_items(restock_suggestion: RestockSuggestion):
 
     matched: list[RestockSuggestionItem] = []
     for item in items:
-        if not item.product_id:
+        if (
+            not item.product_id
+            and item.reject_reason != RestockRejectReasonChoices.NOT_IN_SCOUT
+        ):
             item.delete()
             continue
         matched.append(item)

@@ -13,7 +13,6 @@ from rest_framework.test import APITestCase
 import project.serializers  # noqa: F401
 from client.constants import RestockRejectReasonChoices, RestockSuggestionStatusChoices
 from client.models import OrderItem, RestockSuggestion, RestockSuggestionItem
-from client.schemas import RestockSuggestionItemListSchema, RestockSuggestionItemSchema
 from client.services.hattie_b import (
     DEFICIT_DF_COLUMNS,
     create_restock_suggestions_from_pmix_data,
@@ -447,20 +446,17 @@ class CreateRestockSuggestionReservationTests(TestCase):
 
     def _items(self, *, quantity=4, is_active=True):
         return {
-            self.client_user.pk: RestockSuggestionItemListSchema(
-                [
-                    RestockSuggestionItemSchema(
-                        toast_product_identifier=self.product.name,
-                        product_id=self.product.pk,
-                        product_name=self.product.name,
-                        quantity_sold=quantity,
-                        quantity_suggested=quantity,
-                        quantity_accepted=quantity,
-                        quantity_reserved=quantity,
-                        is_active=is_active,
-                    )
-                ]
-            )
+            self.client_user.pk: [
+                RestockSuggestionItem(
+                    toast_product_identifier=self.product.name,
+                    product_id=self.product.pk,
+                    product_name=self.product.name,
+                    quantity_sold=quantity,
+                    quantity_suggested=quantity,
+                    quantity_accepted=quantity,
+                    is_active=is_active,
+                )
+            ]
         }
 
     @patch(
@@ -664,6 +660,51 @@ class RefreshRestockSuggestionItemsTests(TestCase):
         self.assertEqual(self.item.quantity_suggested, 10)
         self.assertEqual(self.item.quantity_reserved, 10)
         self.assertEqual(self.product.reserved_quantity, 10)
+
+    def test_refresh_keeps_not_in_scout_lines(self):
+        not_in_scout = RestockSuggestionItem.objects.create(
+            restock_suggestion=self.suggestion,
+            ordering=1,
+            product=None,
+            product_name="Unknown Tee",
+            toast_product_identifier="Unknown Tee",
+            quantity_sold=3,
+            quantity_suggested=0,
+            quantity_accepted=0,
+            is_active=False,
+            reject_reason=RestockRejectReasonChoices.NOT_IN_SCOUT,
+        )
+
+        refresh_restock_suggestion_items(self.suggestion)
+
+        not_in_scout.refresh_from_db()
+        self.assertFalse(not_in_scout.is_active)
+        self.assertEqual(
+            not_in_scout.reject_reason, RestockRejectReasonChoices.NOT_IN_SCOUT
+        )
+        self.assertEqual(not_in_scout.quantity_suggested, 0)
+        self.assertEqual(not_in_scout.quantity_reserved, 0)
+        self.assertEqual(self.suggestion.items.count(), 2)
+
+    def test_refresh_leaves_discontinued_lines_inactive(self):
+        _set_stock(self.product, 20)
+        self.item.is_active = False
+        self.item.reject_reason = RestockRejectReasonChoices.DISCONTINUED
+        self.item.quantity_suggested = 0
+        self.item.quantity_accepted = 0
+        self.item.save()
+
+        refresh_restock_suggestion_items(self.suggestion)
+
+        self.item.refresh_from_db()
+        self.product.refresh_from_db()
+        self.assertFalse(self.item.is_active)
+        self.assertEqual(
+            self.item.reject_reason, RestockRejectReasonChoices.DISCONTINUED
+        )
+        self.assertEqual(self.item.quantity_suggested, 0)
+        self.assertEqual(self.item.quantity_reserved, 0)
+        self.assertEqual(self.product.reserved_quantity, 0)
 
 
 class RefreshRestockSuggestionApiTests(APITestCase):
