@@ -8,6 +8,8 @@ from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 from app.utils.mixins.models import ModelMixin
+from ai_agents.constants import ActionTypeChoices
+from project.constants import TaskComplexityChoices, TaskTypeChoices
 from project.models import Project
 
 
@@ -1116,6 +1118,33 @@ class ActionItemBadge(Badge):
         help_text="Auto-dismiss after this datetime (default: created_at + 5 days)",
     )
 
+    # Throttle Iteration 2
+    action_type = models.CharField(
+        max_length=32,
+        choices=ActionTypeChoices.choices,
+        blank=True,
+        default="",
+        help_text="Classified action type from Fireflies / email extraction",
+    )
+    extracted_estimated_hours = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Hours suggested by extraction; carried into Task on accept()",
+    )
+    extracted_task_type = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Suggested task_type from extraction (TaskTypeChoices value)",
+    )
+    extracted_deadline = models.DateField(
+        null=True,
+        blank=True,
+        help_text="Suggested deadline from extraction",
+    )
+
     class Meta:
         indexes = [
             models.Index(fields=["source", "action_status"]),
@@ -1213,6 +1242,43 @@ class ActionItemBadge(Badge):
             logging.getLogger(__name__).exception(
                 "Learning feedback failed for badge %s", self.pk
             )
+
+# Throttle Iteration 2
+class EstimationBaseline(ModelMixin):
+    """
+    Calibrated average hours by (task_type, complexity) from TimeTracker history.
+    """
+
+    task_type = models.CharField(
+        max_length=32,
+        choices=TaskTypeChoices.choices,
+    )
+    complexity = models.CharField(
+        max_length=16,
+        choices=TaskComplexityChoices.choices,
+    )
+    average_hours = models.DecimalField(max_digits=8, decimal_places=2)
+    median_hours = models.DecimalField(max_digits=8, decimal_places=2)
+    sample_count = models.PositiveIntegerField()
+    p75_hours = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+    )
+    last_calibrated_at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "Estimation Baseline"
+        verbose_name_plural = "Estimation Baselines"
+        unique_together = [("task_type", "complexity")]
+        ordering = ["task_type", "complexity"]
+
+    def __str__(self):
+        return (
+            f"{self.task_type}/{self.complexity}: "
+            f"avg={self.average_hours}h (n={self.sample_count})"
+        )
 
 
 # ---------------------------------------------------------------------------

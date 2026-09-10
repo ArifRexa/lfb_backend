@@ -122,6 +122,25 @@ class Opportunity(CodeModelMixin):
 
     notes = models.TextField(blank=True)
 
+    # Throttle Iteration 2 — pipeline / intake enrichment
+    estimated_project_hours = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        help_text="Rough total hours if this opportunity converts",
+    )
+    fireflies_meetings = models.ManyToManyField(
+        "integration.FirefliesMeeting",
+        blank=True,
+        related_name="opportunities",
+        help_text="Meetings linked as context for this opportunity",
+    )
+    context_document = models.TextField(
+        blank=True,
+        help_text="Raw markdown/Fireflies input Bravo digested",
+    )
+
     class Meta:
         verbose_name = "Opportunity"
         verbose_name_plural = "Opportunities"

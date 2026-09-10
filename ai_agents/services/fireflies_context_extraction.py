@@ -13,6 +13,7 @@ import uuid
 
 from django.utils import timezone
 
+from ai_agents.constants import ActionTypeChoices
 from ai_agents.services.fireflies_context_prompts import (
     get_extraction_prompt_for_object,
 )
@@ -24,22 +25,7 @@ from integration.services.fireflies_service import FirefliesService
 
 logger = logging.getLogger(__name__)
 
-ACTION_TYPES = frozenset(
-    {
-        "approval",
-        "rejection",
-        "status_change",
-        "task_creation",
-        "scope_change",
-        "revision_request",
-        "follow_up",
-        "information",
-        "budget_signal",
-        "timeline_signal",
-        "personnel_change",
-        "vendor_confirmation",
-    }
-)
+ACTION_TYPES = frozenset(ActionTypeChoices.values)
 
 JSON_OUTPUT_INSTRUCTION = """
 Return a JSON array of extracted items. Each item must have:

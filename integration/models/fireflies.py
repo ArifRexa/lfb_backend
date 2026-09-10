@@ -176,6 +176,18 @@ class FirefliesMeeting(ModelMixin):
         help_text="Project linked to this meeting",
         db_column="linked_project_id",
     )
+    # Throttle Iteration 2, duplicate meeting detection
+    canonical_meeting = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="duplicates",
+        help_text=(
+            "If this is a duplicate recording, points to the canonical one. "
+            "Duplicates skip action-item extraction."
+        ),
+    )
 
     class Meta:
         db_table = "integration_fireflies_meetings"
