@@ -55,21 +55,14 @@ class ShipmentViewSet(BaseModelViewSet, ExportMixin):
     serializer_class = ShipmentSerializer
     ordering = ["-created_at"]
     queryset = (
-        Shipment.objects.select_related(
+        Shipment.objects.with_items()
+        .select_related(
             "order",
             # "task",
             # "task__project",
             "ship_from_address",
             "ship_to_address",
             "return_to_address",
-        )
-        .prefetch_related(
-            Prefetch(
-                "items",
-                queryset=ShipmentItem.objects.select_related("product").order_by(
-                    "product__display_name", "quantity"
-                ),
-            )
         )
         .all()
     )

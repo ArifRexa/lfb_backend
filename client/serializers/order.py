@@ -232,6 +232,10 @@ class OrderSerializer(BaseModelSerializer):
 class OrderMiniSerializer(BaseModelSerializer):
     project_name = serializers.CharField(source="project.name", read_only=True)
     client_name = serializers.CharField(source="client.name", read_only=True)
+    shopify_order_number = serializers.SerializerMethodField()
+
+    def get_shopify_order_number(self, obj:Order):
+        return getattr(obj.additional_info, "shopify_order_number", None)
 
     class Meta:
         model = Order
@@ -240,4 +244,5 @@ class OrderMiniSerializer(BaseModelSerializer):
             "code",
             "project_name",
             "client_name",
+            "shopify_order_number",
         ]

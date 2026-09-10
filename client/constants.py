@@ -52,6 +52,7 @@ class RestockRejectReasonChoices(models.TextChoices):
     OVERSTOCK = "overstock", "Overstock"
     DISCONTINUED = "discontinued", "Discontinued"
     NOT_IN_SCOUT = "not_in_scout", "Not in Scout"
+    LFB_REJECTED = "lfb_rejected", "Rejected by LFB"
 
 
 class ClientRevenueTypeChoices(models.TextChoices):

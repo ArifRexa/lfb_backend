@@ -63,6 +63,34 @@ class OrderQuerySet(ModelQuerySet):
         )
 
 
+class ShipmentQuerySet(ModelQuerySet):
+    def with_items(self):
+        return self.prefetch_related(
+            Prefetch(
+                "items",
+                queryset=ShipmentItem.objects.select_related("product")
+                .alias(
+                    product_category=Coalesce(
+                        NullIf("product__category", Value("")),
+                        NullIf("product__parent__category", Value("")),
+                        NullIf("product__parent__parent__category", Value("")),
+                        Value(""),
+                    ),
+                    size_rank=shirt_size_order_case("product__parent__name"),
+                )
+                .order_by("product_category", "size_rank"),
+            ),
+        )
+
+
+class ShipmentManager(ModelManager):
+    def get_queryset(self):
+        return ShipmentQuerySet(self.model)
+
+    def with_items(self):
+        return self.get_queryset().with_items()
+
+
 class OrderManager(ModelManager):
     def get_queryset(self):
         return OrderQuerySet(self.model)
@@ -872,6 +900,7 @@ class OrderItem(ModelMixin):
 
 
 class Shipment(ModelMixin):
+    objects = ShipmentManager()
     _old_status = ""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
