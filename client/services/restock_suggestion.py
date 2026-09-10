@@ -26,7 +26,7 @@ from client.models import Order as COrder
 from client.models import OrderItem as COItem
 from client.models import RestockSuggestion, RestockSuggestionItem
 from client.schemas import CustomItemListSchema, CustomItemSchema
-from client.services.packing_slip import create_packing_slip_file
+from client.services.packing_slip import create_pick_list_file
 from inventory.models import Product
 from library.constants import AssetTypeChoices, FileTypeChoices
 from library.models import Asset
@@ -545,7 +545,7 @@ def create_co_order_from_restock_suggestion(
         )
     COItem.objects.bulk_create(co_items)
 
-    packing_slip_file = create_packing_slip_file(corder)
+    packing_slip_file = create_pick_list_file(corder)
     asset = Asset.objects.create(
         file=packing_slip_file,
         asset_type=AssetTypeChoices.TASK_ATTACHMENT,
@@ -602,7 +602,7 @@ def create_restock_order_task_from_co(order: COrder):
     order.task = task
     order.save(update_fields=["task"])
 
-    packing_slip_file = create_packing_slip_file(order)
+    packing_slip_file = create_pick_list_file(order)
     asset = Asset.objects.create(
         file=packing_slip_file,
         asset_type=AssetTypeChoices.TASK_ATTACHMENT,

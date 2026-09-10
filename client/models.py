@@ -746,11 +746,12 @@ class Order(ModelMixin):
     @property
     def subtotal(self) -> Decimal:
         catalog_total = sum(
-            (item.amount for item in self.items.all()), start=Decimal("0")
+            (item.amount or Decimal("0") for item in self.items.all()),
+            start=Decimal("0"),
         )
         custom_total = sum(
             (
-                Decimal(str(item["unit_price"])) * item.get("quantity", 0)
+                Decimal(str(item["unit_price"])) * (item.get("quantity") or 0)
                 for item in (self.custom_items or [])
                 if item.get("unit_price") is not None
             ),
@@ -849,6 +850,13 @@ class OrderItem(ModelMixin):
     paid_at = models.DateTimeField(null=True, blank=True, editable=False)
     cancelled_at = models.DateTimeField(null=True, blank=True, editable=False)
 
+    amount = models.GeneratedField(
+        expression=F("unit_price") * F("quantity"),
+        output_field=models.DecimalField(max_digits=16, decimal_places=3),
+        db_persist=True,
+        help_text="Amount of the order item sales",
+    )
+
     # class Meta:
     #     constraints = [
     #         constraints.UniqueConstraint(
@@ -856,12 +864,6 @@ class OrderItem(ModelMixin):
     #             name="unique_color_variant_for_customer_order_item",
     #         )
     #     ]
-
-    @property
-    def amount(self) -> Decimal:
-        if self.unit_price is None:
-            return Decimal("0")
-        return self.unit_price * self.quantity
 
     def clean_status(self, value):
         if self.status != self._old_status and not getattr(self, f"{value}_at", None):
@@ -1095,7 +1097,7 @@ class Shipment(ModelMixin):
     def calculate_subtotal(self) -> Decimal:
         items_total = (
             sum(
-                (item.amount for item in self.items.all()),
+                (item.amount or Decimal("0") for item in self.items.all()),
                 start=Decimal("0"),
             )
             if self.pk
@@ -1103,7 +1105,7 @@ class Shipment(ModelMixin):
         )
         custom_total = sum(
             (
-                Decimal(str(item["unit_price"])) * item.get("quantity", 0)
+                Decimal(str(item["unit_price"])) * (item.get("quantity") or 0)
                 for item in (self.custom_items or [])
                 if item.get("unit_price") is not None
             ),

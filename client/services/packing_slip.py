@@ -8,7 +8,7 @@ from xhtml2pdf import pisa
 from client.models import Order as CustomerOrder
 
 
-def create_packing_slip_file(co: CustomerOrder) -> ContentFile:
+def create_pick_list_file(co: CustomerOrder) -> ContentFile:
     # Ensure product + parent are loaded so the template can fall back to parent.sku
     co = (
         CustomerOrder.objects.prefetch_related("items__product__parent")
@@ -25,19 +25,18 @@ def create_packing_slip_file(co: CustomerOrder) -> ContentFile:
                 **data,
                 "unit_price": unit_price,
                 "quantity": quantity,
-                "amount": unit_price * quantity,
+                "amount": (unit_price or 0) * (quantity or 1),
             }
         )
+    catalog_items = list(co.items.all())
     template_name = "client/pick_list.html"
     html = get_template(template_name).render(
         {
             "co": co,
             "custom_items": custom_items,
-            "total_products": co.items.count() + len(custom_items)
-            if custom_items
-            else 0,
-            "total_quantity": sum(item.quantity for item in co.items)
-            + sum(item.quantity for item in custom_items),
+            "total_products": len(catalog_items) + len(custom_items),
+            "total_quantity": sum(item.quantity or 0 for item in catalog_items)
+            + sum(item.get("quantity") or 0 for item in custom_items),
         }
     )
     pdf_buffer = io.BytesIO()

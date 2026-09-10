@@ -121,8 +121,7 @@
             {% for item in custom_items %}
             <tr>
                 <td class=sku>{{item.sku}}</td>
-                <td>{{item.name}}{% if item.color %}<br>{{item.color}}{% endif %}{% if item.size %}<br>{{item.size}}{%
-                    endif %}</td>
+                <td>{{item.name}}{% if item.color %}<br>{{item.color}}{% endif %}{% if item.size %}<br>{{item.size}}{% endif %}</td>
                 <td align=right class=price>{{item.unit_price|floatformat:2}}</td>
                 <td align=center>{{item.quantity}}</td>
                 <td align=right class=price>{{item.amount|floatformat:2}}</td>
