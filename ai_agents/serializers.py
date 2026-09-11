@@ -317,9 +317,13 @@ def _enrich_parent_object(app_label: str, model: str, obj) -> dict:
         if app_label == "client" and model == "order":
             client = getattr(obj, "client", None)
             project = getattr(obj, "project", None)
+            status_display = None
+            if hasattr(obj, "get_status_display"):
+                status_display = obj.get_status_display()
             return {
                 "code": getattr(obj, "code", None),
                 "status": obj.status,
+                "status_display": status_display,
                 "client": _user_mini(client),
                 "project": {"id": project.pk, "code": project.code, "name": project.name} if project else None,
             }
@@ -438,6 +442,17 @@ def _enrich_parent_object(app_label: str, model: str, obj) -> dict:
 # ---------------------------------------------------------------------------
 
 
+def compute_viewer_relationship(badge, user):
+    """Inbox relationship for the current viewer (approved precedence)."""
+    if not user or not getattr(user, "is_authenticated", False) or not user.is_authenticated:
+        return None, None
+    if badge.escalated_to_id == user.id:
+        return "escalated_to", "Escalated to you"
+    if badge.owner_id != user.id and badge.routed_to.filter(pk=user.pk).exists():
+        return "routed_to", "Routed to you"
+    return "owner", None
+
+
 class BadgeListSerializer(BaseModelSerializer):
     representor_serializers = {
         "owner": UserBasicInfoSerializer,
@@ -450,6 +465,10 @@ class BadgeListSerializer(BaseModelSerializer):
     routed_to = serializers.SerializerMethodField()
     is_snoozed = serializers.SerializerMethodField()
     badge_type_display = serializers.SerializerMethodField()
+    escalated_to = serializers.SerializerMethodField()
+    escalated_at = serializers.DateTimeField(read_only=True)
+    viewer_relationship = serializers.SerializerMethodField()
+    viewer_relationship_label = serializers.SerializerMethodField()
 
     class Meta:
         model = Badge
@@ -464,6 +483,10 @@ class BadgeListSerializer(BaseModelSerializer):
             "resolved_at",
             "resolution_method",
             "escalated",
+            "escalated_to",
+            "escalated_at",
+            "viewer_relationship",
+            "viewer_relationship_label",
             "content_type",
             "object_id",
             "parent_object_display",
@@ -478,6 +501,25 @@ class BadgeListSerializer(BaseModelSerializer):
             "created_at",
         ]
         read_only_fields = fields
+
+    def get_escalated_to(self, obj):
+        if not obj.escalated_to_id:
+            return None
+        return UserBasicInfoSerializer(obj.escalated_to).data
+
+    def get_viewer_relationship(self, obj) -> str | None:
+        request = self.context.get("request")
+        if not request:
+            return None
+        rel, _ = compute_viewer_relationship(obj, request.user)
+        return rel
+
+    def get_viewer_relationship_label(self, obj) -> str | None:
+        request = self.context.get("request")
+        if not request:
+            return None
+        _, label = compute_viewer_relationship(obj, request.user)
+        return label
 
     def get_badge_type_display(self, obj) -> str:
         return obj.get_badge_type_display() if hasattr(obj, "get_badge_type_display") else obj.badge_type.capitalize()
@@ -568,8 +610,6 @@ class BadgeDetailSerializer(BadgeListSerializer):
     class Meta(BadgeListSerializer.Meta):
         fields = BadgeListSerializer.Meta.fields + [
             "resolution_note",
-            "escalated_at",
-            "escalated_to",
         ]
         read_only_fields = fields
 
@@ -608,6 +648,33 @@ class BadgeEscalateSerializer(serializers.Serializer):
         required=False, default="", allow_blank=True,
         help_text="Optional note appended to resolution_note as [escalation reason]",
     )
+
+
+class BadgeSnoozeSerializer(serializers.Serializer):
+    duration = serializers.ChoiceField(
+        choices=["4h", "24h", "3d", "custom"],
+        default="24h",
+        help_text="Snooze preset: 4h, 24h, 3d, or custom",
+    )
+    snooze_until = serializers.DateTimeField(
+        required=False,
+        help_text="Required when duration=custom; must be in the future",
+    )
+
+    def validate(self, attrs):
+        from django.utils import timezone
+
+        if attrs.get("duration") == "custom":
+            until = attrs.get("snooze_until")
+            if until is None:
+                raise serializers.ValidationError(
+                    {"snooze_until": "Required when duration is custom."}
+                )
+            if until <= timezone.now():
+                raise serializers.ValidationError(
+                    {"snooze_until": "Must be in the future."}
+                )
+        return attrs
 
 
 class AuditBadgeSerializer(serializers.Serializer):

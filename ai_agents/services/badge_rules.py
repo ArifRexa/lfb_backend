@@ -106,6 +106,19 @@ def _days_since(d):
     return max(0, (_today() - d).days)
 
 
+def is_manually_dismissed(rule_key, content_type, object_id) -> bool:
+    """True if the user permanently dismissed this rule+object via POST /resolve/."""
+    from ai_agents.models import Badge
+
+    return Badge.objects.filter(
+        content_type=content_type,
+        object_id=object_id,
+        rule_key=rule_key,
+        resolved_at__isnull=False,
+        resolution_data__manual_dismiss=True,
+    ).exists()
+
+
 def _safe_count(qs):
     """Defensive .count() that swallows DB errors so a buggy rule never
     propagates. Returns 0 on any failure."""
@@ -3451,6 +3464,9 @@ class BadgeRulesEngine:
             rule_key=rule_key,
             resolved_at__isnull=True,
         ).first()
+
+        if condition_failed and not existing and is_manually_dismissed(rule_key, ct, obj.pk):
+            return
 
         if condition_failed and not existing:
             routed_users = self._resolve_routed_users(rule["owner_role"], obj)
